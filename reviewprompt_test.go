@@ -153,6 +153,53 @@ func isExpressionRef(token, body string) bool {
 	return false
 }
 
+// Two more ways a prompt file shows what a token IS, both derived from
+// the file the way isExpressionRef is rather than listed.
+//
+// They exist because the review workflow is RENDERED from forge and
+// vendored here unedited, and forge's prose names things that are not
+// gooey paths: a sync (#579) brought in `.result`, the field its jq
+// filter reads off the review's result record, and `scripts/ci`, forge's
+// helper directory. Main went red on both with nothing stale.
+
+// jqField matches a leading-dot identifier and nothing else — a jq
+// path's first step.
+var jqField = regexp.MustCompile(`^\.[A-Za-z_][A-Za-z0-9_]*$`)
+
+// isJQField reports whether token is a jq field the file READS as one:
+// jq's `?` operator (`.result?`) has no meaning in a file path, so
+// `.result` followed by `?` somewhere in the body is the file telling us
+// what the token is. A dotfile such as `.gitignore` never takes a `?`,
+// so it stays checked.
+func isJQField(token, body string) bool {
+	return jqField.MatchString(token) && strings.Contains(body, token+"?")
+}
+
+// guardsAbsence reports whether the file tests for token being MISSING
+// before using it — `[ ! -x ./scripts/ci/preserve-review-comment.sh ]` —
+// which is the file saying in code that the path may not exist here. Such
+// a mention is not a claim that it does, so it is not drift.
+//
+// Only a shell `[ ! -<flag> ./` test counts, anchored at token itself or a
+// path below it, so prose that merely mentions the directory beside an
+// unrelated guard does not excuse it.
+func guardsAbsence(token, body string) bool {
+	for _, flag := range []string{"e", "f", "d", "x", "r"} {
+		probe := "[ ! -" + flag + " ./" + token
+		for i := 0; ; {
+			j := strings.Index(body[i:], probe)
+			if j < 0 {
+				break
+			}
+			if end := i + j + len(probe); end < len(body) && (body[end] == '/' || body[end] == ' ') {
+				return true
+			}
+			i += j + 1
+		}
+	}
+	return false
+}
+
 // forbidsGoBuild recognises a line that mentions `go build ./...` in order
 // to PROHIBIT it. `\bNOT\b` and not `strings.Contains(…, "NOT")`, because
 // the latter is satisfied by NOTE, NOTHING, ANNOTATION and DENOTES.
@@ -176,6 +223,10 @@ func TestReviewPromptsNameOnlyPathsThatExist(t *testing.T) {
 				continue // `skipped`, `review`, `permissions` — prose, not a file
 			case isExpressionRef(p, body):
 				continue // the file evaluates it as ${{ … }} — an expression, not a path
+			case isJQField(p, body):
+				continue // the file reads it as an optional jq field — `.result?`
+			case guardsAbsence(p, body):
+				continue // the file tests for it being missing and skips — not a claim it exists
 			}
 			checked++
 			if hasSlash {
