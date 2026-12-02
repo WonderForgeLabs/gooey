@@ -2477,7 +2477,7 @@ type editor struct {
 	fits    *prop.Property[bool]
 	cramped *prop.Property[bool]
 	fitMsg  *prop.Property[string]
-	// buildErr is why the open document does not build, in full, and ""
+	// buildErr is why the open document does not build, and ""
 	// while it does. It is the one diagnostic about the DOCUMENT rather
 	// than about the editor, and it has its own property because the
 	// status bar is not a place to read it: status is one row shared with
@@ -2485,7 +2485,9 @@ type editor struct {
 	// bar's other sections leave it — a markup error names the element
 	// and its attributes before it gets to the reason, so the reason is
 	// the half that went off the edge. problems is what the PROBLEMS pane
-	// shows: this and fitMsg, whichever are non-empty.
+	// shows: this and fitMsg, whichever are non-empty, with the reason
+	// broken onto its own line (reasonOnItsOwnLine) because the panes clip
+	// too — narrower than the status bar, in the tools pane's case.
 	buildErr *prop.Property[string]
 	problems *prop.Property[string]
 	// design is the mode switch, and it is the editor's first consumer of
@@ -2879,9 +2881,9 @@ func newEditor(fsys fs.FS) *editor {
 		case build == "":
 			return fit
 		case fit == "":
-			return "✗ " + build
+			return "✗ " + reasonOnItsOwnLine(build)
 		}
-		return "✗ " + build + "\n\n" + fit
+		return "✗ " + reasonOnItsOwnLine(build) + "\n\n" + fit
 	})
 
 	// The pane is the frozen host. Binding it here rather than at its
@@ -3984,6 +3986,26 @@ func (ed *editor) blankIfForeign() {
 	if ed.foreign && ed.pv.Child() != nil {
 		ed.pv.Swap(nil)
 	}
+}
+
+// reasonOnItsOwnLine breaks a markup error after the element it names:
+// "markup: <Text Style=…>: no style named …" becomes the element on one
+// line and the reason, indented, on the next. Text clips each line to its
+// pane and never wraps, and the reason is what comes LAST, so in the
+// 40-column tools pane it was the half that went off the edge, the same
+// symptom the status bar had. On its own line it starts at column 2 at
+// any width; a reason longer than the pane still loses its tail, which is
+// a clip at the end of the sentence rather than of the whole of it.
+//
+// Only the first ">: " splits, because that is where the element head
+// ends; a reason that itself contains one stays whole. An error with no
+// element head is returned unchanged.
+func reasonOnItsOwnLine(msg string) string {
+	head, reason, ok := strings.Cut(msg, ">: ")
+	if !ok {
+		return msg
+	}
+	return head + ">\n  " + reason
 }
 
 // sayBuildErr is the one writer of buildErr: why the open document does

@@ -485,8 +485,9 @@
                the fit watcher says about the current terminal size — both
                empty while the document builds and everything fits, which is
                why the tab reads as blank most of the time. That is the honest
-               state and not a missing view. The build error is here in full
-               because the status bar clips it: see buildErr in main.go. -->
+               state and not a missing view. The build error is here because
+               the status bar clips it, with its reason on its own line because
+               this pane clips too: see reasonOnItsOwnLine in main.go. -->
           <Tab Header="ISSUES">
             <Text Style="dim">{{.Problems}}</Text>
           </Tab>
@@ -716,8 +717,8 @@
         <Panel Name="Output" Style="dim">
           <Tabs Name="PanelTabs">
             <!-- PROBLEMS is first, as it is in VS Code: why the document does
-                 not build, in full, and what the fit watcher says about the
-                 current terminal size. -->
+                 not build, with the reason on its own line, and what the fit
+                 watcher says about the current terminal size. -->
             <Tab Header="PROBLEMS">
               <Text Style="dim">{{.Problems}}</Text>
             </Tab>

@@ -44,7 +44,8 @@ func TestTheProblemsPaneSaysWhyTheDocumentDoesNotBuild(t *testing.T) {
 	ed, page := buildPage(t)
 	ed.setDispatcher(gooey.NewDispatcher())
 	ed.setWorkspace(root)
-	c := gooey.NewComposer(page, 160, 48)
+	// 120x36, the size the measurement above was taken at.
+	c := gooey.NewComposer(page, 120, 36)
 
 	ed.openWorkspaceFile("bad.gooey")
 	if !strings.HasPrefix(ed.status.Get(), "✗") {
@@ -60,6 +61,17 @@ func TestTheProblemsPaneSaysWhyTheDocumentDoesNotBuild(t *testing.T) {
 	if !strings.Contains(above, reason) {
 		t.Errorf("no row above the status bar says %q; the PROBLEMS pane is not showing "+
 			"the build error:\n%s", reason, above)
+	}
+	// And the reason starts its own row. The panes clip and never wrap,
+	// and the reason comes LAST in a markup error, so on the element's
+	// row it is the first thing a narrow pane cuts — the tools pane is 40
+	// columns. A row that carries the element head AND the reason passes
+	// the Contains above at this width and fails at that one.
+	for _, r := range rows[:len(rows)-1] {
+		if strings.Contains(r, reason) && strings.Contains(r, "<Text") {
+			t.Errorf("the reason shares a row with the element it names, so a narrow pane "+
+				"clips the reason first:\n%s", r)
+		}
 	}
 
 	ed.openWorkspaceFile("good.gooey")
