@@ -195,3 +195,31 @@ func TestAFileThatDoesNotBuildDoesNotShowThePreviousOne(t *testing.T) {
 			"the open document should stay:\n%s", got)
 	}
 }
+
+// TestTheReasonSplitIgnoresASeparatorInsideAQuotedValue: the element head
+// quotes attribute values with %q, which escapes '"' and '\' but not
+// '>', so a value can hold the very ">: " that ends the head. Splitting
+// there put the head's tail AND the reason on the second row, the reason
+// last again, which is the clip reasonOnItsOwnLine exists to prevent.
+func TestTheReasonSplitIgnoresASeparatorInsideAQuotedValue(t *testing.T) {
+	const reason = `no style named "x" is registered`
+	for _, tc := range []struct{ name, msg, want string }{
+		{"plain",
+			`markup: <Text Style="x">: ` + reason,
+			"markup: <Text Style=\"x\">\n  " + reason},
+		{"separator inside a value",
+			`markup: <Text Content="a>: b" Style="x">: ` + reason,
+			"markup: <Text Content=\"a>: b\" Style=\"x\">\n  " + reason},
+		{"escaped quote before the separator",
+			`markup: <Text Content="a\">: b" Style="x">: ` + reason,
+			"markup: <Text Content=\"a\\\">: b\" Style=\"x\">\n  " + reason},
+		{"separator in the reason too",
+			`markup: <Text Style="x">: a>: b`,
+			"markup: <Text Style=\"x\">\n  a>: b"},
+		{"no element head", "open: no such file", "open: no such file"},
+	} {
+		if got := reasonOnItsOwnLine(tc.msg); got != tc.want {
+			t.Errorf("%s:\n got %q\nwant %q", tc.name, got, tc.want)
+		}
+	}
+}

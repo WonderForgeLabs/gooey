@@ -3997,15 +3997,26 @@ func (ed *editor) blankIfForeign() {
 // any width; a reason longer than the pane still loses its tail, which is
 // a clip at the end of the sentence rather than of the whole of it.
 //
-// Only the first ">: " splits, because that is where the element head
-// ends; a reason that itself contains one stays whole. An error with no
+// The split is at the first ">: " OUTSIDE a quoted value, because that is
+// where the element head ends. The head quotes attribute values with %q,
+// which escapes '"' and '\' but not '>', so a value such as "a>: b" holds
+// the separator inside its quotes, and a plain strings.Cut would split
+// there and leave the reason last on its row again. A ">: " in the reason
+// itself stays whole, since only the first one splits. An error with no
 // element head is returned unchanged.
 func reasonOnItsOwnLine(msg string) string {
-	head, reason, ok := strings.Cut(msg, ">: ")
-	if !ok {
-		return msg
+	quoted := false
+	for i := 0; i < len(msg); i++ {
+		switch {
+		case quoted && msg[i] == '\\':
+			i++ // the escaped byte cannot close the quote
+		case msg[i] == '"':
+			quoted = !quoted
+		case !quoted && strings.HasPrefix(msg[i:], ">: "):
+			return msg[:i] + ">\n  " + msg[i+len(">: "):]
+		}
 	}
-	return head + ">\n  " + reason
+	return msg
 }
 
 // sayBuildErr is the one writer of buildErr: why the open document does
