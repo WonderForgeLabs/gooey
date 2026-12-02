@@ -154,20 +154,23 @@ func isExpressionRef(token, body string) bool {
 }
 
 // Two more ways a prompt file shows what a token IS, both derived from
-// the file the way isExpressionRef is rather than listed. They exist because the review workflow is RENDERED
-// from forge and vendored here unedited, and forge's prose names things
-// that are not gooey paths: a sync (#579) brought in `.result`, the field
-// its jq filter reads off the review's result record, and `scripts/ci`,
-// forge's helper directory. Main went red on both with nothing stale.
+// the file the way isExpressionRef is rather than listed.
+//
+// They exist because the review workflow is RENDERED from forge and
+// vendored here unedited, and forge's prose names things that are not
+// gooey paths: a sync (#579) brought in `.result`, the field its jq
+// filter reads off the review's result record, and `scripts/ci`, forge's
+// helper directory. Main went red on both with nothing stale.
 
 // jqField matches a leading-dot identifier and nothing else — a jq
 // path's first step.
 var jqField = regexp.MustCompile(`^\.[A-Za-z_][A-Za-z0-9_]*$`)
 
 // isJQField reports whether token is a jq field the file READS as one:
-// jq's `?` operator (`.result?`) has no meaning in a file path, so `.result` followed by `?`
-// somewhere in the body is the file telling us what the token is. A
-// dotfile such as `.gitignore` never takes a `?`, so it stays checked.
+// jq's `?` operator (`.result?`) has no meaning in a file path, so
+// `.result` followed by `?` somewhere in the body is the file telling us
+// what the token is. A dotfile such as `.gitignore` never takes a `?`,
+// so it stays checked.
 func isJQField(token, body string) bool {
 	return jqField.MatchString(token) && strings.Contains(body, token+"?")
 }

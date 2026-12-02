@@ -757,10 +757,16 @@ func (n *node) clone() *node {
 // mean the same document and clone is not the only thing that builds a
 // node.
 //
-// Order and Seps ARE compared, because they reach the file: node.markup writes the
-// attributes in it. No edit changes it today, so this never separates
-// two states an author would call the same, and it keeps a future
-// reorder undoable rather than silent.
+// The layout fields are compared too, because node.markup writes every
+// one of them back to the file:
+//
+//   - Lead and Tail, the comments and blank lines before and after a
+//     node, so two states that differ only by a comment are two states,
+//     and deleting one is an undoable edit;
+//   - Order, the attribute order, and Seps, the whitespace before each
+//     attribute. No edit changes either today, so they never separate
+//     two states an author would call the same, and comparing them keeps
+//     a future reorder or reflow undoable rather than silent.
 func (n *node) equal(o *node) bool {
 	if n == nil || o == nil {
 		return n == o
