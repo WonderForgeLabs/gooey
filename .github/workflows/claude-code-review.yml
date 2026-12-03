@@ -202,7 +202,7 @@ jobs:
         # put the previous review back over that placeholder too, and
         # merge-gate fails closed on "review did not complete".
         timeout-minutes: 30
-        uses: anthropics/claude-code-action@c84e279f859e2591391e95bd309286eb111c345f # v1.0.278 (Claude Code 2.1.326)
+        uses: anthropics/claude-code-action@eb56b6666facdbd501035f4a0269d8caee2e7a8b # v1.0.289 (agent SDK ^0.3.331)
         env:
           CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1"
         with:
@@ -532,16 +532,15 @@ jobs:
       # alongside it as a second signal, not as the guard.
       #
       # Only the sticky summary is restored. Inline review comments are NOT
-      # reconciled. The action buffers them and flushes the buffer in an
-      # always() step, so a run whose action exits with an error still posts
-      # whatever it buffered — unclassified, since the action's probe-comment
-      # classifier needs an anthropic_api_key and this step authenticates with
-      # the OAuth token only. A run killed by the timeout is NOT known to
-      # flush: the flush's token falls back to github.token (read-only here)
-      # once the killed step never publishes its own, and whether a composite
-      # action's always() steps run after a step timeout is unverified. Either
-      # way inline comments cannot move the gate, which fails closed on the
-      # review outcome regardless.
+      # reconciled. Since v1.0.289 the action buffers them and posts the
+      # buffer at the end of its own run step (a finally block, with that
+      # step's token), not in a separate always() step. So a run whose action
+      # exits with an error still posts whatever it buffered — unclassified,
+      # since the action's probe-comment classifier needs an anthropic_api_key
+      # and this step authenticates with the OAuth token only. A run killed by
+      # the timeout never reaches that finally block, so its buffered comments
+      # are lost. Either way inline comments cannot move the gate, which fails
+      # closed on the review outcome regardless.
       - name: Restore the previous review if this run destroyed it
         if: always()
         env:
@@ -922,7 +921,7 @@ jobs:
         if: >-
           !cancelled() && steps.ctx.outputs.force_pass != 'true' && github.actor != 'dependabot[bot]' &&
           !(steps.ctx.outputs.mode == 'recheck' && github.event.action == 'labeled')
-        uses: anthropics/claude-code-action@c84e279f859e2591391e95bd309286eb111c345f # v1.0.278 (Claude Code 2.1.326)
+        uses: anthropics/claude-code-action@eb56b6666facdbd501035f4a0269d8caee2e7a8b # v1.0.289 (agent SDK ^0.3.331)
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # allowed_bots must match pr-review's list (dependabot[bot] intentionally
@@ -1072,7 +1071,7 @@ jobs:
         # a real verdict, a genuine evaluator failure, a skip — is left alone, so
         # this can never turn a fail-closed into a second chance at passing.
         if: ${{ !cancelled() && steps.gate_triage.outputs.retry == 'true' }}
-        uses: anthropics/claude-code-action@c84e279f859e2591391e95bd309286eb111c345f # v1.0.278 (Claude Code 2.1.326)
+        uses: anthropics/claude-code-action@eb56b6666facdbd501035f4a0269d8caee2e7a8b # v1.0.289 (agent SDK ^0.3.331)
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # allowed_bots must match pr-review's list (dependabot[bot] intentionally
