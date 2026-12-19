@@ -3,3 +3,6 @@
 export * from "./gooey/control/v1/types_pb";
 export * from "./gooey/control/v1/control_pb";
 export * from "./gooey/control/v1/session_pb";
+// gooey.serve.v1 shares message names with gooey.control.v1 (Act), so
+// it is exported as a namespace.
+export * as serveV1 from "./gooey/serve/v1/serve_pb";

@@ -11,6 +11,7 @@ from google.protobuf import duration_pb2
 
 from gooey.control.v1 import control_pb2, session_pb2, types_pb2
 from gooey.control.v1 import control_pb2_grpc, session_pb2_grpc
+from gooey.serve.v1 import serve_pb2, serve_pb2_grpc
 
 
 class TypedValueRoundTrip(unittest.TestCase):
@@ -76,6 +77,41 @@ class TypedValueRoundTrip(unittest.TestCase):
         self.assertTrue(hasattr(session_pb2_grpc, "SessionServiceStub"))
         self.assertTrue(hasattr(control_pb2_grpc.ControlServiceStub, "__init__"))
         self.assertIn("UnregisterNames", control_pb2_grpc.ControlServiceServicer.__dict__)
+
+
+class ServeContract(unittest.TestCase):
+    def test_open_carries_only_an_id_and_a_hello(self):
+        req = serve_pb2.OpenRequest(
+            surface_id="s1",
+            hello=serve_pb2.Hello(
+                client="test", role_set_version=1, capabilities=["nfc"]
+            ),
+        )
+        parsed = serve_pb2.OpenRequest()
+        parsed.ParseFromString(req.SerializeToString())
+        self.assertEqual(parsed, req)
+        self.assertEqual(
+            sorted(f.name for f in serve_pb2.OpenRequest.DESCRIPTOR.fields),
+            ["hello", "surface_id"],
+        )
+
+    def test_node_values_are_control_typed_values(self):
+        node = serve_pb2.Node(
+            id="r", role="field", value=types_pb2.TypedValue(string_value="x")
+        )
+        node.hints["gap"].CopyFrom(types_pb2.TypedValue(int_value=1))
+        self.assertEqual(node.hints["gap"].WhichOneof("kind"), "int_value")
+
+    def test_act_has_one_action_case(self):
+        act = serve_pb2.Act(surface_id="s1", node_id="r", set_value="hi")
+        self.assertEqual(act.WhichOneof("action"), "set_value")
+        act.invoke = "Click"
+        self.assertEqual(act.WhichOneof("action"), "invoke")
+
+    def test_service_stubs_exist(self):
+        self.assertTrue(hasattr(serve_pb2_grpc, "ServeStub"))
+        for rpc in ("Open", "Get", "Act"):
+            self.assertIn(rpc, serve_pb2_grpc.ServeServicer.__dict__)
 
 
 if __name__ == "__main__":

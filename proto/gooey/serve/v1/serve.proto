@@ -1,0 +1,259 @@
+// gooey.serve.v1 — the semantic transport.
+//
+// A host stores surfaces (markup and values). A thin client, such as a
+// React or .NET MAUI app, never sends either. It opens a surface by id,
+// draws the semantic tree it receives with native controls, and sends
+// acts back. The server builds the page headless (package serve) and
+// answers each act with the diff of the tree.
+//
+// Node values cross outbound only, as gooey.control.v1 TypedValue, so
+// the read-only rule of that contract holds here: no request carries a
+// node value, and a client sets one only through Act.set_value.
+//
+// Decision record: docs/specs/2026-12-19-serve-contract.md.
+
+syntax = "proto3";
+
+package gooey.serve.v1;
+
+import "gooey/control/v1/types.proto";
+
+option go_package = "github.com/WonderForgeLabs/gooey/grpc/gen/gooey/serve/v1;servev1";
+
+// Serve is the semantic transport for one surface at a time. A surface
+// has one live session on the server: Open starts it (or replaces the
+// one that is live), Get and Act use it by surface id.
+//
+// buf:lint:ignore SERVICE_SUFFIX
+service Serve {
+  // Open starts the session for a surface the host stored and returns
+  // the first snapshot. The client sends only the surface id and its
+  // hello. Errors: NOT_FOUND for an unknown surface, FAILED_PRECONDITION
+  // when the client's role set is older than the server's,
+  // INVALID_ARGUMENT when the stored surface is refused (markup,
+  // values, namespaces).
+  //
+  // buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
+  // buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
+  rpc Open(OpenRequest) returns (Snapshot);
+
+  // Get returns what changed since a revision the client holds: a Diff
+  // when the server still holds the steps from that revision, else a
+  // Snapshot. A client that holds nothing omits since_revision.
+  rpc Get(GetRequest) returns (GetResponse);
+
+  // Act applies one act. A node that is no longer in the tree is not an
+  // error: the answer is `stale_snapshot`, the current tree. Errors:
+  // NOT_FOUND for a capability result whose request id is unknown or
+  // answered, FAILED_PRECONDITION for a surface that is not open or a
+  // session that is closed, INVALID_ARGUMENT for an act that is not
+  // well formed, INTERNAL for anything else, with no host detail.
+  //
+  // buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
+  // buf:lint:ignore RPC_REQUEST_STANDARD_NAME
+  rpc Act(gooey.serve.v1.Act) returns (ActResponse);
+}
+
+// Hello is what a client says when it opens a surface.
+message Hello {
+  // The client's own name, for the host's logs.
+  string client = 1;
+  // The role set version the client draws in full. The server refuses a
+  // client older than its own version.
+  int32 role_set_version = 2;
+  // The device capabilities the client can run, such as "nfc". A
+  // document may use only a capability listed here.
+  repeated string capabilities = 3;
+}
+
+// OpenRequest names a stored surface. It carries no markup and no
+// values: the server resolves the surface from the host's store.
+message OpenRequest {
+  string surface_id = 1;
+  Hello hello = 2;
+}
+
+// Surface identifies the served surface a tree belongs to.
+message Surface {
+  string id = 1;
+  // "page", "sheet" or "notification".
+  string kind = 2;
+  // Changes when the stored markup changes.
+  int64 version = 3;
+  // Changes when the surface's state changes.
+  int64 revision = 4;
+}
+
+// States are the flags a client shows or announces.
+message States {
+  bool disabled = 1;
+  bool checked = 2;
+  bool selected = 3;
+  bool busy = 4;
+  // The validation message; empty means valid.
+  string invalid = 5;
+}
+
+// Action is one thing a client may do to a node.
+message Action {
+  // "invoke" runs a bound command; "set" is an input that takes a
+  // set_value.
+  string kind = 1;
+  // For "invoke", the command ("Click", "Activate"); for "set", the
+  // property the value is written to ("Text", "Checked", "Selected").
+  string name = 2;
+}
+
+// Node is one node of the semantic tree.
+message Node {
+  // Stable and deterministic: the same markup and values build the same
+  // ids.
+  string id = 1;
+  // One of the role set's roles, such as "stack" or "button". An open
+  // string, so a later role set needs no new enum value.
+  string role = 2;
+  string name = 3;
+  // The node's current value; absent when the node has none. An image
+  // node's value is a reference as any_json, {"name": ..., "mediaType":
+  // ...}, never bytes.
+  gooey.control.v1.TypedValue value = 4;
+  States states = 5;
+  // Role-specific hints. A scalar hint is its TypedValue case; a list
+  // (such as "options" or "cell") is any_json.
+  map<string, gooey.control.v1.TypedValue> hints = 6;
+  repeated Action actions = 7;
+  // A style token, such as "accent"; empty when none.
+  string style = 8;
+  repeated Node children = 9;
+}
+
+// Snapshot is the whole tree at one revision.
+message Snapshot {
+  Surface surface = 1;
+  Node node = 2;
+  int64 revision = 3;
+}
+
+// HintSet is a node's whole hint map, so an update can say "no hints"
+// apart from "hints unchanged".
+message HintSet {
+  map<string, gooey.control.v1.TypedValue> values = 1;
+}
+
+// ActionSet is a node's whole action list, for the same reason.
+message ActionSet {
+  repeated Action actions = 1;
+}
+
+// NodeFields is the set of fields an update op replaces. A field that
+// is present replaces that field whole; a field that is absent is
+// unchanged. A `value` that is present with no case set clears the
+// node's value.
+message NodeFields {
+  optional string name = 1;
+  gooey.control.v1.TypedValue value = 2;
+  States states = 3;
+  HintSet hints = 4;
+  ActionSet actions = 5;
+  optional string style = 6;
+}
+
+enum OpKind {
+  OP_KIND_UNSPECIFIED = 0;
+  // Adds `node`, with its subtree, as child `index` of `parent`. An
+  // insert with an empty parent sets the root of an empty tree.
+  OP_KIND_INSERT = 1;
+  // Deletes `id` and its subtree.
+  OP_KIND_REMOVE = 2;
+  // Takes `id`, with its subtree, out of its parent and puts it at
+  // `index` among `parent`'s other children.
+  OP_KIND_MOVE = 3;
+  // Sets `fields` on `id`.
+  OP_KIND_UPDATE = 4;
+}
+
+// Op is one step of a tree diff. Ops apply in order.
+message Op {
+  OpKind op = 1;
+  string id = 2;
+  string parent = 3;
+  int32 index = 4;
+  Node node = 5;
+  NodeFields fields = 6;
+}
+
+// CapabilityRequest asks the client to run a device capability, then
+// answer with a CapabilityResult that carries request_id.
+message CapabilityRequest {
+  string request_id = 1;
+  // The capability's name from the client's hello, such as "nfc".
+  string capability = 2;
+  // The function the markup called, such as "Read".
+  string fn = 3;
+  // The node whose act made the request.
+  string node_id = 4;
+  // The call's arguments only.
+  repeated string args = 5;
+}
+
+// CapabilityResult is the client's answer to a CapabilityRequest.
+message CapabilityResult {
+  string request_id = 1;
+  string value = 2;
+}
+
+// Diff turns the tree at from_revision into the tree at to_revision.
+message Diff {
+  string surface_id = 1;
+  int64 from_revision = 2;
+  int64 to_revision = 3;
+  repeated Op ops = 4;
+  // The capability requests the steps made and the client has not
+  // answered.
+  repeated CapabilityRequest requests = 5;
+}
+
+message GetRequest {
+  string surface_id = 1;
+  // The revision the client holds. Absent means the client holds no
+  // tree.
+  optional int64 since_revision = 2;
+}
+
+message GetResponse {
+  oneof result {
+    Snapshot snapshot = 1;
+    Diff diff = 2;
+  }
+}
+
+// Dismissed says the client closed the surface. The server ends the
+// session and answers with an empty diff.
+message Dismissed {}
+
+// Act is one thing a client did on a surface.
+message Act {
+  string surface_id = 1;
+  // The revision the client drew when it acted.
+  int64 revision_seen = 2;
+  // The node acted on. A capability_result and a dismissal need none.
+  string node_id = 3;
+  // Exactly one case is set; none is INVALID_ARGUMENT.
+  oneof action {
+    // The name of an "invoke" action of the node.
+    string invoke = 4;
+    // The new value of the node's "set" action, as a string.
+    string set_value = 5;
+    CapabilityResult capability_result = 6;
+    Dismissed dismissed = 7;
+  }
+}
+
+message ActResponse {
+  oneof result {
+    Diff diff = 1;
+    // The node is no longer in the tree: this is the current tree. The
+    // act changed nothing.
+    Snapshot stale_snapshot = 2;
+  }
+}
