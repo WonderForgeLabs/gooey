@@ -846,7 +846,12 @@ func paintOne(w Component, clear render.Style, f *Frame) {
 		r := b.Bounds()
 		switch {
 		case !isContainer(w):
-			fillRect(f.Cells, r, clear)
+			// A hidden leaf clears nothing, as in Composer.build (#508):
+			// it renders no content, so a clear would only erase what an
+			// earlier sibling painted beneath it.
+			if paintable(w) {
+				fillRect(f.Cells, r, clear)
+			}
 		case !paintable(w):
 			// A hidden container's chrome has to leave the screen the
 			// way a hidden leaf's content does.

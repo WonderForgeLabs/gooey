@@ -45,8 +45,9 @@ const (
 	//
 	// Hidden renders no content and is NOT HIT-TESTED, rather than
 	// "does not paint", which is what this said and is wrong in both
-	// halves. A hidden LEAF still pre-clears its own bounds, so it
-	// erases a visible sibling it overlaps (#508); and since #465
+	// halves. A hidden CONTAINER still fills its own bounds (a hidden
+	// LEAF writes no cells since #508, which removed its pre-clear);
+	// and since #465
 	// FocusManager.HitTest skips a hidden NODE, so a press over a
 	// hidden button lands on whatever is beneath it. Only the node —
 	// a Visible child of a Hidden parent is still hittable.
@@ -404,12 +405,12 @@ func ArrangeChild(w Component, slot Rect) {
 // paintable reports whether w's Render runs (Visible only). It is not a
 // claim that a non-Visible node leaves the cell plane alone. This
 // sentence used to say that "Hidden and Collapsed elements keep their
-// state but produce no cells" — no longer true, and review of #458
-// round 14 read it against the composer: a hidden LEAF has its bounds
-// pre-cleared before any paintable test (composer.go), so it writes
-// blanks over a sibling beneath it (#508), and a hidden CONTAINER's
-// bounds are filled deliberately. Collapsed is the one that truly
-// contributes nothing, because its bounds are zero. See Hidden's own
+// state but produce no cells", and review of #458 round 14 read it
+// against the composer: a hidden CONTAINER's bounds are filled
+// deliberately. A hidden LEAF also had its bounds pre-cleared and
+// wrote blanks over a sibling beneath it, until #508 gated that clear
+// on this function too. Collapsed contributes nothing, because its
+// bounds are zero. See Hidden's own
 // contract in the Visibility const block; this function is what hitTest
 // reads, so the two planes ask the visibility question the same way.
 func paintable(w Component) bool {

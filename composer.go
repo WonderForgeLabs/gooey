@@ -718,8 +718,19 @@ func (c *Composer) build(w Component, prev map[Component]*paintNode, parent *pai
 				// node, so the ancestor's Background property becomes a
 				// dependency: recoloring a panel repaints every leaf
 				// that clears against it, automatically.
-				fillRect(c.frame.Cells, r, c.clearStyle(n))
-				n.covered = true
+				//
+				// A HIDDEN leaf pre-clears nothing (#508). It renders no
+				// content, so a clear here would write blanks LAST over
+				// a visible sibling beneath it, and forcing runs forward
+				// only, so nothing could repaint that sibling. Its old
+				// glyphs leave the screen through Frame's visibility
+				// sweep on the frame it turns Hidden, which clears the
+				// rect and restores what is beneath it. A hidden leaf
+				// stays uncovered, so it forces nothing above it either.
+				if paintable(w) {
+					fillRect(c.frame.Cells, r, c.clearStyle(n))
+					n.covered = true
+				}
 			} else if !paintable(w) {
 				// A hidden container's chrome must leave the screen the
 				// same way a hidden leaf's content does. Clearing its
@@ -1249,6 +1260,14 @@ func (c *Composer) Frame() (*Frame, int) {
 					// Covered painters (leaves, filled or hidden
 					// containers) force everything above them.
 					if !p.covered && isAncestorOf(p, n) {
+						continue
+					}
+					// A hidden leaf's evaluation writes no cells at all
+					// (#508): no pre-clear and no Render, so there is
+					// nothing above it to restore. Only a leaf can be
+					// both uncovered and unpaintable — a hidden
+					// container fills its bounds and is covered.
+					if !p.covered && !paintable(p.w) {
 						continue
 					}
 					n.rev.Set(n.rev.Get() + 1)
