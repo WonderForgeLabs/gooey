@@ -1,0 +1,7 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <Grid Rows="1*,1*" Cols="1*,2*">
+    <Text Grid.Row="0" Grid.Col="0">a</Text>
+    <Text Grid.Row="0" Grid.Col="1">b</Text>
+    <Text Grid.Row="1" Grid.Col="0" Grid.ColSpan="2">c</Text>
+  </Grid>
+</Gooey>

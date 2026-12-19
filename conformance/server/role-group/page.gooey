@@ -1,0 +1,3 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <Border Title="Details"><Text>inside</Text></Border>
+</Gooey>

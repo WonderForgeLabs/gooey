@@ -1,0 +1,312 @@
+{
+  "node": {
+    "children": [
+      {
+        "id": "r/n:title",
+        "name": "Order 42",
+        "role": "text",
+        "states": {}
+      },
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "id": "r/n:group/0/0",
+                "name": "left",
+                "role": "text",
+                "states": {}
+              },
+              {
+                "id": "r/n:group/0/1",
+                "name": "right",
+                "role": "text",
+                "states": {}
+              }
+            ],
+            "hints": {
+              "axis": {
+                "stringValue": "horizontal"
+              },
+              "gap": {
+                "intValue": "0"
+              }
+            },
+            "id": "r/n:group/0",
+            "role": "stack",
+            "states": {}
+          }
+        ],
+        "hints": {
+          "title": {
+            "stringValue": "Details"
+          }
+        },
+        "id": "r/n:group",
+        "name": "Details",
+        "role": "group",
+        "states": {}
+      },
+      {
+        "children": [
+          {
+            "hints": {
+              "cell": {
+                "anyJson": "WzAsMCwxLDFd"
+              }
+            },
+            "id": "r/n:grid/0",
+            "name": "a",
+            "role": "text",
+            "states": {}
+          },
+          {
+            "hints": {
+              "cell": {
+                "anyJson": "WzEsMSwxLDFd"
+              }
+            },
+            "id": "r/n:grid/1",
+            "name": "b",
+            "role": "text",
+            "states": {}
+          }
+        ],
+        "hints": {
+          "columns": {
+            "intValue": "2"
+          },
+          "rows": {
+            "intValue": "2"
+          }
+        },
+        "id": "r/n:grid",
+        "role": "grid",
+        "states": {}
+      },
+      {
+        "actions": [
+          {
+            "kind": "set",
+            "name": "Selected"
+          }
+        ],
+        "children": [
+          {
+            "children": [
+              {
+                "id": "r/n:tabs/0/0",
+                "name": "first",
+                "role": "text",
+                "states": {}
+              }
+            ],
+            "id": "r/n:tabs/0",
+            "name": "One",
+            "role": "tab",
+            "states": {
+              "selected": true
+            }
+          },
+          {
+            "children": [
+              {
+                "id": "r/n:tabs/1/0",
+                "name": "second",
+                "role": "text",
+                "states": {}
+              }
+            ],
+            "id": "r/n:tabs/1",
+            "name": "Two",
+            "role": "tab",
+            "states": {}
+          }
+        ],
+        "id": "r/n:tabs",
+        "role": "tabs",
+        "states": {},
+        "value": {
+          "intValue": "0"
+        }
+      },
+      {
+        "actions": [
+          {
+            "kind": "set",
+            "name": "Checked"
+          }
+        ],
+        "hints": {
+          "switch": {
+            "boolValue": false
+          }
+        },
+        "id": "r/n:agree",
+        "name": "I agree",
+        "role": "check",
+        "states": {},
+        "value": {
+          "boolValue": false
+        }
+      },
+      {
+        "actions": [
+          {
+            "kind": "set",
+            "name": "Selected"
+          }
+        ],
+        "hints": {
+          "options": {
+            "anyJson": "WyJTIiwiTSIsIkwiXQ=="
+          }
+        },
+        "id": "r/n:size",
+        "role": "choice",
+        "states": {},
+        "value": {
+          "intValue": "1"
+        }
+      },
+      {
+        "actions": [
+          {
+            "kind": "set",
+            "name": "Text"
+          }
+        ],
+        "hints": {
+          "kind": {
+            "stringValue": "text"
+          },
+          "minLength": {
+            "intValue": "2"
+          },
+          "pattern": {
+            "stringValue": "^[a-z]+$"
+          },
+          "required": {
+            "boolValue": true
+          }
+        },
+        "id": "r/n:who",
+        "role": "field",
+        "states": {},
+        "value": {
+          "stringValue": "ann"
+        }
+      },
+      {
+        "id": "r/n:logo",
+        "role": "image",
+        "states": {},
+        "value": {
+          "anyJson": "eyJtZWRpYVR5cGUiOiJpbWFnZS9wbmciLCJuYW1lIjoibG9nby5wbmcifQ=="
+        }
+      },
+      {
+        "hints": {
+          "determinate": {
+            "boolValue": true
+          },
+          "max": {
+            "intValue": "100"
+          },
+          "min": {
+            "intValue": "0"
+          }
+        },
+        "id": "r/n:load",
+        "role": "progress",
+        "states": {},
+        "value": {
+          "intValue": "40"
+        }
+      },
+      {
+        "actions": [
+          {
+            "kind": "set",
+            "name": "Selected"
+          }
+        ],
+        "children": [
+          {
+            "children": [
+              {
+                "id": "r/n:rows/k:a/0",
+                "name": "Alpha",
+                "role": "text",
+                "states": {}
+              }
+            ],
+            "hints": {
+              "key": {
+                "stringValue": "a"
+              }
+            },
+            "id": "r/n:rows/k:a",
+            "role": "item",
+            "states": {
+              "selected": true
+            }
+          },
+          {
+            "children": [
+              {
+                "id": "r/n:rows/k:b/0",
+                "name": "Beta",
+                "role": "text",
+                "states": {}
+              }
+            ],
+            "hints": {
+              "key": {
+                "stringValue": "b"
+              }
+            },
+            "id": "r/n:rows/k:b",
+            "role": "item",
+            "states": {}
+          }
+        ],
+        "id": "r/n:rows",
+        "role": "list",
+        "states": {},
+        "value": {
+          "intValue": "0"
+        }
+      },
+      {
+        "actions": [
+          {
+            "kind": "invoke",
+            "name": "Click"
+          }
+        ],
+        "id": "r/n:go",
+        "name": "Approve",
+        "role": "button",
+        "states": {}
+      }
+    ],
+    "hints": {
+      "axis": {
+        "stringValue": "vertical"
+      },
+      "gap": {
+        "intValue": "1"
+      }
+    },
+    "id": "r",
+    "role": "stack",
+    "states": {}
+  },
+  "revision": "1",
+  "surface": {
+    "id": "s1",
+    "kind": "page",
+    "version": "1"
+  }
+}

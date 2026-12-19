@@ -1,0 +1,4 @@
+[
+  {"gesture": "tap", "node": "r/n:scan"},
+  {"gesture": "capability", "node": "1", "value": "04A1B2"}
+]
