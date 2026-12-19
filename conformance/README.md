@@ -32,10 +32,20 @@ writes (protojson), for the messages of
 - A field with its default value is absent. An absent `states` is an
   all-false `States`.
 - `value` and `hints` are `gooey.control.v1.TypedValue`. A list or an
-  object (a `cell` hint, `options`, an image reference) is `anyJson`, which
-  is a `bytes` field, so it is the base64 of UTF-8 JSON.
+  object (a `cell` hint, a grid's `rows` and `columns`, `options`, an
+  image reference) is `anyJson`, which is a `bytes` field, so it is the
+  base64 of UTF-8 JSON.
   `{"anyJson": "eyJtZWRpYVR5cGUi..."}` decodes to
   `{"mediaType":"image/png","name":"logo.png"}`.
+- The bytes of `anyJson` are what Go's `json.Marshal` writes: object keys
+  sorted, and `<`, `>` and `&` escaped as `\u003c`, `\u003e` and
+  `\u0026`. Another JSON encoder writes the same value with other bytes.
+  So a client decodes `anyJson` and compares JSON values, never the
+  base64 strings.
+- Every node has a role of the role set; none has an empty role. A
+  grouping with no role of its own, and the root of a page whose root
+  makes no node (empty or hidden), is a `stack` with `axis` `vertical`
+  and `gap` 0.
 - A message in an error is informational. Compare the gRPC `code`, never
   the text.
 
@@ -73,6 +83,10 @@ Cases, by what they pin:
   valid again.
 - `role-list` is a keyed list: a row's id is its key, and a selection
   changes only `states` and `value`.
+- `role-grid` gives each track kind: `rows` and `columns` list the
+  tracks as markup writes them (`Auto`, `3`, `*`, `2*`).
+- `hidden-root` is a page whose root is hidden: the snapshot is a root
+  `stack` with no children.
 - `capability-roundtrip` is a device capability: the act's diff carries a
   `CapabilityRequest`, the `capability_result` fills the bound `into`
   target, and an answered or unknown request id is `NOT_FOUND`.
@@ -83,6 +97,8 @@ Cases, by what they pin:
 - `refuse-*` are the refusals of an `Open`: a client on an older role set,
   a capability the hello does not list, and markup the role set does not
   allow (`INTERNAL`: it is the host's markup, so the wire holds no detail).
+  `refuse-row-input` is such markup: an input inside an `ItemsView` row,
+  which role set v1 keeps read-only.
 
 ## Client cases: `client/<case>/`
 

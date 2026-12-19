@@ -74,10 +74,10 @@
         ],
         "hints": {
           "columns": {
-            "intValue": "2"
+            "anyJson": "WyIqIiwiKiJd"
           },
           "rows": {
-            "intValue": "2"
+            "anyJson": "WyIqIiwiKiJd"
           }
         },
         "id": "r/n:grid",

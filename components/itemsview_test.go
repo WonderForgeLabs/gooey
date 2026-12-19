@@ -1016,3 +1016,16 @@ func TestItemsViewRowKeyOKSaysWhereTheKeyCameFrom(t *testing.T) {
 		t.Fatalf("no Key = %q, %v; want empty, false", k, ok)
 	}
 }
+
+// TestItemsViewRowKeyOKFormatsWholeFloatsWithoutAnExponent: a float64 key
+// that is a whole number keeps its digits, so 1000000 is "1000000" and
+// not "1e+06"; any other float keeps its shortest form.
+func TestItemsViewRowKeyOKFormatsWholeFloatsWithoutAnExponent(t *testing.T) {
+	recs := prop.NewSource([]map[string]any{{"Id": 1000000.0}, {"Id": 3.0}, {"Id": 2.5}, {"Id": 1e-7}})
+	v := &ItemsView{Items: RecordsSource(recs), Key: "Id"}
+	for i, want := range []string{"1000000", "3", "2.5", "1e-07"} {
+		if k, ok := v.RowKeyOK(i); k != want || !ok {
+			t.Errorf("RowKeyOK(%d) = %q, %v; want %q, true", i, k, ok, want)
+		}
+	}
+}

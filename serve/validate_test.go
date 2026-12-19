@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"errors"
 	"github.com/WonderForgeLabs/gooey"
 	"image"
 	"strings"
@@ -222,3 +223,55 @@ func TestValidateRefusesDuplicateNames(t *testing.T) {
 		t.Fatalf("distinct Names refused: %v", err)
 	}
 }
+
+// Ruling 33: inputs inside an ItemsView row are read-only in role set v1.
+// An ItemTemplate may not hold a settable input, nor a handler that
+// delivers into a property; the same markup outside a row is accepted,
+// and a row may still hold text, a button and a nested list.
+func TestValidateRefusesRowInputs(t *testing.T) {
+	ctx := func() *markup.Context {
+		c := testContext()
+		c.Providers = map[string]markup.HandlerProvider{"urn:nfc": nfcStub{}}
+		c.Dispatcher = gooey.NewDispatcher()
+		return c
+	}
+	row := func(inner string) string {
+		return `<ItemsView Items="{{.Items}}"><ItemsView.ItemTemplate>` + inner + `</ItemsView.ItemTemplate></ItemsView>`
+	}
+	doc := func(body string) []byte {
+		return []byte(`<Gooey xmlns:nfc="urn:nfc">` + body + `</Gooey>`)
+	}
+	refused := map[string]string{
+		"TextBox":   `<TextBox Text="{{.Label}}"/>`,
+		"Checkbox":  `<Checkbox Checked="{{._selected}}" Label="{{.Label}}"/>`,
+		"Toggle":    `<Toggle Checked="{{._selected}}" Label="{{.Label}}"/>`,
+		"Segmented": `<Segmented Options="a|b"/>`,
+		"into":      `<Button Content="scan" Click="{{nfc:Read ` + "`tag`" + ` | into .Label}}"/>`,
+		"nested":    `<VStack><Text>{{.Label}}</Text><HStack><TextBox Text="{{.Label}}"/></HStack></VStack>`,
+	}
+	for name, inner := range refused {
+		t.Run(name, func(t *testing.T) {
+			err := Validate(doc(row(inner)), KindPage, ctx())
+			if err == nil || !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "ItemTemplate") {
+				t.Fatalf("got %v, want a refusal that names the ItemTemplate", err)
+			}
+		})
+	}
+	for name, body := range map[string]string{
+		"text and button":   row(`<HStack><Text>{{.Label}}</Text><Button Content="x" Click="{{nfc:Read ` + "`tag`" + `}}"/></HStack>`),
+		"into in a literal": row(`<Button Content="x" Click="{{nfc:Read ` + "`a | into b`" + `}}"/>`),
+		"inputs outside a row": `<VStack><TextBox Text="{{.Text}}"/><Button Content="scan" Click="{{nfc:Read ` + "`tag`" + ` | into .Text}}"/>` +
+			row(`<Text>{{.Label}}</Text>`) + `</VStack>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if err := Validate(doc(body), KindPage, ctx()); err != nil {
+				t.Fatalf("refused: %v", err)
+			}
+		})
+	}
+}
+
+// nfcStub is a handler namespace whose commands do nothing.
+type nfcStub struct{}
+
+func (nfcStub) NewCommand(*markup.Call) (gooey.Command, error) { return func() {}, nil }

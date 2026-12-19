@@ -3,6 +3,7 @@ package components
 import (
 	"fmt"
 	"image"
+	"math"
 	"slices"
 	"strconv"
 	"time"
@@ -235,6 +236,10 @@ func (v *ItemsView) RowKeyOK(i int) (key string, ok bool) {
 	case bool:
 		return strconv.FormatBool(x), true
 	case float64:
+		if x == math.Trunc(x) {
+			// A whole number keeps its digits: 1000000, not 1e+06.
+			return strconv.FormatFloat(x, 'f', -1, 64), true
+		}
 		return strconv.FormatFloat(x, 'g', -1, 64), true
 	}
 	return fmt.Sprint(f), true

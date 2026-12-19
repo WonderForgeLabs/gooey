@@ -830,8 +830,15 @@ func checkRefusal(t *testing.T, dir string) {
 
 // ---- the fixtures hold what their README says ----
 
+// Every role-set role is drawn by some server case, and no server case
+// draws a node whose role is outside the role set, the empty role
+// included: a client refuses such a snapshot (refuse-unknown-role).
 func TestConformanceCasesCoverTheRoleSet(t *testing.T) {
 	seen := map[string]bool{}
+	inSet := map[string]bool{}
+	for _, r := range serve.RoleSetV1 {
+		inSet[string(r)] = true
+	}
 	for _, name := range subdirs(t, filepath.Join(conformanceDir, "server")) {
 		p := filepath.Join(conformanceDir, "server", name, "want", "0.snapshot.json")
 		if !fileExists(p) {
@@ -844,6 +851,9 @@ func TestConformanceCasesCoverTheRoleSet(t *testing.T) {
 		var walk func(*servev1.Node)
 		walk = func(n *servev1.Node) {
 			seen[n.Role] = true
+			if !inSet[n.Role] {
+				t.Errorf("server case %s: node %s has the role %q, which is outside role set v%d", name, n.Id, n.Role, serve.RoleSetVersion)
+			}
 			for _, c := range n.Children {
 				walk(c)
 			}

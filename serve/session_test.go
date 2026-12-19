@@ -741,3 +741,30 @@ func TestClientFaultRefusalsAreErrRefused(t *testing.T) {
 		t.Errorf("a missing value is the host's: %v", err)
 	}
 }
+
+// Ruling 33: a row's input carries no set action, so an act that sets it
+// is refused and writes nothing, rather than reporting success for a
+// value the next Tree would lose.
+func TestSetOnARowInputIsRefused(t *testing.T) {
+	var boxes []*components.TextBox
+	v := &components.ItemsView{
+		Items: components.RecordsSource(prop.NewSource([]map[string]any{{"ID": "a"}})), Key: "ID",
+		Template: func(map[string]any) (gooey.Component, error) {
+			b := &components.TextBox{Text: prop.NewSource("x")}
+			boxes = append(boxes, b)
+			return b, nil
+		},
+	}
+	s := sessionOver(t, v)
+	_, err := s.Apply(Act{SurfaceID: "s", NodeID: "r/k:a/0", SetValue: strp("y")})
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "has no action") {
+		t.Fatalf("set on a row input gave %v, want a refusal", err)
+	}
+	s.run(func() {
+		for _, b := range boxes {
+			if b.Text.Get() != "x" {
+				t.Errorf("a refused set wrote %q into a row", b.Text.Get())
+			}
+		}
+	})
+}

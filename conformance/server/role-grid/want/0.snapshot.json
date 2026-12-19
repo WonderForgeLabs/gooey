@@ -37,10 +37,10 @@
     ],
     "hints": {
       "columns": {
-        "intValue": "2"
+        "anyJson": "WyIqIiwiMioiXQ=="
       },
       "rows": {
-        "intValue": "2"
+        "anyJson": "WyJBdXRvIiwiMyJd"
       }
     },
     "id": "r",

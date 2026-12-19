@@ -29,8 +29,11 @@ import (
 //
 // Shape. A component with no role (gooey.RoleNone) is not a node of its
 // own: with one child it is folded, and the child's node takes its place
-// and its ID; with no child it is dropped; with several it is a RoleNone
-// grouping node, folded too when only one of its children makes a node.
+// and its ID; with no child it is dropped; with several it is a grouping
+// node, folded too when only one of its children makes a node. No node
+// has an empty role: a grouping node, and the root of a page whose root
+// makes no node (an empty or hidden root), is a "stack" with hints axis
+// "vertical" and gap 0.
 // Only RoleNone components and the container roles (stack, grid, group)
 // contribute their ChildComponents; any other role is a leaf, so a
 // component's terminal-only internals are never nodes. Attachments
@@ -38,9 +41,11 @@ import (
 // named by its header and holding the tab's content. An ItemsView holds
 // one RoleItem node per item of its source, each built from its template
 // (the whole list, not the rows the terminal realized), with the item's
-// "key" hint when it has one. A Grid child's node carries a "cell" hint,
-// [row, col, rowSpan, colSpan]. A field's hints include its Validate
-// behaviour's FieldHints.
+// "key" hint when it has one. The nodes under an item carry no "set"
+// action: each Tree builds the rows afresh, so a value set on a row's
+// input would be lost (Validate refuses such inputs in served markup).
+// A Grid child's node carries a "cell" hint, [row, col, rowSpan,
+// colSpan]. A field's hints include its Validate behaviour's FieldHints.
 func Tree(root gooey.Component, names map[gooey.Component]string) *Node {
 	n, _ := treeAndTargets(root, names)
 	return n
@@ -53,12 +58,20 @@ func treeAndTargets(root gooey.Component, names map[gooey.Component]string) (*No
 	if n := w.node(root, "r"); n != nil {
 		return n, w.targets
 	}
-	return &Node{ID: "r"}, w.targets
+	return groupNode("r", nil), w.targets
+}
+
+// groupNode is the node of a grouping with no role of its own: a
+// vertical stack with no gap.
+func groupNode(id string, children []*Node) *Node {
+	return &Node{ID: id, Role: gooey.RoleStack, Hints: map[string]any{"axis": "vertical", "gap": 0}, Children: children}
 }
 
 type treeWalk struct {
 	names   map[gooey.Component]string
 	targets map[string]actTarget
+	// inItem is set while the walk is inside an ItemsView row.
+	inItem bool
 }
 
 // actTarget is what a node's actions run on: its component, and for an
@@ -104,10 +117,10 @@ func (w *treeWalk) build(c gooey.Component, id string) *Node {
 		case 1:
 			return nodes[0]
 		}
-		return &Node{ID: id, Children: nodes}
+		return groupNode(id, nodes)
 	}
 	n := &Node{ID: id, Role: s.Role, Name: s.Name, Value: s.Value, States: s.States,
-		Hints: copyHints(s.Hints), Style: s.Style, Actions: actionsOf(c)}
+		Hints: copyHints(s.Hints), Style: s.Style, Actions: w.actions(c)}
 	if n.Actions != nil {
 		w.targets[id] = actTarget{node: n, c: c, item: -1}
 	}
@@ -230,10 +243,30 @@ func (w *treeWalk) items(v *components.ItemsView, id string) []*Node {
 		row, err := v.BuildItem(i)
 		if err != nil {
 			it.States.Invalid = err.Error()
-		} else if n := w.node(row, it.ID+"/"+w.segment(row, 0)); n != nil {
-			it.Children = []*Node{n}
+		} else {
+			outer := w.inItem
+			w.inItem = true
+			if n := w.node(row, it.ID+"/"+w.segment(row, 0)); n != nil {
+				it.Children = []*Node{n}
+			}
+			w.inItem = outer
 		}
 		out = append(out, it)
+	}
+	return out
+}
+
+// actions is actionsOf(c), less its "set" actions inside a row.
+func (w *treeWalk) actions(c gooey.Component) []Action {
+	as := actionsOf(c)
+	if !w.inItem {
+		return as
+	}
+	var out []Action
+	for _, a := range as {
+		if a.Kind != ActionSet {
+			out = append(out, a)
+		}
 	}
 	return out
 }

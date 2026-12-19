@@ -201,17 +201,15 @@ func TestTreeHasNoTerminalOnlyNodes(t *testing.T) {
 		}
 	}
 	walkAll(n, func(x *Node) {
-		if x.Role == gooey.RoleNone && len(x.Children) < 2 {
-			t.Errorf("node %s has no role and %d children: it is not a node a client draws", x.ID, len(x.Children))
-		}
-		if x.Role != gooey.RoleNone && !slices.Contains(RoleSetV1, x.Role) {
+		if !slices.Contains(RoleSetV1, x.Role) {
 			t.Errorf("node %s role %q is not in role set v1", x.ID, x.Role)
 		}
 	})
 }
 
 // A component with no role is folded into its one child, dropped when
-// it has none, and a grouping node when it has several.
+// it has none, and a grouping node when it has several: a vertical stack
+// with no gap, so no node has an empty role.
 func TestRoleNoneIsFoldedOrGrouped(t *testing.T) {
 	leaf := &plain{}
 	one := &plain{kids: []gooey.Component{&components.Text{Content: components.Str("x")}}}
@@ -224,8 +222,64 @@ func TestRoleNoneIsFoldedOrGrouped(t *testing.T) {
 	if got := mustFind(t, n, "r/0"); got.Role != gooey.RoleText || got.Name != "x" {
 		t.Errorf("r/0 = %s %q, want the folded text x", got.Role, got.Name)
 	}
-	if got := mustFind(t, n, "r/2").Role; got != gooey.RoleNone {
-		t.Errorf("r/2 role = %q, want a RoleNone group", got)
+	g := mustFind(t, n, "r/2")
+	if g.Role != gooey.RoleStack || g.Hints["axis"] != "vertical" || g.Hints["gap"] != 0 {
+		t.Errorf("r/2 = %s %v, want a vertical stack with gap 0", g.Role, g.Hints)
+	}
+}
+
+// A page whose root makes no node, because it is empty or hidden, is a
+// root "stack" node with no children, never a node with no role.
+func TestAnEmptyOrHiddenRootIsAStack(t *testing.T) {
+	hidden := &components.Text{Content: components.Str("h")}
+	gooey.LayoutOf(hidden).Visibility = gooey.Collapsed
+	for name, root := range map[string]gooey.Component{
+		"nil":            nil,
+		"empty no-role":  &plain{},
+		"hidden":         hidden,
+		"hidden content": &plain{kids: []gooey.Component{hidden}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := Tree(root, nil)
+			if n.ID != "r" || n.Role != gooey.RoleStack || n.Hints["axis"] != "vertical" || n.Hints["gap"] != 0 || len(n.Children) != 0 {
+				t.Errorf("root = %s %s %v with %d children, want r, a vertical stack, gap 0, no children", n.ID, n.Role, n.Hints, len(n.Children))
+			}
+		})
+	}
+}
+
+// Ruling 33: each Tree builds the rows afresh, so a value set on an input
+// inside a row would be lost; the nodes under an item carry no "set"
+// action. The item keeps its Activate, and a row's button keeps Click.
+func TestRowInputsCarryNoSetAction(t *testing.T) {
+	ctx := testContext()
+	run := gooey.Command(func() {})
+	ctx.Values["Go"] = run
+	ctx.Values["Items"] = components.Items(prop.NewSource([]string{"a", "b"}), func(s string) map[string]any {
+		return map[string]any{"Label": s, "Go": run}
+	})
+	n, _ := buildTree(t, `<ItemsView Items="{{.Items}}" Activate="{{.Go}}"><ItemsView.ItemTemplate>`+
+		`<HStack><TextBox Text="{{.Label}}"/><Checkbox Checked="{{._selected}}" Label="{{.Label}}"/><Button Content="x" Click="{{.Go}}"/></HStack>`+
+		`</ItemsView.ItemTemplate></ItemsView>`, ctx)
+	for _, it := range n.Children {
+		if !hasAction(it, ActionInvoke, "Activate") {
+			t.Errorf("item %s lost its Activate: %v", it.ID, it.Actions)
+		}
+		var clicks int
+		walkAll(it, func(x *Node) {
+			if x == it {
+				return
+			}
+			if setName(x) != "" {
+				t.Errorf("node %s inside a row has a set action: %v", x.ID, x.Actions)
+			}
+			if hasAction(x, ActionInvoke, "Click") {
+				clicks++
+			}
+		})
+		if clicks != 1 {
+			t.Errorf("item %s has %d buttons with Click, want 1", it.ID, clicks)
+		}
 	}
 }
 
@@ -272,9 +326,11 @@ func TestImageNodeCarriesBlobRefNotBytes(t *testing.T) {
 
 // Ruling 1: each grid child carries its cell [row, col, rowSpan, colSpan].
 func TestGridChildrenCarryTheirCell(t *testing.T) {
-	n, _ := buildTree(t, `<Grid Rows="1*,1*" Cols="1*,1*,1*"><Text Grid.Row="1" Grid.Col="1" Grid.ColSpan="2">A</Text><Text>B</Text></Grid>`, testContext())
-	if n.Hints["rows"] != 2 || n.Hints["columns"] != 3 {
-		t.Errorf("grid hints = %v, want rows 2, columns 3", n.Hints)
+	n, _ := buildTree(t, `<Grid Rows="Auto,2*" Cols="10,*,1*"><Text Grid.Row="1" Grid.Col="1" Grid.ColSpan="2">A</Text><Text>B</Text></Grid>`, testContext())
+	rows, _ := n.Hints["rows"].([]string)
+	cols, _ := n.Hints["columns"].([]string)
+	if !slices.Equal(rows, []string{"Auto", "2*"}) || !slices.Equal(cols, []string{"10", "*", "*"}) {
+		t.Errorf("grid hints = %v, want rows [Auto 2*], columns [10 * *]", n.Hints)
 	}
 	for id, want := range map[string][]int{"r/0": {1, 1, 1, 2}, "r/1": {0, 0, 1, 1}} {
 		got, _ := mustFind(t, n, id).Hints["cell"].([]int)
