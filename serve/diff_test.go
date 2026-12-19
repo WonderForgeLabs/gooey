@@ -1,0 +1,215 @@
+package serve
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/WonderForgeLabs/gooey"
+)
+
+func nd(id string, role gooey.Role, kids ...*Node) *Node {
+	return &Node{ID: id, Role: role, Name: id, Children: kids}
+}
+
+func item(id string) *Node { return nd(id, gooey.RoleItem) }
+
+func list(id string, kids ...*Node) *Node { return nd(id, gooey.RoleList, kids...) }
+
+func stack(kids ...*Node) *Node { return nd("root", gooey.RoleStack, kids...) }
+
+func TestDiffApplyRoundTrips(t *testing.T) {
+	withValue := func(n *Node, v any) *Node { n.Value = v; return n }
+	withStates := func(n *Node, s gooey.States) *Node { n.States = s; return n }
+	withHints := func(n *Node, h map[string]any) *Node { n.Hints = h; return n }
+
+	cases := []struct {
+		name     string
+		old, new *Node
+	}{
+		{"reorder keyed items",
+			stack(list("l", item("k:a"), item("k:b"), item("k:c"))),
+			stack(list("l", item("k:c"), item("k:a"), item("k:b")))},
+		{"insert in the middle",
+			stack(list("l", item("k:a"), item("k:c"))),
+			stack(list("l", item("k:a"), item("k:b"), item("k:c")))},
+		{"remove a subtree",
+			stack(list("l", nd("k:a", gooey.RoleGroup, item("x"), item("y")), item("k:b"))),
+			stack(list("l", item("k:b")))},
+		{"move across parents",
+			stack(list("l1", item("a"), item("b")), list("l2", item("c"))),
+			stack(list("l1", item("a")), list("l2", item("c"), item("b")))},
+		{"move a subtree across parents",
+			stack(list("l1", nd("g", gooey.RoleGroup, item("a"), item("b"))), list("l2")),
+			stack(list("l1"), list("l2", nd("g", gooey.RoleGroup, item("a"), item("b"))))},
+		{"move a node out of its own child",
+			stack(nd("x", gooey.RoleGroup, nd("y", gooey.RoleGroup, item("z")))),
+			stack(nd("y", gooey.RoleGroup, nd("x", gooey.RoleGroup), item("z")))},
+		{"role change",
+			stack(nd("w", gooey.RoleText), item("a")),
+			stack(nd("w", gooey.RoleButton), item("a"))},
+		{"role change keeps a child that moved out",
+			stack(nd("w", gooey.RoleGroup, item("a")), list("l")),
+			stack(nd("w", gooey.RoleList), list("l", item("a")))},
+		{"role change over a child that stays",
+			stack(nd("w", gooey.RoleGroup, item("a"))),
+			stack(nd("w", gooey.RoleList, item("a")))},
+		{"value change",
+			stack(withValue(nd("f", gooey.RoleField), "a")),
+			stack(withValue(nd("f", gooey.RoleField), 3))},
+		{"value to image map",
+			stack(withValue(nd("i", gooey.RoleImage), nil)),
+			stack(withValue(nd("i", gooey.RoleImage), map[string]any{"name": "x", "mediaType": "image/png"}))},
+		{"states change",
+			stack(withStates(nd("c", gooey.RoleCheck), gooey.States{})),
+			stack(withStates(nd("c", gooey.RoleCheck), gooey.States{Checked: true, Invalid: "bad"}))},
+		{"hints change",
+			stack(withHints(nd("c", gooey.RoleChoice), map[string]any{"options": []string{"a"}, "n": 1})),
+			stack(withHints(nd("c", gooey.RoleChoice), map[string]any{"options": []string{"a", "b"}, "n": 1}))},
+		{"hints appear and vanish",
+			stack(withHints(nd("a", gooey.RoleText), map[string]any{"k": true}), nd("b", gooey.RoleText)),
+			stack(nd("a", gooey.RoleText), withHints(nd("b", gooey.RoleText), map[string]any{"k": true}))},
+		{"name actions style",
+			stack(nd("b", gooey.RoleButton)),
+			func() *Node {
+				b := nd("b", gooey.RoleButton)
+				b.Name, b.Style = "Go", "primary"
+				b.Actions = []Action{{ActionInvoke, "Click"}}
+				return stack(b)
+			}()},
+		{"everything at once",
+			stack(
+				list("l", item("k:a"), item("k:b"), nd("k:c", gooey.RoleGroup, item("c1"))),
+				withValue(nd("f", gooey.RoleField), "x"),
+				nd("w", gooey.RoleText),
+				list("l2", item("k:d")),
+			),
+			stack(
+				withValue(nd("f", gooey.RoleField), "y"),
+				list("l2", item("k:d"), item("k:b"), item("k:new")),
+				list("l", item("k:c"), item("k:a")),
+				nd("w", gooey.RoleButton),
+			)},
+		{"root replaced", nd("r1", gooey.RoleStack, item("a")), nd("r2", gooey.RoleStack, item("a"))},
+		{"nil old", nil, stack(item("a"))},
+		{"nil new", stack(item("a")), nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			before := dumpOrNil(t, c.old)
+			ops := Diff(c.old, c.new)
+			got, err := Apply(c.old, ops)
+			if err != nil {
+				t.Fatalf("Apply: %v\nops: %+v", err, ops)
+			}
+			if dumpOrNil(t, got) != dumpOrNil(t, c.new) {
+				t.Fatalf("round trip differs\n got %s\nwant %s\nops %+v", dumpOrNil(t, got), dumpOrNil(t, c.new), ops)
+			}
+			if dumpOrNil(t, c.old) != before {
+				t.Fatal("Apply mutated its input")
+			}
+			if again := Diff(got, c.new); len(again) != 0 {
+				t.Fatalf("diff of the result is not empty: %+v", again)
+			}
+		})
+	}
+}
+
+func dumpOrNil(t *testing.T, n *Node) string {
+	t.Helper()
+	if n == nil {
+		return "nil"
+	}
+	return dump(t, n)
+}
+
+func TestDiffOfEqualTreesIsEmpty(t *testing.T) {
+	mk := func() *Node {
+		a := nd("a", gooey.RoleField)
+		a.Value = map[string]any{"name": "x"}
+		a.Hints = map[string]any{"options": []string{"p", "q"}}
+		a.Actions = []Action{{ActionSet, "Text"}}
+		return stack(list("l", item("k:a"), item("k:b")), a)
+	}
+	if ops := Diff(mk(), mk()); len(ops) != 0 {
+		t.Fatalf("got %+v", ops)
+	}
+	if ops := Diff(nil, nil); len(ops) != 0 {
+		t.Fatalf("got %+v", ops)
+	}
+}
+
+func TestDiffUpdateCarriesOnlyChangedFields(t *testing.T) {
+	old := stack(nd("f", gooey.RoleField))
+	nw := stack(nd("f", gooey.RoleField))
+	nw.Children[0].Value = "hi"
+	nw.Children[0].States = gooey.States{Busy: true}
+	ops := Diff(old, nw)
+	if len(ops) != 1 || ops[0].Op != "update" || ops[0].ID != "f" {
+		t.Fatalf("got %+v", ops)
+	}
+	var keys []string
+	for k := range ops[0].Fields {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	if !slices.Equal(keys, []string{"states", "value"}) {
+		t.Fatalf("fields %v", keys)
+	}
+}
+
+func TestDiffRoleChangeIsRemoveInsert(t *testing.T) {
+	old := stack(nd("w", gooey.RoleText))
+	nw := stack(nd("w", gooey.RoleButton))
+	ops := Diff(old, nw)
+	if len(ops) != 2 || ops[0].Op != "remove" || ops[0].ID != "w" ||
+		ops[1].Op != "insert" || ops[1].Parent != "root" || ops[1].Index != 0 ||
+		ops[1].Node == nil || ops[1].Node.Role != gooey.RoleButton {
+		t.Fatalf("got %+v", ops)
+	}
+}
+
+func TestDiffOrdersRemovesThenMovesAndInsertsThenUpdates(t *testing.T) {
+	old := stack(list("l", item("a"), item("b")), nd("f", gooey.RoleField))
+	nw := stack(list("l", item("b"), item("n")), nd("f", gooey.RoleField))
+	nw.Children[1].Name = "changed"
+	ops := Diff(old, nw)
+	var kinds []string
+	for _, o := range ops {
+		kinds = append(kinds, o.Op)
+	}
+	if !slices.Equal(kinds, []string{"remove", "insert", "update"}) {
+		t.Fatalf("got %v", kinds)
+	}
+}
+
+func TestApplyIsStrict(t *testing.T) {
+	base := func() *Node { return stack(list("l", item("a"))) }
+	bad := map[string]Op{
+		"remove unknown":    {Op: "remove", ID: "zz"},
+		"insert dup id":     {Op: "insert", Parent: "l", Node: item("a")},
+		"insert dup nested": {Op: "insert", Parent: "l", Node: nd("n", gooey.RoleGroup, item("root"))},
+		"insert no parent":  {Op: "insert", Parent: "zz", Node: item("n")},
+		"insert bad index":  {Op: "insert", Parent: "l", Index: 5, Node: item("n")},
+		"insert no node":    {Op: "insert", Parent: "l"},
+		"move unknown":      {Op: "move", ID: "zz", Parent: "l"},
+		"move no parent":    {Op: "move", ID: "a", Parent: "zz"},
+		"move into self":    {Op: "move", ID: "l", Parent: "a"},
+		"move bad index":    {Op: "move", ID: "a", Parent: "root", Index: 9},
+		"update unknown":    {Op: "update", ID: "zz", Fields: map[string]any{"name": "x"}},
+		"update bad field":  {Op: "update", ID: "a", Fields: map[string]any{"role": "x"}},
+		"update bad type":   {Op: "update", ID: "a", Fields: map[string]any{"name": 3}},
+		"unknown op":        {Op: "frob", ID: "a"},
+	}
+	for name, op := range bad {
+		t.Run(name, func(t *testing.T) {
+			tree := base()
+			before := dump(t, tree)
+			if _, err := Apply(tree, []Op{op}); err == nil {
+				t.Fatal("want an error")
+			}
+			if dump(t, tree) != before {
+				t.Fatal("input mutated")
+			}
+		})
+	}
+}
