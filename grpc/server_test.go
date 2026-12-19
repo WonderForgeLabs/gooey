@@ -307,6 +307,19 @@ func TestSnapshotTree(t *testing.T) {
 	if v := inc.Props["content"]; v.GetStringValue() != "add one" {
 		t.Errorf("button content prop = %v", v)
 	}
+	if inc.Role != "button" || inc.AccessibleName != "add one" {
+		t.Errorf("button semantics = %q %q", inc.Role, inc.AccessibleName)
+	}
+	if inc.SemanticValue != nil {
+		t.Errorf("a button has no semantic value, got %v", inc.SemanticValue)
+	}
+	flag := byName["Flag"]
+	if flag.Role != "check" || flag.States.GetChecked() {
+		t.Errorf("checkbox semantics = %q %v", flag.Role, flag.States)
+	}
+	if _, ok := flag.SemanticValue.GetKind().(*controlv1.TypedValue_BoolValue); !ok {
+		t.Errorf("checkbox semantic value = %v, want a bool", flag.SemanticValue)
+	}
 
 	// A depth limit elides, and says by how much.
 	shallow, err := h.ctl.SnapshotTree(context.Background(), &controlv1.SnapshotTreeRequest{Depth: 1})

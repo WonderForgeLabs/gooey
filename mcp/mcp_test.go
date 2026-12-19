@@ -621,6 +621,15 @@ func TestTreeSnapshot(t *testing.T) {
 	if got := byName["Flag"]["props"].(map[string]any)["checked"]; got != false {
 		t.Errorf("Flag checked = %v", got)
 	}
+	if byName["Inc"]["role"] != "button" || byName["Inc"]["accessibleName"] != "add one" {
+		t.Errorf("Inc semantics = %v %v", byName["Inc"]["role"], byName["Inc"]["accessibleName"])
+	}
+	if _, ok := byName["Inc"]["states"]; ok {
+		t.Errorf("an enabled button reports states: %v", byName["Inc"]["states"])
+	}
+	if byName["Flag"]["role"] != "check" || byName["Flag"]["semanticValue"] != false {
+		t.Errorf("Flag semantics = %v %v", byName["Flag"]["role"], byName["Flag"]["semanticValue"])
+	}
 	// Focus is framework state, not markup state: the first focus stop
 	// holds it, and the snapshot has to say so.
 	if byName["Inc"]["focused"] != true {

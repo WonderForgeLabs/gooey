@@ -1,6 +1,7 @@
 package control
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 	"time"
@@ -45,6 +46,15 @@ type Node struct {
 	Focusable bool
 	Focused   bool
 	Hovered   bool
+	// Role, AccessibleName, States and SemanticValue are the component's
+	// gooey.Semantics (issue #101): what it is for, how a client names
+	// it, its flags and its current value. Role is empty for a component
+	// with no semantics; SemanticValue.Kind is KindUnspecified when the
+	// semantics carry no value.
+	Role           string
+	AccessibleName string
+	States         gooey.States
+	SemanticValue  Value
 	// Props is the type-switched interesting fields of known component
 	// kinds, as typed values.
 	Props    map[string]Value
@@ -116,6 +126,9 @@ func (s *Service) walk(w gooey.Component, names map[gooey.Component]string, fm *
 		n.Focused = fm.Focused() == w
 		n.Hovered = fm.Hovered() == w
 	}
+	sem := gooey.SemanticsOf(w)
+	n.Role, n.AccessibleName, n.States = string(sem.Role), sem.Name, sem.States
+	n.SemanticValue = semanticValue(sem.Value)
 	n.Props = componentProps(w)
 	if s.bind != nil {
 		if ds, ok := s.bind.Declared[w]; ok {
@@ -651,4 +664,28 @@ func (s *Service) ScreenSize() (ScreenSize, error) {
 	buf := c.Cells()
 	size.Cols, size.Rows = buf.W, buf.H
 	return size, nil
+}
+
+// semanticValue turns Semantics.Value into a typed Value. Scalars take
+// their matching kind; a map (an Image's {name, mediaType}) becomes JSON,
+// which sorts its keys, so the bytes are stable. nil, and anything else,
+// is KindUnspecified: the semantics carry no value.
+func semanticValue(v any) Value {
+	switch x := v.(type) {
+	case string:
+		return StringValue(x)
+	case int:
+		return IntValue(int64(x))
+	case int64:
+		return IntValue(x)
+	case bool:
+		return BoolValue(x)
+	case float64:
+		return FloatValue(x)
+	case map[string]any:
+		if b, err := json.Marshal(x); err == nil {
+			return JSONValue(b)
+		}
+	}
+	return Value{}
 }

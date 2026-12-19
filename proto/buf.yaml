@@ -5,3 +5,10 @@ lint:
 breaking:
   use:
     - FILE
+  # TreeNode seated fields 12-15 for the semantic tree (issue #101) and
+  # landing #101 un-reserves them. buf flags removing a reserved range
+  # even when real fields take its numbers, and the check compares
+  # against main, so it stops mattering once this lands.
+  ignore_only:
+    RESERVED_MESSAGE_NO_DELETE:
+      - gooey/control/v1/types.proto

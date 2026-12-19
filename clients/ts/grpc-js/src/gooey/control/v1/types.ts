@@ -360,6 +360,35 @@ export interface Layout {
     canvasTop: number;
 }
 /**
+ * SemanticStates are the flags a semantic client shows or announces.
+ *
+ * @generated from protobuf message gooey.control.v1.SemanticStates
+ */
+export interface SemanticStates {
+    /**
+     * @generated from protobuf field: bool disabled = 1
+     */
+    disabled: boolean;
+    /**
+     * @generated from protobuf field: bool checked = 2
+     */
+    checked: boolean;
+    /**
+     * @generated from protobuf field: bool selected = 3
+     */
+    selected: boolean;
+    /**
+     * @generated from protobuf field: bool busy = 4
+     */
+    busy: boolean;
+    /**
+     * The validation message; empty means valid.
+     *
+     * @generated from protobuf field: string invalid = 5
+     */
+    invalid: string;
+}
+/**
  * TreeNode is one component in the live tree, as the MCP tree_snapshot
  * serializes it today: identity, geometry, layout, focus state, and
  * the type-switched interesting properties of known component kinds.
@@ -425,6 +454,33 @@ export interface TreeNode {
      * @generated from protobuf field: int32 children_elided = 11
      */
     childrenElided: number;
+    /**
+     * The semantic tree (issue #101): what the component is for, apart
+     * from how it is drawn. `role` is a gooey.Role string ("button",
+     * "check", "field", ...) and empty for a component with no semantics.
+     *
+     * @generated from protobuf field: string role = 12
+     */
+    role: string;
+    /**
+     * The name a client shows or announces.
+     *
+     * @generated from protobuf field: string accessible_name = 13
+     */
+    accessibleName: string;
+    /**
+     * @generated from protobuf field: gooey.control.v1.SemanticStates states = 14
+     */
+    states?: SemanticStates;
+    /**
+     * The component's current value (a field's text, a checkbox's state,
+     * a progress bar's position). An Image's value is `any_json` of
+     * {name, mediaType}: a blob reference, never bytes. Unset when the
+     * semantics carry no value.
+     *
+     * @generated from protobuf field: gooey.control.v1.TypedValue semantic_value = 15
+     */
+    semanticValue?: TypedValue;
     /**
      * The markup-declared (<x:Property>) property surface of the control
      * instance rooted at this node, with current values (issue #117).
@@ -1582,6 +1638,85 @@ class Layout$Type extends MessageType<Layout> {
  */
 export const Layout = new Layout$Type();
 // @generated message type with reflection information, may provide speed optimized methods
+class SemanticStates$Type extends MessageType<SemanticStates> {
+    constructor() {
+        super("gooey.control.v1.SemanticStates", [
+            { no: 1, name: "disabled", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 2, name: "checked", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 3, name: "selected", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 4, name: "busy", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 5, name: "invalid", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<SemanticStates>): SemanticStates {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.disabled = false;
+        message.checked = false;
+        message.selected = false;
+        message.busy = false;
+        message.invalid = "";
+        if (value !== undefined)
+            reflectionMergePartial<SemanticStates>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SemanticStates): SemanticStates {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* bool disabled */ 1:
+                    message.disabled = reader.bool();
+                    break;
+                case /* bool checked */ 2:
+                    message.checked = reader.bool();
+                    break;
+                case /* bool selected */ 3:
+                    message.selected = reader.bool();
+                    break;
+                case /* bool busy */ 4:
+                    message.busy = reader.bool();
+                    break;
+                case /* string invalid */ 5:
+                    message.invalid = reader.string();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SemanticStates, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* bool disabled = 1; */
+        if (message.disabled !== false)
+            writer.tag(1, WireType.Varint).bool(message.disabled);
+        /* bool checked = 2; */
+        if (message.checked !== false)
+            writer.tag(2, WireType.Varint).bool(message.checked);
+        /* bool selected = 3; */
+        if (message.selected !== false)
+            writer.tag(3, WireType.Varint).bool(message.selected);
+        /* bool busy = 4; */
+        if (message.busy !== false)
+            writer.tag(4, WireType.Varint).bool(message.busy);
+        /* string invalid = 5; */
+        if (message.invalid !== "")
+            writer.tag(5, WireType.LengthDelimited).string(message.invalid);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message gooey.control.v1.SemanticStates
+ */
+export const SemanticStates = new SemanticStates$Type();
+// @generated message type with reflection information, may provide speed optimized methods
 class TreeNode$Type extends MessageType<TreeNode> {
     constructor() {
         super("gooey.control.v1.TreeNode", [
@@ -1596,6 +1731,10 @@ class TreeNode$Type extends MessageType<TreeNode> {
             { no: 9, name: "attached", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => TreeNode },
             { no: 10, name: "children", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => TreeNode },
             { no: 11, name: "children_elided", kind: "scalar", T: 5 /*ScalarType.INT32*/ },
+            { no: 12, name: "role", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 13, name: "accessible_name", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 14, name: "states", kind: "message", T: () => SemanticStates },
+            { no: 15, name: "semantic_value", kind: "message", T: () => TypedValue },
             { no: 16, name: "declared", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => DeclaredValue },
             { no: 17, name: "control", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
         ]);
@@ -1611,6 +1750,8 @@ class TreeNode$Type extends MessageType<TreeNode> {
         message.attached = [];
         message.children = [];
         message.childrenElided = 0;
+        message.role = "";
+        message.accessibleName = "";
         message.declared = [];
         message.control = "";
         if (value !== undefined)
@@ -1654,6 +1795,18 @@ class TreeNode$Type extends MessageType<TreeNode> {
                     break;
                 case /* int32 children_elided */ 11:
                     message.childrenElided = reader.int32();
+                    break;
+                case /* string role */ 12:
+                    message.role = reader.string();
+                    break;
+                case /* string accessible_name */ 13:
+                    message.accessibleName = reader.string();
+                    break;
+                case /* gooey.control.v1.SemanticStates states */ 14:
+                    message.states = SemanticStates.internalBinaryRead(reader, reader.uint32(), options, message.states);
+                    break;
+                case /* gooey.control.v1.TypedValue semantic_value */ 15:
+                    message.semanticValue = TypedValue.internalBinaryRead(reader, reader.uint32(), options, message.semanticValue);
                     break;
                 case /* repeated gooey.control.v1.DeclaredValue declared */ 16:
                     message.declared.push(DeclaredValue.internalBinaryRead(reader, reader.uint32(), options));
@@ -1726,6 +1879,18 @@ class TreeNode$Type extends MessageType<TreeNode> {
         /* int32 children_elided = 11; */
         if (message.childrenElided !== 0)
             writer.tag(11, WireType.Varint).int32(message.childrenElided);
+        /* string role = 12; */
+        if (message.role !== "")
+            writer.tag(12, WireType.LengthDelimited).string(message.role);
+        /* string accessible_name = 13; */
+        if (message.accessibleName !== "")
+            writer.tag(13, WireType.LengthDelimited).string(message.accessibleName);
+        /* gooey.control.v1.SemanticStates states = 14; */
+        if (message.states)
+            SemanticStates.internalBinaryWrite(message.states, writer.tag(14, WireType.LengthDelimited).fork(), options).join();
+        /* gooey.control.v1.TypedValue semantic_value = 15; */
+        if (message.semanticValue)
+            TypedValue.internalBinaryWrite(message.semanticValue, writer.tag(15, WireType.LengthDelimited).fork(), options).join();
         /* repeated gooey.control.v1.DeclaredValue declared = 16; */
         for (let i = 0; i < message.declared.length; i++)
             DeclaredValue.internalBinaryWrite(message.declared[i], writer.tag(16, WireType.LengthDelimited).fork(), options).join();
