@@ -255,12 +255,145 @@ func TestAHiddenLeafDamage(t *testing.T) {
 	step("Hidden → Visible", "TTTTMMMMMMMM", 2)
 }
 
+// chromeBox is a container that paints chrome: 'C' in every column of
+// its rect except the first four, which its child owns. It keeps the
+// contract a container states — it paints only its own chrome — so a
+// repaint of the box never needs to force the child. When tick is set,
+// Render reads it, so the box keeps that dependency after it goes
+// Hidden.
+type chromeBox struct {
+	twoKids
+	tick *prop.Property[int]
+}
+
+func (b *chromeBox) Render(f *Frame) {
+	if b.tick != nil {
+		b.tick.Get()
+	}
+	r := b.Bounds()
+	if r.W <= 4 {
+		return
+	}
+	for y := r.Y; y < r.Y+r.H; y++ {
+		f.Cells.SetString(r.X+4, y, strings.Repeat("C", r.W-4), render.Style{})
+	}
+}
+
+// boxKid is chromeBox's child: a 'K' stripe in columns 0-3.
+func boxKid() *stripe {
+	k := &stripe{ch: 'K'}
+	k.LayoutProps().Margin = Thickness{R: 8}
+	return k
+}
+
+// TestAHiddenContainerLeavesTheSiblingBeneathItOnScreen is #591: the
+// three-visibility fixture of the hidden-leaf test above, with the later
+// sibling a CONTAINER that has a visible child. It reads the cells on
+// both paint paths.
+//
+// A hidden container renders no chrome and writes no cells of its own.
+// Its visible child still paints. Before the fix, both paths filled the
+// container's rect and so erased the earlier sibling beneath it:
+//
+//	later sibling Visible   → row0 "KKKKCCCCCCCC"
+//	later sibling Hidden    → row0 "KKKK        "   ← the defect
+//	later sibling Collapsed → row0 "UUUUUUUUUUUU"
+func TestAHiddenContainerLeavesTheSiblingBeneathItOnScreen(t *testing.T) {
+	build := func(vis Visibility) Component {
+		under := &stripe{ch: 'U'}
+		box := &chromeBox{twoKids: twoKids{kids: []Component{boxKid()}}}
+		box.LayoutProps().Visibility = vis
+		return &twoKids{kids: []Component{under, box}}
+	}
+	for _, tc := range []struct {
+		name string
+		vis  Visibility
+		want string
+	}{
+		{"Visible", Visible, "KKKKCCCCCCCC"},
+		{"Hidden", Hidden, "KKKKUUUUUUUU"},
+		{"Collapsed", Collapsed, "UUUUUUUUUUUU"},
+	} {
+		c := NewComposer(build(tc.vis), 12, 3)
+		f, _ := c.Frame()
+		retained := render.RowText(f.Cells, 0)
+		c.Close()
+		one := render.RowText(Compose(build(tc.vis), term.Caps{Cols: 12, Rows: 3}, nil).Cells, 0)
+
+		if retained != tc.want {
+			t.Errorf("Composer.Frame, %s later container: row 0 is %q, want %q. "+
+				"A hidden container must not fill its bounds over the visible "+
+				"sibling beneath it (#591)", tc.name, retained, tc.want)
+		}
+		if one != tc.want {
+			t.Errorf("gooey.Compose, %s later container: row 0 is %q, want %q. "+
+				"paintOne must skip a hidden container's fill the way "+
+				"Composer.build does, or the two paint paths disagree", tc.name, one, tc.want)
+		}
+	}
+}
+
+// TestAHiddenContainerDamage pins the damage counts around a hidden
+// container, and the cells each frame leaves on screen.
+//
+// The fixture is under (all twelve columns), box (chrome in columns
+// 4-11, its child in 0-3), and a visible top in columns 10-11 that sits
+// above the box's chrome. top shows the forcing: a hidden container
+// writes no cells, so it must not force the nodes above it to repaint.
+func TestAHiddenContainerDamage(t *testing.T) {
+	tick := prop.NewSource(0)
+	under := &stripe{ch: 'U'}
+	kid := boxKid()
+	box := &chromeBox{twoKids: twoKids{kids: []Component{kid}}, tick: tick}
+	top := &stripe{ch: 'T'}
+	top.LayoutProps().Margin = Thickness{L: 10} // columns 10-11 only
+	root := &twoKids{kids: []Component{under, box, top}}
+	c := NewComposer(root, 12, 3)
+	t.Cleanup(c.Close)
+
+	step := func(name, wantRow string, wantPainted int) {
+		t.Helper()
+		f, painted := c.Frame()
+		if got := render.RowText(f.Cells, 0); got != wantRow {
+			t.Errorf("%s: row 0 is %q, want %q", name, got, wantRow)
+		}
+		if painted != wantPainted {
+			t.Errorf("%s: %d components repainted, want %d", name, painted, wantPainted)
+		}
+	}
+
+	step("first frame", "KKKKCCCCCCTT", 5)
+	step("no change", "KKKKCCCCCCTT", 0)
+
+	// Visible → Hidden. The sweep erases the box's old rect, and
+	// restoreUnder force-dirties every paintable node that intersects
+	// it: root (chrome-only, writes nothing here), under, kid and top.
+	// The box itself does not evaluate: erasure is a sweep.
+	box.LayoutProps().Visibility = Hidden
+	step("Visible → Hidden", "KKKKUUUUUUTT", 4)
+	step("no change while hidden", "KKKKUUUUUUTT", 0)
+
+	// The steady-state defect: the box's paint node still depends on
+	// tick, so this Set re-evaluates it while it is hidden. It must write
+	// nothing, so under stays on screen, and it must force nothing, so
+	// kid and top do not repaint. Before the fix this frame blanked
+	// columns 4-9 and repainted kid and top as well.
+	tick.Set(1)
+	step("hidden container re-evaluates", "KKKKUUUUUUTT", 1)
+
+	// Hidden → Visible. The box repaints its chrome and forces top, which
+	// sits above it. It does not force kid: a chrome-only container does
+	// not touch its children's cells.
+	box.LayoutProps().Visibility = Visible
+	step("Hidden → Visible", "KKKKCCCCCCTT", 2)
+}
+
 // TestAVisibleChildOfAHiddenParentIsStillHit is the bound on the fix
 // above, and it is the arm that keeps it from being the Collapsed check
 // written twice.
 //
-// Hidden is ONE NODE'S property. A hidden container still has its
-// children painted over its own erasure — apps/wysiwyg/dock.go's "one
+// Hidden is ONE NODE'S property. A hidden container's visible children
+// still paint where its chrome used to be — apps/wysiwyg/dock.go's "one
 // sharp edge" paragraph is about exactly that, and it is why hiding a
 // pane there is two facts rather than one. So skipping the SUBTREE would
 // take a child that is on screen out of input, which is the same defect
