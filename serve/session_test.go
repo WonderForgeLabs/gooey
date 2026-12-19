@@ -684,3 +684,52 @@ func TestAPanicClosesOnlyItsSession(t *testing.T) {
 		})
 	}
 }
+
+func TestClientFaultRefusalsAreErrRefused(t *testing.T) {
+	// A disabled node and a computed binding.
+	btn := &components.Button{Content: prop.NewSource("go"), Click: gooey.NewCommand(func() {}).When(prop.NewSource(false))}
+	src := prop.NewSource("a")
+	box := &components.TextBox{Text: prop.NewComputed(func() string { return src.Get() + "!" })}
+	s := sessionOver(t, &components.VStack{Children: []gooey.Component{btn, box}})
+	for name, a := range map[string]Act{
+		"disabled":         {SurfaceID: "s", NodeID: "r/0", Invoke: "Click"},
+		"computed binding": {SurfaceID: "s", NodeID: "r/1", SetValue: strp("b")},
+	} {
+		if _, err := s.Apply(a); !errors.Is(err, ErrRefused) {
+			t.Errorf("%s: %v is not ErrRefused", name, err)
+		}
+	}
+
+	// A value that does not parse, an index out of range, no action.
+	f := open(t, formSurface(), hello(), Config{})
+	for name, a := range map[string]Act{
+		"bad bool":     {SurfaceID: "s1", NodeID: "r/n:ok", SetValue: strp("maybe")},
+		"out of range": {SurfaceID: "s1", NodeID: "r/n:size", SetValue: strp("9")},
+		"no action":    {SurfaceID: "s1", NodeID: "r/n:echo", SetValue: strp("x")},
+		"no kind":      {SurfaceID: "s1", NodeID: "r/n:ok"},
+	} {
+		if _, err := f.Apply(a); !errors.Is(err, ErrRefused) {
+			t.Errorf("%s: %v is not ErrRefused", name, err)
+		}
+	}
+
+	// Open: an old role set, a namespace not granted, a role the set lacks.
+	old := hello()
+	old.RoleSetVersion = 0
+	if _, err := Open(formSurface(), old, Config{}); !errors.Is(err, ErrRefused) {
+		t.Errorf("old role set: %v is not ErrRefused", err)
+	}
+	if _, err := Open(Surface{ID: "x", Markup: []byte(`<Gooey xmlns:evil="example.com/x"><Text>a</Text></Gooey>`)}, hello(), Config{}); !errors.Is(err, ErrRefused) {
+		t.Errorf("namespace: %v is not ErrRefused", err)
+	}
+	if _, err := Open(Surface{ID: "x", Markup: []byte(`<Gooey><Canvas/></Gooey>`)}, hello(), Config{}); !errors.Is(err, ErrRefused) {
+		t.Errorf("validate: %v is not ErrRefused", err)
+	}
+
+	// The host's own faults are not refusals.
+	sf := formSurface()
+	delete(sf.Values, "Who")
+	if _, err := Open(sf, hello(), Config{}); err == nil || errors.Is(err, ErrRefused) {
+		t.Errorf("a missing value is the host's: %v", err)
+	}
+}

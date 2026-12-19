@@ -39,17 +39,23 @@ class OpenRequest(_message.Message):
     hello: Hello
     def __init__(self, surface_id: _Optional[str] = ..., hello: _Optional[_Union[Hello, _Mapping]] = ...) -> None: ...
 
+class OpenResponse(_message.Message):
+    __slots__ = ("session_id", "snapshot")
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    SNAPSHOT_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    snapshot: Snapshot
+    def __init__(self, session_id: _Optional[str] = ..., snapshot: _Optional[_Union[Snapshot, _Mapping]] = ...) -> None: ...
+
 class Surface(_message.Message):
-    __slots__ = ("id", "kind", "version", "revision")
+    __slots__ = ("id", "kind", "version")
     ID_FIELD_NUMBER: _ClassVar[int]
     KIND_FIELD_NUMBER: _ClassVar[int]
     VERSION_FIELD_NUMBER: _ClassVar[int]
-    REVISION_FIELD_NUMBER: _ClassVar[int]
     id: str
     kind: str
     version: int
-    revision: int
-    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., version: _Optional[int] = ..., revision: _Optional[int] = ...) -> None: ...
+    def __init__(self, id: _Optional[str] = ..., kind: _Optional[str] = ..., version: _Optional[int] = ...) -> None: ...
 
 class States(_message.Message):
     __slots__ = ("disabled", "checked", "selected", "busy", "invalid")
@@ -200,12 +206,12 @@ class Diff(_message.Message):
     def __init__(self, surface_id: _Optional[str] = ..., from_revision: _Optional[int] = ..., to_revision: _Optional[int] = ..., ops: _Optional[_Iterable[_Union[Op, _Mapping]]] = ..., requests: _Optional[_Iterable[_Union[CapabilityRequest, _Mapping]]] = ...) -> None: ...
 
 class GetRequest(_message.Message):
-    __slots__ = ("surface_id", "since_revision")
-    SURFACE_ID_FIELD_NUMBER: _ClassVar[int]
+    __slots__ = ("session_id", "since_revision")
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
     SINCE_REVISION_FIELD_NUMBER: _ClassVar[int]
-    surface_id: str
+    session_id: str
     since_revision: int
-    def __init__(self, surface_id: _Optional[str] = ..., since_revision: _Optional[int] = ...) -> None: ...
+    def __init__(self, session_id: _Optional[str] = ..., since_revision: _Optional[int] = ...) -> None: ...
 
 class GetResponse(_message.Message):
     __slots__ = ("snapshot", "diff")
@@ -218,6 +224,14 @@ class GetResponse(_message.Message):
 class Dismissed(_message.Message):
     __slots__ = ()
     def __init__(self) -> None: ...
+
+class ActRequest(_message.Message):
+    __slots__ = ("session_id", "act")
+    SESSION_ID_FIELD_NUMBER: _ClassVar[int]
+    ACT_FIELD_NUMBER: _ClassVar[int]
+    session_id: str
+    act: Act
+    def __init__(self, session_id: _Optional[str] = ..., act: _Optional[_Union[Act, _Mapping]] = ...) -> None: ...
 
 class Act(_message.Message):
     __slots__ = ("surface_id", "revision_seen", "node_id", "invoke", "set_value", "capability_result", "dismissed")

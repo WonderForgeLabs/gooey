@@ -16,43 +16,39 @@
 //
 // Decision record: docs/specs/2026-12-19-serve-contract.md.
 //
-import { Serve } from "./serve";
+import { ServeService } from "./serve";
 import type { BinaryWriteOptions } from "@protobuf-ts/runtime";
 import type { BinaryReadOptions } from "@protobuf-ts/runtime";
 import type { ActResponse } from "./serve";
-import type { Act } from "./serve";
+import type { ActRequest } from "./serve";
 import type { GetResponse } from "./serve";
 import type { GetRequest } from "./serve";
-import type { Snapshot } from "./serve";
+import type { OpenResponse } from "./serve";
 import type { OpenRequest } from "./serve";
 import * as grpc from "@grpc/grpc-js";
 /**
- * Serve is the semantic transport for one surface at a time. A surface
- * has one live session on the server: Open starts it (or replaces the
- * one that is live), Get and Act use it by surface id.
+ * ServeService is the semantic transport. Open starts a session on a
+ * surface the host stored and returns a session id. Get and Act use the
+ * session by that id; several clients may each hold a session on one
+ * surface.
  *
- * buf:lint:ignore SERVICE_SUFFIX
- *
- * @generated from protobuf service gooey.serve.v1.Serve
+ * @generated from protobuf service gooey.serve.v1.ServeService
  */
-export interface IServeClient {
+export interface IServeServiceClient {
     /**
-     * Open starts the session for a surface the host stored and returns
-     * the first snapshot. The client sends only the surface id and its
-     * hello. Errors: NOT_FOUND for an unknown surface, FAILED_PRECONDITION
-     * when the client's role set is older than the server's,
-     * INVALID_ARGUMENT when the stored surface is refused (markup,
-     * values, namespaces).
-     *
-     * buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
-     * buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
+     * Open starts a session and returns its first snapshot. The client
+     * sends only the surface id and its hello. Errors: PERMISSION_DENIED
+     * when the host's authorize hook refuses the caller, NOT_FOUND for an
+     * unknown surface, INVALID_ARGUMENT when the server refuses the
+     * client (an old role set, markup or a namespace the role set does not
+     * allow), INTERNAL for anything else, with no host detail.
      *
      * @generated from protobuf rpc: Open
      */
-    open(input: OpenRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: (err: grpc.ServiceError | null, value?: Snapshot) => void): grpc.ClientUnaryCall;
-    open(input: OpenRequest, metadata: grpc.Metadata, callback: (err: grpc.ServiceError | null, value?: Snapshot) => void): grpc.ClientUnaryCall;
-    open(input: OpenRequest, options: grpc.CallOptions, callback: (err: grpc.ServiceError | null, value?: Snapshot) => void): grpc.ClientUnaryCall;
-    open(input: OpenRequest, callback: (err: grpc.ServiceError | null, value?: Snapshot) => void): grpc.ClientUnaryCall;
+    open(input: OpenRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: (err: grpc.ServiceError | null, value?: OpenResponse) => void): grpc.ClientUnaryCall;
+    open(input: OpenRequest, metadata: grpc.Metadata, callback: (err: grpc.ServiceError | null, value?: OpenResponse) => void): grpc.ClientUnaryCall;
+    open(input: OpenRequest, options: grpc.CallOptions, callback: (err: grpc.ServiceError | null, value?: OpenResponse) => void): grpc.ClientUnaryCall;
+    open(input: OpenRequest, callback: (err: grpc.ServiceError | null, value?: OpenResponse) => void): grpc.ClientUnaryCall;
     /**
      * Get returns what changed since a revision the client holds: a Diff
      * when the server still holds the steps from that revision, else a
@@ -68,51 +64,48 @@ export interface IServeClient {
      * Act applies one act. A node that is no longer in the tree is not an
      * error: the answer is `stale_snapshot`, the current tree. Errors:
      * NOT_FOUND for a capability result whose request id is unknown or
-     * answered, FAILED_PRECONDITION for a surface that is not open or a
-     * session that is closed, INVALID_ARGUMENT for an act that is not
+     * answered, INVALID_ARGUMENT for an act the server refuses (no such
+     * action, a disabled node, a value that does not parse) or that is not
      * well formed, INTERNAL for anything else, with no host detail.
      *
-     * buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
-     * buf:lint:ignore RPC_REQUEST_STANDARD_NAME
+     * On all three: FAILED_PRECONDITION for a session id that is not live
+     * (unknown, dismissed, evicted or closed), PERMISSION_DENIED when the
+     * authorize hook refuses the caller for the session's surface.
      *
      * @generated from protobuf rpc: Act
      */
-    act(input: Act, metadata: grpc.Metadata, options: grpc.CallOptions, callback: (err: grpc.ServiceError | null, value?: ActResponse) => void): grpc.ClientUnaryCall;
-    act(input: Act, metadata: grpc.Metadata, callback: (err: grpc.ServiceError | null, value?: ActResponse) => void): grpc.ClientUnaryCall;
-    act(input: Act, options: grpc.CallOptions, callback: (err: grpc.ServiceError | null, value?: ActResponse) => void): grpc.ClientUnaryCall;
-    act(input: Act, callback: (err: grpc.ServiceError | null, value?: ActResponse) => void): grpc.ClientUnaryCall;
+    act(input: ActRequest, metadata: grpc.Metadata, options: grpc.CallOptions, callback: (err: grpc.ServiceError | null, value?: ActResponse) => void): grpc.ClientUnaryCall;
+    act(input: ActRequest, metadata: grpc.Metadata, callback: (err: grpc.ServiceError | null, value?: ActResponse) => void): grpc.ClientUnaryCall;
+    act(input: ActRequest, options: grpc.CallOptions, callback: (err: grpc.ServiceError | null, value?: ActResponse) => void): grpc.ClientUnaryCall;
+    act(input: ActRequest, callback: (err: grpc.ServiceError | null, value?: ActResponse) => void): grpc.ClientUnaryCall;
 }
 /**
- * Serve is the semantic transport for one surface at a time. A surface
- * has one live session on the server: Open starts it (or replaces the
- * one that is live), Get and Act use it by surface id.
+ * ServeService is the semantic transport. Open starts a session on a
+ * surface the host stored and returns a session id. Get and Act use the
+ * session by that id; several clients may each hold a session on one
+ * surface.
  *
- * buf:lint:ignore SERVICE_SUFFIX
- *
- * @generated from protobuf service gooey.serve.v1.Serve
+ * @generated from protobuf service gooey.serve.v1.ServeService
  */
-export class ServeClient extends grpc.Client implements IServeClient {
+export class ServeServiceClient extends grpc.Client implements IServeServiceClient {
     private readonly _binaryOptions: Partial<BinaryReadOptions & BinaryWriteOptions>;
     constructor(address: string, credentials: grpc.ChannelCredentials, options: grpc.ClientOptions = {}, binaryOptions: Partial<BinaryReadOptions & BinaryWriteOptions> = {}) {
         super(address, credentials, options);
         this._binaryOptions = binaryOptions;
     }
     /**
-     * Open starts the session for a surface the host stored and returns
-     * the first snapshot. The client sends only the surface id and its
-     * hello. Errors: NOT_FOUND for an unknown surface, FAILED_PRECONDITION
-     * when the client's role set is older than the server's,
-     * INVALID_ARGUMENT when the stored surface is refused (markup,
-     * values, namespaces).
-     *
-     * buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
-     * buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
+     * Open starts a session and returns its first snapshot. The client
+     * sends only the surface id and its hello. Errors: PERMISSION_DENIED
+     * when the host's authorize hook refuses the caller, NOT_FOUND for an
+     * unknown surface, INVALID_ARGUMENT when the server refuses the
+     * client (an old role set, markup or a namespace the role set does not
+     * allow), INTERNAL for anything else, with no host detail.
      *
      * @generated from protobuf rpc: Open
      */
-    open(input: OpenRequest, metadata: grpc.Metadata | grpc.CallOptions | ((err: grpc.ServiceError | null, value?: Snapshot) => void), options?: grpc.CallOptions | ((err: grpc.ServiceError | null, value?: Snapshot) => void), callback?: ((err: grpc.ServiceError | null, value?: Snapshot) => void)): grpc.ClientUnaryCall {
-        const method = Serve.methods[0];
-        return this.makeUnaryRequest<OpenRequest, Snapshot>(`/${Serve.typeName}/${method.name}`, (value: OpenRequest): Buffer => Buffer.from(method.I.toBinary(value, this._binaryOptions)), (value: Buffer): Snapshot => method.O.fromBinary(value, this._binaryOptions), input, (metadata as any), (options as any), (callback as any));
+    open(input: OpenRequest, metadata: grpc.Metadata | grpc.CallOptions | ((err: grpc.ServiceError | null, value?: OpenResponse) => void), options?: grpc.CallOptions | ((err: grpc.ServiceError | null, value?: OpenResponse) => void), callback?: ((err: grpc.ServiceError | null, value?: OpenResponse) => void)): grpc.ClientUnaryCall {
+        const method = ServeService.methods[0];
+        return this.makeUnaryRequest<OpenRequest, OpenResponse>(`/${ServeService.typeName}/${method.name}`, (value: OpenRequest): Buffer => Buffer.from(method.I.toBinary(value, this._binaryOptions)), (value: Buffer): OpenResponse => method.O.fromBinary(value, this._binaryOptions), input, (metadata as any), (options as any), (callback as any));
     }
     /**
      * Get returns what changed since a revision the client holds: a Diff
@@ -122,24 +115,25 @@ export class ServeClient extends grpc.Client implements IServeClient {
      * @generated from protobuf rpc: Get
      */
     get(input: GetRequest, metadata: grpc.Metadata | grpc.CallOptions | ((err: grpc.ServiceError | null, value?: GetResponse) => void), options?: grpc.CallOptions | ((err: grpc.ServiceError | null, value?: GetResponse) => void), callback?: ((err: grpc.ServiceError | null, value?: GetResponse) => void)): grpc.ClientUnaryCall {
-        const method = Serve.methods[1];
-        return this.makeUnaryRequest<GetRequest, GetResponse>(`/${Serve.typeName}/${method.name}`, (value: GetRequest): Buffer => Buffer.from(method.I.toBinary(value, this._binaryOptions)), (value: Buffer): GetResponse => method.O.fromBinary(value, this._binaryOptions), input, (metadata as any), (options as any), (callback as any));
+        const method = ServeService.methods[1];
+        return this.makeUnaryRequest<GetRequest, GetResponse>(`/${ServeService.typeName}/${method.name}`, (value: GetRequest): Buffer => Buffer.from(method.I.toBinary(value, this._binaryOptions)), (value: Buffer): GetResponse => method.O.fromBinary(value, this._binaryOptions), input, (metadata as any), (options as any), (callback as any));
     }
     /**
      * Act applies one act. A node that is no longer in the tree is not an
      * error: the answer is `stale_snapshot`, the current tree. Errors:
      * NOT_FOUND for a capability result whose request id is unknown or
-     * answered, FAILED_PRECONDITION for a surface that is not open or a
-     * session that is closed, INVALID_ARGUMENT for an act that is not
+     * answered, INVALID_ARGUMENT for an act the server refuses (no such
+     * action, a disabled node, a value that does not parse) or that is not
      * well formed, INTERNAL for anything else, with no host detail.
      *
-     * buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
-     * buf:lint:ignore RPC_REQUEST_STANDARD_NAME
+     * On all three: FAILED_PRECONDITION for a session id that is not live
+     * (unknown, dismissed, evicted or closed), PERMISSION_DENIED when the
+     * authorize hook refuses the caller for the session's surface.
      *
      * @generated from protobuf rpc: Act
      */
-    act(input: Act, metadata: grpc.Metadata | grpc.CallOptions | ((err: grpc.ServiceError | null, value?: ActResponse) => void), options?: grpc.CallOptions | ((err: grpc.ServiceError | null, value?: ActResponse) => void), callback?: ((err: grpc.ServiceError | null, value?: ActResponse) => void)): grpc.ClientUnaryCall {
-        const method = Serve.methods[2];
-        return this.makeUnaryRequest<Act, ActResponse>(`/${Serve.typeName}/${method.name}`, (value: Act): Buffer => Buffer.from(method.I.toBinary(value, this._binaryOptions)), (value: Buffer): ActResponse => method.O.fromBinary(value, this._binaryOptions), input, (metadata as any), (options as any), (callback as any));
+    act(input: ActRequest, metadata: grpc.Metadata | grpc.CallOptions | ((err: grpc.ServiceError | null, value?: ActResponse) => void), options?: grpc.CallOptions | ((err: grpc.ServiceError | null, value?: ActResponse) => void), callback?: ((err: grpc.ServiceError | null, value?: ActResponse) => void)): grpc.ClientUnaryCall {
+        const method = ServeService.methods[2];
+        return this.makeUnaryRequest<ActRequest, ActResponse>(`/${ServeService.typeName}/${method.name}`, (value: ActRequest): Buffer => Buffer.from(method.I.toBinary(value, this._binaryOptions)), (value: Buffer): ActResponse => method.O.fromBinary(value, this._binaryOptions), input, (metadata as any), (options as any), (callback as any));
     }
 }

@@ -2,9 +2,12 @@ package grpc
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"sync"
+	"time"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/serve"
@@ -19,11 +22,43 @@ import (
 // id the host does not store. The server answers NOT_FOUND.
 var ErrSurfaceNotFound = errors.New("grpc: no such surface")
 
-// maxServeHistory is how many acts' diffs a surface's session keeps for
-// Get. A client further behind gets a snapshot.
+// maxServeHistory is how many acts' diffs (a count of diffs, not bytes)
+// a session keeps for Get. A client further behind gets a snapshot.
 const maxServeHistory = 64
 
-// NewServeServer returns the gooey.serve.v1 server over a host's store.
+// Defaults of a ServeServer's session limits.
+const (
+	DefaultSessionTTL  = 10 * time.Minute
+	DefaultMaxSessions = 1024
+)
+
+// ServeOption sets a limit of a ServeServer.
+type ServeOption func(*ServeServer)
+
+// WithSessionTTL sets how long a session may go unused before the server
+// drops it. A later call with its id is FAILED_PRECONDITION. The default
+// is DefaultSessionTTL.
+func WithSessionTTL(d time.Duration) ServeOption { return func(s *ServeServer) { s.ttl = d } }
+
+// WithMaxSessions sets how many sessions the server holds. An Open past
+// the limit drops the least recently used session first. The default is
+// DefaultMaxSessions.
+func WithMaxSessions(n int) ServeOption { return func(s *ServeServer) { s.max = n } }
+
+// ServeServer is the gooey.serve.v1 server over a host's store.
+type ServeServer struct {
+	servev1.UnimplementedServeServiceServer
+	resolve   func(ctx context.Context, surfaceID string) (serve.Surface, serve.Config, error)
+	authorize func(ctx context.Context, surfaceID string) error
+	ttl       time.Duration
+	max       int
+	now       func() time.Time
+
+	mu   sync.Mutex
+	live map[string]*serveEntry
+}
+
+// NewServeServer returns the gooey.serve.v1 server.
 //
 // resolve returns the stored surface for an id and the Config of its
 // session. It runs on every Open, so a client never sends markup or
@@ -31,37 +66,48 @@ const maxServeHistory = 64
 // ErrSurfaceNotFound for an unknown id; a gRPC status error is passed
 // through; any other error is INTERNAL with no detail on the wire.
 //
-// The server keeps one session per surface id: Open starts it from the
-// stored surface and replaces a live one, Dismissed ends it. A server
-// restart ends every session, and an Act or Get on a surface that is not
-// open is FAILED_PRECONDITION, which tells the client to Open again.
+// authorize says whether the caller of ctx may use the surface. It must
+// not be nil (NewServeServer panics). Open, Get and Act call it first,
+// and Get and Act call it with the surface of the session their session
+// id names. A gRPC status error is passed through; any other error is
+// PERMISSION_DENIED with a generic message.
 //
-// The returned value also has a Close method, `interface{ Close() }`,
-// that ends every session.
-func NewServeServer(resolve func(ctx context.Context, surfaceID string) (serve.Surface, serve.Config, error)) servev1.ServeServer {
-	return &serveServer{resolve: resolve, live: map[string]*serveEntry{}}
+// Each Open starts its own session and returns a session id that is
+// unguessable. Several clients may hold sessions on one surface. A
+// session ends on Dismissed, after the session TTL without a call, when
+// the server holds more than its maximum (the least recently used goes)
+// and on Close. Limits are evicted at the next call, not by a timer.
+func NewServeServer(
+	resolve func(ctx context.Context, surfaceID string) (serve.Surface, serve.Config, error),
+	authorize func(ctx context.Context, surfaceID string) error,
+	opts ...ServeOption,
+) *ServeServer {
+	if resolve == nil || authorize == nil {
+		panic("grpc.NewServeServer: resolve and authorize must not be nil")
+	}
+	s := &ServeServer{resolve: resolve, authorize: authorize, ttl: DefaultSessionTTL, max: DefaultMaxSessions,
+		now: time.Now, live: map[string]*serveEntry{}}
+	for _, o := range opts {
+		o(s)
+	}
+	return s
 }
 
-type serveServer struct {
-	servev1.UnimplementedServeServer
-	resolve func(ctx context.Context, surfaceID string) (serve.Surface, serve.Config, error)
-
-	mu   sync.Mutex
-	live map[string]*serveEntry
-}
-
-// serveEntry is one open surface: its session and the diffs of its
+// serveEntry is one session: its serve.Session and the diffs of its
 // recent acts. mu orders acts, so the history is in revision order.
 type serveEntry struct {
+	surfaceID string
+	surface   *servev1.Surface
+	sess      *serve.Session
+	lastUsed  time.Time // guarded by the server's mu
+
 	mu       sync.Mutex
-	sess     *serve.Session
-	surface  *servev1.Surface
 	history  []*servev1.Diff
 	answered map[string]bool
 }
 
 // Close ends every session.
-func (s *serveServer) Close() {
+func (s *ServeServer) Close() {
 	s.mu.Lock()
 	live := s.live
 	s.live = map[string]*serveEntry{}
@@ -71,14 +117,24 @@ func (s *serveServer) Close() {
 	}
 }
 
-func (s *serveServer) Open(ctx context.Context, req *servev1.OpenRequest) (*servev1.Snapshot, error) {
+func (s *ServeServer) denied(ctx context.Context, surfaceID string) error {
+	err := s.authorize(ctx, surfaceID)
+	if err == nil {
+		return nil
+	}
+	if _, ok := status.FromError(err); ok {
+		return err
+	}
+	return status.Error(codes.PermissionDenied, "not permitted")
+}
+
+func (s *ServeServer) Open(ctx context.Context, req *servev1.OpenRequest) (*servev1.OpenResponse, error) {
+	if err := s.denied(ctx, req.GetSurfaceId()); err != nil {
+		return nil, err
+	}
 	h := req.GetHello()
 	if req.GetSurfaceId() == "" || h == nil {
 		return nil, status.Error(codes.InvalidArgument, "an open request needs a surface_id and a hello")
-	}
-	if int(h.RoleSetVersion) < serve.RoleSetVersion {
-		return nil, status.Errorf(codes.FailedPrecondition,
-			"client %q draws role set v%d; this server needs role set v%d", h.Client, h.RoleSetVersion, serve.RoleSetVersion)
 	}
 	surf, cfg, err := s.resolve(ctx, req.SurfaceId)
 	if err != nil {
@@ -98,26 +154,31 @@ func (s *serveServer) Open(ctx context.Context, req *servev1.OpenRequest) (*serv
 	}
 	sess, err := serve.Open(surf, serve.Hello{Client: h.Client, RoleSetVersion: int(h.RoleSetVersion), Capabilities: h.Capabilities}, cfg)
 	if err != nil {
-		return nil, status.Error(codes.InvalidArgument, err.Error())
+		if errors.Is(err, serve.ErrRefused) {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
+		return nil, status.Error(codes.Internal, "the surface could not be opened")
+	}
+	id, err := newSessionID()
+	if err != nil {
+		sess.Close()
+		return nil, status.Error(codes.Internal, "the session could not be started")
 	}
 	tree, rev := sess.Snapshot()
 	e := &serveEntry{
-		sess:     sess,
-		surface:  &servev1.Surface{Id: surf.ID, Kind: string(surf.Kind), Version: surf.Version, Revision: surf.Revision},
-		answered: map[string]bool{},
+		surfaceID: surf.ID,
+		surface:   &servev1.Surface{Id: surf.ID, Kind: string(surf.Kind), Version: surf.Version},
+		sess:      sess,
+		answered:  map[string]bool{},
 	}
-	s.mu.Lock()
-	old := s.live[surf.ID]
-	s.live[surf.ID] = e
-	s.mu.Unlock()
-	if old != nil {
+	for _, old := range s.add(id, e) {
 		old.sess.Close()
 	}
-	return e.snapshot(tree, rev), nil
+	return &servev1.OpenResponse{SessionId: id, Snapshot: e.snapshot(tree, rev)}, nil
 }
 
-func (s *serveServer) Get(_ context.Context, req *servev1.GetRequest) (*servev1.GetResponse, error) {
-	e, err := s.entry(req.GetSurfaceId())
+func (s *ServeServer) Get(ctx context.Context, req *servev1.GetRequest) (*servev1.GetResponse, error) {
+	e, err := s.use(ctx, req.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
@@ -125,22 +186,22 @@ func (s *serveServer) Get(_ context.Context, req *servev1.GetRequest) (*servev1.
 	defer e.mu.Unlock()
 	tree, rev := e.sess.Snapshot()
 	if tree == nil {
-		return nil, s.closed(req.SurfaceId, e)
+		return nil, s.closed(req.SessionId, e)
 	}
 	if req.SinceRevision != nil {
-		if d, ok := e.since(req.GetSurfaceId(), *req.SinceRevision, rev); ok {
+		if d, ok := e.since(*req.SinceRevision, rev); ok {
 			return &servev1.GetResponse{Result: &servev1.GetResponse_Diff{Diff: d}}, nil
 		}
 	}
 	return &servev1.GetResponse{Result: &servev1.GetResponse_Snapshot{Snapshot: e.snapshot(tree, rev)}}, nil
 }
 
-func (s *serveServer) Act(_ context.Context, req *servev1.Act) (*servev1.ActResponse, error) {
-	a, err := actFromProto(req)
+func (s *ServeServer) Act(ctx context.Context, req *servev1.ActRequest) (*servev1.ActResponse, error) {
+	e, err := s.use(ctx, req.GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	e, err := s.entry(req.SurfaceId)
+	a, err := actFromProto(req.GetAct(), e.surfaceID)
 	if err != nil {
 		return nil, err
 	}
@@ -151,37 +212,97 @@ func (s *serveServer) Act(_ context.Context, req *servev1.Act) (*servev1.ActResp
 	case errors.Is(err, serve.ErrStale):
 		return &servev1.ActResponse{Result: &servev1.ActResponse_StaleSnapshot{StaleSnapshot: e.snapshot(res.Snapshot, res.Revision)}}, nil
 	case errors.Is(err, serve.ErrClosed):
-		return nil, s.closed(req.SurfaceId, e)
+		return nil, s.closed(req.SessionId, e)
 	case errors.Is(err, serve.ErrUnknownRequest):
 		return nil, status.Error(codes.NotFound, err.Error())
 	}
 	// The act ran even when the host's command failed, so its diff is
 	// kept for Get before the error is answered.
-	d := e.record(req.SurfaceId, res)
+	d := e.record(e.surfaceID, res)
 	if a.CapabilityResult != nil {
 		e.answered[a.CapabilityResult.RequestID] = true
 	}
 	if err != nil {
+		if errors.Is(err, serve.ErrRefused) {
+			return nil, status.Error(codes.InvalidArgument, err.Error())
+		}
 		return nil, status.Error(codes.Internal, "the act failed")
 	}
 	if a.Dismissed {
-		s.end(req.SurfaceId, e)
+		s.end(req.SessionId, e)
 	}
 	return &servev1.ActResponse{Result: &servev1.ActResponse_Diff{Diff: d}}, nil
 }
 
-func (s *serveServer) entry(id string) (*serveEntry, error) {
+func newSessionID() (string, error) {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(b[:]), nil
+}
+
+// add holds e under id and returns the sessions the limits dropped.
+func (s *ServeServer) add(id string, e *serveEntry) []*serveEntry {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := s.live[id]
-	if e == nil {
-		return nil, status.Errorf(codes.FailedPrecondition, "surface %q is not open; call Open first", id)
+	now := s.now()
+	dropped := s.sweep(now)
+	for len(s.live) >= s.max && len(s.live) > 0 {
+		var lru string
+		for k, v := range s.live {
+			if lru == "" || v.lastUsed.Before(s.live[lru].lastUsed) {
+				lru = k
+			}
+		}
+		dropped = append(dropped, s.live[lru])
+		delete(s.live, lru)
 	}
+	e.lastUsed = now
+	s.live[id] = e
+	return dropped
+}
+
+// sweep drops the sessions idle past the TTL. The caller holds mu.
+func (s *ServeServer) sweep(now time.Time) []*serveEntry {
+	var dropped []*serveEntry
+	for k, v := range s.live {
+		if now.Sub(v.lastUsed) > s.ttl {
+			dropped = append(dropped, v)
+			delete(s.live, k)
+		}
+	}
+	return dropped
+}
+
+// use finds the live session id names, authorizes the caller for its
+// surface and marks it used.
+func (s *ServeServer) use(ctx context.Context, id string) (*serveEntry, error) {
+	s.mu.Lock()
+	dropped := s.sweep(s.now())
+	e := s.live[id]
+	s.mu.Unlock()
+	for _, d := range dropped {
+		d.sess.Close()
+	}
+	if e == nil {
+		return nil, status.Error(codes.FailedPrecondition, "the session is not live; call Open")
+	}
+	if err := s.denied(ctx, e.surfaceID); err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	if s.live[id] != e {
+		s.mu.Unlock()
+		return nil, status.Error(codes.FailedPrecondition, "the session is not live; call Open")
+	}
+	e.lastUsed = s.now()
+	s.mu.Unlock()
 	return e, nil
 }
 
-// end drops e as the live session of id, if it still is, and closes it.
-func (s *serveServer) end(id string, e *serveEntry) {
+// end drops e as the session of id, if it still is, and closes it.
+func (s *ServeServer) end(id string, e *serveEntry) {
 	s.mu.Lock()
 	if s.live[id] == e {
 		delete(s.live, id)
@@ -190,9 +311,9 @@ func (s *serveServer) end(id string, e *serveEntry) {
 	e.sess.Close()
 }
 
-func (s *serveServer) closed(id string, e *serveEntry) error {
+func (s *ServeServer) closed(id string, e *serveEntry) error {
 	s.end(id, e)
-	return status.Errorf(codes.FailedPrecondition, "the session of surface %q is closed; call Open again", id)
+	return status.Error(codes.FailedPrecondition, "the session is closed; call Open")
 }
 
 func (e *serveEntry) snapshot(n *serve.Node, rev int64) *servev1.Snapshot {
@@ -239,7 +360,8 @@ func (e *serveEntry) pruneAnswered() {
 
 // since returns the diff from revision from to the current revision cur,
 // when the history holds every step between them.
-func (e *serveEntry) since(id string, from, cur int64) (*servev1.Diff, bool) {
+func (e *serveEntry) since(from, cur int64) (*servev1.Diff, bool) {
+	id := e.surfaceID
 	if from == cur {
 		return &servev1.Diff{SurfaceId: id, FromRevision: cur, ToRevision: cur}, true
 	}
@@ -278,8 +400,11 @@ func (e *serveEntry) since(id string, from, cur int64) (*servev1.Diff, bool) {
 }
 
 // actFromProto reads the oneof of an Act into serve's Act.
-func actFromProto(req *servev1.Act) (serve.Act, error) {
-	a := serve.Act{SurfaceID: req.GetSurfaceId(), RevisionSeen: req.GetRevisionSeen(), NodeID: req.GetNodeId()}
+func actFromProto(req *servev1.Act, surfaceID string) (serve.Act, error) {
+	if req.GetSurfaceId() != "" && req.GetSurfaceId() != surfaceID {
+		return serve.Act{}, status.Error(codes.InvalidArgument, "the act is for another surface than its session's")
+	}
+	a := serve.Act{SurfaceID: surfaceID, RevisionSeen: req.GetRevisionSeen(), NodeID: req.GetNodeId()}
 	switch v := req.GetAction().(type) {
 	case *servev1.Act_Invoke:
 		a.Invoke = v.Invoke
@@ -293,9 +418,6 @@ func actFromProto(req *servev1.Act) (serve.Act, error) {
 		a.CapabilityResult = &serve.CapabilityResult{RequestID: v.CapabilityResult.RequestId, Value: v.CapabilityResult.Value}
 	case *servev1.Act_Dismissed:
 		a.Dismissed = true
-	}
-	if req.GetSurfaceId() == "" {
-		return a, status.Error(codes.InvalidArgument, "an act needs a surface_id")
 	}
 	if a.Invoke == "" && a.SetValue == nil && a.CapabilityResult == nil && !a.Dismissed {
 		return a, status.Error(codes.InvalidArgument, "an act needs exactly one of invoke, set_value, capability_result and dismissed")

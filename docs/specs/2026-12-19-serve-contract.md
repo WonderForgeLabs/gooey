@@ -21,18 +21,16 @@ generated Go, Python and TypeScript are committed.
 
 ## Package and service
 
-`package gooey.serve.v1`, one file, `service Serve` with three RPCs:
+`package gooey.serve.v1`, one file, `service ServeService` with three RPCs:
 
 | RPC | Request | Response |
 |---|---|---|
-| `Open` | `OpenRequest{surface_id, hello}` | `Snapshot` |
-| `Get` | `GetRequest{surface_id, since_revision}` | `GetResponse{snapshot or diff}` |
-| `Act` | `Act` | `ActResponse{diff or stale_snapshot}` |
+| `Open` | `OpenRequest{surface_id, hello}` | `OpenResponse{session_id, snapshot}` |
+| `Get` | `GetRequest{session_id, since_revision}` | `GetResponse{snapshot or diff}` |
+| `Act` | `ActRequest{session_id, act}` | `ActResponse{diff or stale_snapshot}` |
 
-`Open` returns a `Snapshot` and `Act` takes an `Act` directly, so no
-`OpenResponse` or `ActRequest` exists, and the service is `Serve`, not
-`ServeService`. `buf lint` asks for those names, so `serve.proto` carries
-a `buf:lint:ignore` for each rule these break.
+The file passes `buf lint` with the `STANDARD` rules and no
+`buf:lint:ignore` comment.
 
 ## Message by message
 
@@ -41,9 +39,12 @@ a `buf:lint:ignore` for each rule these break.
   whose role set is older than its own.
 - **`OpenRequest`**: `surface_id` and `hello`, and nothing else. A client
   never sends markup or values (see "The host's store").
-- **`Surface`**: `id`, `kind` (`page`, `sheet`, `notification`), `version`
-  (changes when the markup changes) and `revision` (changes when the state
-  changes). It names what a tree belongs to and carries no content.
+- **`OpenResponse`**: `session_id` and the first `snapshot`. The session id
+  names the session in every later call (see "Sessions").
+- **`Surface`**: `id`, `kind` (`page`, `sheet`, `notification`) and
+  `version` (changes when the markup changes). It names what a tree
+  belongs to and carries no content. The revision is `Snapshot.revision`
+  only; field 4 and the name `revision` are reserved in `Surface`.
 - **`Node`**: `serve.Node` field for field. `role` is an open string, so a
   later role set adds no enum value. `States` is its own message.
 - **`Node.value`** and **`Node.hints`** are `gooey.control.v1.TypedValue`.
@@ -69,9 +70,12 @@ a `buf:lint:ignore` for each rule these break.
   `to_revision`.
 - **`CapabilityRequest`** and **`CapabilityResult`**: see the capability
   flow.
-- **`Act`**: `surface_id`, `revision_seen`, `node_id` and one of `invoke`,
-  `set_value`, `capability_result` or `dismissed`. A `oneof` makes "exactly
-  one" part of the schema, and an act with none is `INVALID_ARGUMENT`.
+- **`GetRequest`**: `session_id` and an optional `since_revision`.
+- **`Act`**: an optional `surface_id` (when set it must be the session's),
+  `revision_seen`, `node_id` and one of `invoke`, `set_value`,
+  `capability_result` or `dismissed`. A `oneof` makes "exactly one" part of
+  the schema, and an act with none is `INVALID_ARGUMENT`.
+- **`ActRequest`**: `session_id` and the `act`.
 - **`ActResponse`**: `diff` or `stale_snapshot`.
 
 ## The stale rule
@@ -127,48 +131,72 @@ namespace.
 
 ## The host's store
 
-A client sends an id. The server resolves it through a host callback:
+A client sends a surface id. The server resolves it through a host
+callback, and asks a second one whether the caller may use it:
 
 ```go
-grpc.NewServeServer(func(ctx context.Context, surfaceID string) (serve.Surface, serve.Config, error))
+grpc.NewServeServer(resolve, authorize, opts...)
+// resolve:   func(ctx context.Context, surfaceID string) (serve.Surface, serve.Config, error)
+// authorize: func(ctx context.Context, surfaceID string) error
 ```
 
 The host decides what it stores, who may see it and what `OnCommand` does.
-The callback runs on every `Open`. A resolve error is `grpc.ErrSurfaceNotFound`
-for `NOT_FOUND`, a gRPC status error that the host chose, or anything else,
+`resolve` runs on every `Open`. Its error is `grpc.ErrSurfaceNotFound` for
+`NOT_FOUND`, a gRPC status error that the host chose, or anything else,
 which is `INTERNAL` with no detail on the wire.
 
-### One session per surface id
+### Authorization
 
-The server keeps one session per surface id, not one per caller. A `Get`
-or `Act` carries the surface id and nothing else that names a caller, so
-the id is the only key the wire gives. `Open` starts the session from the
-stored surface and replaces one that is live. `Act` with `dismissed` ends
-it. An `Act` or `Get` on a surface that is not open, or on a session that
-closed, is `FAILED_PRECONDITION`, which tells the client to `Open` again.
-A server restart ends every session. The server does not evict an idle
-session; the set of ids is the host's own store.
+`authorize` is required: `NewServeServer` panics on a nil one, so a server
+is never open to every caller by omission. `Open`, `Get` and `Act` call it
+before anything else, with the surface id of the request or, for `Get` and
+`Act`, the surface of the session the session id names. A gRPC status
+error from it passes through. Any other error is `PERMISSION_DENIED` with a
+generic message. A refused call changes nothing: it does not touch the
+session, and a refused `dismissed` does not end it.
 
-A session's hello fixes its capabilities, so two clients with different
-capabilities do not share a surface id: the later `Open` replaces the
-earlier session.
+### Sessions
+
+Each `Open` starts its own session over the stored surface and returns its
+`session_id`: 128 random bits from `crypto/rand`, base64url. Several
+clients may hold sessions on one surface, each with its own tree, revision
+and history, so one client's acts never reach another's session. A
+`session_id` that is not live is `FAILED_PRECONDITION`, which tells the
+client to `Open` again. The id is the capability to the session as well as
+a name for it, so the host's `authorize` is the access check and the id is
+not a replacement for it.
+
+A session ends on `dismissed`, on `Close` of the server (a server restart
+ends every session), and by the server's limits:
+
+- An idle limit, `WithSessionTTL`, default `DefaultSessionTTL`. A session
+  not used for that long is dropped.
+- A cap on live sessions, `WithMaxSessions`, default `DefaultMaxSessions`.
+  An `Open` past the cap drops the least recently used session first.
+
+The server applies both limits at its next call, not on a timer. A call
+with an evicted id is `FAILED_PRECONDITION`.
+
+`Get` keeps a bounded history of acts: `maxServeHistory` diffs, a count of
+diffs and not bytes. A client further behind gets a snapshot.
 
 ## Errors
 
 | Case | Code |
 |---|---|
+| `authorize` refuses | the host's status error, or `PERMISSION_DENIED` |
+| `Get` or `Act`: session id not live (unknown, dismissed, evicted, closed) | `FAILED_PRECONDITION` |
 | `Open`: unknown surface | `NOT_FOUND` |
-| `Open`: client role set older than the server's | `FAILED_PRECONDITION`, with the message |
-| `Open`: no id or no hello, markup or values refused, namespace refused | `INVALID_ARGUMENT`, with the message |
+| `Open`: no id or no hello | `INVALID_ARGUMENT` |
+| `Open`: a refusal the client caused (`serve.ErrRefused`: old role set, namespace or element the role set does not allow) | `INVALID_ARGUMENT`, with the message |
 | `Act`: stale node | not an error: `stale_snapshot` |
 | `Act`: unknown or answered request id | `NOT_FOUND` |
-| `Act` or `Get`: surface not open, session closed | `FAILED_PRECONDITION` |
-| `Act`: not exactly one action | `INVALID_ARGUMENT` |
-| anything else, including an error from the host's `OnCommand` | `INTERNAL`, with no host detail |
+| `Act`: not exactly one action, or a surface that is not the session's | `INVALID_ARGUMENT` |
+| `Act`: a refusal the client caused (`serve.ErrRefused`: no such action, a disabled node, a value that does not parse or is out of range, a computed binding, too many unanswered requests) | `INVALID_ARGUMENT`, with the message |
+| anything else, including a build failure of the stored markup, a panic, and an error from the host's `OnCommand` | `INTERNAL`, with a generic message and no host detail |
 
-`serve.Apply` returns a plain error for an act it refuses (a node with no
-such action, a disabled node, a value that does not parse), with no
-sentinel to tell it from a host error, so those answer `INTERNAL` too.
+`serve.ErrRefused` marks the errors whose text is written for the client.
+Only those go back with their text. The host's own errors never do.
 
 ## For hosts: realtime carries ids only
 
@@ -206,11 +234,18 @@ generated trees are checked for drift, as for `control.v1`.
 `TestServeServerStaleActIsAnAnswerNotAnError`,
 `TestServeServerGetFallsBackToSnapshot`,
 `TestServeServerGetCatchesUpAcrossActs`,
-`TestServeServerOpenRefusals`, `TestServeServerHidesResolveFailures`,
-`TestServeServerRefusesASurfaceOfAnotherID`,
-`TestServeServerRefusesAnActWithNoOrManyKinds`,
-`TestServeServerActOnASurfaceNotOpen`,
+`TestServeServerOpenRefusals`, `TestServeServerOpenHidesHostErrors`,
+`TestServeServerRefusesAnActWithNoKind`,
+`TestServeServerMapsRefusedActsToInvalidArgument`,
+`TestServeServerSessionIDsGateGetAndAct`,
 `TestServeServerCommandFlowsToTheHost`,
 `TestServeServerHidesHostCommandErrors`,
 `TestServeServerCapabilityFlow`,
-`TestServeServerOneSessionPerSurface` and `TestServeNodeToProto`.
+`TestServeServerEachOpenIsItsOwnSession`,
+`TestServeServerAuthorizeGatesEveryCall`,
+`TestServeServerAuthorizeStatusErrorsPassThrough`,
+`TestNewServeServerRequiresAuthorize`,
+`TestServeServerEvictsIdleAndLeastRecentlyUsedSessions` and
+`TestServeNodeToProto`.
+
+`serve/session_test.go`: `TestClientFaultRefusalsAreErrRefused`.

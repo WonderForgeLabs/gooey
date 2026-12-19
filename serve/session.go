@@ -74,7 +74,25 @@ var (
 	ErrUnknownRequest = errors.New("serve: unknown or answered capability request")
 	// ErrClosed is the error of an act on a closed session.
 	ErrClosed = errors.New("serve: the session is closed")
+	// ErrRefused is what errors.Is finds in a refusal the client caused:
+	// an act on a node that has no such action or is disabled, a value
+	// that does not parse, a client on an old role set, markup or a
+	// namespace the role set does not allow. The error's own text says
+	// why and is safe to show the client. Any other error is the host's
+	// or the server's.
+	ErrRefused = errors.New("serve: refused")
 )
+
+// refusedError is an error that Is ErrRefused and unwraps to its cause.
+type refusedError struct{ err error }
+
+func (e *refusedError) Error() string        { return e.err.Error() }
+func (e *refusedError) Unwrap() error        { return e.err }
+func (e *refusedError) Is(target error) bool { return target == ErrRefused }
+
+func refuse(format string, a ...any) error {
+	return &refusedError{fmt.Errorf(format, a...)}
+}
 
 // graphMu serializes property graph work across every session in the
 // process. Package prop keeps its evaluation stack in a package
@@ -132,7 +150,7 @@ type commandCall struct {
 // Sealed).
 func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 	if h.RoleSetVersion < RoleSetVersion {
-		return nil, fmt.Errorf("serve: client %q draws role set v%d; this server needs role set v%d", h.Client, h.RoleSetVersion, RoleSetVersion)
+		return nil, refuse("serve: client %q draws role set v%d; this server needs role set v%d", h.Client, h.RoleSetVersion, RoleSetVersion)
 	}
 	if err := checkNamespaces(s.Markup, h); err != nil {
 		return nil, err
@@ -201,11 +219,11 @@ func checkNamespaces(src []byte, h Hello) error {
 			switch {
 			case a.Name.Space == "" && a.Name.Local == "xmlns":
 				if a.Value != gooeyURI {
-					return fmt.Errorf("serve: <%s> declares the default namespace %q; a served document may declare only %q", el.Name.Local, a.Value, gooeyURI)
+					return refuse("serve: <%s> declares the default namespace %q; a served document may declare only %q", el.Name.Local, a.Value, gooeyURI)
 				}
 			case a.Name.Space == "xmlns":
 				if !granted[a.Value] {
-					return fmt.Errorf("serve: <%s> declares xmlns:%s=%q, which this session does not grant; a served document may declare %s and %s<capability> for a capability the client listed", el.Name.Local, a.Name.Local, a.Value, ServeURI, CapabilityURIPrefix)
+					return refuse("serve: <%s> declares xmlns:%s=%q, which this session does not grant; a served document may declare %s and %s<capability> for a capability the client listed", el.Name.Local, a.Name.Local, a.Value, ServeURI, CapabilityURIPrefix)
 				}
 			}
 		}

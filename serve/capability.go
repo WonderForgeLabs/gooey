@@ -59,7 +59,7 @@ func (n capabilityNamespace) NewCommand(c *markup.Call) (gooey.Command, error) {
 	return func() {
 		if len(s.pending) >= MaxPendingRequests {
 			if s.actErr == nil {
-				s.actErr = fmt.Errorf("serve: %d capability requests are unanswered; %s:%s makes no new one", len(s.pending), name, fn)
+				s.actErr = refuse("serve: %d capability requests are unanswered; %s:%s makes no new one", len(s.pending), name, fn)
 			}
 			return
 		}

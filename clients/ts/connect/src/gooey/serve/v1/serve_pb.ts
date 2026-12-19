@@ -26,7 +26,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file gooey/serve/v1/serve.proto.
  */
 export const file_gooey_serve_v1_serve: GenFile = /*@__PURE__*/
-  fileDesc("Chpnb29leS9zZXJ2ZS92MS9zZXJ2ZS5wcm90bxIOZ29vZXkuc2VydmUudjEiRwoFSGVsbG8SDgoGY2xpZW50GAEgASgJEhgKEHJvbGVfc2V0X3ZlcnNpb24YAiABKAUSFAoMY2FwYWJpbGl0aWVzGAMgAygJIkcKC09wZW5SZXF1ZXN0EhIKCnN1cmZhY2VfaWQYASABKAkSJAoFaGVsbG8YAiABKAsyFS5nb29leS5zZXJ2ZS52MS5IZWxsbyJGCgdTdXJmYWNlEgoKAmlkGAEgASgJEgwKBGtpbmQYAiABKAkSDwoHdmVyc2lvbhgDIAEoAxIQCghyZXZpc2lvbhgEIAEoAyJcCgZTdGF0ZXMSEAoIZGlzYWJsZWQYASABKAgSDwoHY2hlY2tlZBgCIAEoCBIQCghzZWxlY3RlZBgDIAEoCBIMCgRidXN5GAQgASgIEg8KB2ludmFsaWQYBSABKAkiJAoGQWN0aW9uEgwKBGtpbmQYASABKAkSDAoEbmFtZRgCIAEoCSLfAgoETm9kZRIKCgJpZBgBIAEoCRIMCgRyb2xlGAIgASgJEgwKBG5hbWUYAyABKAkSKwoFdmFsdWUYBCABKAsyHC5nb29leS5jb250cm9sLnYxLlR5cGVkVmFsdWUSJgoGc3RhdGVzGAUgASgLMhYuZ29vZXkuc2VydmUudjEuU3RhdGVzEi4KBWhpbnRzGAYgAygLMh8uZ29vZXkuc2VydmUudjEuTm9kZS5IaW50c0VudHJ5EicKB2FjdGlvbnMYByADKAsyFi5nb29leS5zZXJ2ZS52MS5BY3Rpb24SDQoFc3R5bGUYCCABKAkSJgoIY2hpbGRyZW4YCSADKAsyFC5nb29leS5zZXJ2ZS52MS5Ob2RlGkoKCkhpbnRzRW50cnkSCwoDa2V5GAEgASgJEisKBXZhbHVlGAIgASgLMhwuZ29vZXkuY29udHJvbC52MS5UeXBlZFZhbHVlOgI4ASJqCghTbmFwc2hvdBIoCgdzdXJmYWNlGAEgASgLMhcuZ29vZXkuc2VydmUudjEuU3VyZmFjZRIiCgRub2RlGAIgASgLMhQuZ29vZXkuc2VydmUudjEuTm9kZRIQCghyZXZpc2lvbhgDIAEoAyKLAQoHSGludFNldBIzCgZ2YWx1ZXMYASADKAsyIy5nb29leS5zZXJ2ZS52MS5IaW50U2V0LlZhbHVlc0VudHJ5GksKC1ZhbHVlc0VudHJ5EgsKA2tleRgBIAEoCRIrCgV2YWx1ZRgCIAEoCzIcLmdvb2V5LmNvbnRyb2wudjEuVHlwZWRWYWx1ZToCOAEiNAoJQWN0aW9uU2V0EicKB2FjdGlvbnMYASADKAsyFi5nb29leS5zZXJ2ZS52MS5BY3Rpb24i7wEKCk5vZGVGaWVsZHMSEQoEbmFtZRgBIAEoCUgAiAEBEisKBXZhbHVlGAIgASgLMhwuZ29vZXkuY29udHJvbC52MS5UeXBlZFZhbHVlEiYKBnN0YXRlcxgDIAEoCzIWLmdvb2V5LnNlcnZlLnYxLlN0YXRlcxImCgVoaW50cxgEIAEoCzIXLmdvb2V5LnNlcnZlLnYxLkhpbnRTZXQSKgoHYWN0aW9ucxgFIAEoCzIZLmdvb2V5LnNlcnZlLnYxLkFjdGlvblNldBISCgVzdHlsZRgGIAEoCUgBiAEBQgcKBV9uYW1lQggKBl9zdHlsZSKjAQoCT3ASIgoCb3AYASABKA4yFi5nb29leS5zZXJ2ZS52MS5PcEtpbmQSCgoCaWQYAiABKAkSDgoGcGFyZW50GAMgASgJEg0KBWluZGV4GAQgASgFEiIKBG5vZGUYBSABKAsyFC5nb29leS5zZXJ2ZS52MS5Ob2RlEioKBmZpZWxkcxgGIAEoCzIaLmdvb2V5LnNlcnZlLnYxLk5vZGVGaWVsZHMiZgoRQ2FwYWJpbGl0eVJlcXVlc3QSEgoKcmVxdWVzdF9pZBgBIAEoCRISCgpjYXBhYmlsaXR5GAIgASgJEgoKAmZuGAMgASgJEg8KB25vZGVfaWQYBCABKAkSDAoEYXJncxgFIAMoCSI1ChBDYXBhYmlsaXR5UmVzdWx0EhIKCnJlcXVlc3RfaWQYASABKAkSDQoFdmFsdWUYAiABKAkinAEKBERpZmYSEgoKc3VyZmFjZV9pZBgBIAEoCRIVCg1mcm9tX3JldmlzaW9uGAIgASgDEhMKC3RvX3JldmlzaW9uGAMgASgDEh8KA29wcxgEIAMoCzISLmdvb2V5LnNlcnZlLnYxLk9wEjMKCHJlcXVlc3RzGAUgAygLMiEuZ29vZXkuc2VydmUudjEuQ2FwYWJpbGl0eVJlcXVlc3QiUAoKR2V0UmVxdWVzdBISCgpzdXJmYWNlX2lkGAEgASgJEhsKDnNpbmNlX3JldmlzaW9uGAIgASgDSACIAQFCEQoPX3NpbmNlX3JldmlzaW9uImsKC0dldFJlc3BvbnNlEiwKCHNuYXBzaG90GAEgASgLMhguZ29vZXkuc2VydmUudjEuU25hcHNob3RIABIkCgRkaWZmGAIgASgLMhQuZ29vZXkuc2VydmUudjEuRGlmZkgAQggKBnJlc3VsdCILCglEaXNtaXNzZWQi4QEKA0FjdBISCgpzdXJmYWNlX2lkGAEgASgJEhUKDXJldmlzaW9uX3NlZW4YAiABKAMSDwoHbm9kZV9pZBgDIAEoCRIQCgZpbnZva2UYBCABKAlIABITCglzZXRfdmFsdWUYBSABKAlIABI9ChFjYXBhYmlsaXR5X3Jlc3VsdBgGIAEoCzIgLmdvb2V5LnNlcnZlLnYxLkNhcGFiaWxpdHlSZXN1bHRIABIuCglkaXNtaXNzZWQYByABKAsyGS5nb29leS5zZXJ2ZS52MS5EaXNtaXNzZWRIAEIICgZhY3Rpb24icQoLQWN0UmVzcG9uc2USJAoEZGlmZhgBIAEoCzIULmdvb2V5LnNlcnZlLnYxLkRpZmZIABIyCg5zdGFsZV9zbmFwc2hvdBgCIAEoCzIYLmdvb2V5LnNlcnZlLnYxLlNuYXBzaG90SABCCAoGcmVzdWx0Km8KBk9wS2luZBIXChNPUF9LSU5EX1VOU1BFQ0lGSUVEEAASEgoOT1BfS0lORF9JTlNFUlQQARISCg5PUF9LSU5EX1JFTU9WRRACEhAKDE9QX0tJTkRfTU9WRRADEhIKDk9QX0tJTkRfVVBEQVRFEAQyvwEKBVNlcnZlEj0KBE9wZW4SGy5nb29leS5zZXJ2ZS52MS5PcGVuUmVxdWVzdBoYLmdvb2V5LnNlcnZlLnYxLlNuYXBzaG90Ej4KA0dldBIaLmdvb2V5LnNlcnZlLnYxLkdldFJlcXVlc3QaGy5nb29leS5zZXJ2ZS52MS5HZXRSZXNwb25zZRI3CgNBY3QSEy5nb29leS5zZXJ2ZS52MS5BY3QaGy5nb29leS5zZXJ2ZS52MS5BY3RSZXNwb25zZUJCWkBnaXRodWIuY29tL1dvbmRlckZvcmdlTGFicy9nb29leS9ncnBjL2dlbi9nb29leS9zZXJ2ZS92MTtzZXJ2ZXYxYgZwcm90bzM", [file_gooey_control_v1_types]);
+  fileDesc("Chpnb29leS9zZXJ2ZS92MS9zZXJ2ZS5wcm90bxIOZ29vZXkuc2VydmUudjEiRwoFSGVsbG8SDgoGY2xpZW50GAEgASgJEhgKEHJvbGVfc2V0X3ZlcnNpb24YAiABKAUSFAoMY2FwYWJpbGl0aWVzGAMgAygJIkcKC09wZW5SZXF1ZXN0EhIKCnN1cmZhY2VfaWQYASABKAkSJAoFaGVsbG8YAiABKAsyFS5nb29leS5zZXJ2ZS52MS5IZWxsbyJOCgxPcGVuUmVzcG9uc2USEgoKc2Vzc2lvbl9pZBgBIAEoCRIqCghzbmFwc2hvdBgCIAEoCzIYLmdvb2V5LnNlcnZlLnYxLlNuYXBzaG90IkQKB1N1cmZhY2USCgoCaWQYASABKAkSDAoEa2luZBgCIAEoCRIPCgd2ZXJzaW9uGAMgASgDSgQIBBAFUghyZXZpc2lvbiJcCgZTdGF0ZXMSEAoIZGlzYWJsZWQYASABKAgSDwoHY2hlY2tlZBgCIAEoCBIQCghzZWxlY3RlZBgDIAEoCBIMCgRidXN5GAQgASgIEg8KB2ludmFsaWQYBSABKAkiJAoGQWN0aW9uEgwKBGtpbmQYASABKAkSDAoEbmFtZRgCIAEoCSLfAgoETm9kZRIKCgJpZBgBIAEoCRIMCgRyb2xlGAIgASgJEgwKBG5hbWUYAyABKAkSKwoFdmFsdWUYBCABKAsyHC5nb29leS5jb250cm9sLnYxLlR5cGVkVmFsdWUSJgoGc3RhdGVzGAUgASgLMhYuZ29vZXkuc2VydmUudjEuU3RhdGVzEi4KBWhpbnRzGAYgAygLMh8uZ29vZXkuc2VydmUudjEuTm9kZS5IaW50c0VudHJ5EicKB2FjdGlvbnMYByADKAsyFi5nb29leS5zZXJ2ZS52MS5BY3Rpb24SDQoFc3R5bGUYCCABKAkSJgoIY2hpbGRyZW4YCSADKAsyFC5nb29leS5zZXJ2ZS52MS5Ob2RlGkoKCkhpbnRzRW50cnkSCwoDa2V5GAEgASgJEisKBXZhbHVlGAIgASgLMhwuZ29vZXkuY29udHJvbC52MS5UeXBlZFZhbHVlOgI4ASJqCghTbmFwc2hvdBIoCgdzdXJmYWNlGAEgASgLMhcuZ29vZXkuc2VydmUudjEuU3VyZmFjZRIiCgRub2RlGAIgASgLMhQuZ29vZXkuc2VydmUudjEuTm9kZRIQCghyZXZpc2lvbhgDIAEoAyKLAQoHSGludFNldBIzCgZ2YWx1ZXMYASADKAsyIy5nb29leS5zZXJ2ZS52MS5IaW50U2V0LlZhbHVlc0VudHJ5GksKC1ZhbHVlc0VudHJ5EgsKA2tleRgBIAEoCRIrCgV2YWx1ZRgCIAEoCzIcLmdvb2V5LmNvbnRyb2wudjEuVHlwZWRWYWx1ZToCOAEiNAoJQWN0aW9uU2V0EicKB2FjdGlvbnMYASADKAsyFi5nb29leS5zZXJ2ZS52MS5BY3Rpb24i7wEKCk5vZGVGaWVsZHMSEQoEbmFtZRgBIAEoCUgAiAEBEisKBXZhbHVlGAIgASgLMhwuZ29vZXkuY29udHJvbC52MS5UeXBlZFZhbHVlEiYKBnN0YXRlcxgDIAEoCzIWLmdvb2V5LnNlcnZlLnYxLlN0YXRlcxImCgVoaW50cxgEIAEoCzIXLmdvb2V5LnNlcnZlLnYxLkhpbnRTZXQSKgoHYWN0aW9ucxgFIAEoCzIZLmdvb2V5LnNlcnZlLnYxLkFjdGlvblNldBISCgVzdHlsZRgGIAEoCUgBiAEBQgcKBV9uYW1lQggKBl9zdHlsZSKjAQoCT3ASIgoCb3AYASABKA4yFi5nb29leS5zZXJ2ZS52MS5PcEtpbmQSCgoCaWQYAiABKAkSDgoGcGFyZW50GAMgASgJEg0KBWluZGV4GAQgASgFEiIKBG5vZGUYBSABKAsyFC5nb29leS5zZXJ2ZS52MS5Ob2RlEioKBmZpZWxkcxgGIAEoCzIaLmdvb2V5LnNlcnZlLnYxLk5vZGVGaWVsZHMiZgoRQ2FwYWJpbGl0eVJlcXVlc3QSEgoKcmVxdWVzdF9pZBgBIAEoCRISCgpjYXBhYmlsaXR5GAIgASgJEgoKAmZuGAMgASgJEg8KB25vZGVfaWQYBCABKAkSDAoEYXJncxgFIAMoCSI1ChBDYXBhYmlsaXR5UmVzdWx0EhIKCnJlcXVlc3RfaWQYASABKAkSDQoFdmFsdWUYAiABKAkinAEKBERpZmYSEgoKc3VyZmFjZV9pZBgBIAEoCRIVCg1mcm9tX3JldmlzaW9uGAIgASgDEhMKC3RvX3JldmlzaW9uGAMgASgDEh8KA29wcxgEIAMoCzISLmdvb2V5LnNlcnZlLnYxLk9wEjMKCHJlcXVlc3RzGAUgAygLMiEuZ29vZXkuc2VydmUudjEuQ2FwYWJpbGl0eVJlcXVlc3QiUAoKR2V0UmVxdWVzdBISCgpzZXNzaW9uX2lkGAEgASgJEhsKDnNpbmNlX3JldmlzaW9uGAIgASgDSACIAQFCEQoPX3NpbmNlX3JldmlzaW9uImsKC0dldFJlc3BvbnNlEiwKCHNuYXBzaG90GAEgASgLMhguZ29vZXkuc2VydmUudjEuU25hcHNob3RIABIkCgRkaWZmGAIgASgLMhQuZ29vZXkuc2VydmUudjEuRGlmZkgAQggKBnJlc3VsdCILCglEaXNtaXNzZWQiQgoKQWN0UmVxdWVzdBISCgpzZXNzaW9uX2lkGAEgASgJEiAKA2FjdBgCIAEoCzITLmdvb2V5LnNlcnZlLnYxLkFjdCLhAQoDQWN0EhIKCnN1cmZhY2VfaWQYASABKAkSFQoNcmV2aXNpb25fc2VlbhgCIAEoAxIPCgdub2RlX2lkGAMgASgJEhAKBmludm9rZRgEIAEoCUgAEhMKCXNldF92YWx1ZRgFIAEoCUgAEj0KEWNhcGFiaWxpdHlfcmVzdWx0GAYgASgLMiAuZ29vZXkuc2VydmUudjEuQ2FwYWJpbGl0eVJlc3VsdEgAEi4KCWRpc21pc3NlZBgHIAEoCzIZLmdvb2V5LnNlcnZlLnYxLkRpc21pc3NlZEgAQggKBmFjdGlvbiJxCgtBY3RSZXNwb25zZRIkCgRkaWZmGAEgASgLMhQuZ29vZXkuc2VydmUudjEuRGlmZkgAEjIKDnN0YWxlX3NuYXBzaG90GAIgASgLMhguZ29vZXkuc2VydmUudjEuU25hcHNob3RIAEIICgZyZXN1bHQqbwoGT3BLaW5kEhcKE09QX0tJTkRfVU5TUEVDSUZJRUQQABISCg5PUF9LSU5EX0lOU0VSVBABEhIKDk9QX0tJTkRfUkVNT1ZFEAISEAoMT1BfS0lORF9NT1ZFEAMSEgoOT1BfS0lORF9VUERBVEUQBDLRAQoMU2VydmVTZXJ2aWNlEkEKBE9wZW4SGy5nb29leS5zZXJ2ZS52MS5PcGVuUmVxdWVzdBocLmdvb2V5LnNlcnZlLnYxLk9wZW5SZXNwb25zZRI+CgNHZXQSGi5nb29leS5zZXJ2ZS52MS5HZXRSZXF1ZXN0GhsuZ29vZXkuc2VydmUudjEuR2V0UmVzcG9uc2USPgoDQWN0EhouZ29vZXkuc2VydmUudjEuQWN0UmVxdWVzdBobLmdvb2V5LnNlcnZlLnYxLkFjdFJlc3BvbnNlQkJaQGdpdGh1Yi5jb20vV29uZGVyRm9yZ2VMYWJzL2dvb2V5L2dycGMvZ2VuL2dvb2V5L3NlcnZlL3YxO3NlcnZldjFiBnByb3RvMw", [file_gooey_control_v1_types]);
 
 /**
  * Hello is what a client says when it opens a surface.
@@ -91,6 +91,31 @@ export const OpenRequestSchema: GenMessage<OpenRequest> = /*@__PURE__*/
   messageDesc(file_gooey_serve_v1_serve, 1);
 
 /**
+ * @generated from message gooey.serve.v1.OpenResponse
+ */
+export type OpenResponse = Message<"gooey.serve.v1.OpenResponse"> & {
+  /**
+   * Names the session in Get and Act. It is unguessable: the server
+   * makes it from 128 random bits. A client keeps it secret.
+   *
+   * @generated from field: string session_id = 1;
+   */
+  sessionId: string;
+
+  /**
+   * @generated from field: gooey.serve.v1.Snapshot snapshot = 2;
+   */
+  snapshot?: Snapshot | undefined;
+};
+
+/**
+ * Describes the message gooey.serve.v1.OpenResponse.
+ * Use `create(OpenResponseSchema)` to create a new message.
+ */
+export const OpenResponseSchema: GenMessage<OpenResponse> = /*@__PURE__*/
+  messageDesc(file_gooey_serve_v1_serve, 2);
+
+/**
  * Surface identifies the served surface a tree belongs to.
  *
  * @generated from message gooey.serve.v1.Surface
@@ -114,13 +139,6 @@ export type Surface = Message<"gooey.serve.v1.Surface"> & {
    * @generated from field: int64 version = 3;
    */
   version: bigint;
-
-  /**
-   * Changes when the surface's state changes.
-   *
-   * @generated from field: int64 revision = 4;
-   */
-  revision: bigint;
 };
 
 /**
@@ -128,7 +146,7 @@ export type Surface = Message<"gooey.serve.v1.Surface"> & {
  * Use `create(SurfaceSchema)` to create a new message.
  */
 export const SurfaceSchema: GenMessage<Surface> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 2);
+  messageDesc(file_gooey_serve_v1_serve, 3);
 
 /**
  * States are the flags a client shows or announces.
@@ -169,7 +187,7 @@ export type States = Message<"gooey.serve.v1.States"> & {
  * Use `create(StatesSchema)` to create a new message.
  */
 export const StatesSchema: GenMessage<States> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 3);
+  messageDesc(file_gooey_serve_v1_serve, 4);
 
 /**
  * Action is one thing a client may do to a node.
@@ -199,7 +217,7 @@ export type Action = Message<"gooey.serve.v1.Action"> & {
  * Use `create(ActionSchema)` to create a new message.
  */
 export const ActionSchema: GenMessage<Action> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 4);
+  messageDesc(file_gooey_serve_v1_serve, 5);
 
 /**
  * Node is one node of the semantic tree.
@@ -273,7 +291,7 @@ export type Node = Message<"gooey.serve.v1.Node"> & {
  * Use `create(NodeSchema)` to create a new message.
  */
 export const NodeSchema: GenMessage<Node> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 5);
+  messageDesc(file_gooey_serve_v1_serve, 6);
 
 /**
  * Snapshot is the whole tree at one revision.
@@ -302,7 +320,7 @@ export type Snapshot = Message<"gooey.serve.v1.Snapshot"> & {
  * Use `create(SnapshotSchema)` to create a new message.
  */
 export const SnapshotSchema: GenMessage<Snapshot> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 6);
+  messageDesc(file_gooey_serve_v1_serve, 7);
 
 /**
  * HintSet is a node's whole hint map, so an update can say "no hints"
@@ -322,7 +340,7 @@ export type HintSet = Message<"gooey.serve.v1.HintSet"> & {
  * Use `create(HintSetSchema)` to create a new message.
  */
 export const HintSetSchema: GenMessage<HintSet> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 7);
+  messageDesc(file_gooey_serve_v1_serve, 8);
 
 /**
  * ActionSet is a node's whole action list, for the same reason.
@@ -341,7 +359,7 @@ export type ActionSet = Message<"gooey.serve.v1.ActionSet"> & {
  * Use `create(ActionSetSchema)` to create a new message.
  */
 export const ActionSetSchema: GenMessage<ActionSet> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 8);
+  messageDesc(file_gooey_serve_v1_serve, 9);
 
 /**
  * NodeFields is the set of fields an update op replaces. A field that
@@ -388,7 +406,7 @@ export type NodeFields = Message<"gooey.serve.v1.NodeFields"> & {
  * Use `create(NodeFieldsSchema)` to create a new message.
  */
 export const NodeFieldsSchema: GenMessage<NodeFields> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 9);
+  messageDesc(file_gooey_serve_v1_serve, 10);
 
 /**
  * Op is one step of a tree diff. Ops apply in order.
@@ -432,7 +450,7 @@ export type Op = Message<"gooey.serve.v1.Op"> & {
  * Use `create(OpSchema)` to create a new message.
  */
 export const OpSchema: GenMessage<Op> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 10);
+  messageDesc(file_gooey_serve_v1_serve, 11);
 
 /**
  * CapabilityRequest asks the client to run a device capability, then
@@ -480,7 +498,7 @@ export type CapabilityRequest = Message<"gooey.serve.v1.CapabilityRequest"> & {
  * Use `create(CapabilityRequestSchema)` to create a new message.
  */
 export const CapabilityRequestSchema: GenMessage<CapabilityRequest> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 11);
+  messageDesc(file_gooey_serve_v1_serve, 12);
 
 /**
  * CapabilityResult is the client's answer to a CapabilityRequest.
@@ -504,7 +522,7 @@ export type CapabilityResult = Message<"gooey.serve.v1.CapabilityResult"> & {
  * Use `create(CapabilityResultSchema)` to create a new message.
  */
 export const CapabilityResultSchema: GenMessage<CapabilityResult> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 12);
+  messageDesc(file_gooey_serve_v1_serve, 13);
 
 /**
  * Diff turns the tree at from_revision into the tree at to_revision.
@@ -546,16 +564,16 @@ export type Diff = Message<"gooey.serve.v1.Diff"> & {
  * Use `create(DiffSchema)` to create a new message.
  */
 export const DiffSchema: GenMessage<Diff> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 13);
+  messageDesc(file_gooey_serve_v1_serve, 14);
 
 /**
  * @generated from message gooey.serve.v1.GetRequest
  */
 export type GetRequest = Message<"gooey.serve.v1.GetRequest"> & {
   /**
-   * @generated from field: string surface_id = 1;
+   * @generated from field: string session_id = 1;
    */
-  surfaceId: string;
+  sessionId: string;
 
   /**
    * The revision the client holds. Absent means the client holds no
@@ -571,7 +589,7 @@ export type GetRequest = Message<"gooey.serve.v1.GetRequest"> & {
  * Use `create(GetRequestSchema)` to create a new message.
  */
 export const GetRequestSchema: GenMessage<GetRequest> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 14);
+  messageDesc(file_gooey_serve_v1_serve, 15);
 
 /**
  * @generated from message gooey.serve.v1.GetResponse
@@ -600,7 +618,7 @@ export type GetResponse = Message<"gooey.serve.v1.GetResponse"> & {
  * Use `create(GetResponseSchema)` to create a new message.
  */
 export const GetResponseSchema: GenMessage<GetResponse> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 15);
+  messageDesc(file_gooey_serve_v1_serve, 16);
 
 /**
  * Dismissed says the client closed the surface. The server ends the
@@ -616,7 +634,29 @@ export type Dismissed = Message<"gooey.serve.v1.Dismissed"> & {
  * Use `create(DismissedSchema)` to create a new message.
  */
 export const DismissedSchema: GenMessage<Dismissed> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 16);
+  messageDesc(file_gooey_serve_v1_serve, 17);
+
+/**
+ * @generated from message gooey.serve.v1.ActRequest
+ */
+export type ActRequest = Message<"gooey.serve.v1.ActRequest"> & {
+  /**
+   * @generated from field: string session_id = 1;
+   */
+  sessionId: string;
+
+  /**
+   * @generated from field: gooey.serve.v1.Act act = 2;
+   */
+  act?: Act | undefined;
+};
+
+/**
+ * Describes the message gooey.serve.v1.ActRequest.
+ * Use `create(ActRequestSchema)` to create a new message.
+ */
+export const ActRequestSchema: GenMessage<ActRequest> = /*@__PURE__*/
+  messageDesc(file_gooey_serve_v1_serve, 18);
 
 /**
  * Act is one thing a client did on a surface.
@@ -625,6 +665,9 @@ export const DismissedSchema: GenMessage<Dismissed> = /*@__PURE__*/
  */
 export type Act = Message<"gooey.serve.v1.Act"> & {
   /**
+   * Optional: the session knows its surface. When set it must be the
+   * session's surface.
+   *
    * @generated from field: string surface_id = 1;
    */
   surfaceId: string;
@@ -684,7 +727,7 @@ export type Act = Message<"gooey.serve.v1.Act"> & {
  * Use `create(ActSchema)` to create a new message.
  */
 export const ActSchema: GenMessage<Act> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 17);
+  messageDesc(file_gooey_serve_v1_serve, 19);
 
 /**
  * @generated from message gooey.serve.v1.ActResponse
@@ -716,7 +759,7 @@ export type ActResponse = Message<"gooey.serve.v1.ActResponse"> & {
  * Use `create(ActResponseSchema)` to create a new message.
  */
 export const ActResponseSchema: GenMessage<ActResponse> = /*@__PURE__*/
-  messageDesc(file_gooey_serve_v1_serve, 18);
+  messageDesc(file_gooey_serve_v1_serve, 20);
 
 /**
  * @generated from enum gooey.serve.v1.OpKind
@@ -765,39 +808,35 @@ export const OpKindSchema: GenEnum<OpKind> = /*@__PURE__*/
   enumDesc(file_gooey_serve_v1_serve, 0);
 
 /**
- * Serve is the semantic transport for one surface at a time. A surface
- * has one live session on the server: Open starts it (or replaces the
- * one that is live), Get and Act use it by surface id.
+ * ServeService is the semantic transport. Open starts a session on a
+ * surface the host stored and returns a session id. Get and Act use the
+ * session by that id; several clients may each hold a session on one
+ * surface.
  *
- * buf:lint:ignore SERVICE_SUFFIX
- *
- * @generated from service gooey.serve.v1.Serve
+ * @generated from service gooey.serve.v1.ServeService
  */
-export const Serve: GenService<{
+export const ServeService: GenService<{
   /**
-   * Open starts the session for a surface the host stored and returns
-   * the first snapshot. The client sends only the surface id and its
-   * hello. Errors: NOT_FOUND for an unknown surface, FAILED_PRECONDITION
-   * when the client's role set is older than the server's,
-   * INVALID_ARGUMENT when the stored surface is refused (markup,
-   * values, namespaces).
+   * Open starts a session and returns its first snapshot. The client
+   * sends only the surface id and its hello. Errors: PERMISSION_DENIED
+   * when the host's authorize hook refuses the caller, NOT_FOUND for an
+   * unknown surface, INVALID_ARGUMENT when the server refuses the
+   * client (an old role set, markup or a namespace the role set does not
+   * allow), INTERNAL for anything else, with no host detail.
    *
-   * buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
-   * buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
-   *
-   * @generated from rpc gooey.serve.v1.Serve.Open
+   * @generated from rpc gooey.serve.v1.ServeService.Open
    */
   open: {
     methodKind: "unary";
     input: typeof OpenRequestSchema;
-    output: typeof SnapshotSchema;
+    output: typeof OpenResponseSchema;
   },
   /**
    * Get returns what changed since a revision the client holds: a Diff
    * when the server still holds the steps from that revision, else a
    * Snapshot. A client that holds nothing omits since_revision.
    *
-   * @generated from rpc gooey.serve.v1.Serve.Get
+   * @generated from rpc gooey.serve.v1.ServeService.Get
    */
   get: {
     methodKind: "unary";
@@ -808,18 +847,19 @@ export const Serve: GenService<{
    * Act applies one act. A node that is no longer in the tree is not an
    * error: the answer is `stale_snapshot`, the current tree. Errors:
    * NOT_FOUND for a capability result whose request id is unknown or
-   * answered, FAILED_PRECONDITION for a surface that is not open or a
-   * session that is closed, INVALID_ARGUMENT for an act that is not
+   * answered, INVALID_ARGUMENT for an act the server refuses (no such
+   * action, a disabled node, a value that does not parse) or that is not
    * well formed, INTERNAL for anything else, with no host detail.
    *
-   * buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
-   * buf:lint:ignore RPC_REQUEST_STANDARD_NAME
+   * On all three: FAILED_PRECONDITION for a session id that is not live
+   * (unknown, dismissed, evicted or closed), PERMISSION_DENIED when the
+   * authorize hook refuses the caller for the session's surface.
    *
-   * @generated from rpc gooey.serve.v1.Serve.Act
+   * @generated from rpc gooey.serve.v1.ServeService.Act
    */
   act: {
     methodKind: "unary";
-    input: typeof ActSchema;
+    input: typeof ActRequestSchema;
     output: typeof ActResponseSchema;
   },
 }> = /*@__PURE__*/

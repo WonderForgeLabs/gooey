@@ -20,22 +20,18 @@ import "gooey/control/v1/types.proto";
 
 option go_package = "github.com/WonderForgeLabs/gooey/grpc/gen/gooey/serve/v1;servev1";
 
-// Serve is the semantic transport for one surface at a time. A surface
-// has one live session on the server: Open starts it (or replaces the
-// one that is live), Get and Act use it by surface id.
-//
-// buf:lint:ignore SERVICE_SUFFIX
-service Serve {
-  // Open starts the session for a surface the host stored and returns
-  // the first snapshot. The client sends only the surface id and its
-  // hello. Errors: NOT_FOUND for an unknown surface, FAILED_PRECONDITION
-  // when the client's role set is older than the server's,
-  // INVALID_ARGUMENT when the stored surface is refused (markup,
-  // values, namespaces).
-  //
-  // buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
-  // buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
-  rpc Open(OpenRequest) returns (Snapshot);
+// ServeService is the semantic transport. Open starts a session on a
+// surface the host stored and returns a session id. Get and Act use the
+// session by that id; several clients may each hold a session on one
+// surface.
+service ServeService {
+  // Open starts a session and returns its first snapshot. The client
+  // sends only the surface id and its hello. Errors: PERMISSION_DENIED
+  // when the host's authorize hook refuses the caller, NOT_FOUND for an
+  // unknown surface, INVALID_ARGUMENT when the server refuses the
+  // client (an old role set, markup or a namespace the role set does not
+  // allow), INTERNAL for anything else, with no host detail.
+  rpc Open(OpenRequest) returns (OpenResponse);
 
   // Get returns what changed since a revision the client holds: a Diff
   // when the server still holds the steps from that revision, else a
@@ -45,13 +41,14 @@ service Serve {
   // Act applies one act. A node that is no longer in the tree is not an
   // error: the answer is `stale_snapshot`, the current tree. Errors:
   // NOT_FOUND for a capability result whose request id is unknown or
-  // answered, FAILED_PRECONDITION for a surface that is not open or a
-  // session that is closed, INVALID_ARGUMENT for an act that is not
+  // answered, INVALID_ARGUMENT for an act the server refuses (no such
+  // action, a disabled node, a value that does not parse) or that is not
   // well formed, INTERNAL for anything else, with no host detail.
   //
-  // buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
-  // buf:lint:ignore RPC_REQUEST_STANDARD_NAME
-  rpc Act(gooey.serve.v1.Act) returns (ActResponse);
+  // On all three: FAILED_PRECONDITION for a session id that is not live
+  // (unknown, dismissed, evicted or closed), PERMISSION_DENIED when the
+  // authorize hook refuses the caller for the session's surface.
+  rpc Act(ActRequest) returns (ActResponse);
 }
 
 // Hello is what a client says when it opens a surface.
@@ -73,6 +70,13 @@ message OpenRequest {
   Hello hello = 2;
 }
 
+message OpenResponse {
+  // Names the session in Get and Act. It is unguessable: the server
+  // makes it from 128 random bits. A client keeps it secret.
+  string session_id = 1;
+  Snapshot snapshot = 2;
+}
+
 // Surface identifies the served surface a tree belongs to.
 message Surface {
   string id = 1;
@@ -80,8 +84,9 @@ message Surface {
   string kind = 2;
   // Changes when the stored markup changes.
   int64 version = 3;
-  // Changes when the surface's state changes.
-  int64 revision = 4;
+  // The revision is Snapshot.revision, not a field here.
+  reserved 4;
+  reserved "revision";
 }
 
 // States are the flags a client shows or announces.
@@ -214,7 +219,7 @@ message Diff {
 }
 
 message GetRequest {
-  string surface_id = 1;
+  string session_id = 1;
   // The revision the client holds. Absent means the client holds no
   // tree.
   optional int64 since_revision = 2;
@@ -231,8 +236,15 @@ message GetResponse {
 // session and answers with an empty diff.
 message Dismissed {}
 
+message ActRequest {
+  string session_id = 1;
+  Act act = 2;
+}
+
 // Act is one thing a client did on a surface.
 message Act {
+  // Optional: the session knows its surface. When set it must be the
+  // session's surface.
   string surface_id = 1;
   // The revision the client drew when it acted.
   int64 revision_seen = 2;

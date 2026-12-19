@@ -217,6 +217,60 @@ func (x *OpenRequest) GetHello() *Hello {
 	return nil
 }
 
+type OpenResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Names the session in Get and Act. It is unguessable: the server
+	// makes it from 128 random bits. A client keeps it secret.
+	SessionId     string    `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Snapshot      *Snapshot `protobuf:"bytes,2,opt,name=snapshot,proto3" json:"snapshot,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *OpenResponse) Reset() {
+	*x = OpenResponse{}
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *OpenResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*OpenResponse) ProtoMessage() {}
+
+func (x *OpenResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use OpenResponse.ProtoReflect.Descriptor instead.
+func (*OpenResponse) Descriptor() ([]byte, []int) {
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *OpenResponse) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *OpenResponse) GetSnapshot() *Snapshot {
+	if x != nil {
+		return x.Snapshot
+	}
+	return nil
+}
+
 // Surface identifies the served surface a tree belongs to.
 type Surface struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -224,16 +278,14 @@ type Surface struct {
 	// "page", "sheet" or "notification".
 	Kind string `protobuf:"bytes,2,opt,name=kind,proto3" json:"kind,omitempty"`
 	// Changes when the stored markup changes.
-	Version int64 `protobuf:"varint,3,opt,name=version,proto3" json:"version,omitempty"`
-	// Changes when the surface's state changes.
-	Revision      int64 `protobuf:"varint,4,opt,name=revision,proto3" json:"revision,omitempty"`
+	Version       int64 `protobuf:"varint,3,opt,name=version,proto3" json:"version,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Surface) Reset() {
 	*x = Surface{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[2]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -245,7 +297,7 @@ func (x *Surface) String() string {
 func (*Surface) ProtoMessage() {}
 
 func (x *Surface) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[2]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -258,7 +310,7 @@ func (x *Surface) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Surface.ProtoReflect.Descriptor instead.
 func (*Surface) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{2}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Surface) GetId() string {
@@ -282,13 +334,6 @@ func (x *Surface) GetVersion() int64 {
 	return 0
 }
 
-func (x *Surface) GetRevision() int64 {
-	if x != nil {
-		return x.Revision
-	}
-	return 0
-}
-
 // States are the flags a client shows or announces.
 type States struct {
 	state    protoimpl.MessageState `protogen:"open.v1"`
@@ -304,7 +349,7 @@ type States struct {
 
 func (x *States) Reset() {
 	*x = States{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[3]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -316,7 +361,7 @@ func (x *States) String() string {
 func (*States) ProtoMessage() {}
 
 func (x *States) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[3]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -329,7 +374,7 @@ func (x *States) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use States.ProtoReflect.Descriptor instead.
 func (*States) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{3}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *States) GetDisabled() bool {
@@ -382,7 +427,7 @@ type Action struct {
 
 func (x *Action) Reset() {
 	*x = Action{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[4]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -394,7 +439,7 @@ func (x *Action) String() string {
 func (*Action) ProtoMessage() {}
 
 func (x *Action) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[4]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -407,7 +452,7 @@ func (x *Action) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Action.ProtoReflect.Descriptor instead.
 func (*Action) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{4}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *Action) GetKind() string {
@@ -452,7 +497,7 @@ type Node struct {
 
 func (x *Node) Reset() {
 	*x = Node{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[5]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -464,7 +509,7 @@ func (x *Node) String() string {
 func (*Node) ProtoMessage() {}
 
 func (x *Node) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[5]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -477,7 +522,7 @@ func (x *Node) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Node.ProtoReflect.Descriptor instead.
 func (*Node) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{5}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *Node) GetId() string {
@@ -555,7 +600,7 @@ type Snapshot struct {
 
 func (x *Snapshot) Reset() {
 	*x = Snapshot{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[6]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -567,7 +612,7 @@ func (x *Snapshot) String() string {
 func (*Snapshot) ProtoMessage() {}
 
 func (x *Snapshot) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[6]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -580,7 +625,7 @@ func (x *Snapshot) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Snapshot.ProtoReflect.Descriptor instead.
 func (*Snapshot) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{6}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *Snapshot) GetSurface() *Surface {
@@ -615,7 +660,7 @@ type HintSet struct {
 
 func (x *HintSet) Reset() {
 	*x = HintSet{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[7]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -627,7 +672,7 @@ func (x *HintSet) String() string {
 func (*HintSet) ProtoMessage() {}
 
 func (x *HintSet) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[7]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -640,7 +685,7 @@ func (x *HintSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HintSet.ProtoReflect.Descriptor instead.
 func (*HintSet) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{7}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *HintSet) GetValues() map[string]*v1.TypedValue {
@@ -660,7 +705,7 @@ type ActionSet struct {
 
 func (x *ActionSet) Reset() {
 	*x = ActionSet{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[8]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -672,7 +717,7 @@ func (x *ActionSet) String() string {
 func (*ActionSet) ProtoMessage() {}
 
 func (x *ActionSet) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[8]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -685,7 +730,7 @@ func (x *ActionSet) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActionSet.ProtoReflect.Descriptor instead.
 func (*ActionSet) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{8}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *ActionSet) GetActions() []*Action {
@@ -713,7 +758,7 @@ type NodeFields struct {
 
 func (x *NodeFields) Reset() {
 	*x = NodeFields{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[9]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -725,7 +770,7 @@ func (x *NodeFields) String() string {
 func (*NodeFields) ProtoMessage() {}
 
 func (x *NodeFields) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[9]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -738,7 +783,7 @@ func (x *NodeFields) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use NodeFields.ProtoReflect.Descriptor instead.
 func (*NodeFields) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{9}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *NodeFields) GetName() string {
@@ -798,7 +843,7 @@ type Op struct {
 
 func (x *Op) Reset() {
 	*x = Op{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[10]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -810,7 +855,7 @@ func (x *Op) String() string {
 func (*Op) ProtoMessage() {}
 
 func (x *Op) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[10]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -823,7 +868,7 @@ func (x *Op) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Op.ProtoReflect.Descriptor instead.
 func (*Op) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{10}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Op) GetOp() OpKind {
@@ -887,7 +932,7 @@ type CapabilityRequest struct {
 
 func (x *CapabilityRequest) Reset() {
 	*x = CapabilityRequest{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[11]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -899,7 +944,7 @@ func (x *CapabilityRequest) String() string {
 func (*CapabilityRequest) ProtoMessage() {}
 
 func (x *CapabilityRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[11]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -912,7 +957,7 @@ func (x *CapabilityRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilityRequest.ProtoReflect.Descriptor instead.
 func (*CapabilityRequest) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{11}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *CapabilityRequest) GetRequestId() string {
@@ -961,7 +1006,7 @@ type CapabilityResult struct {
 
 func (x *CapabilityResult) Reset() {
 	*x = CapabilityResult{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[12]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -973,7 +1018,7 @@ func (x *CapabilityResult) String() string {
 func (*CapabilityResult) ProtoMessage() {}
 
 func (x *CapabilityResult) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[12]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -986,7 +1031,7 @@ func (x *CapabilityResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CapabilityResult.ProtoReflect.Descriptor instead.
 func (*CapabilityResult) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{12}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *CapabilityResult) GetRequestId() string {
@@ -1019,7 +1064,7 @@ type Diff struct {
 
 func (x *Diff) Reset() {
 	*x = Diff{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[13]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1031,7 +1076,7 @@ func (x *Diff) String() string {
 func (*Diff) ProtoMessage() {}
 
 func (x *Diff) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[13]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1044,7 +1089,7 @@ func (x *Diff) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Diff.ProtoReflect.Descriptor instead.
 func (*Diff) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{13}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *Diff) GetSurfaceId() string {
@@ -1084,7 +1129,7 @@ func (x *Diff) GetRequests() []*CapabilityRequest {
 
 type GetRequest struct {
 	state     protoimpl.MessageState `protogen:"open.v1"`
-	SurfaceId string                 `protobuf:"bytes,1,opt,name=surface_id,json=surfaceId,proto3" json:"surface_id,omitempty"`
+	SessionId string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
 	// The revision the client holds. Absent means the client holds no
 	// tree.
 	SinceRevision *int64 `protobuf:"varint,2,opt,name=since_revision,json=sinceRevision,proto3,oneof" json:"since_revision,omitempty"`
@@ -1094,7 +1139,7 @@ type GetRequest struct {
 
 func (x *GetRequest) Reset() {
 	*x = GetRequest{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[14]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1106,7 +1151,7 @@ func (x *GetRequest) String() string {
 func (*GetRequest) ProtoMessage() {}
 
 func (x *GetRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[14]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1119,12 +1164,12 @@ func (x *GetRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetRequest.ProtoReflect.Descriptor instead.
 func (*GetRequest) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{14}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{15}
 }
 
-func (x *GetRequest) GetSurfaceId() string {
+func (x *GetRequest) GetSessionId() string {
 	if x != nil {
-		return x.SurfaceId
+		return x.SessionId
 	}
 	return ""
 }
@@ -1149,7 +1194,7 @@ type GetResponse struct {
 
 func (x *GetResponse) Reset() {
 	*x = GetResponse{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[15]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1161,7 +1206,7 @@ func (x *GetResponse) String() string {
 func (*GetResponse) ProtoMessage() {}
 
 func (x *GetResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[15]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1174,7 +1219,7 @@ func (x *GetResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetResponse.ProtoReflect.Descriptor instead.
 func (*GetResponse) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{15}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GetResponse) GetResult() isGetResponse_Result {
@@ -1228,7 +1273,7 @@ type Dismissed struct {
 
 func (x *Dismissed) Reset() {
 	*x = Dismissed{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[16]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1240,7 +1285,7 @@ func (x *Dismissed) String() string {
 func (*Dismissed) ProtoMessage() {}
 
 func (x *Dismissed) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[16]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1253,13 +1298,67 @@ func (x *Dismissed) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Dismissed.ProtoReflect.Descriptor instead.
 func (*Dismissed) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{16}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{17}
+}
+
+type ActRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	SessionId     string                 `protobuf:"bytes,1,opt,name=session_id,json=sessionId,proto3" json:"session_id,omitempty"`
+	Act           *Act                   `protobuf:"bytes,2,opt,name=act,proto3" json:"act,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ActRequest) Reset() {
+	*x = ActRequest{}
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[18]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ActRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ActRequest) ProtoMessage() {}
+
+func (x *ActRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[18]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ActRequest.ProtoReflect.Descriptor instead.
+func (*ActRequest) Descriptor() ([]byte, []int) {
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{18}
+}
+
+func (x *ActRequest) GetSessionId() string {
+	if x != nil {
+		return x.SessionId
+	}
+	return ""
+}
+
+func (x *ActRequest) GetAct() *Act {
+	if x != nil {
+		return x.Act
+	}
+	return nil
 }
 
 // Act is one thing a client did on a surface.
 type Act struct {
-	state     protoimpl.MessageState `protogen:"open.v1"`
-	SurfaceId string                 `protobuf:"bytes,1,opt,name=surface_id,json=surfaceId,proto3" json:"surface_id,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Optional: the session knows its surface. When set it must be the
+	// session's surface.
+	SurfaceId string `protobuf:"bytes,1,opt,name=surface_id,json=surfaceId,proto3" json:"surface_id,omitempty"`
 	// The revision the client drew when it acted.
 	RevisionSeen int64 `protobuf:"varint,2,opt,name=revision_seen,json=revisionSeen,proto3" json:"revision_seen,omitempty"`
 	// The node acted on. A capability_result and a dismissal need none.
@@ -1279,7 +1378,7 @@ type Act struct {
 
 func (x *Act) Reset() {
 	*x = Act{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[17]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1291,7 +1390,7 @@ func (x *Act) String() string {
 func (*Act) ProtoMessage() {}
 
 func (x *Act) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[17]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1304,7 +1403,7 @@ func (x *Act) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Act.ProtoReflect.Descriptor instead.
 func (*Act) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{17}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *Act) GetSurfaceId() string {
@@ -1414,7 +1513,7 @@ type ActResponse struct {
 
 func (x *ActResponse) Reset() {
 	*x = ActResponse{}
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[18]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1426,7 +1525,7 @@ func (x *ActResponse) String() string {
 func (*ActResponse) ProtoMessage() {}
 
 func (x *ActResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_serve_v1_serve_proto_msgTypes[18]
+	mi := &file_gooey_serve_v1_serve_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1439,7 +1538,7 @@ func (x *ActResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ActResponse.ProtoReflect.Descriptor instead.
 func (*ActResponse) Descriptor() ([]byte, []int) {
-	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{18}
+	return file_gooey_serve_v1_serve_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *ActResponse) GetResult() isActResponse_Result {
@@ -1498,11 +1597,14 @@ const file_gooey_serve_v1_serve_proto_rawDesc = "" +
 	"\n" +
 	"surface_id\x18\x01 \x01(\tR\tsurfaceId\x12+\n" +
 	"\x05hello\x18\x02 \x01(\v2\x15.gooey.serve.v1.HelloR\x05hello\"c\n" +
+	"\fOpenResponse\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x124\n" +
+	"\bsnapshot\x18\x02 \x01(\v2\x18.gooey.serve.v1.SnapshotR\bsnapshot\"W\n" +
 	"\aSurface\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x12\n" +
 	"\x04kind\x18\x02 \x01(\tR\x04kind\x12\x18\n" +
-	"\aversion\x18\x03 \x01(\x03R\aversion\x12\x1a\n" +
-	"\brevision\x18\x04 \x01(\x03R\brevision\"\x88\x01\n" +
+	"\aversion\x18\x03 \x01(\x03R\aversionJ\x04\b\x04\x10\x05R\brevision\"\x88\x01\n" +
 	"\x06States\x12\x1a\n" +
 	"\bdisabled\x18\x01 \x01(\bR\bdisabled\x12\x18\n" +
 	"\achecked\x18\x02 \x01(\bR\achecked\x12\x1a\n" +
@@ -1578,14 +1680,19 @@ const file_gooey_serve_v1_serve_proto_rawDesc = "" +
 	"\n" +
 	"GetRequest\x12\x1d\n" +
 	"\n" +
-	"surface_id\x18\x01 \x01(\tR\tsurfaceId\x12*\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12*\n" +
 	"\x0esince_revision\x18\x02 \x01(\x03H\x00R\rsinceRevision\x88\x01\x01B\x11\n" +
 	"\x0f_since_revision\"{\n" +
 	"\vGetResponse\x126\n" +
 	"\bsnapshot\x18\x01 \x01(\v2\x18.gooey.serve.v1.SnapshotH\x00R\bsnapshot\x12*\n" +
 	"\x04diff\x18\x02 \x01(\v2\x14.gooey.serve.v1.DiffH\x00R\x04diffB\b\n" +
 	"\x06result\"\v\n" +
-	"\tDismissed\"\xb1\x02\n" +
+	"\tDismissed\"R\n" +
+	"\n" +
+	"ActRequest\x12\x1d\n" +
+	"\n" +
+	"session_id\x18\x01 \x01(\tR\tsessionId\x12%\n" +
+	"\x03act\x18\x02 \x01(\v2\x13.gooey.serve.v1.ActR\x03act\"\xb1\x02\n" +
 	"\x03Act\x12\x1d\n" +
 	"\n" +
 	"surface_id\x18\x01 \x01(\tR\tsurfaceId\x12#\n" +
@@ -1605,11 +1712,11 @@ const file_gooey_serve_v1_serve_proto_rawDesc = "" +
 	"\x0eOP_KIND_INSERT\x10\x01\x12\x12\n" +
 	"\x0eOP_KIND_REMOVE\x10\x02\x12\x10\n" +
 	"\fOP_KIND_MOVE\x10\x03\x12\x12\n" +
-	"\x0eOP_KIND_UPDATE\x10\x042\xbf\x01\n" +
-	"\x05Serve\x12=\n" +
-	"\x04Open\x12\x1b.gooey.serve.v1.OpenRequest\x1a\x18.gooey.serve.v1.Snapshot\x12>\n" +
-	"\x03Get\x12\x1a.gooey.serve.v1.GetRequest\x1a\x1b.gooey.serve.v1.GetResponse\x127\n" +
-	"\x03Act\x12\x13.gooey.serve.v1.Act\x1a\x1b.gooey.serve.v1.ActResponseBBZ@github.com/WonderForgeLabs/gooey/grpc/gen/gooey/serve/v1;servev1b\x06proto3"
+	"\x0eOP_KIND_UPDATE\x10\x042\xd1\x01\n" +
+	"\fServeService\x12A\n" +
+	"\x04Open\x12\x1b.gooey.serve.v1.OpenRequest\x1a\x1c.gooey.serve.v1.OpenResponse\x12>\n" +
+	"\x03Get\x12\x1a.gooey.serve.v1.GetRequest\x1a\x1b.gooey.serve.v1.GetResponse\x12>\n" +
+	"\x03Act\x12\x1a.gooey.serve.v1.ActRequest\x1a\x1b.gooey.serve.v1.ActResponseBBZ@github.com/WonderForgeLabs/gooey/grpc/gen/gooey/serve/v1;servev1b\x06proto3"
 
 var (
 	file_gooey_serve_v1_serve_proto_rawDescOnce sync.Once
@@ -1624,71 +1731,75 @@ func file_gooey_serve_v1_serve_proto_rawDescGZIP() []byte {
 }
 
 var file_gooey_serve_v1_serve_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_gooey_serve_v1_serve_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
+var file_gooey_serve_v1_serve_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
 var file_gooey_serve_v1_serve_proto_goTypes = []any{
 	(OpKind)(0),               // 0: gooey.serve.v1.OpKind
 	(*Hello)(nil),             // 1: gooey.serve.v1.Hello
 	(*OpenRequest)(nil),       // 2: gooey.serve.v1.OpenRequest
-	(*Surface)(nil),           // 3: gooey.serve.v1.Surface
-	(*States)(nil),            // 4: gooey.serve.v1.States
-	(*Action)(nil),            // 5: gooey.serve.v1.Action
-	(*Node)(nil),              // 6: gooey.serve.v1.Node
-	(*Snapshot)(nil),          // 7: gooey.serve.v1.Snapshot
-	(*HintSet)(nil),           // 8: gooey.serve.v1.HintSet
-	(*ActionSet)(nil),         // 9: gooey.serve.v1.ActionSet
-	(*NodeFields)(nil),        // 10: gooey.serve.v1.NodeFields
-	(*Op)(nil),                // 11: gooey.serve.v1.Op
-	(*CapabilityRequest)(nil), // 12: gooey.serve.v1.CapabilityRequest
-	(*CapabilityResult)(nil),  // 13: gooey.serve.v1.CapabilityResult
-	(*Diff)(nil),              // 14: gooey.serve.v1.Diff
-	(*GetRequest)(nil),        // 15: gooey.serve.v1.GetRequest
-	(*GetResponse)(nil),       // 16: gooey.serve.v1.GetResponse
-	(*Dismissed)(nil),         // 17: gooey.serve.v1.Dismissed
-	(*Act)(nil),               // 18: gooey.serve.v1.Act
-	(*ActResponse)(nil),       // 19: gooey.serve.v1.ActResponse
-	nil,                       // 20: gooey.serve.v1.Node.HintsEntry
-	nil,                       // 21: gooey.serve.v1.HintSet.ValuesEntry
-	(*v1.TypedValue)(nil),     // 22: gooey.control.v1.TypedValue
+	(*OpenResponse)(nil),      // 3: gooey.serve.v1.OpenResponse
+	(*Surface)(nil),           // 4: gooey.serve.v1.Surface
+	(*States)(nil),            // 5: gooey.serve.v1.States
+	(*Action)(nil),            // 6: gooey.serve.v1.Action
+	(*Node)(nil),              // 7: gooey.serve.v1.Node
+	(*Snapshot)(nil),          // 8: gooey.serve.v1.Snapshot
+	(*HintSet)(nil),           // 9: gooey.serve.v1.HintSet
+	(*ActionSet)(nil),         // 10: gooey.serve.v1.ActionSet
+	(*NodeFields)(nil),        // 11: gooey.serve.v1.NodeFields
+	(*Op)(nil),                // 12: gooey.serve.v1.Op
+	(*CapabilityRequest)(nil), // 13: gooey.serve.v1.CapabilityRequest
+	(*CapabilityResult)(nil),  // 14: gooey.serve.v1.CapabilityResult
+	(*Diff)(nil),              // 15: gooey.serve.v1.Diff
+	(*GetRequest)(nil),        // 16: gooey.serve.v1.GetRequest
+	(*GetResponse)(nil),       // 17: gooey.serve.v1.GetResponse
+	(*Dismissed)(nil),         // 18: gooey.serve.v1.Dismissed
+	(*ActRequest)(nil),        // 19: gooey.serve.v1.ActRequest
+	(*Act)(nil),               // 20: gooey.serve.v1.Act
+	(*ActResponse)(nil),       // 21: gooey.serve.v1.ActResponse
+	nil,                       // 22: gooey.serve.v1.Node.HintsEntry
+	nil,                       // 23: gooey.serve.v1.HintSet.ValuesEntry
+	(*v1.TypedValue)(nil),     // 24: gooey.control.v1.TypedValue
 }
 var file_gooey_serve_v1_serve_proto_depIdxs = []int32{
 	1,  // 0: gooey.serve.v1.OpenRequest.hello:type_name -> gooey.serve.v1.Hello
-	22, // 1: gooey.serve.v1.Node.value:type_name -> gooey.control.v1.TypedValue
-	4,  // 2: gooey.serve.v1.Node.states:type_name -> gooey.serve.v1.States
-	20, // 3: gooey.serve.v1.Node.hints:type_name -> gooey.serve.v1.Node.HintsEntry
-	5,  // 4: gooey.serve.v1.Node.actions:type_name -> gooey.serve.v1.Action
-	6,  // 5: gooey.serve.v1.Node.children:type_name -> gooey.serve.v1.Node
-	3,  // 6: gooey.serve.v1.Snapshot.surface:type_name -> gooey.serve.v1.Surface
-	6,  // 7: gooey.serve.v1.Snapshot.node:type_name -> gooey.serve.v1.Node
-	21, // 8: gooey.serve.v1.HintSet.values:type_name -> gooey.serve.v1.HintSet.ValuesEntry
-	5,  // 9: gooey.serve.v1.ActionSet.actions:type_name -> gooey.serve.v1.Action
-	22, // 10: gooey.serve.v1.NodeFields.value:type_name -> gooey.control.v1.TypedValue
-	4,  // 11: gooey.serve.v1.NodeFields.states:type_name -> gooey.serve.v1.States
-	8,  // 12: gooey.serve.v1.NodeFields.hints:type_name -> gooey.serve.v1.HintSet
-	9,  // 13: gooey.serve.v1.NodeFields.actions:type_name -> gooey.serve.v1.ActionSet
-	0,  // 14: gooey.serve.v1.Op.op:type_name -> gooey.serve.v1.OpKind
-	6,  // 15: gooey.serve.v1.Op.node:type_name -> gooey.serve.v1.Node
-	10, // 16: gooey.serve.v1.Op.fields:type_name -> gooey.serve.v1.NodeFields
-	11, // 17: gooey.serve.v1.Diff.ops:type_name -> gooey.serve.v1.Op
-	12, // 18: gooey.serve.v1.Diff.requests:type_name -> gooey.serve.v1.CapabilityRequest
-	7,  // 19: gooey.serve.v1.GetResponse.snapshot:type_name -> gooey.serve.v1.Snapshot
-	14, // 20: gooey.serve.v1.GetResponse.diff:type_name -> gooey.serve.v1.Diff
-	13, // 21: gooey.serve.v1.Act.capability_result:type_name -> gooey.serve.v1.CapabilityResult
-	17, // 22: gooey.serve.v1.Act.dismissed:type_name -> gooey.serve.v1.Dismissed
-	14, // 23: gooey.serve.v1.ActResponse.diff:type_name -> gooey.serve.v1.Diff
-	7,  // 24: gooey.serve.v1.ActResponse.stale_snapshot:type_name -> gooey.serve.v1.Snapshot
-	22, // 25: gooey.serve.v1.Node.HintsEntry.value:type_name -> gooey.control.v1.TypedValue
-	22, // 26: gooey.serve.v1.HintSet.ValuesEntry.value:type_name -> gooey.control.v1.TypedValue
-	2,  // 27: gooey.serve.v1.Serve.Open:input_type -> gooey.serve.v1.OpenRequest
-	15, // 28: gooey.serve.v1.Serve.Get:input_type -> gooey.serve.v1.GetRequest
-	18, // 29: gooey.serve.v1.Serve.Act:input_type -> gooey.serve.v1.Act
-	7,  // 30: gooey.serve.v1.Serve.Open:output_type -> gooey.serve.v1.Snapshot
-	16, // 31: gooey.serve.v1.Serve.Get:output_type -> gooey.serve.v1.GetResponse
-	19, // 32: gooey.serve.v1.Serve.Act:output_type -> gooey.serve.v1.ActResponse
-	30, // [30:33] is the sub-list for method output_type
-	27, // [27:30] is the sub-list for method input_type
-	27, // [27:27] is the sub-list for extension type_name
-	27, // [27:27] is the sub-list for extension extendee
-	0,  // [0:27] is the sub-list for field type_name
+	8,  // 1: gooey.serve.v1.OpenResponse.snapshot:type_name -> gooey.serve.v1.Snapshot
+	24, // 2: gooey.serve.v1.Node.value:type_name -> gooey.control.v1.TypedValue
+	5,  // 3: gooey.serve.v1.Node.states:type_name -> gooey.serve.v1.States
+	22, // 4: gooey.serve.v1.Node.hints:type_name -> gooey.serve.v1.Node.HintsEntry
+	6,  // 5: gooey.serve.v1.Node.actions:type_name -> gooey.serve.v1.Action
+	7,  // 6: gooey.serve.v1.Node.children:type_name -> gooey.serve.v1.Node
+	4,  // 7: gooey.serve.v1.Snapshot.surface:type_name -> gooey.serve.v1.Surface
+	7,  // 8: gooey.serve.v1.Snapshot.node:type_name -> gooey.serve.v1.Node
+	23, // 9: gooey.serve.v1.HintSet.values:type_name -> gooey.serve.v1.HintSet.ValuesEntry
+	6,  // 10: gooey.serve.v1.ActionSet.actions:type_name -> gooey.serve.v1.Action
+	24, // 11: gooey.serve.v1.NodeFields.value:type_name -> gooey.control.v1.TypedValue
+	5,  // 12: gooey.serve.v1.NodeFields.states:type_name -> gooey.serve.v1.States
+	9,  // 13: gooey.serve.v1.NodeFields.hints:type_name -> gooey.serve.v1.HintSet
+	10, // 14: gooey.serve.v1.NodeFields.actions:type_name -> gooey.serve.v1.ActionSet
+	0,  // 15: gooey.serve.v1.Op.op:type_name -> gooey.serve.v1.OpKind
+	7,  // 16: gooey.serve.v1.Op.node:type_name -> gooey.serve.v1.Node
+	11, // 17: gooey.serve.v1.Op.fields:type_name -> gooey.serve.v1.NodeFields
+	12, // 18: gooey.serve.v1.Diff.ops:type_name -> gooey.serve.v1.Op
+	13, // 19: gooey.serve.v1.Diff.requests:type_name -> gooey.serve.v1.CapabilityRequest
+	8,  // 20: gooey.serve.v1.GetResponse.snapshot:type_name -> gooey.serve.v1.Snapshot
+	15, // 21: gooey.serve.v1.GetResponse.diff:type_name -> gooey.serve.v1.Diff
+	20, // 22: gooey.serve.v1.ActRequest.act:type_name -> gooey.serve.v1.Act
+	14, // 23: gooey.serve.v1.Act.capability_result:type_name -> gooey.serve.v1.CapabilityResult
+	18, // 24: gooey.serve.v1.Act.dismissed:type_name -> gooey.serve.v1.Dismissed
+	15, // 25: gooey.serve.v1.ActResponse.diff:type_name -> gooey.serve.v1.Diff
+	8,  // 26: gooey.serve.v1.ActResponse.stale_snapshot:type_name -> gooey.serve.v1.Snapshot
+	24, // 27: gooey.serve.v1.Node.HintsEntry.value:type_name -> gooey.control.v1.TypedValue
+	24, // 28: gooey.serve.v1.HintSet.ValuesEntry.value:type_name -> gooey.control.v1.TypedValue
+	2,  // 29: gooey.serve.v1.ServeService.Open:input_type -> gooey.serve.v1.OpenRequest
+	16, // 30: gooey.serve.v1.ServeService.Get:input_type -> gooey.serve.v1.GetRequest
+	19, // 31: gooey.serve.v1.ServeService.Act:input_type -> gooey.serve.v1.ActRequest
+	3,  // 32: gooey.serve.v1.ServeService.Open:output_type -> gooey.serve.v1.OpenResponse
+	17, // 33: gooey.serve.v1.ServeService.Get:output_type -> gooey.serve.v1.GetResponse
+	21, // 34: gooey.serve.v1.ServeService.Act:output_type -> gooey.serve.v1.ActResponse
+	32, // [32:35] is the sub-list for method output_type
+	29, // [29:32] is the sub-list for method input_type
+	29, // [29:29] is the sub-list for extension type_name
+	29, // [29:29] is the sub-list for extension extendee
+	0,  // [0:29] is the sub-list for field type_name
 }
 
 func init() { file_gooey_serve_v1_serve_proto_init() }
@@ -1696,19 +1807,19 @@ func file_gooey_serve_v1_serve_proto_init() {
 	if File_gooey_serve_v1_serve_proto != nil {
 		return
 	}
-	file_gooey_serve_v1_serve_proto_msgTypes[9].OneofWrappers = []any{}
-	file_gooey_serve_v1_serve_proto_msgTypes[14].OneofWrappers = []any{}
-	file_gooey_serve_v1_serve_proto_msgTypes[15].OneofWrappers = []any{
+	file_gooey_serve_v1_serve_proto_msgTypes[10].OneofWrappers = []any{}
+	file_gooey_serve_v1_serve_proto_msgTypes[15].OneofWrappers = []any{}
+	file_gooey_serve_v1_serve_proto_msgTypes[16].OneofWrappers = []any{
 		(*GetResponse_Snapshot)(nil),
 		(*GetResponse_Diff)(nil),
 	}
-	file_gooey_serve_v1_serve_proto_msgTypes[17].OneofWrappers = []any{
+	file_gooey_serve_v1_serve_proto_msgTypes[19].OneofWrappers = []any{
 		(*Act_Invoke)(nil),
 		(*Act_SetValue)(nil),
 		(*Act_CapabilityResult)(nil),
 		(*Act_Dismissed)(nil),
 	}
-	file_gooey_serve_v1_serve_proto_msgTypes[18].OneofWrappers = []any{
+	file_gooey_serve_v1_serve_proto_msgTypes[20].OneofWrappers = []any{
 		(*ActResponse_Diff)(nil),
 		(*ActResponse_StaleSnapshot)(nil),
 	}
@@ -1718,7 +1829,7 @@ func file_gooey_serve_v1_serve_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gooey_serve_v1_serve_proto_rawDesc), len(file_gooey_serve_v1_serve_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   21,
+			NumMessages:   23,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

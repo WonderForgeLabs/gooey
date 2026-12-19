@@ -1,7 +1,6 @@
 package serve
 
 import (
-	"fmt"
 	"io/fs"
 	"strings"
 
@@ -62,11 +61,11 @@ func Validate(src []byte, kind Kind, ctx *markup.Context) error {
 			max int
 		}{{"Text", 2}, {"Image", 1}, {"ProgressBar", 1}, {"Button", 3}} {
 			if w.counts[r.el] > r.max {
-				return fmt.Errorf("serve: a notification holds at most %d <%s>, the document has %d", r.max, r.el, w.counts[r.el])
+				return refuse("serve: a notification holds at most %d <%s>, the document has %d", r.max, r.el, w.counts[r.el])
 			}
 		}
 		if w.counts["Text"] == 0 {
-			return fmt.Errorf("serve: a notification needs a title <Text>")
+			return refuse("serve: a notification needs a title <Text>")
 		}
 	}
 	_, err = markup.Build(src, ctx)
@@ -95,7 +94,7 @@ func (w *walker) walk(e markup.Element, isRoot bool) error {
 	for slot, c := range e.Props {
 		owner, ok := propertySlots[slot]
 		if !ok || (owner != "" && owner != e.Name) {
-			return fmt.Errorf("serve: the property element <%s.%s> is not in role set v%d and cannot be served", e.Name, slot, RoleSetVersion)
+			return refuse("serve: the property element <%s.%s> is not in role set v%d and cannot be served", e.Name, slot, RoleSetVersion)
 		}
 		for _, k := range c.Children {
 			if err := w.walk(k, false); err != nil {
@@ -112,16 +111,16 @@ func (w *walker) check(e markup.Element) error {
 	}
 	if name := e.Attrs["Name"]; name != "" {
 		if w.names[name] {
-			return fmt.Errorf("serve: the Name %q is given twice; a served Name identifies one node", name)
+			return refuse("serve: the Name %q is given twice; a served Name identifies one node", name)
 		}
 		w.names[name] = true
 	}
 	if _, ok := e.Attrs["Tooltip"]; ok {
-		return fmt.Errorf("serve: the Tooltip attribute on <%s> has no role in role set v%d and cannot be served", e.Name, RoleSetVersion)
+		return refuse("serve: the Tooltip attribute on <%s> has no role in role set v%d and cannot be served", e.Name, RoleSetVersion)
 	}
 	if e.Name == "Image" {
 		if src := strings.TrimSpace(e.Attrs["Src"]); src != "" && !strings.HasPrefix(src, "{{") {
-			return fmt.Errorf("serve: <Image> Src %q is a file path; a served image names its blob with Ref", src)
+			return refuse("serve: <Image> Src %q is a file path; a served image names its blob with Ref", src)
 		}
 	}
 	if metaElements[e.Name] || w.kind != KindNotification {
@@ -132,7 +131,7 @@ func (w *walker) check(e markup.Element) error {
 		w.counts[e.Name]++
 	case "VStack", "HStack":
 	default:
-		return fmt.Errorf("serve: <%s> is not allowed in a notification: only Text, Image, ProgressBar and Button, in VStack or HStack", e.Name)
+		return refuse("serve: <%s> is not allowed in a notification: only Text, Image, ProgressBar and Button, in VStack or HStack", e.Name)
 	}
 	return nil
 }
@@ -140,13 +139,13 @@ func (w *walker) check(e markup.Element) error {
 // refusedName reports why e's name is not served, or nil.
 func (w *walker) refusedName(e markup.Element) error {
 	if e.Space != "" && e.Space != w.space {
-		return fmt.Errorf("serve: <%s> is in the namespace %q, which is not role set v%d, and cannot be served", e.Name, e.Space, RoleSetVersion)
+		return refuse("serve: <%s> is in the namespace %q, which is not role set v%d, and cannot be served", e.Name, e.Space, RoleSetVersion)
 	}
 	if kind := w.hostKind(e.Name); kind != "" {
-		return fmt.Errorf("serve: <%s> is %s, which is not in role set v%d and cannot be served", e.Name, kind, RoleSetVersion)
+		return refuse("serve: <%s> is %s, which is not in role set v%d and cannot be served", e.Name, kind, RoleSetVersion)
 	}
 	if !roleElements[e.Name] && !metaElements[e.Name] {
-		return fmt.Errorf("serve: <%s> is not in role set v%d and cannot be served", e.Name, RoleSetVersion)
+		return refuse("serve: <%s> is not in role set v%d and cannot be served", e.Name, RoleSetVersion)
 	}
 	return nil
 }

@@ -102,6 +102,15 @@ class ServeContract(unittest.TestCase):
         node.hints["gap"].CopyFrom(types_pb2.TypedValue(int_value=1))
         self.assertEqual(node.hints["gap"].WhichOneof("kind"), "int_value")
 
+    def test_session_id_names_the_session(self):
+        resp = serve_pb2.OpenResponse(session_id="abc")
+        self.assertEqual(resp.session_id, "abc")
+        req = serve_pb2.ActRequest(
+            session_id="abc", act=serve_pb2.Act(node_id="r", invoke="Click")
+        )
+        self.assertEqual(req.act.WhichOneof("action"), "invoke")
+        self.assertIn("session_id", serve_pb2.GetRequest.DESCRIPTOR.fields_by_name)
+
     def test_act_has_one_action_case(self):
         act = serve_pb2.Act(surface_id="s1", node_id="r", set_value="hi")
         self.assertEqual(act.WhichOneof("action"), "set_value")
@@ -109,9 +118,9 @@ class ServeContract(unittest.TestCase):
         self.assertEqual(act.WhichOneof("action"), "invoke")
 
     def test_service_stubs_exist(self):
-        self.assertTrue(hasattr(serve_pb2_grpc, "ServeStub"))
+        self.assertTrue(hasattr(serve_pb2_grpc, "ServeServiceStub"))
         for rpc in ("Open", "Get", "Act"):
-            self.assertIn(rpc, serve_pb2_grpc.ServeServicer.__dict__)
+            self.assertIn(rpc, serve_pb2_grpc.ServeServiceServicer.__dict__)
 
 
 if __name__ == "__main__":

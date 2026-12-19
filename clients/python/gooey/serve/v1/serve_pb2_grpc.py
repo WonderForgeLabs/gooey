@@ -5,12 +5,11 @@ import grpc
 from gooey.serve.v1 import serve_pb2 as gooey_dot_serve_dot_v1_dot_serve__pb2
 
 
-class ServeStub:
-    """Serve is the semantic transport for one surface at a time. A surface
-    has one live session on the server: Open starts it (or replaces the
-    one that is live), Get and Act use it by surface id.
-
-    buf:lint:ignore SERVICE_SUFFIX
+class ServeServiceStub:
+    """ServeService is the semantic transport. Open starts a session on a
+    surface the host stored and returns a session id. Get and Act use the
+    session by that id; several clients may each hold a session on one
+    surface.
     """
 
     def __init__(self, channel):
@@ -20,40 +19,36 @@ class ServeStub:
             channel: A grpc.Channel.
         """
         self.Open = channel.unary_unary(
-                '/gooey.serve.v1.Serve/Open',
+                '/gooey.serve.v1.ServeService/Open',
                 request_serializer=gooey_dot_serve_dot_v1_dot_serve__pb2.OpenRequest.SerializeToString,
-                response_deserializer=gooey_dot_serve_dot_v1_dot_serve__pb2.Snapshot.FromString,
+                response_deserializer=gooey_dot_serve_dot_v1_dot_serve__pb2.OpenResponse.FromString,
                 _registered_method=True)
         self.Get = channel.unary_unary(
-                '/gooey.serve.v1.Serve/Get',
+                '/gooey.serve.v1.ServeService/Get',
                 request_serializer=gooey_dot_serve_dot_v1_dot_serve__pb2.GetRequest.SerializeToString,
                 response_deserializer=gooey_dot_serve_dot_v1_dot_serve__pb2.GetResponse.FromString,
                 _registered_method=True)
         self.Act = channel.unary_unary(
-                '/gooey.serve.v1.Serve/Act',
-                request_serializer=gooey_dot_serve_dot_v1_dot_serve__pb2.Act.SerializeToString,
+                '/gooey.serve.v1.ServeService/Act',
+                request_serializer=gooey_dot_serve_dot_v1_dot_serve__pb2.ActRequest.SerializeToString,
                 response_deserializer=gooey_dot_serve_dot_v1_dot_serve__pb2.ActResponse.FromString,
                 _registered_method=True)
 
 
-class ServeServicer:
-    """Serve is the semantic transport for one surface at a time. A surface
-    has one live session on the server: Open starts it (or replaces the
-    one that is live), Get and Act use it by surface id.
-
-    buf:lint:ignore SERVICE_SUFFIX
+class ServeServiceServicer:
+    """ServeService is the semantic transport. Open starts a session on a
+    surface the host stored and returns a session id. Get and Act use the
+    session by that id; several clients may each hold a session on one
+    surface.
     """
 
     def Open(self, request, context):
-        """Open starts the session for a surface the host stored and returns
-        the first snapshot. The client sends only the surface id and its
-        hello. Errors: NOT_FOUND for an unknown surface, FAILED_PRECONDITION
-        when the client's role set is older than the server's,
-        INVALID_ARGUMENT when the stored surface is refused (markup,
-        values, namespaces).
-
-        buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
-        buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
+        """Open starts a session and returns its first snapshot. The client
+        sends only the surface id and its hello. Errors: PERMISSION_DENIED
+        when the host's authorize hook refuses the caller, NOT_FOUND for an
+        unknown surface, INVALID_ARGUMENT when the server refuses the
+        client (an old role set, markup or a namespace the role set does not
+        allow), INTERNAL for anything else, with no host detail.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -72,24 +67,25 @@ class ServeServicer:
         """Act applies one act. A node that is no longer in the tree is not an
         error: the answer is `stale_snapshot`, the current tree. Errors:
         NOT_FOUND for a capability result whose request id is unknown or
-        answered, FAILED_PRECONDITION for a surface that is not open or a
-        session that is closed, INVALID_ARGUMENT for an act that is not
+        answered, INVALID_ARGUMENT for an act the server refuses (no such
+        action, a disabled node, a value that does not parse) or that is not
         well formed, INTERNAL for anything else, with no host detail.
 
-        buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
-        buf:lint:ignore RPC_REQUEST_STANDARD_NAME
+        On all three: FAILED_PRECONDITION for a session id that is not live
+        (unknown, dismissed, evicted or closed), PERMISSION_DENIED when the
+        authorize hook refuses the caller for the session's surface.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
         raise NotImplementedError('Method not implemented!')
 
 
-def add_ServeServicer_to_server(servicer, server):
+def add_ServeServiceServicer_to_server(servicer, server):
     rpc_method_handlers = {
             'Open': grpc.unary_unary_rpc_method_handler(
                     servicer.Open,
                     request_deserializer=gooey_dot_serve_dot_v1_dot_serve__pb2.OpenRequest.FromString,
-                    response_serializer=gooey_dot_serve_dot_v1_dot_serve__pb2.Snapshot.SerializeToString,
+                    response_serializer=gooey_dot_serve_dot_v1_dot_serve__pb2.OpenResponse.SerializeToString,
             ),
             'Get': grpc.unary_unary_rpc_method_handler(
                     servicer.Get,
@@ -98,23 +94,22 @@ def add_ServeServicer_to_server(servicer, server):
             ),
             'Act': grpc.unary_unary_rpc_method_handler(
                     servicer.Act,
-                    request_deserializer=gooey_dot_serve_dot_v1_dot_serve__pb2.Act.FromString,
+                    request_deserializer=gooey_dot_serve_dot_v1_dot_serve__pb2.ActRequest.FromString,
                     response_serializer=gooey_dot_serve_dot_v1_dot_serve__pb2.ActResponse.SerializeToString,
             ),
     }
     generic_handler = grpc.method_handlers_generic_handler(
-            'gooey.serve.v1.Serve', rpc_method_handlers)
+            'gooey.serve.v1.ServeService', rpc_method_handlers)
     server.add_generic_rpc_handlers((generic_handler,))
-    server.add_registered_method_handlers('gooey.serve.v1.Serve', rpc_method_handlers)
+    server.add_registered_method_handlers('gooey.serve.v1.ServeService', rpc_method_handlers)
 
 
  # This class is part of an EXPERIMENTAL API.
-class Serve:
-    """Serve is the semantic transport for one surface at a time. A surface
-    has one live session on the server: Open starts it (or replaces the
-    one that is live), Get and Act use it by surface id.
-
-    buf:lint:ignore SERVICE_SUFFIX
+class ServeService:
+    """ServeService is the semantic transport. Open starts a session on a
+    surface the host stored and returns a session id. Get and Act use the
+    session by that id; several clients may each hold a session on one
+    surface.
     """
 
     @staticmethod
@@ -131,9 +126,9 @@ class Serve:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/gooey.serve.v1.Serve/Open',
+            '/gooey.serve.v1.ServeService/Open',
             gooey_dot_serve_dot_v1_dot_serve__pb2.OpenRequest.SerializeToString,
-            gooey_dot_serve_dot_v1_dot_serve__pb2.Snapshot.FromString,
+            gooey_dot_serve_dot_v1_dot_serve__pb2.OpenResponse.FromString,
             options,
             channel_credentials,
             insecure,
@@ -158,7 +153,7 @@ class Serve:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/gooey.serve.v1.Serve/Get',
+            '/gooey.serve.v1.ServeService/Get',
             gooey_dot_serve_dot_v1_dot_serve__pb2.GetRequest.SerializeToString,
             gooey_dot_serve_dot_v1_dot_serve__pb2.GetResponse.FromString,
             options,
@@ -185,8 +180,8 @@ class Serve:
         return grpc.experimental.unary_unary(
             request,
             target,
-            '/gooey.serve.v1.Serve/Act',
-            gooey_dot_serve_dot_v1_dot_serve__pb2.Act.SerializeToString,
+            '/gooey.serve.v1.ServeService/Act',
+            gooey_dot_serve_dot_v1_dot_serve__pb2.ActRequest.SerializeToString,
             gooey_dot_serve_dot_v1_dot_serve__pb2.ActResponse.FromString,
             options,
             channel_credentials,

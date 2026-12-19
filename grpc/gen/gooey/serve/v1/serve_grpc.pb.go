@@ -33,31 +33,27 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	Serve_Open_FullMethodName = "/gooey.serve.v1.Serve/Open"
-	Serve_Get_FullMethodName  = "/gooey.serve.v1.Serve/Get"
-	Serve_Act_FullMethodName  = "/gooey.serve.v1.Serve/Act"
+	ServeService_Open_FullMethodName = "/gooey.serve.v1.ServeService/Open"
+	ServeService_Get_FullMethodName  = "/gooey.serve.v1.ServeService/Get"
+	ServeService_Act_FullMethodName  = "/gooey.serve.v1.ServeService/Act"
 )
 
-// ServeClient is the client API for Serve service.
+// ServeServiceClient is the client API for ServeService service.
 //
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
-// Serve is the semantic transport for one surface at a time. A surface
-// has one live session on the server: Open starts it (or replaces the
-// one that is live), Get and Act use it by surface id.
-//
-// buf:lint:ignore SERVICE_SUFFIX
-type ServeClient interface {
-	// Open starts the session for a surface the host stored and returns
-	// the first snapshot. The client sends only the surface id and its
-	// hello. Errors: NOT_FOUND for an unknown surface, FAILED_PRECONDITION
-	// when the client's role set is older than the server's,
-	// INVALID_ARGUMENT when the stored surface is refused (markup,
-	// values, namespaces).
-	//
-	// buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
-	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
-	Open(ctx context.Context, in *OpenRequest, opts ...grpc.CallOption) (*Snapshot, error)
+// ServeService is the semantic transport. Open starts a session on a
+// surface the host stored and returns a session id. Get and Act use the
+// session by that id; several clients may each hold a session on one
+// surface.
+type ServeServiceClient interface {
+	// Open starts a session and returns its first snapshot. The client
+	// sends only the surface id and its hello. Errors: PERMISSION_DENIED
+	// when the host's authorize hook refuses the caller, NOT_FOUND for an
+	// unknown surface, INVALID_ARGUMENT when the server refuses the
+	// client (an old role set, markup or a namespace the role set does not
+	// allow), INTERNAL for anything else, with no host detail.
+	Open(ctx context.Context, in *OpenRequest, opts ...grpc.CallOption) (*OpenResponse, error)
 	// Get returns what changed since a revision the client holds: a Diff
 	// when the server still holds the steps from that revision, else a
 	// Snapshot. A client that holds nothing omits since_revision.
@@ -65,73 +61,70 @@ type ServeClient interface {
 	// Act applies one act. A node that is no longer in the tree is not an
 	// error: the answer is `stale_snapshot`, the current tree. Errors:
 	// NOT_FOUND for a capability result whose request id is unknown or
-	// answered, FAILED_PRECONDITION for a surface that is not open or a
-	// session that is closed, INVALID_ARGUMENT for an act that is not
+	// answered, INVALID_ARGUMENT for an act the server refuses (no such
+	// action, a disabled node, a value that does not parse) or that is not
 	// well formed, INTERNAL for anything else, with no host detail.
 	//
-	// buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
-	// buf:lint:ignore RPC_REQUEST_STANDARD_NAME
-	Act(ctx context.Context, in *Act, opts ...grpc.CallOption) (*ActResponse, error)
+	// On all three: FAILED_PRECONDITION for a session id that is not live
+	// (unknown, dismissed, evicted or closed), PERMISSION_DENIED when the
+	// authorize hook refuses the caller for the session's surface.
+	Act(ctx context.Context, in *ActRequest, opts ...grpc.CallOption) (*ActResponse, error)
 }
 
-type serveClient struct {
+type serveServiceClient struct {
 	cc grpc.ClientConnInterface
 }
 
-func NewServeClient(cc grpc.ClientConnInterface) ServeClient {
-	return &serveClient{cc}
+func NewServeServiceClient(cc grpc.ClientConnInterface) ServeServiceClient {
+	return &serveServiceClient{cc}
 }
 
-func (c *serveClient) Open(ctx context.Context, in *OpenRequest, opts ...grpc.CallOption) (*Snapshot, error) {
+func (c *serveServiceClient) Open(ctx context.Context, in *OpenRequest, opts ...grpc.CallOption) (*OpenResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(Snapshot)
-	err := c.cc.Invoke(ctx, Serve_Open_FullMethodName, in, out, cOpts...)
+	out := new(OpenResponse)
+	err := c.cc.Invoke(ctx, ServeService_Open_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *serveClient) Get(ctx context.Context, in *GetRequest, opts ...grpc.CallOption) (*GetResponse, error) {
+func (c *serveServiceClient) Get(ctx context.Context, in *GetRequest, opts ...grpc.CallOption) (*GetResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetResponse)
-	err := c.cc.Invoke(ctx, Serve_Get_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ServeService_Get_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-func (c *serveClient) Act(ctx context.Context, in *Act, opts ...grpc.CallOption) (*ActResponse, error) {
+func (c *serveServiceClient) Act(ctx context.Context, in *ActRequest, opts ...grpc.CallOption) (*ActResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ActResponse)
-	err := c.cc.Invoke(ctx, Serve_Act_FullMethodName, in, out, cOpts...)
+	err := c.cc.Invoke(ctx, ServeService_Act_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
 }
 
-// ServeServer is the server API for Serve service.
-// All implementations must embed UnimplementedServeServer
+// ServeServiceServer is the server API for ServeService service.
+// All implementations must embed UnimplementedServeServiceServer
 // for forward compatibility.
 //
-// Serve is the semantic transport for one surface at a time. A surface
-// has one live session on the server: Open starts it (or replaces the
-// one that is live), Get and Act use it by surface id.
-//
-// buf:lint:ignore SERVICE_SUFFIX
-type ServeServer interface {
-	// Open starts the session for a surface the host stored and returns
-	// the first snapshot. The client sends only the surface id and its
-	// hello. Errors: NOT_FOUND for an unknown surface, FAILED_PRECONDITION
-	// when the client's role set is older than the server's,
-	// INVALID_ARGUMENT when the stored surface is refused (markup,
-	// values, namespaces).
-	//
-	// buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
-	// buf:lint:ignore RPC_RESPONSE_STANDARD_NAME
-	Open(context.Context, *OpenRequest) (*Snapshot, error)
+// ServeService is the semantic transport. Open starts a session on a
+// surface the host stored and returns a session id. Get and Act use the
+// session by that id; several clients may each hold a session on one
+// surface.
+type ServeServiceServer interface {
+	// Open starts a session and returns its first snapshot. The client
+	// sends only the surface id and its hello. Errors: PERMISSION_DENIED
+	// when the host's authorize hook refuses the caller, NOT_FOUND for an
+	// unknown surface, INVALID_ARGUMENT when the server refuses the
+	// client (an old role set, markup or a namespace the role set does not
+	// allow), INTERNAL for anything else, with no host detail.
+	Open(context.Context, *OpenRequest) (*OpenResponse, error)
 	// Get returns what changed since a revision the client holds: a Diff
 	// when the server still holds the steps from that revision, else a
 	// Snapshot. A client that holds nothing omits since_revision.
@@ -139,125 +132,126 @@ type ServeServer interface {
 	// Act applies one act. A node that is no longer in the tree is not an
 	// error: the answer is `stale_snapshot`, the current tree. Errors:
 	// NOT_FOUND for a capability result whose request id is unknown or
-	// answered, FAILED_PRECONDITION for a surface that is not open or a
-	// session that is closed, INVALID_ARGUMENT for an act that is not
+	// answered, INVALID_ARGUMENT for an act the server refuses (no such
+	// action, a disabled node, a value that does not parse) or that is not
 	// well formed, INTERNAL for anything else, with no host detail.
 	//
-	// buf:lint:ignore RPC_REQUEST_RESPONSE_UNIQUE
-	// buf:lint:ignore RPC_REQUEST_STANDARD_NAME
-	Act(context.Context, *Act) (*ActResponse, error)
-	mustEmbedUnimplementedServeServer()
+	// On all three: FAILED_PRECONDITION for a session id that is not live
+	// (unknown, dismissed, evicted or closed), PERMISSION_DENIED when the
+	// authorize hook refuses the caller for the session's surface.
+	Act(context.Context, *ActRequest) (*ActResponse, error)
+	mustEmbedUnimplementedServeServiceServer()
 }
 
-// UnimplementedServeServer must be embedded to have
+// UnimplementedServeServiceServer must be embedded to have
 // forward compatible implementations.
 //
 // NOTE: this should be embedded by value instead of pointer to avoid a nil
 // pointer dereference when methods are called.
-type UnimplementedServeServer struct{}
+type UnimplementedServeServiceServer struct{}
 
-func (UnimplementedServeServer) Open(context.Context, *OpenRequest) (*Snapshot, error) {
+func (UnimplementedServeServiceServer) Open(context.Context, *OpenRequest) (*OpenResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Open not implemented")
 }
-func (UnimplementedServeServer) Get(context.Context, *GetRequest) (*GetResponse, error) {
+func (UnimplementedServeServiceServer) Get(context.Context, *GetRequest) (*GetResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Get not implemented")
 }
-func (UnimplementedServeServer) Act(context.Context, *Act) (*ActResponse, error) {
+func (UnimplementedServeServiceServer) Act(context.Context, *ActRequest) (*ActResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Act not implemented")
 }
-func (UnimplementedServeServer) mustEmbedUnimplementedServeServer() {}
-func (UnimplementedServeServer) testEmbeddedByValue()               {}
+func (UnimplementedServeServiceServer) mustEmbedUnimplementedServeServiceServer() {}
+func (UnimplementedServeServiceServer) testEmbeddedByValue()                      {}
 
-// UnsafeServeServer may be embedded to opt out of forward compatibility for this service.
-// Use of this interface is not recommended, as added methods to ServeServer will
+// UnsafeServeServiceServer may be embedded to opt out of forward compatibility for this service.
+// Use of this interface is not recommended, as added methods to ServeServiceServer will
 // result in compilation errors.
-type UnsafeServeServer interface {
-	mustEmbedUnimplementedServeServer()
+type UnsafeServeServiceServer interface {
+	mustEmbedUnimplementedServeServiceServer()
 }
 
-func RegisterServeServer(s grpc.ServiceRegistrar, srv ServeServer) {
-	// If the following call panics, it indicates UnimplementedServeServer was
+func RegisterServeServiceServer(s grpc.ServiceRegistrar, srv ServeServiceServer) {
+	// If the following call panics, it indicates UnimplementedServeServiceServer was
 	// embedded by pointer and is nil.  This will cause panics if an
 	// unimplemented method is ever invoked, so we test this at initialization
 	// time to prevent it from happening at runtime later due to I/O.
 	if t, ok := srv.(interface{ testEmbeddedByValue() }); ok {
 		t.testEmbeddedByValue()
 	}
-	s.RegisterService(&Serve_ServiceDesc, srv)
+	s.RegisterService(&ServeService_ServiceDesc, srv)
 }
 
-func _Serve_Open_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ServeService_Open_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(OpenRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ServeServer).Open(ctx, in)
+		return srv.(ServeServiceServer).Open(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Serve_Open_FullMethodName,
+		FullMethod: ServeService_Open_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ServeServer).Open(ctx, req.(*OpenRequest))
+		return srv.(ServeServiceServer).Open(ctx, req.(*OpenRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Serve_Get_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+func _ServeService_Get_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ServeServer).Get(ctx, in)
+		return srv.(ServeServiceServer).Get(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Serve_Get_FullMethodName,
+		FullMethod: ServeService_Get_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ServeServer).Get(ctx, req.(*GetRequest))
+		return srv.(ServeServiceServer).Get(ctx, req.(*GetRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-func _Serve_Act_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(Act)
+func _ServeService_Act_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ActRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
 	if interceptor == nil {
-		return srv.(ServeServer).Act(ctx, in)
+		return srv.(ServeServiceServer).Act(ctx, in)
 	}
 	info := &grpc.UnaryServerInfo{
 		Server:     srv,
-		FullMethod: Serve_Act_FullMethodName,
+		FullMethod: ServeService_Act_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(ServeServer).Act(ctx, req.(*Act))
+		return srv.(ServeServiceServer).Act(ctx, req.(*ActRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
-// Serve_ServiceDesc is the grpc.ServiceDesc for Serve service.
+// ServeService_ServiceDesc is the grpc.ServiceDesc for ServeService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
-var Serve_ServiceDesc = grpc.ServiceDesc{
-	ServiceName: "gooey.serve.v1.Serve",
-	HandlerType: (*ServeServer)(nil),
+var ServeService_ServiceDesc = grpc.ServiceDesc{
+	ServiceName: "gooey.serve.v1.ServeService",
+	HandlerType: (*ServeServiceServer)(nil),
 	Methods: []grpc.MethodDesc{
 		{
 			MethodName: "Open",
-			Handler:    _Serve_Open_Handler,
+			Handler:    _ServeService_Open_Handler,
 		},
 		{
 			MethodName: "Get",
-			Handler:    _Serve_Get_Handler,
+			Handler:    _ServeService_Get_Handler,
 		},
 		{
 			MethodName: "Act",
-			Handler:    _Serve_Act_Handler,
+			Handler:    _ServeService_Act_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

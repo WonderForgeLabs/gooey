@@ -71,6 +71,22 @@ export interface OpenRequest {
     hello?: Hello;
 }
 /**
+ * @generated from protobuf message gooey.serve.v1.OpenResponse
+ */
+export interface OpenResponse {
+    /**
+     * Names the session in Get and Act. It is unguessable: the server
+     * makes it from 128 random bits. A client keeps it secret.
+     *
+     * @generated from protobuf field: string session_id = 1
+     */
+    sessionId: string;
+    /**
+     * @generated from protobuf field: gooey.serve.v1.Snapshot snapshot = 2
+     */
+    snapshot?: Snapshot;
+}
+/**
  * Surface identifies the served surface a tree belongs to.
  *
  * @generated from protobuf message gooey.serve.v1.Surface
@@ -92,12 +108,6 @@ export interface Surface {
      * @generated from protobuf field: int64 version = 3
      */
     version: bigint;
-    /**
-     * Changes when the surface's state changes.
-     *
-     * @generated from protobuf field: int64 revision = 4
-     */
-    revision: bigint;
 }
 /**
  * States are the flags a client shows or announces.
@@ -404,9 +414,9 @@ export interface Diff {
  */
 export interface GetRequest {
     /**
-     * @generated from protobuf field: string surface_id = 1
+     * @generated from protobuf field: string session_id = 1
      */
-    surfaceId: string;
+    sessionId: string;
     /**
      * The revision the client holds. Absent means the client holds no
      * tree.
@@ -447,12 +457,28 @@ export interface GetResponse {
 export interface Dismissed {
 }
 /**
+ * @generated from protobuf message gooey.serve.v1.ActRequest
+ */
+export interface ActRequest {
+    /**
+     * @generated from protobuf field: string session_id = 1
+     */
+    sessionId: string;
+    /**
+     * @generated from protobuf field: gooey.serve.v1.Act act = 2
+     */
+    act?: Act;
+}
+/**
  * Act is one thing a client did on a surface.
  *
  * @generated from protobuf message gooey.serve.v1.Act
  */
 export interface Act {
     /**
+     * Optional: the session knows its surface. When set it must be the
+     * session's surface.
+     *
      * @generated from protobuf field: string surface_id = 1
      */
     surfaceId: string;
@@ -684,13 +710,66 @@ class OpenRequest$Type extends MessageType<OpenRequest> {
  */
 export const OpenRequest = new OpenRequest$Type();
 // @generated message type with reflection information, may provide speed optimized methods
+class OpenResponse$Type extends MessageType<OpenResponse> {
+    constructor() {
+        super("gooey.serve.v1.OpenResponse", [
+            { no: 1, name: "session_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 2, name: "snapshot", kind: "message", T: () => Snapshot }
+        ]);
+    }
+    create(value?: PartialMessage<OpenResponse>): OpenResponse {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.sessionId = "";
+        if (value !== undefined)
+            reflectionMergePartial<OpenResponse>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: OpenResponse): OpenResponse {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* string session_id */ 1:
+                    message.sessionId = reader.string();
+                    break;
+                case /* gooey.serve.v1.Snapshot snapshot */ 2:
+                    message.snapshot = Snapshot.internalBinaryRead(reader, reader.uint32(), options, message.snapshot);
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: OpenResponse, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* string session_id = 1; */
+        if (message.sessionId !== "")
+            writer.tag(1, WireType.LengthDelimited).string(message.sessionId);
+        /* gooey.serve.v1.Snapshot snapshot = 2; */
+        if (message.snapshot)
+            Snapshot.internalBinaryWrite(message.snapshot, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message gooey.serve.v1.OpenResponse
+ */
+export const OpenResponse = new OpenResponse$Type();
+// @generated message type with reflection information, may provide speed optimized methods
 class Surface$Type extends MessageType<Surface> {
     constructor() {
         super("gooey.serve.v1.Surface", [
             { no: 1, name: "id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 2, name: "kind", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
-            { no: 3, name: "version", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
-            { no: 4, name: "revision", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 3, name: "version", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<Surface>): Surface {
@@ -698,7 +777,6 @@ class Surface$Type extends MessageType<Surface> {
         message.id = "";
         message.kind = "";
         message.version = 0n;
-        message.revision = 0n;
         if (value !== undefined)
             reflectionMergePartial<Surface>(this, message, value);
         return message;
@@ -716,9 +794,6 @@ class Surface$Type extends MessageType<Surface> {
                     break;
                 case /* int64 version */ 3:
                     message.version = reader.int64().toBigInt();
-                    break;
-                case /* int64 revision */ 4:
-                    message.revision = reader.int64().toBigInt();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -741,9 +816,6 @@ class Surface$Type extends MessageType<Surface> {
         /* int64 version = 3; */
         if (message.version !== 0n)
             writer.tag(3, WireType.Varint).int64(message.version);
-        /* int64 revision = 4; */
-        if (message.revision !== 0n)
-            writer.tag(4, WireType.Varint).int64(message.revision);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -1575,13 +1647,13 @@ export const Diff = new Diff$Type();
 class GetRequest$Type extends MessageType<GetRequest> {
     constructor() {
         super("gooey.serve.v1.GetRequest", [
-            { no: 1, name: "surface_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 1, name: "session_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
             { no: 2, name: "since_revision", kind: "scalar", opt: true, T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
         ]);
     }
     create(value?: PartialMessage<GetRequest>): GetRequest {
         const message = globalThis.Object.create((this.messagePrototype!));
-        message.surfaceId = "";
+        message.sessionId = "";
         if (value !== undefined)
             reflectionMergePartial<GetRequest>(this, message, value);
         return message;
@@ -1591,8 +1663,8 @@ class GetRequest$Type extends MessageType<GetRequest> {
         while (reader.pos < end) {
             let [fieldNo, wireType] = reader.tag();
             switch (fieldNo) {
-                case /* string surface_id */ 1:
-                    message.surfaceId = reader.string();
+                case /* string session_id */ 1:
+                    message.sessionId = reader.string();
                     break;
                 case /* optional int64 since_revision */ 2:
                     message.sinceRevision = reader.int64().toBigInt();
@@ -1609,9 +1681,9 @@ class GetRequest$Type extends MessageType<GetRequest> {
         return message;
     }
     internalBinaryWrite(message: GetRequest, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
-        /* string surface_id = 1; */
-        if (message.surfaceId !== "")
-            writer.tag(1, WireType.LengthDelimited).string(message.surfaceId);
+        /* string session_id = 1; */
+        if (message.sessionId !== "")
+            writer.tag(1, WireType.LengthDelimited).string(message.sessionId);
         /* optional int64 since_revision = 2; */
         if (message.sinceRevision !== undefined)
             writer.tag(2, WireType.Varint).int64(message.sinceRevision);
@@ -1723,6 +1795,60 @@ class Dismissed$Type extends MessageType<Dismissed> {
  * @generated MessageType for protobuf message gooey.serve.v1.Dismissed
  */
 export const Dismissed = new Dismissed$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class ActRequest$Type extends MessageType<ActRequest> {
+    constructor() {
+        super("gooey.serve.v1.ActRequest", [
+            { no: 1, name: "session_id", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 2, name: "act", kind: "message", T: () => Act }
+        ]);
+    }
+    create(value?: PartialMessage<ActRequest>): ActRequest {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.sessionId = "";
+        if (value !== undefined)
+            reflectionMergePartial<ActRequest>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: ActRequest): ActRequest {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* string session_id */ 1:
+                    message.sessionId = reader.string();
+                    break;
+                case /* gooey.serve.v1.Act act */ 2:
+                    message.act = Act.internalBinaryRead(reader, reader.uint32(), options, message.act);
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: ActRequest, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* string session_id = 1; */
+        if (message.sessionId !== "")
+            writer.tag(1, WireType.LengthDelimited).string(message.sessionId);
+        /* gooey.serve.v1.Act act = 2; */
+        if (message.act)
+            Act.internalBinaryWrite(message.act, writer.tag(2, WireType.LengthDelimited).fork(), options).join();
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message gooey.serve.v1.ActRequest
+ */
+export const ActRequest = new ActRequest$Type();
 // @generated message type with reflection information, may provide speed optimized methods
 class Act$Type extends MessageType<Act> {
     constructor() {
@@ -1888,10 +2014,10 @@ class ActResponse$Type extends MessageType<ActResponse> {
  */
 export const ActResponse = new ActResponse$Type();
 /**
- * @generated ServiceType for protobuf service gooey.serve.v1.Serve
+ * @generated ServiceType for protobuf service gooey.serve.v1.ServeService
  */
-export const Serve = new ServiceType("gooey.serve.v1.Serve", [
-    { name: "Open", options: {}, I: OpenRequest, O: Snapshot },
+export const ServeService = new ServiceType("gooey.serve.v1.ServeService", [
+    { name: "Open", options: {}, I: OpenRequest, O: OpenResponse },
     { name: "Get", options: {}, I: GetRequest, O: GetResponse },
-    { name: "Act", options: {}, I: Act, O: ActResponse }
+    { name: "Act", options: {}, I: ActRequest, O: ActResponse }
 ]);
