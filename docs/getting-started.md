@@ -413,8 +413,11 @@ What changed relative to the step 1 loop:
   callback, which sends it over `swaps` so the loop attaches it on the
   UI goroutine. Only the attach is on the right goroutine: the build —
   binding resolution included — already touched the property graph off
-  it, which the confinement rule forbids. On an `embed.FS`, ModTimes
-  never change and the same call is a natural no-op.
+  it, which the confinement rule forbids. That is a defect in `Watch`,
+  tracked as [#609](https://github.com/WonderForgeLabs/gooey/issues/609)
+  (check that it is still open); step 5 shows the safe shape, where
+  the watcher only signals and the loop calls `Load`. On an `embed.FS`,
+  ModTimes never change and the same call is a natural no-op.
 
 The `swaps` channel is this hand-rolled loop's mechanism, not the
 framework's. In a `gooey.App` program the whole arrangement is

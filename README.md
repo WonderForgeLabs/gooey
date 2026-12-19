@@ -87,8 +87,9 @@ if err := app.Run(context.Background()); err != nil {
 
 That is the whole main function. ctrl+c quits (only if no component
 claimed it); `SIGINT`/`SIGTERM` restore the terminal and exit 128+n
-after a bounded shutdown hook; `SIGWINCH` resizes and repaints; ctrl+z
-restores, stops and comes back intact; a panic restores the terminal
+after a bounded shutdown hook; `SIGWINCH` resizes and repaints; an
+external `SIGTSTP` restores, stops and comes back intact (raw mode turns
+signal keys off, so ctrl+z is an ordinary key); a panic restores the terminal
 BEFORE printing its stack, so a crash is readable. `app.Suspend(fn)`
 hands the terminal to a child process and takes it back — the demo
 browser launches every demo that way. The signal story is spelled out
