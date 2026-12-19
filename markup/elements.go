@@ -1149,7 +1149,7 @@ var defToggle = &ElementDef{
 var defSegmented = &ElementDef{
 	Name:  "Segmented",
 	Icon:  "list-selection",
-	Seed:  "<Segmented Options=\"One,Two\" Selected=\"{{.Selected}}\"/>",
+	Seed:  "<Segmented Options=\"One|Two\" Selected=\"{{.Selected}}\"/>",
 	Proto: &components.Segmented{},
 	Known: true,
 	Attrs: []AttrSpec{
