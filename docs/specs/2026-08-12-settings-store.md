@@ -1,6 +1,6 @@
 # Settings: external state as bindable properties
 
-Status: implemented (`settings/`, `cmd/settingsdemo`), landed in [PR #233](https://github.com/WonderForgeLabs/gooey/pull/233)
+Status: implemented (paths predate the 2026-08-15 rename — see `docs/specs/2026-08-15-apps-rename.md`; `cmd/settingsdemo` is now `cmd/prefs`) (`settings/`, `cmd/settingsdemo`), landed in [PR #233](https://github.com/WonderForgeLabs/gooey/pull/233)
 
 ## The ask
 

@@ -302,10 +302,13 @@ which is why the packing matters. Those pools are shared with production
 workloads and do not autoscale, so a leg per module meant 25 pods per
 push. `.github/workflows/ci.yml` carries the per-job tier reasoning. The secondary
 guard is narrower than it reads, too: `TestCLAUDEMDNamesNoDeletedModule`
-checks only namespaces in its own `moduleNamespaces` list, which predates
-the `apps/` move and does not include it — so an app module named here and
-then renamed leaves this paragraph pointing at nothing, and nothing goes
-red (tracked in [#316](https://github.com/WonderForgeLabs/gooey/issues/316)).
+checks only `namespace/name` references whose namespace is in
+`moduleNamespaces` — a literal list unioned with every namespace discovery
+finds, so `apps/` has been covered since
+[#316](https://github.com/WonderForgeLabs/gooey/issues/316). A
+single-segment module (`paint`, `mcp`, `grpc`) carries no prefix it can
+see, so renaming one leaves this file pointing at nothing, and nothing
+goes red.
 
 ## Invariants
 
@@ -710,15 +713,18 @@ already been wrong about one.
 
 ## Traps
 
-**`go build ./...` writes 25 executables into the repo root**, one per main
-package under `cmd/` and `docs/learn/examples/`, named after its directory —
-and each nested module does the same in its own root, for 38 in all.
-`.gitignore` now covers every one, but only because the block is
-**generated**: the hand-maintained version it replaced listed 18 entries
-covering 16 of the 38, two of them naming repo-root paths no build has ever
-produced. Regenerate it (the command is in a comment above the block) after
-adding, renaming or removing any main package; a substring edit cannot
-maintain it. Use `go vet ./...` for a whole-repo check, or
+**A single-package `go build` drops an executable into the current
+directory**, named after the package's directory — `go build ./cmd/<name>`
+from the repo root writes `<name>` there, and the same build inside a
+nested module writes it into that module's root. `go build ./...` writes
+nothing: a multi-package build discards its results. `.gitignore` covers
+those binaries only as of the block's last regeneration, and nothing
+checks that it is current. The block is **generated**: the
+hand-maintained version it replaced listed 18 entries covering 16 of the
+38 main packages the tree held then, two of them naming repo-root paths
+no build has ever produced. Regenerate it (the command is in a comment
+above the block) after adding, renaming or removing any main package; a
+substring edit cannot maintain it. Use `go vet ./...` for a whole-repo check, or
 `go build -o /tmp/gooey-bin/ ./...` when you actually want binaries; `-o`
 accepts a directory for a multi-package build and leaves the tree clean.
 
@@ -791,13 +797,12 @@ sweep, MANY readers across the tree still build a row or a screen from
 the root suite reddens when a new one appears. Named by PROPERTY rather
 than by module and symbol, for two reasons: a single example read as
 *the* live exception where the real population is an order of magnitude
-larger, and a module-and-symbol name here is one nothing checks —
-`TestCLAUDEMDNamesNoDeletedModule` reads only its own
-`moduleNamespaces` list, which predates the `apps/` move
-([#316](https://github.com/WonderForgeLabs/gooey/issues/316)), and no
-guard resolves a symbol at all. Naming one anyway inside the sentence
-that says so leaves it exactly as unchecked as the sentence claims,
-which is where a stale citation starts; the derivation and its examples
+larger, and a module-and-symbol name here would be checked for the
+wrong thing — `TestCLAUDEMDNamesNoDeletedModule` and
+`TestEveryCitedSymbolResolves` can at most prove the module and the
+name still exist, not that the site still hand-rolls the loop. Naming
+one anyway would stay green the day that site is fixed, which is where
+a stale citation starts; the derivation and its examples
 are in item 7 of `docs/specs/2026-08-27-display-width.md`. That is the same silent
 shape this paragraph opens by describing, which is why the rule is
 written with its exception rather than as an absolute: an unqualified
@@ -835,7 +840,7 @@ needs justifying rather than updating.
 `gooey.Command(...)` or `gooey.NewCommand(...).When(canProp)`. Never test
 one with `!= nil`; use `gooey.CanExecute(a)` (`input.go:49`), which is
 nil-tolerant and also consults `CanExecute()`. A disabled binding keeps
-bubbling rather than being consumed (`input.go:786` — the `CanExecute`
+bubbling rather than being consumed (`input.go:816` — the `CanExecute`
 conjunct simply falls through to the next binding, then the next
 ancestor).
 
@@ -849,7 +854,8 @@ Spinner, and ProgressBar all delegate to it (`components/timer.go:55`,
 writing their own
 `done`/`stopped` channels. `gooey.Delays` (`startable.go:80`) owns the same
 contract for a group of one-shot delays that stop together — Tooltip and
-ToastHost embed it (`components/tooltip.go:65`, `components/toast.go:47`) for
+ToastHost each hold one as a field (`components/tooltip.go:66`,
+`components/toast.go:55`) for
 per-hover shows and per-toast dismissals, where the count in flight is
 unbounded and a single ticker doesn't fit. It was written out by hand in
 seven controls until

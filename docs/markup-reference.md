@@ -38,7 +38,7 @@ Every file has exactly one `<Gooey>` root with exactly one child:
 </Gooey>
 ```
 
-Both rules are enforced at build time. The default `xmlns` attribute is decorative versioning — the parser ignores its value. **Prefixed** namespaces are not decorative: they declare handler namespaces and gooey's language-services namespace, and are captured per document into a prefix → URI table (see [handler namespaces](#handler-namespaces) and [declared properties](#declared-properties-xproperty)).
+The one-child rule is enforced at build time. The one-root rule is **not yet**: the parser keeps the *last* top-level element, so a file holding two `<Gooey>` roots silently builds the second, and it swallows the XML decoder's errors — a syntax error after the root closes is ignored, and one inside the tree surfaces only as `markup: no root element`, with no line or position (tracked in [#590](https://github.com/WonderForgeLabs/gooey/issues/590)). The default `xmlns` attribute is decorative versioning — the parser ignores its value. **Prefixed** namespaces are not decorative: they declare handler namespaces and gooey's language-services namespace, and are captured per document into a prefix → URI table (see [handler namespaces](#handler-namespaces) and [declared properties](#declared-properties-xproperty)).
 
 For an expression prefix, a declaration may sit on **any** element, not only on `<Gooey>`. Every such `xmlns:` attribute in the file is merged into one flat, document-wide table in document order, and the last declaration of a prefix wins. This is deliberately **not** XML's subtree scoping: a prefix declared on a button three levels down is usable by a sibling above it, and redeclaring a prefix lower in the file changes it for the whole document rather than for that subtree. Putting every declaration on `<Gooey>` is the convention and what every example here does; the rule matters because the designer does not always do it. The `<Gooey>` envelope is not part of the document model the designer edits, so an expression prefix it reads off the envelope is written back down onto the user's **root element**, and the files it saves depend on that being document-wide. What moves down is exactly that: a **prefixed expression** declaration. Everything else stays where the author wrote it — `xmlns:x`, which is an element prefix and needs XML scoping (below); the unprefixed default `xmlns`, which `carryDeclarations` never matches and the envelope keeps (`TestTheUnprefixedDeclarationStaysOnTheEnvelope`); and a prefix the file declares at both levels, where moving one would silently change which declaration wins.
 
@@ -68,7 +68,7 @@ Hosts read it with `markup.ReadPageSettings`, which parses the root and no furth
 
 The same axis from the other side. `Graphics` forces a protocol from inside one document; `Variant` picks a *different document* per protocol. Set `ctx.Variant` to the resolved encoder name — `kitty`, `sixel`, `iterm2`, or `cells` where there is no pixel plane — and `Load(fsys, "page.gooey", ctx)` resolves to `page.sixel.gooey` when that sibling exists and to `page.gooey` when it does not. The suffix goes before the extension so the files sort together. UserControls and Includes specialize the same way: ship `card.sixel.gooey` beside `card.gooey` and the instantiation site is unchanged.
 
-Set it **after** capability detection (`App.Graphics().Name()`) — before the probe answers, the honest name is unknown and the base document is right. Empty, the default, disables the lookup entirely. A missing variant is the ordinary case, not an error, which is what makes the axis cheap to adopt one page at a time. `markup.Page` watches every variant name including ones not yet written, so *creating* `page.kitty.gooey` hot-reloads. (The `Variant` doc comment's own list of compliant files keeps going stale — [#260](https://github.com/WonderForgeLabs/gooey/issues/260).)
+Set it **after** capability detection (`app.Composer().Graphics()`, then `.Name()`; a nil encoder means `cells`) — before the probe answers, the honest name is unknown and the base document is right. Empty, the default, disables the lookup entirely. A missing variant is the ordinary case, not an error, which is what makes the axis cheap to adopt one page at a time. `markup.Page` watches every variant name including ones not yet written, so *creating* `page.kitty.gooey` hot-reloads.
 
 ## Built-in elements
 
@@ -298,7 +298,7 @@ A missing `Rows` or `Cols` attribute defaults to a single star track. Star space
 
 (from `cmd/finder/finder.gooey`)
 
-Grids nest — `cmd/reader/reader.gooey` puts a `Cols="26,1*,2*"` grid inside row 0 of a `Rows="*,Auto"` grid. Row/col indexes and spans are clamped to the defined tracks; a span of 0 means 1.
+Grids nest — `cmd/reader/reader.gooey` puts a `Cols="26,1*"` grid inside row 0 of a `Rows="*,Auto"` grid, and a third, `Rows="*,*"` grid in that grid's column 1. Row/col indexes and spans are clamped to the defined tracks; a span of 0 means 1.
 
 ### VStack and HStack
 
@@ -346,7 +346,7 @@ Indenting the document does *not* indent a body — the file's indentation lands
 
 (from `cmd/markuplog/logview.gooey`)
 
-Multi-line output comes from newlines in the bound value, not from markup structure.
+Multi-line output comes from newlines in the content — a bound value's, or a literal body's. A body that wraps across lines has only its leading and trailing whitespace trimmed: its interior line breaks are kept, and so is the indentation of every line after the first, so a literal multi-line `<Text>` renders several lines, indentation included.
 
 ### Button
 
@@ -402,7 +402,7 @@ A declared gesture — a non-visual element:
 Attachment and scoping semantics: a KeyBinding is never laid out or painted. The builder hangs it off its parent element as an attachment (any element that embeds `gooey.Base` can host one — a Grid, Border, stack, or custom component). Key dispatch starts at the focused component and walks up its ancestor chain to the root; at each level the KeyBindings attached there are matched first, then any **behaviour attachments** that handle keys (`<TypeAhead>`), then that component's own key handler. So:
 
 - A binding declared on the page root is effectively global — every focused component's chain passes through the root. The `q`/`esc`/`ctrl+c` bindings in `cmd/reader/reader.gooey` work this way.
-- A binding declared inside a control fires only while focus is inside that control. `cmd/reader/storylist.gooey` attaches `<KeyBinding Gesture="enter" Command="{{.Open}}"/>` to the story pane's Border, so enter opens a story only while that pane has focus.
+- A binding declared inside a control fires only while focus is inside that control. A `<KeyBinding Gesture="enter" Command="{{.Open}}"/>` attached to a list pane's `Border` opens an item only while that pane has focus. (`cmd/reader/storylist.gooey` gets the same effect without a binding: it hands `Open` to `<ItemsView Activate>`, which the list itself runs on enter.)
 - The first consumer stops propagation, and unconsumed `tab`/`shift+tab` move focus — so either can be overridden by binding or handling it.
 
 Before any of that, the event **tunnels**: every ancestor from the root down to the focused component that implements `gooey.PreviewKeyHandler` is offered the event first, and the first to take it ends the dispatch — no target handling, no bubbling, no bindings. `gooey.PreviewMouseHandler` does the same for pointer events. This is the parent-veto mechanism: a modal scrim swallows what is aimed at the layer underneath without any of those components being consulted. The full order is **tunnel down → target and bubble up (bindings, then attachment handlers, then the component's handler at each level) → app fallbacks**.
@@ -559,8 +559,9 @@ Space, enter and a click on the label flip it. What makes it a *rocker* rather t
 
 | Attribute | Meaning |
 |---|---|
-| `Options` | **Required.** Either a literal pipe-separated list (`Options="Day \| Week \| Month"`, whitespace trimmed) or a binding to a `*prop.Property[[]string]`. |
+| `Options` | **Required.** Either a literal pipe-separated list (`Options="Day \| Week \| Month"`, whitespace trimmed) or a binding to a `*prop.Property[[]string]`. Only `\|` separates — the designer palette's own seed writes `Options="One,Two"` and so inserts a single segment labelled `One,Two` (tracked in [#589](https://github.com/WonderForgeLabs/gooey/issues/589)). |
 | `Selected` | **Required binding** to a `*prop.Property[int]`, clamped into range on read. |
+| `Hovered` | Optional binding to a `*prop.Property[int]` that the control **writes**: the segment under the pointer, `-1` outside. Bind-only — a literal would discard every write. Bind it to drive a `Tooltip` over wordless segments ([#398](https://github.com/WonderForgeLabs/gooey/issues/398)). |
 | `Changed` | Optional command, run after the selection moves. |
 | `Wrap` | `"false"` stops the selection at the ends, restoring `Toggle`'s rocker rule. Absent cycles, and so does `"true"`. Any other spelling — `"1"`, `"yes"`, an empty value — is a load error, not a silent false. |
 | `Style` | Named style or a bound style. |
@@ -690,7 +691,7 @@ They are nonetheless **declared elements** with the exhaustive attribute surface
 | `<MenuItem Text="…">` | One entry. Required unless `Separator="true"`. Takes the same mnemonic marker as `Title`; while the menu is open, typing the letter activates the item. |
 | `MenuItem Command` | Resolved like `Click` — a binding or a bare handler name. Absent is inert: activating just closes the menu. A conditional command (`Cmd.When`) paints the item `Dim` and refuses activation while its condition says no; the condition is read while painting, so the flip repaints the open dropdown by itself. |
 | `MenuItem Gesture` | A **display hint** in the gesture syntax, validated by `input.ParseGesture` at load (a typo is a load error) and shown right-aligned in the canonical spelling. It does not bind the key — declare a `KeyBinding` for that. |
-| `MenuItem Separator` | A bool — `"true"`, `"1"`, `"T"` and the rest of Go's spellings — and anything unreadable is a load error rather than a silently ordinary item. It draws a rule instead of an item, and it carries **nothing else**: `Text`, `Gesture`, `Checked`, `Command`, `Icon` and `IconRune` on a separator are load errors. A separator draws none of them, and an accepted-then-ignored attribute is the silent drop this vocabulary exists to refuse. |
+| `MenuItem Separator` | `"true"` or `"false"`, written literally — the house bool grammar ([PR #470](https://github.com/WonderForgeLabs/gooey/pull/470)) — and any other value (`"1"`, `"T"`, an empty one) is a load error rather than a silently ordinary item. It draws a rule instead of an item, and it carries **nothing else**: `Text`, `Gesture`, `Checked`, `Command`, `Icon` and `IconRune` on a separator are load errors. A separator draws none of them, and an accepted-then-ignored attribute is the silent drop this vocabulary exists to refuse. |
 | `MenuItem Icon` / `IconRune` | The item's leading picture, in the framework's usual two tiers — **except that here the two tiers draw different things, not the same thing at two fidelities.** Elsewhere the cell-plane fallback is a halfblock rendering of the same image; a dropdown row is one cell tall, so that is two vertical samples for the whole glyph, and [#400](https://github.com/WonderForgeLabs/gooey/issues/400) measured two clearly different icons arriving as the same uniform `▀`. So `Icon` is drawn only where the terminal has a graphics protocol, and `IconRune` is what everywhere else shows — a glyph you choose, not a degraded picture. **Set both — an `Icon` without an `IconRune` is a load error.** The gutter is reserved whether or not a protocol exists, so an item carrying only the picture draws three blank columns on every terminal that has none, for the life of the program. `IconRune` alone is fine: the cell tier is a complete item, and only the pixel tier needs a partner. `Icon` is a **path in the page's own FS**, the same assets `<Image Src>` loads from, and unlike `Image` it takes no binding: `MenuItem.Icon` is a plain field read while painting, so a bound handle would be sampled once at load and never update, and it is refused at load rather than frozen at runtime. `IconRune` is exactly one glyph — a two-cell emoji is fine, two glyphs are a load error. A menu holding **any** icon gives *every* item a three-column gutter, whether or not a protocol exists, so the dropdown measures the same either way and does not reflow when the capability probe answers. |
 | `MenuItem Checked` | A bound **read** of a bool handle — source or computed — and bind-only: a literal `Checked="true"` is a load error, because a check that cannot change is a rule, not state. Not two-way, and the difference matters: unlike `Checkbox`/`Toggle`, nothing writes back through this binding. The write path is the item's own `Command`, which is why pointing `Checked` at a `prop.NewComputed` derived from that state is the intended shape — a check nothing can set by accident. Point it at the same state the item's `Command` (and any `KeyBinding` for the same action) writes, so the box and the key have one source between them rather than two that drift. It is read while the dropdown paints, so a flip from anywhere repaints the open dropdown and nothing else. A menu holding **any** checkable item gives *every* item a leading column, so plain items stay aligned instead of stepping one cell left. |
 | `Style` | Bar and dropdown style. Named or bound. |
@@ -1147,7 +1148,7 @@ Unknown attributes are a **load error**, as they now are on every element: a mis
 
 **Args and env are property elements.** `Args="worker.py --queue my-queue"` is lossy the moment an argument contains a space, and XML attributes have already spent both quote characters. One `<Arg>` per argument, document order preserved, no escaping; `<Var>` names are literal and `<Var>` values bind like any other text attribute. Both are consumed as data, so they never enter the visual tree. There is no shell anywhere — `Path` plus the `<Arg>` list is an argv, and nothing re-parses it.
 
-**An `<Arg>` body is whitespace-significant.** `<Arg>` takes its argument from its body, so it follows the same rule as `<Text>` (see [Text](#text)): a one-line body is kept verbatim, leading and trailing spaces included. `<Arg>  --lead</Arg>` passes `"  --lead"`, not `"--lead"`. That is deliberate — an argv token is exactly the kind of literal a loader must not quietly rewrite — but it means a stray space inside the tags reaches the child process. A body that wraps across lines is unindented and joined, as everywhere else.
+**An `<Arg>` body is whitespace-significant.** `<Arg>` takes its argument from its body, so it follows the same rule as `<Text>` (see [Text](#text)): a one-line body is kept verbatim, leading and trailing spaces included. `<Arg>  --lead</Arg>` passes `"  --lead"`, not `"--lead"`. That is deliberate — an argv token is exactly the kind of literal a loader must not quietly rewrite — but it means a stray space inside the tags reaches the child process. A body that wraps across lines has only its leading and trailing whitespace trimmed, as everywhere else — its interior line breaks and indentation are kept, so a multi-line `<Arg>` passes the child **one** token with a newline inside it.
 
 **Bindings in `<Arg>` and `<Var Value>` are snapshots**, read once when the child starts. Changing the property afterwards does not restart the child — an argv is a value a process was launched with, not one it observes. This is what lets a declaration depend on something only Go knows (an MCP endpoint that is not knowable until the listener is bound): the app puts it in a property, the document binds it.
 
@@ -1254,8 +1255,8 @@ Each `{{.Path}}` must resolve to a live handle or a plain value of a **formattab
 | `*prop.Property[int]`, `[int64]` | `int`, `int64` | `strconv.Itoa` / `FormatInt` |
 | `*prop.Property[float64]` | `float64` | `strconv.FormatFloat(…, 'f', -1, 64)` |
 | `*prop.Property[bool]` | `bool` | `"true"` / `"false"` |
-| `*prop.Property[time.Duration]` | — | `Duration.String()` |
-| `*prop.Property[render.Color]` | — | `#rrggbb` |
+| `*prop.Property[time.Duration]` | `time.Duration` | `Duration.String()` |
+| `*prop.Property[render.Color]` | `render.Color` | `#rrggbb` |
 
 A handle stays live; a plain value is a static splice. There is exactly **one** float spelling — `'f'`, shortest round-trip — and it is deliberately not configurable here: a format string in an attribute is a second templating language. The same table backs handler arguments (`Arg.String`), so a value formats identically wherever it appears.
 
@@ -1269,7 +1270,7 @@ A predicate grammar whose result is **always `bool`**, so a page can say "hidden
 
 ```xml
 <Text Visibility="{{not .Empty}}">rows</Text>
-<Button IsEnabled="{{and (eq .Name ``) (eq .Email ``)}}" Content="Save"/>
+<Text Visibility="{{and (eq .Name ``) (eq .Email ``)}}">fill in a name or an email</Text>
 ```
 
 | Form | Arity |
@@ -1285,7 +1286,7 @@ Everything resolvable fails at **load**: arity, operand types, an unknown operat
 
 The handle is a `prop.NewComputed`, so operand reads happen inside its evaluation and become dependencies — a conditional costs exactly what the equivalent hand-written computed costs, and repaints exactly its readers.
 
-**A conditional is one-way.** `Set` on a computed panics, so `Checked="{{not .X}}"` on a Checkbox loads, paints, and panics on the first click. This is inherited, not introduced — `Checked="{{.AnyComputedBool}}"` has always done the same — and the fix belongs in the two-way binders. Use conditionals on one-way attributes: `Visibility`, `IsEnabled`, and the like.
+**A conditional is one-way.** `Set` on a computed panics, so `Checked="{{not .X}}"` on a Checkbox loads, paints, and panics on the first click. This is inherited, not introduced — `Checked="{{.AnyComputedBool}}"` has always done the same — and the fix belongs in the two-way binders. Use conditionals on one-way attributes: `Visibility`, and any other bool the component only reads. There is no `IsEnabled` attribute — disabling goes through a command's `CanExecute`, `gooey.NewCommand(run).When(cond)` (see [conditional commands](#conditional-commands)).
 
 Deliberately **excluded**: ordering (`lt`/`gt`/…), which is meaningless over bool and whose operand types stop being obvious from the name; `float64` in `eq`/`ne`, because exact float equality is a bug in almost every document that would write it; text output (`{{if}}`/`{{else}}` around markup), which would be a build-time tree transformation and a second answer to "what is my element vocabulary"; and bare-word operands, so that "read this property" has one spelling across all three grammars.
 
@@ -1386,12 +1387,15 @@ Nothing in the provider knows which components display the result. The `Set` dir
 | `gooey.dev/handlers/temporal` | `handlers/temporal` (separate module) | ` Activity `Name` .Arg` — a Temporal standalone activity |
 | `gooey.dev/handlers/temporal/workflow` | `handlers/temporal` (separate module) | `` Signal `name` [args…] `` — signal ONE workflow: ``{{wf:Signal `approve` \| into .Notice}}``; conventional prefix `wf:`. The registration names the workflow ID, so served markup can signal that workflow and nothing else; the optional `into` receives a delivery receipt (`"ERROR: …"` on failure). Ground truth: `handlers/temporal/workflowui.go` |
 | `gooey.dev/handlers/exec` | `handlers/exec` (separate module) | `` Run `name` [options] [args…] `` — an allowlisted local command; conventional prefix `sys:` |
+| `gooey.dev/handlers/prop` | `handlers/prop` | `` Set .P `value` ``, `Toggle .B`, `` Add .N `delta` `` — mutate a page property in place, inline on the UI goroutine, with a no-op write skipped; conventional prefix `prop:` |
 
-All of them deliver failures into the same target as an `"ERROR: …"` string in v1, so a page can show what went wrong without a second binding.
+All of them but `prop` deliver failures into the same target as an `"ERROR: …"` string in v1, so a page can show what went wrong without a second binding. `prop` has no target: every way it can fail is decided at load.
 
 The fs registration names a **root**: `fshandlers.New(fsys)` grants exactly the `fs.FS` it is handed, and every path a page names resolves inside it — absolute paths and `..` are rejected per `fs.ValidPath` (a literal path fails at load; a bound one delivers an ERROR). Read-only is the default posture; writes exist only through the separate constructor `fshandlers.NewWritable(dir)`, backed by `os.Root`, so a symlink inside the granted directory cannot lead out of it either. `Write` and `Append` on a read-only grant are load errors naming the missing writable grant.
 
 The exec provider's registration is an **allowlist**: markup names a registered `Command` (a backtick literal, checked at load), never a binary, and nothing is ever shell-interpreted. Option literals between the name and the arguments select the capture stream (`` `capture=stdout|stderr|combined|both|exit-code` ``) and a gojq extraction (`` `jq=.items[].name` ``), both validated at load time; `` `--` `` ends option parsing. See `handlers/exec/README.md` and `docs/specs/2026-08-10-exec-pack.md`.
+
+The prop registration is the coarsest grant here: it lets the page **write** any settable property reachable by a path in its own context. The context is the allowlist; to withhold one property, expose it as a computed — `prop:Set` over a computed is a load error. It registers on the handler side only, so `{{prop:Set …}}` in a value position is a load error too.
 
 A provider is a typed factory — `NewCommand(*markup.Call) (gooey.Command, error)` — with no reflection: arguments arrive as resolved handles, and a provider needing a type other than string type-switches on `Arg.Raw`.
 
@@ -1500,7 +1504,7 @@ Styles: map[string]render.Style{
 }
 ```
 
-Be honest about what this is: a named lookup, not a styling system. There is no cascading, no inheritance, no per-property overrides in markup (except `Text Bold`), and no selectors.
+Be honest about what `Context.Styles` is: a named lookup, not a styling system. A page can declare its own named styles, in lexically scoped blocks, with [resources](#resources-a-palette-a-page-can-declare) — but there is still no inheritance between styles, no per-property overrides on an element (except `Text Bold`), no state sections, and no selectors.
 
 An unknown style name is a **load error** — `no style named "typo" is registered` — not a silent zero style. If you are calling `styleValue`'s logic from your own `Builder`, use the exported `markup.ResolveStyle(e, ctx, "Style", name)` rather than indexing `ctx.Styles` directly; a bare map index yields the zero `Style` on a misspelled name, so the element loads, paints unstyled, and reports nothing. Going through `ResolveStyle` also gets your builder the markup-declared scopes below, which a document author already expects from every built-in.
 
@@ -1540,6 +1544,14 @@ A palette was the one thing a designer edits and the one thing markup could not 
 
 `<Gooey.Resources>` is the root's only property element. `<Resource>` declares a typed value; `<Style>` declares a `render.Style` recipe, either as attributes or as `<Setter>` children that can themselves reference a `Resource` by key. A resource block holds a **list** — any number of `<Resource>` and `<Style>` declarations — unlike `<ItemsView.ItemTemplate>`, which takes exactly one child; how many children a property element may hold is each slot's own rule.
 
+| Declaration | Vocabulary |
+|---|---|
+| `<Resource Key Type Value>` | All three required, no content. `Type` is a [declaration type](#declaration-attributes) with a literal syntax — `any` and the bind-only kinds are refused, because a resource *is* its `Value`. A key is unique within one block; shadow it in a nested block instead. |
+| `<Style Key …>` | `Key` is required. Fields as attributes: `Fg`, `Bg` (colors), `Bold`, `Dim`, `Underline`, `Reverse` (bools) — nothing else. `TargetType` parses, but implicit matching by type is not built, so a `TargetType` without a `Key` is a load error. |
+| `<Setter Property Value>` / `<Setter Property Resource>` | `<Style>`'s only children. `Property` names one of the six fields; `Resource` references a declared key of the matching type. |
+| `<Style.Focus>`, `<Style.Hover>`, `<Style.Disabled>` | Reserved state sections — a **load error** ("not implemented yet") rather than silently ignored. Until they exist, declare two styles and switch with a bound `Style="{{.Handle}}"`. |
+| `<X.Resources>` | Allowed on any element, not only `<Gooey>`; it opens a nested scope (below). |
+
 Three properties, all inherited from how the rest of this page already works (see `docs/specs/2026-08-10-styles-and-resources.md`):
 
 - **A resource reference is an lvalue.** The key resolves once, at build, to a `*prop.Property[T]`. The read happens inside the style computed, which is read inside a paint node — so `Set` on a resource repaints exactly the components whose appearance depends on it. No dictionary walk at paint time, no invalidation pass, no styling machinery left running after build. `Context.Resource` hands the handle to Go code, which is what makes a theme swappable at runtime.
@@ -1562,7 +1574,7 @@ Values isolate; **resources are ambient**. A control's markup binds only what cr
 
 ## Custom components
 
-`Context.Components` maps an element name to a `Builder` — `func(e Element, ctx *Context) (gooey.Component, error)`. A registered builder wins over everything, receives the raw element, and interprets attributes however it likes:
+`Context.Components` maps an element name to a `Builder` — `func(e Element, ctx *Context) (gooey.Component, error)`. A registered builder wins over the built-ins and the `Includes` convention — only a [`Context.Elements`](#contextelements-declaring-the-surface) declaration outranks it, and a name in both is a load error — receives the raw element, and interprets attributes however it likes:
 
 ```go
 Components: map[string]markup.Builder{
@@ -1578,7 +1590,7 @@ Components: map[string]markup.Builder{
 
 (from `cmd/markuplog`)
 
-The universal layout attributes are applied by the framework after the builder returns, so a custom component that embeds `gooey.Base` gets `Margin`, `Grid.Row`, and the rest for free. Letting a registered component *declare* that surface, and have its attributes checked like a built-in's, is proposed in [PR #290](https://github.com/WonderForgeLabs/gooey/pull/290) (open).
+The universal layout attributes are applied by the framework after the builder returns, so a custom component that embeds `gooey.Base` gets `Margin`, `Grid.Row`, and the rest for free. To have a registered component *declare* that surface, and have its attributes checked like a built-in's, register it through [`Context.Elements`](#contextelements-declaring-the-surface) instead (landed in [PR #290](https://github.com/WonderForgeLabs/gooey/pull/290)).
 
 A builder resolves its own attributes through the same four functions the built-in elements use, so a registered component speaks the whole dialect rather than a subset of it ([#266](https://github.com/WonderForgeLabs/gooey/issues/266)):
 
@@ -1626,14 +1638,14 @@ Resolution order is `Elements`, then `Components`, then the built-in registry, t
 
 A `Builder` registration is unchanged by any of this. The asymmetry is the point: declare, and you are checked.
 
-`ElementDef.Body` declares an element whose content is its XML **body** rather than an attribute, as `<Text>hello</Text>` is. Do not derive this from `Children.Mode` — "takes no children" and "takes body content" are different statements that merely coincide on `<Text>`, and fourteen built-ins are `ModeLeaf` while exactly one reads a body.
+`ElementDef.Body` declares an element whose content is its XML **body** rather than an attribute, as `<Text>hello</Text>` is. Do not derive this from `Children.Mode` — "takes no children" and "takes body content" are different statements that merely coincide on `<Text>`, and many built-ins are `ModeLeaf` while exactly one, `<Text>`, reads a body.
 
 ## UserControls
 
 `markup.UserControl(fsys, "storylist.gooey", setup)` wraps a markup file plus a code-behind setup function as a Builder, so a control registers like any custom component and instantiates as an element:
 
 ```xml
-<StoryList Grid.Col="1" Stories="{{.Stories}}" Selected="{{.SelStory}}"
+<StoryList Grid.Row="0" Stories="{{.Stories}}" Selected="{{.SelStory}}"
            Read="{{.Read}}" Open="{{.OpenStory}}" Title="stories"/>
 ```
 
@@ -1642,7 +1654,7 @@ A `Builder` registration is unchanged by any of this. The asymmetry is the point
 Context isolation is the contract: `setup(e, parent)` returns the instance's own `Context`, and bindings inside the control's markup resolve against it — never against the page. Data crosses the boundary through element attributes, resolved in the parent context:
 
 - `parent.BindingValue(e.Attrs["Stories"])` returns the parent's property handle, which setup type-asserts and wires into its context or components. Bindings are live handles, not copied values.
-- `parent.Command(e.Attrs["Open"])` resolves an event attribute the same way `Click` does; the control can then hand the command to a component or expose it in its own context (storylist puts `Open` in its context so its markup can attach it to a `<KeyBinding>`).
+- `parent.Command(e.Attrs["Open"])` resolves an event attribute the same way `Click` does; the control can then hand the command to a component or expose it in its own context (storylist puts `Open` in its context so its markup can hand it to `<ItemsView Activate>`).
 - Literal attributes arrive as plain strings (`Title="stories"`).
 
 Everything a page registers inherits from the parent context when the child leaves it unset — `Styles`, `Components`, `Elements`, `Handlers`, `Rules`, `Declared`, `Includes`, `Dispatcher`, `Dir` and `Variant`. What does NOT cross is `Values` and `Named`: values arrive only through the declared surface, which is what makes a control a contract rather than a macro, and `Named` is scoped per instance (like `x:Name` in templates). That partition is not maintained by hand — `markup.boundaryPartition` (in `markup/boundaryfields_test.go`, which is where both partitions and their guard live) carries a row per field with the reason, and a test fails if `Context` grows a field the partition does not account for ([#314](https://github.com/WonderForgeLabs/gooey/issues/314) is what happens when a list like the one this sentence used to be goes stale: it named four of the ten). Layout attributes on the instance element apply to the instance and are not passed through.
@@ -1683,7 +1695,7 @@ Inside `card.gooey`, `{{.Title}}` is the parent's `Header` handle (live — sett
 
 This is the *implicit* surface: whatever the instance writes, the control receives, and an attribute the control never reads simply does nothing. Declare the surface with [`<x:Property>`](#declared-properties-xproperty) to have it checked instead.
 
-Element resolution order, in full: registered `Components` builder, then built-in element, then Includes convention, then error.
+Element resolution order, in full: `Context.Elements`, then `Context.Components`, then built-in element, then Includes convention, then error.
 
 ## Declared properties: `<x:Property>`
 
@@ -1695,20 +1707,22 @@ A control file can declare its own property surface. Declarations are direct chi
        xmlns:x="wonderforge.io/gooey/x">
   <x:Property Name="Title"   Type="string" Required="true"/>
   <x:Property Name="Value"   Type="string" Default="—"/>
-  <x:Property Name="Trend"   Type="string" Default="…"/>
   <x:Property Name="Caption" Type="string" Default="no caption"/>
+  <x:Property Name="Trend"   Type="any"    Required="true"/>
 
   <Border Title="{{.Title}}" Style="panel">
     <VStack Margin="1,0">
       <Text Style="big">{{.Value}}</Text>
-      <Text Style="trend">{{.Trend}}</Text>
+      <Sparkline Values="{{.Trend}}" Height="1" BarWidth="24" Style="trend"/>
       <Badge Text="{{.Caption}}"/>
     </VStack>
   </Border>
 </Gooey>
 ```
 
-(from `cmd/cards`, the whole demo's Go file has no control code in it at all)
+(from `cmd/cards`, comments trimmed; the whole demo's Go file has no control code in it at all)
+
+`Trend` is the one unchecked declaration: it predates the bind-only `series` kind, so it crosses as `Type="any"`, and a wrong handle is refused one level down by `<Sparkline Values>`. `Type="series"` would now check it at the boundary.
 
 **A declared markup property is an ordinary dependency property, registered from markup.** Each declaration materializes exactly what a code-behind would have wired by hand — a `*prop.Property[T]` node in the same graph, read by the same `Get`, invalidated by the same `Set`. There is one property system; this is its markup tier, the way `DependencyProperty.Register` is its code tier.
 

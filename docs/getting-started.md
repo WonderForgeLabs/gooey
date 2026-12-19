@@ -408,10 +408,13 @@ What changed relative to the step 1 loop:
 - `markup.Watch` polls the file's ModTime and rebuilds on change (parse
   errors keep the old tree); the 300 ms poll is a stopgap, tracked for
   replacement by filesystem notifications in
-  [#53](https://github.com/WonderForgeLabs/gooey/issues/53). The callback runs on the watcher goroutine,
-  so it sends the new tree over `swaps` and the loop attaches it on the
-  UI goroutine. On an `embed.FS`, ModTimes never change and the same
-  call is a natural no-op.
+  [#53](https://github.com/WonderForgeLabs/gooey/issues/53). It calls
+  `Load` on the watcher goroutine and hands the finished tree to the
+  callback, which sends it over `swaps` so the loop attaches it on the
+  UI goroutine. Only the attach is on the right goroutine: the build —
+  binding resolution included — already touched the property graph off
+  it, which the confinement rule forbids. On an `embed.FS`, ModTimes
+  never change and the same call is a natural no-op.
 
 The `swaps` channel is this hand-rolled loop's mechanism, not the
 framework's. In a `gooey.App` program the whole arrangement is
@@ -637,10 +640,13 @@ was filed for (this sentence named four of ten): the partition is
 `markup.boundaryPartition` (`markup/boundaryfields_test.go`), a row per
 field with its reason, checked against `Context` in both directions. The
 demos wrap the `BindingValue` + type-assert dance in a small generic
-helper — see `attr[T]` in `cmd/reader/controls.go`. Letting a registered
-component declare a checked surface instead, the way `<x:Property>` does
-for markup controls, is in flight as
-[PR #290](https://github.com/WonderForgeLabs/gooey/pull/290).
+helper — see `attr[T]` in `cmd/reader/controls.go` — and `markup.Bound[T]`
+is the library's own version of it. A registered component can also
+declare a checked surface, the way `<x:Property>` does for markup
+controls: register it through `Context.Elements` with an
+`*markup.ElementDef` instead of through `Components`, and an unknown
+attribute becomes a load error rather than being silently ignored
+([PR #290](https://github.com/WonderForgeLabs/gooey/pull/290)).
 
 **Include: markup only, zero code.** For controls that need no typed
 setup, the instance's attributes simply become the control's context:
@@ -709,22 +715,34 @@ ctx := &markup.Context{
 ```
 
 Hot reload across multiple files uses `markup.WatchAll`, which fires a
-single rebuild callback on any change — one page reload re-instantiates
-every control:
+single callback on any change — one page reload re-instantiates every
+control. The callback runs on the watcher goroutine, so it only signals;
+the `Load` happens in the loop, on the UI goroutine, unlike step 3's
+`markup.Watch`:
 
 ```go
-swaps := make(chan gooey.Component, 1)
+changed := make(chan struct{}, 1)
 stopWatch := markup.WatchAll(fsys,
 	[]string{"page.gooey", "counterpanel.gooey", "card.gooey"},
 	func() {
-		if w, err := markup.Load(fsys, "page.gooey", ctx); err == nil {
-			swaps <- w
+		select {
+		case changed <- struct{}{}:
+		default: // a reload is already pending
 		}
 	})
 defer stopWatch()
 ```
 
-The rest of the host loop is unchanged from step 4. Run it: each panel
+and the loop's `swaps` case becomes:
+
+```go
+case <-changed:
+	if w, err := markup.Load(fsys, "page.gooey", ctx); err == nil {
+		attach(w)
+	}
+```
+
+Otherwise the host loop is unchanged from step 4. Run it: each panel
 increments its own count through its own context, and the card's total
 updates from either — the property graph does not care which control's
 markup a binding came from.
@@ -743,8 +761,8 @@ markup a binding came from.
   `cmd/pixels`/`cmd/probe` (graphics) each isolate one subsystem.
 - **How it works** — [architecture.md](architecture.md): the property
   graph, the composer's damage model, the input tree, and the two
-  rendering planes ([../README.md](../README.md) has the original
-  graphics-protocol findings).
+  rendering planes (protocol choice is
+  [a handshake](architecture.md#capability-detection-is-a-handshake-not-config)).
 - **Markup catalog** — [markup-reference.md](markup-reference.md):
   every element, attribute, and layout property
   (`Width`/`Margin`/`HAlign`/`Visibility`/`Grid.*`), gesture syntax,
