@@ -32,6 +32,11 @@ type States struct {
 // Semantics is one component's meaning: its role, accessible Name, current
 // Value, States, role-specific Hints and optional Style class. Hints keys
 // are plain strings so the tree serializes without reflection.
+//
+// Only some Value types reach the control plane: string, int, int64, bool
+// and float64 as scalars, and map[string]any as JSON. Any other Value
+// (float32, int32, a slice, a map that does not marshal) is dropped, and
+// the node reports no value.
 type Semantics struct {
 	Role   Role
 	Name   string

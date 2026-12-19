@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"image"
 	"strings"
 	"testing"
 	"time"
@@ -314,7 +315,7 @@ func TestSnapshotTree(t *testing.T) {
 		t.Errorf("a button has no semantic value, got %v", inc.SemanticValue)
 	}
 	flag := byName["Flag"]
-	if flag.Role != "check" || flag.States.GetChecked() {
+	if flag.Role != "check" || flag.States != nil {
 		t.Errorf("checkbox semantics = %q %v", flag.Role, flag.States)
 	}
 	if _, ok := flag.SemanticValue.GetKind().(*controlv1.TypedValue_BoolValue); !ok {
@@ -329,6 +330,45 @@ func TestSnapshotTree(t *testing.T) {
 	if len(shallow.Root.Children) != 0 || shallow.Root.ChildrenElided != 4 {
 		t.Errorf("depth=1: children=%d elided=%d, want 0/4",
 			len(shallow.Root.Children), shallow.Root.ChildrenElided)
+	}
+}
+
+const semanticMarkup = `<Gooey>
+  <VStack>
+    <Button Name="Locked" Content="Save" Click="{{.Locked}}"/>
+    <Checkbox Name="On" Label="on" Checked="{{.On}}"/>
+    <TextBox Name="Bad" Text="{{.Note}}" Error="{{.Err}}"/>
+    <Image Name="Pic" Src="{{.Logo}}" Cols="2" Rows="1" Ref="photo.png"/>
+  </VStack>
+</Gooey>`
+
+func TestSnapshotTreeCarriesStatesAndImageValue(t *testing.T) {
+	vm, values := newVM()
+	values["Locked"] = gooey.NewCommand(func() {}).When(prop.NewSource(false))
+	values["On"] = prop.NewSource(true)
+	values["Err"] = prop.NewSource("too short")
+	values["Logo"] = prop.NewSource[image.Image](image.NewRGBA(image.Rect(0, 0, 1, 1)))
+	app := newTestApp(t, semanticMarkup, values, nil)
+	h := attachHarness(t, app, vm, Options{Name: "gooey-test", Version: "0"})
+	res, err := h.ctl.SnapshotTree(context.Background(), &controlv1.SnapshotTreeRequest{})
+	if err != nil {
+		t.Fatalf("SnapshotTree: %v", err)
+	}
+	byName := map[string]*controlv1.TreeNode{}
+	for _, c := range res.Root.Children {
+		byName[c.Name] = c
+	}
+	if !byName["Locked"].GetStates().GetDisabled() {
+		t.Errorf("a refused command should disable the button: %v", byName["Locked"].States)
+	}
+	if !byName["On"].GetStates().GetChecked() {
+		t.Errorf("checked box states = %v", byName["On"].States)
+	}
+	if got := byName["Bad"].GetStates().GetInvalid(); got != "too short" {
+		t.Errorf("invalid = %q", got)
+	}
+	if got := string(byName["Pic"].GetSemanticValue().GetAnyJson()); got != `{"mediaType":"image/png","name":"photo.png"}` {
+		t.Errorf("image semantic value = %q", got)
 	}
 }
 
