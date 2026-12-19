@@ -42,12 +42,19 @@ const (
 // and inserted again with its subtree. The ops come in this order:
 // removes; then moves and inserts, parent first and by index; then
 // updates. Either tree may be nil.
+//
+// The nodes in the ops share their Value and Hints values with new (and
+// with each other); treat them as read-only. Diff does not change old or
+// new.
 func Diff(old, new *Node) []Op {
 	var ops []Op
 	work := cloneNode(old)
 	emit := func(o Op) {
 		ops = append(ops, o)
-		work, _ = applyOp(work, o)
+		var err error
+		if work, err = applyOp(work, o); err != nil {
+			panic("serve.Diff: internal error: " + err.Error())
+		}
 	}
 
 	if old == nil || new == nil || old.ID != new.ID || old.Role != new.Role {
@@ -120,6 +127,10 @@ func Diff(old, new *Node) []Op {
 // inserts an id that already exists, puts a node at an index out of range,
 // moves a node into its own subtree or names an unknown or mistyped
 // update field is an error.
+//
+// Apply costs O(n) per op, so O(n^2) for a large reorder; that is
+// acceptable for UI trees. The result shares Value and Hints values with
+// tree and the ops; treat them as read-only.
 func Apply(tree *Node, ops []Op) (*Node, error) {
 	out := cloneNode(tree)
 	for i, o := range ops {
@@ -156,6 +167,9 @@ func applyOp(root *Node, o Op) (*Node, error) {
 		if o.Parent == "" {
 			if root != nil {
 				return root, fmt.Errorf("the tree already has a root")
+			}
+			if o.Index != 0 {
+				return root, fmt.Errorf("index %d with no parent", o.Index)
 			}
 			return cloneNode(o.Node), nil
 		}

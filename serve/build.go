@@ -164,7 +164,7 @@ func visible(c gooey.Component) bool {
 
 func (w *treeWalk) tabs(t *components.Tabs, id string) []*Node {
 	sel := t.Index()
-	out := make([]*Node, 0, len(t.Items))
+	var out []*Node
 	for i, it := range t.Items {
 		tid := id + "/" + strconv.Itoa(i)
 		tab := &Node{ID: tid, Role: gooey.RoleTab, States: gooey.States{Selected: i == sel}}
@@ -191,7 +191,7 @@ func (w *treeWalk) items(v *components.ItemsView, id string) []*Node {
 	if v.Selected != nil {
 		sel = v.Selected.Get()
 	}
-	out := make([]*Node, 0, src.Len())
+	var out []*Node
 	seen := map[string]bool{}
 	for i := range src.Len() {
 		seg := "i:" + strconv.Itoa(i)

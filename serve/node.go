@@ -9,7 +9,7 @@ import "github.com/WonderForgeLabs/gooey"
 // ID is deterministic: the same markup and values build the same IDs
 // (see Tree). Value, Hints and Style are the component's Semantics
 // fields; Hints is a fresh map per node, so changing it changes no
-// other node.
+// other node. An empty child list is always nil.
 type Node struct {
 	ID       string
 	Role     gooey.Role

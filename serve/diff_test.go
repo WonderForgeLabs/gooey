@@ -5,6 +5,8 @@ import (
 	"testing"
 
 	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/markup"
+	"github.com/WonderForgeLabs/gooey/prop"
 )
 
 func nd(id string, role gooey.Role, kids ...*Node) *Node {
@@ -89,13 +91,19 @@ func TestDiffApplyRoundTrips(t *testing.T) {
 				list("l", item("k:c"), item("k:a")),
 				nd("w", gooey.RoleButton),
 			)},
+		{"move into a newly inserted parent",
+			stack(item("a"), item("b")),
+			stack(nd("g", gooey.RoleGroup, item("b")), item("a"))},
+		{"move out of a removed parent",
+			stack(nd("g", gooey.RoleGroup, item("a"), item("b")), item("c")),
+			stack(item("c"), item("b"))},
 		{"root replaced", nd("r1", gooey.RoleStack, item("a")), nd("r2", gooey.RoleStack, item("a"))},
 		{"nil old", nil, stack(item("a"))},
 		{"nil new", stack(item("a")), nil},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			before := dumpOrNil(t, c.old)
+			before, beforeNew := dumpOrNil(t, c.old), dumpOrNil(t, c.new)
 			ops := Diff(c.old, c.new)
 			got, err := Apply(c.old, ops)
 			if err != nil {
@@ -104,8 +112,8 @@ func TestDiffApplyRoundTrips(t *testing.T) {
 			if dumpOrNil(t, got) != dumpOrNil(t, c.new) {
 				t.Fatalf("round trip differs\n got %s\nwant %s\nops %+v", dumpOrNil(t, got), dumpOrNil(t, c.new), ops)
 			}
-			if dumpOrNil(t, c.old) != before {
-				t.Fatal("Apply mutated its input")
+			if dumpOrNil(t, c.old) != before || dumpOrNil(t, c.new) != beforeNew {
+				t.Fatal("Diff or Apply mutated an input")
 			}
 			if again := Diff(got, c.new); len(again) != 0 {
 				t.Fatalf("diff of the result is not empty: %+v", again)
@@ -185,20 +193,23 @@ func TestDiffOrdersRemovesThenMovesAndInsertsThenUpdates(t *testing.T) {
 func TestApplyIsStrict(t *testing.T) {
 	base := func() *Node { return stack(list("l", item("a"))) }
 	bad := map[string]Op{
-		"remove unknown":    {Op: "remove", ID: "zz"},
-		"insert dup id":     {Op: "insert", Parent: "l", Node: item("a")},
-		"insert dup nested": {Op: "insert", Parent: "l", Node: nd("n", gooey.RoleGroup, item("root"))},
-		"insert no parent":  {Op: "insert", Parent: "zz", Node: item("n")},
-		"insert bad index":  {Op: "insert", Parent: "l", Index: 5, Node: item("n")},
-		"insert no node":    {Op: "insert", Parent: "l"},
-		"move unknown":      {Op: "move", ID: "zz", Parent: "l"},
-		"move no parent":    {Op: "move", ID: "a", Parent: "zz"},
-		"move into self":    {Op: "move", ID: "l", Parent: "a"},
-		"move bad index":    {Op: "move", ID: "a", Parent: "root", Index: 9},
-		"update unknown":    {Op: "update", ID: "zz", Fields: map[string]any{"name": "x"}},
-		"update bad field":  {Op: "update", ID: "a", Fields: map[string]any{"role": "x"}},
-		"update bad type":   {Op: "update", ID: "a", Fields: map[string]any{"name": 3}},
-		"unknown op":        {Op: "frob", ID: "a"},
+		"remove unknown":             {Op: "remove", ID: "zz"},
+		"insert dup id":              {Op: "insert", Parent: "l", Node: item("a")},
+		"insert dup nested":          {Op: "insert", Parent: "l", Node: nd("n", gooey.RoleGroup, item("root"))},
+		"insert no parent":           {Op: "insert", Parent: "zz", Node: item("n")},
+		"insert bad index":           {Op: "insert", Parent: "l", Index: 5, Node: item("n")},
+		"insert no node":             {Op: "insert", Parent: "l"},
+		"move unknown":               {Op: "move", ID: "zz", Parent: "l"},
+		"move no parent":             {Op: "move", ID: "a", Parent: "zz"},
+		"move into self":             {Op: "move", ID: "l", Parent: "a"},
+		"move bad index":             {Op: "move", ID: "a", Parent: "root", Index: 9},
+		"update unknown":             {Op: "update", ID: "zz", Fields: map[string]any{"name": "x"}},
+		"update bad field":           {Op: "update", ID: "a", Fields: map[string]any{"role": "x"}},
+		"update bad type":            {Op: "update", ID: "a", Fields: map[string]any{"name": 3}},
+		"insert root into non-empty": {Op: "insert", Node: item("n")},
+		"insert root with index":     {Op: "insert", Index: 1, Node: item("n")},
+		"move the root":              {Op: "move", ID: "root", Parent: "l"},
+		"unknown op":                 {Op: "frob", ID: "a"},
 	}
 	for name, op := range bad {
 		t.Run(name, func(t *testing.T) {
@@ -209,6 +220,40 @@ func TestApplyIsStrict(t *testing.T) {
 			}
 			if dump(t, tree) != before {
 				t.Fatal("input mutated")
+			}
+		})
+	}
+}
+
+// Ruling 17: an empty child list is nil, so a tree built from real
+// markup round trips when an ItemsView gains or loses its rows.
+func TestDiffApplyRoundTripsRealItemsViewTrees(t *testing.T) {
+	row := func(id string) map[string]any { return map[string]any{"ID": id, "Label": id} }
+	for _, c := range []struct {
+		name          string
+		before, after []map[string]any
+	}{
+		{"one row to none", []map[string]any{row("a")}, nil},
+		{"none to one row", nil, []map[string]any{row("a")}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rows := prop.NewSource(c.before)
+			root, err := markup.Build(page(keyedList), recordsContext(rows))
+			if err != nil {
+				t.Fatal(err)
+			}
+			old := Tree(root, nil)
+			rows.Set(c.after)
+			nw := Tree(root, nil)
+			got, err := Apply(old, Diff(old, nw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if dump(t, got) != dump(t, nw) {
+				t.Fatalf("got %s\nwant %s", dump(t, got), dump(t, nw))
+			}
+			if ops := Diff(got, nw); len(ops) != 0 {
+				t.Fatalf("diff of the result: %+v", ops)
 			}
 		})
 	}
