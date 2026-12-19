@@ -993,3 +993,26 @@ func TestItemsViewKeyNamesTheRowKey(t *testing.T) {
 		t.Fatalf("with no Key the keys are %q %q, want the indexes", v.RowKey(0), v.RowKey(1))
 	}
 }
+
+// TestItemsViewRowKeyOKSaysWhereTheKeyCameFrom: ok is true only for a key
+// read from the Key field, so an index that equals a real key is told apart.
+func TestItemsViewRowKeyOKSaysWhereTheKeyCameFrom(t *testing.T) {
+	recs := prop.NewSource([]map[string]any{{"Id": "1"}, {"Id": "x"}, {"Name": "n"}})
+	v := &ItemsView{Items: RecordsSource(recs), Key: "Id"}
+	if k, ok := v.RowKeyOK(0); k != "1" || !ok {
+		t.Fatalf("RowKeyOK(0) = %q, %v; want 1, true", k, ok)
+	}
+	if k, ok := v.RowKeyOK(2); k != "" || ok {
+		t.Fatalf("a missing field = %q, %v; want empty, false", k, ok)
+	}
+	if k, ok := v.RowKeyOK(9); k != "" || ok {
+		t.Fatalf("past the end = %q, %v; want empty, false", k, ok)
+	}
+	if v.RowKey(2) != "2" {
+		t.Fatalf("RowKey(2) = %q, want the index", v.RowKey(2))
+	}
+	v.Key = ""
+	if k, ok := v.RowKeyOK(0); k != "" || ok {
+		t.Fatalf("no Key = %q, %v; want empty, false", k, ok)
+	}
+}

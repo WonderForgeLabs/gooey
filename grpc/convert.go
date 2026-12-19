@@ -198,19 +198,10 @@ func valueFromProto(tv *controlv1.TypedValue) (control.Value, error) {
 		}
 		return control.DecodedImageValue(img, k.ImageBytes), nil
 	case *controlv1.TypedValue_RecordsValue:
-		rows := make([]map[string]control.Value, len(k.RecordsValue.GetRows()))
-		for i, row := range k.RecordsValue.GetRows() {
-			m := make(map[string]control.Value, len(row.GetFields()))
-			for name, f := range row.GetFields() {
-				fv, err := valueFromProto(f)
-				if err != nil {
-					return control.Value{}, status.Errorf(codes.InvalidArgument, "records row %d field %q: %v", i, name, err)
-				}
-				m[name] = fv
-			}
-			rows[i] = m
-		}
-		return control.RecordsValue(rows), nil
+		// Refused before any field is read: no settable property takes
+		// records, and decoding nested rows has no depth or size budget.
+		return control.Value{}, status.Error(codes.InvalidArgument,
+			"records_value is read-only on the wire: a server sends records, and no request may carry one")
 	}
 	return control.Value{}, status.Error(codes.InvalidArgument, "unknown typed value case")
 }

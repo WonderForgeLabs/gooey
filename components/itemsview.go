@@ -199,32 +199,45 @@ func (s *sliceSource[T]) At(i int) map[string]any {
 // RowKey is the stable identity of item i: the string form of its Key
 // field, so a row keeps its key when the list reorders. It is the index
 // when Key is empty, and also when item i is past the end or has no
-// value for the field. A tree walker reads it to name a row.
+// value for the field. A tree walker reads it to name a row. Keys are
+// not checked for uniqueness: that is the caller's job, and an index
+// fallback can equal a real key. RowKeyOK tells the two apart.
 func (v *ItemsView) RowKey(i int) string {
+	if k, ok := v.RowKeyOK(i); ok {
+		return k
+	}
+	return strconv.Itoa(i)
+}
+
+// RowKeyOK is RowKey that reports where the key came from: ok is true
+// when it is the string form of item i's Key field, and false, with an
+// empty key, when Key is empty, i is out of range or the field is
+// absent. Keys are not checked for uniqueness: that is the caller's job.
+func (v *ItemsView) RowKeyOK(i int) (key string, ok bool) {
 	if v.Key == "" {
-		return strconv.Itoa(i)
+		return "", false
 	}
 	src := v.source()
 	if src == nil || i < 0 || i >= src.Len() {
-		return strconv.Itoa(i)
+		return "", false
 	}
-	f, ok := src.At(i)[v.Key]
-	if !ok {
-		return strconv.Itoa(i)
+	f, found := src.At(i)[v.Key]
+	if !found {
+		return "", false
 	}
 	switch x := f.(type) {
 	case string:
-		return x
+		return x, true
 	case int:
-		return strconv.Itoa(x)
+		return strconv.Itoa(x), true
 	case int64:
-		return strconv.FormatInt(x, 10)
+		return strconv.FormatInt(x, 10), true
 	case bool:
-		return strconv.FormatBool(x)
+		return strconv.FormatBool(x), true
 	case float64:
-		return strconv.FormatFloat(x, 'g', -1, 64)
+		return strconv.FormatFloat(x, 'g', -1, 64), true
 	}
-	return fmt.Sprint(f)
+	return fmt.Sprint(f), true
 }
 
 // AcceptsFocus shadows the FocusState mixin so NoFocus can take the view
