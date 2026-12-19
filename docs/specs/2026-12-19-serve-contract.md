@@ -167,14 +167,28 @@ a name for it, so the host's `authorize` is the access check and the id is
 not a replacement for it.
 
 A session ends on `dismissed`, on `Close` of the server (a server restart
-ends every session), and by the server's limits:
+ends every session), and by the server's limits. Every limit is positive;
+`NewServeServer` panics on one that is not, as it does on a nil hook.
 
 - An idle limit, `WithSessionTTL`, default `DefaultSessionTTL`. A session
   not used for that long is dropped.
-- A cap on live sessions, `WithMaxSessions`, default `DefaultMaxSessions`.
-  An `Open` past the cap drops the least recently used session first.
+- A limit per surface, `WithMaxSessionsPerSurface`, default
+  `DefaultMaxSessionsPerSurface`. An `Open` past it drops that surface's
+  own least recently used session, and no other surface's. A caller that
+  opens many sessions on a surface it may use can therefore only replace
+  sessions of that surface.
+- A limit on all sessions, `WithMaxSessions`, default
+  `DefaultMaxSessions`. An `Open` at it, by a surface that is under its
+  own limit, is `RESOURCE_EXHAUSTED`. It never drops another surface's
+  session.
 
-The server applies both limits at its next call, not on a timer. A call
+The least recently used session is found in constant time: the server
+keeps its sessions in lists ordered by use, one for all and one per
+surface.
+
+Idle sessions are swept at each call and by a janitor on a ticker, whose
+interval is the TTL or a minute, whichever is shorter. `Close` stops the
+janitor, so a quiet server does not hold a session past its TTL. A call
 with an evicted id is `FAILED_PRECONDITION`.
 
 `Get` keeps a bounded history of acts: `maxServeHistory` diffs, a count of
@@ -188,15 +202,23 @@ diffs and not bytes. A client further behind gets a snapshot.
 | `Get` or `Act`: session id not live (unknown, dismissed, evicted, closed) | `FAILED_PRECONDITION` |
 | `Open`: unknown surface | `NOT_FOUND` |
 | `Open`: no id or no hello | `INVALID_ARGUMENT` |
-| `Open`: a refusal the client caused (`serve.ErrRefused`: old role set, namespace or element the role set does not allow) | `INVALID_ARGUMENT`, with the message |
+| `Open`: a refusal that depends on the client (`serve.ErrRefused`: an old role set, a capability namespace the hello does not list) | `INVALID_ARGUMENT`, with the message |
+| `Open`: the server holds all the sessions it allows | `RESOURCE_EXHAUSTED` |
 | `Act`: stale node | not an error: `stale_snapshot` |
 | `Act`: unknown or answered request id | `NOT_FOUND` |
 | `Act`: not exactly one action, or a surface that is not the session's | `INVALID_ARGUMENT` |
 | `Act`: a refusal the client caused (`serve.ErrRefused`: no such action, a disabled node, a value that does not parse or is out of range, a computed binding, too many unanswered requests) | `INVALID_ARGUMENT`, with the message |
-| anything else, including a build failure of the stored markup, a panic, and an error from the host's `OnCommand` | `INTERNAL`, with a generic message and no host detail |
+| anything else, including stored markup that the role set refuses or that fails to build, a panic, and an error from the host's `OnCommand` | `INTERNAL`, with a generic message and no host detail |
 
 `serve.ErrRefused` marks the errors whose text is written for the client.
 Only those go back with their text. The host's own errors never do.
+
+At `Open` the stored markup is the host's, not the client's. A markup
+refusal by the role set (`serve.Validate`), or a namespace no client could
+be granted, is a host fault: `INTERNAL`, with no element, `Name`, path or
+URI for the caller. The host reads the cause from `serve.Open`'s own error,
+which is not an `ErrRefused`. Only what the client chose changes the
+outcome: its role set version and its list of capabilities.
 
 ## For hosts: realtime carries ids only
 
@@ -245,7 +267,12 @@ generated trees are checked for drift, as for `control.v1`.
 `TestServeServerAuthorizeGatesEveryCall`,
 `TestServeServerAuthorizeStatusErrorsPassThrough`,
 `TestNewServeServerRequiresAuthorize`,
-`TestServeServerEvictsIdleAndLeastRecentlyUsedSessions` and
+`TestServeServerDropsASessionIdlePastTheTTL`,
+`TestServeServerJanitorSweepsAQuietServer`,
+`TestServeServerPerSurfaceLimitDropsOnlyItsOwnLeastRecentlyUsed`,
+`TestServeServerOneSurfacesOpensNeverEvictAnothers`,
+`TestServeServerRefusesAnOpenAtTheServerLimit`,
+`TestNewServeServerRefusesNonPositiveLimits` and
 `TestServeNodeToProto`.
 
 `serve/session_test.go`: `TestClientFaultRefusalsAreErrRefused`.

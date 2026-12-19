@@ -49,12 +49,12 @@ type serveHarness struct {
 }
 
 func (h *serveHarness) stored(id string) (serve.Surface, serve.Config, error) {
-	if id != "s1" {
+	if id != "s1" && id != "s2" {
 		return serve.Surface{}, serve.Config{}, ErrSurfaceNotFound
 	}
 	h.opens++
 	return serve.Surface{
-			ID: "s1", Kind: serve.KindPage, Version: 2, Revision: 5,
+			ID: id, Kind: serve.KindPage, Version: 2, Revision: 5,
 			Markup: []byte(serveFormDoc), Values: serveValues(),
 		}, serve.Config{OnCommand: func(surfaceID, name string, args []string) error {
 			h.calls = append(h.calls, hostCall{surfaceID, name, args})
@@ -105,11 +105,13 @@ type opened struct {
 
 // open opens s1 for a client that can run the nfc capability, which the
 // test document declares.
-func (h *serveHarness) open(t *testing.T) opened {
+func (h *serveHarness) open(t *testing.T) opened { return h.openOn(t, "s1") }
+
+func (h *serveHarness) openOn(t *testing.T, surface string) opened {
 	t.Helper()
-	resp, err := h.client.Open(context.Background(), &servev1.OpenRequest{SurfaceId: "s1", Hello: serveHello("nfc")})
+	resp, err := h.client.Open(context.Background(), &servev1.OpenRequest{SurfaceId: surface, Hello: serveHello("nfc")})
 	if err != nil {
-		t.Fatalf("Open: %v", err)
+		t.Fatalf("Open %s: %v", surface, err)
 	}
 	if resp.SessionId == "" {
 		t.Fatal("Open returned no session id")
@@ -407,9 +409,9 @@ func TestServeServerOpenRefusals(t *testing.T) {
 		return serve.Surface{ID: "s1", Markup: []byte(`<Gooey><Canvas/></Gooey>`)}, serve.Config{}, nil
 	}, nil)
 	_, err := bad.client.Open(context.Background(), &servev1.OpenRequest{SurfaceId: "s1", Hello: serveHello()})
-	st = mustCode(t, err, codes.InvalidArgument)
-	if !strings.Contains(st.Message(), "Canvas") {
-		t.Errorf("message %q does not name the refused element", st.Message())
+	st = mustCode(t, err, codes.Internal)
+	if strings.Contains(st.Message(), "Canvas") || strings.Contains(st.Message(), "role set") {
+		t.Errorf("message %q shows the host's markup to the client", st.Message())
 	}
 }
 
@@ -423,6 +425,10 @@ func TestServeServerOpenHidesHostErrors(t *testing.T) {
 		"build": func(context.Context, string) (serve.Surface, serve.Config, error) {
 			return serve.Surface{ID: "s1", Markup: []byte(`<Text>{{.HostSecretColumn}}</Text>`)}, serve.Config{}, nil
 		},
+		// Markup the role set refuses is the host's fault, whatever it names.
+		"validate": func(context.Context, string) (serve.Surface, serve.Config, error) {
+			return serve.Surface{ID: "s1", Markup: []byte(`<Gooey><Image Name="vault" Src="/etc/secret.png"/></Gooey>`)}, serve.Config{}, nil
+		},
 		"other id": func(context.Context, string) (serve.Surface, serve.Config, error) {
 			return serve.Surface{ID: "internal-7", Markup: []byte(`<Text>a</Text>`)}, serve.Config{}, nil
 		},
@@ -431,7 +437,7 @@ func TestServeServerOpenHidesHostErrors(t *testing.T) {
 		h := newServeHarness(t, resolve, nil)
 		_, err := h.client.Open(context.Background(), &servev1.OpenRequest{SurfaceId: "s1", Hello: serveHello()})
 		st := mustCode(t, err, codes.Internal)
-		for _, leak := range []string{"10.0.0.9", "password", "HostSecretColumn", "internal-7", "serve:", "markup:"} {
+		for _, leak := range []string{"10.0.0.9", "password", "HostSecretColumn", "internal-7", "secret.png", "vault", "serve:", "markup:"} {
 			if strings.Contains(st.Message(), leak) {
 				t.Errorf("%s: message %q leaks %q", name, st.Message(), leak)
 			}
@@ -675,39 +681,129 @@ func TestNewServeServerRequiresAuthorize(t *testing.T) {
 	}, nil)
 }
 
-func TestServeServerEvictsIdleAndLeastRecentlyUsedSessions(t *testing.T) {
-	clock := time.Unix(1_000_000, 0)
-	var cmu sync.Mutex
-	advance := func(d time.Duration) { cmu.Lock(); clock = clock.Add(d); cmu.Unlock() }
-	h := newServeHarness(t, nil, nil, WithSessionTTL(time.Minute), WithMaxSessions(2))
-	h.srv.now = func() time.Time { cmu.Lock(); defer cmu.Unlock(); return clock }
+type testClock struct {
+	mu sync.Mutex
+	t  time.Time
+}
 
-	// The TTL.
+func (c *testClock) now() time.Time { c.mu.Lock(); defer c.mu.Unlock(); return c.t }
+func (c *testClock) advance(d time.Duration) {
+	c.mu.Lock()
+	c.t = c.t.Add(d)
+	c.mu.Unlock()
+}
+
+func TestServeServerDropsASessionIdlePastTheTTL(t *testing.T) {
+	clk := &testClock{t: time.Unix(1_000_000, 0)}
+	h := newServeHarness(t, nil, nil, WithSessionTTL(time.Minute), withClock(clk.now))
 	idle := h.open(t)
-	advance(30 * time.Second)
+	clk.advance(30 * time.Second)
 	if _, err := idle.get(h, nil); err != nil {
 		t.Fatalf("a session used inside the TTL was dropped: %v", err)
 	}
-	advance(61 * time.Second)
+	clk.advance(61 * time.Second)
 	_, err := idle.get(h, nil)
 	mustCode(t, err, codes.FailedPrecondition)
+}
 
-	// The cap: the third Open drops the least recently used.
+func (s *ServeServer) liveCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.live)
+}
+
+func TestServeServerJanitorSweepsAQuietServer(t *testing.T) {
+	h := newServeHarness(t, nil, nil, WithSessionTTL(30*time.Millisecond))
+	h.open(t)
+	h.open(t)
+	deadline := time.Now().Add(5 * time.Second)
+	for h.srv.liveCount() != 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("%d sessions are still held with no call to sweep them", h.srv.liveCount())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+func TestServeServerPerSurfaceLimitDropsOnlyItsOwnLeastRecentlyUsed(t *testing.T) {
+	clk := &testClock{t: time.Unix(1_000_000, 0)}
+	h := newServeHarness(t, nil, nil, WithMaxSessionsPerSurface(2), WithMaxSessions(10), withClock(clk.now))
+	other := h.openOn(t, "s2")
+	clk.advance(time.Second)
 	a := h.open(t)
-	advance(time.Second)
+	clk.advance(time.Second)
 	b := h.open(t)
-	advance(time.Second)
+	clk.advance(time.Second)
 	if _, err := a.get(h, nil); err != nil { // a is now more recent than b
 		t.Fatal(err)
 	}
-	advance(time.Second)
-	c := h.open(t)
-	_, err = b.get(h, nil)
+	clk.advance(time.Second)
+	c := h.open(t) // s1 is at its limit: b, its least recently used, goes
+
+	_, err := b.get(h, nil)
 	mustCode(t, err, codes.FailedPrecondition)
-	for name, o := range map[string]opened{"a": a, "c": c} {
+	for name, o := range map[string]opened{"a": a, "c": c, "other surface": other} {
 		if _, err := o.get(h, nil); err != nil {
 			t.Errorf("session %s was dropped: %v", name, err)
 		}
+	}
+}
+
+func TestServeServerOneSurfacesOpensNeverEvictAnothers(t *testing.T) {
+	h := newServeHarness(t, nil, nil, WithMaxSessionsPerSurface(2), WithMaxSessions(10))
+	victim := h.openOn(t, "s2")
+	for range 50 {
+		h.open(t)
+	}
+	if _, err := victim.get(h, nil); err != nil {
+		t.Fatalf("another surface's Opens dropped this session: %v", err)
+	}
+	if n := h.srv.liveCount(); n != 3 {
+		t.Errorf("live sessions = %d, want the victim and two of s1", n)
+	}
+}
+
+func TestServeServerRefusesAnOpenAtTheServerLimit(t *testing.T) {
+	h := newServeHarness(t, nil, nil, WithMaxSessionsPerSurface(2), WithMaxSessions(3))
+	first := h.openOn(t, "s2")
+	h.open(t)
+	h.open(t)
+	_, err := h.client.Open(context.Background(), &servev1.OpenRequest{SurfaceId: "s2", Hello: serveHello("nfc")})
+	if err != nil { // s2 is below its own limit but the server is full
+		mustCode(t, err, codes.ResourceExhausted)
+	} else {
+		t.Fatal("an Open at the server limit was accepted")
+	}
+	if _, err := first.get(h, nil); err != nil {
+		t.Errorf("a refused Open dropped a session: %v", err)
+	}
+	// A surface at its own limit can still replace its own session.
+	if _, err := h.client.Open(context.Background(), &servev1.OpenRequest{SurfaceId: "s1", Hello: serveHello("nfc")}); err != nil {
+		t.Errorf("a surface at its own limit could not replace its own session: %v", err)
+	}
+	if n := h.srv.liveCount(); n != 3 {
+		t.Errorf("live sessions = %d", n)
+	}
+}
+
+func TestNewServeServerRefusesNonPositiveLimits(t *testing.T) {
+	resolve := func(context.Context, string) (serve.Surface, serve.Config, error) {
+		return serve.Surface{}, serve.Config{}, nil
+	}
+	for name, o := range map[string]ServeOption{
+		"ttl":         WithSessionTTL(0),
+		"negative":    WithSessionTTL(-time.Second),
+		"max":         WithMaxSessions(0),
+		"per surface": WithMaxSessionsPerSurface(-1),
+	} {
+		func() {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("%s: NewServeServer accepted a non-positive limit", name)
+				}
+			}()
+			NewServeServer(resolve, allowAll, o)
+		}()
 	}
 }
 

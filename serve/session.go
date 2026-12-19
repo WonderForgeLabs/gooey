@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"strings"
 	"sync"
 
 	"github.com/WonderForgeLabs/gooey"
@@ -168,6 +169,9 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 			return
 		}
 		if err = Validate(s.Markup, s.Kind, vctx); err != nil {
+			// The stored markup is the host's, not the client's: the
+			// error is no refusal of the client, and its chain is cut.
+			err = fmt.Errorf("serve: the surface's markup is refused: %s", err)
 			return
 		}
 		// A fresh context, so the session's handles are the ones the
@@ -219,10 +223,13 @@ func checkNamespaces(src []byte, h Hello) error {
 			switch {
 			case a.Name.Space == "" && a.Name.Local == "xmlns":
 				if a.Value != gooeyURI {
-					return refuse("serve: <%s> declares the default namespace %q; a served document may declare only %q", el.Name.Local, a.Value, gooeyURI)
+					return fmt.Errorf("serve: <%s> declares the default namespace %q; a served document may declare only %q", el.Name.Local, a.Value, gooeyURI)
 				}
 			case a.Name.Space == "xmlns":
 				if !granted[a.Value] {
+					if !strings.HasPrefix(a.Value, CapabilityURIPrefix) {
+						return fmt.Errorf("serve: <%s> declares xmlns:%s=%q, which a served document may not declare", el.Name.Local, a.Name.Local, a.Value)
+					}
 					return refuse("serve: <%s> declares xmlns:%s=%q, which this session does not grant; a served document may declare %s and %s<capability> for a capability the client listed", el.Name.Local, a.Name.Local, a.Value, ServeURI, CapabilityURIPrefix)
 				}
 			}

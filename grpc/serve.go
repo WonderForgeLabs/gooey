@@ -1,6 +1,7 @@
 package grpc
 
 import (
+	"container/list"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -28,11 +29,13 @@ const maxServeHistory = 64
 
 // Defaults of a ServeServer's session limits.
 const (
-	DefaultSessionTTL  = 10 * time.Minute
-	DefaultMaxSessions = 1024
+	DefaultSessionTTL            = 10 * time.Minute
+	DefaultMaxSessions           = 1024
+	DefaultMaxSessionsPerSurface = 8
 )
 
-// ServeOption sets a limit of a ServeServer.
+// ServeOption sets a limit of a ServeServer. A limit must be positive:
+// NewServeServer panics on one that is not.
 type ServeOption func(*ServeServer)
 
 // WithSessionTTL sets how long a session may go unused before the server
@@ -40,22 +43,36 @@ type ServeOption func(*ServeServer)
 // is DefaultSessionTTL.
 func WithSessionTTL(d time.Duration) ServeOption { return func(s *ServeServer) { s.ttl = d } }
 
-// WithMaxSessions sets how many sessions the server holds. An Open past
-// the limit drops the least recently used session first. The default is
-// DefaultMaxSessions.
+// WithMaxSessions sets how many sessions the server holds in all. An Open
+// at the limit is RESOURCE_EXHAUSTED; it never drops another surface's
+// session. The default is DefaultMaxSessions.
 func WithMaxSessions(n int) ServeOption { return func(s *ServeServer) { s.max = n } }
+
+// WithMaxSessionsPerSurface sets how many sessions one surface holds. An
+// Open past the limit drops that surface's own least recently used
+// session. The default is DefaultMaxSessionsPerSurface.
+func WithMaxSessionsPerSurface(n int) ServeOption { return func(s *ServeServer) { s.perSurface = n } }
+
+// withClock sets the server's clock, for tests.
+func withClock(now func() time.Time) ServeOption { return func(s *ServeServer) { s.now = now } }
 
 // ServeServer is the gooey.serve.v1 server over a host's store.
 type ServeServer struct {
 	servev1.UnimplementedServeServiceServer
-	resolve   func(ctx context.Context, surfaceID string) (serve.Surface, serve.Config, error)
-	authorize func(ctx context.Context, surfaceID string) error
-	ttl       time.Duration
-	max       int
-	now       func() time.Time
+	resolve    func(ctx context.Context, surfaceID string) (serve.Surface, serve.Config, error)
+	authorize  func(ctx context.Context, surfaceID string) error
+	ttl        time.Duration
+	max        int
+	perSurface int
+	now        func() time.Time
 
-	mu   sync.Mutex
-	live map[string]*serveEntry
+	done chan struct{}
+	once sync.Once
+
+	mu        sync.Mutex
+	live      map[string]*serveEntry
+	byUse     *list.List            // every session, most recently used first
+	bySurface map[string]*list.List // each surface's sessions, most recently used first
 }
 
 // NewServeServer returns the gooey.serve.v1 server.
@@ -74,9 +91,11 @@ type ServeServer struct {
 //
 // Each Open starts its own session and returns a session id that is
 // unguessable. Several clients may hold sessions on one surface. A
-// session ends on Dismissed, after the session TTL without a call, when
-// the server holds more than its maximum (the least recently used goes)
-// and on Close. Limits are evicted at the next call, not by a timer.
+// session ends on Dismissed, after the session TTL without a call, when a
+// surface holds more than its maximum (that surface's least recently used
+// goes) and on Close. At the server's maximum an Open is refused.
+// Sessions past the TTL are swept at each call and by a janitor on a
+// ticker, which Close stops.
 func NewServeServer(
 	resolve func(ctx context.Context, surfaceID string) (serve.Surface, serve.Config, error),
 	authorize func(ctx context.Context, surfaceID string) error,
@@ -85,12 +104,42 @@ func NewServeServer(
 	if resolve == nil || authorize == nil {
 		panic("grpc.NewServeServer: resolve and authorize must not be nil")
 	}
-	s := &ServeServer{resolve: resolve, authorize: authorize, ttl: DefaultSessionTTL, max: DefaultMaxSessions,
-		now: time.Now, live: map[string]*serveEntry{}}
+	s := &ServeServer{resolve: resolve, authorize: authorize,
+		ttl: DefaultSessionTTL, max: DefaultMaxSessions, perSurface: DefaultMaxSessionsPerSurface,
+		now: time.Now, done: make(chan struct{}),
+		live: map[string]*serveEntry{}, byUse: list.New(), bySurface: map[string]*list.List{}}
 	for _, o := range opts {
 		o(s)
 	}
+	if s.ttl <= 0 || s.max <= 0 || s.perSurface <= 0 {
+		panic("grpc.NewServeServer: the session TTL and limits must be positive")
+	}
+	go s.janitor()
 	return s
+}
+
+// janitor sweeps idle sessions on a ticker until Close.
+func (s *ServeServer) janitor() {
+	every := min(s.ttl, time.Minute)
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-s.done:
+			return
+		case <-t.C:
+			s.mu.Lock()
+			dropped := s.sweep(s.now())
+			s.mu.Unlock()
+			closeAll(dropped)
+		}
+	}
+}
+
+func closeAll(es []*serveEntry) {
+	for _, e := range es {
+		e.sess.Close()
+	}
 }
 
 // serveEntry is one session: its serve.Session and the diffs of its
@@ -99,18 +148,26 @@ type serveEntry struct {
 	surfaceID string
 	surface   *servev1.Surface
 	sess      *serve.Session
-	lastUsed  time.Time // guarded by the server's mu
+
+	// Guarded by the server's mu.
+	lastUsed time.Time
+	id       string
+	useElem  *list.Element
+	surfElem *list.Element
 
 	mu       sync.Mutex
 	history  []*servev1.Diff
 	answered map[string]bool
 }
 
-// Close ends every session.
+// Close stops the janitor and ends every session.
 func (s *ServeServer) Close() {
+	s.once.Do(func() { close(s.done) })
 	s.mu.Lock()
 	live := s.live
 	s.live = map[string]*serveEntry{}
+	s.byUse.Init()
+	s.bySurface = map[string]*list.List{}
 	s.mu.Unlock()
 	for _, e := range live {
 		e.sess.Close()
@@ -135,6 +192,9 @@ func (s *ServeServer) Open(ctx context.Context, req *servev1.OpenRequest) (*serv
 	h := req.GetHello()
 	if req.GetSurfaceId() == "" || h == nil {
 		return nil, status.Error(codes.InvalidArgument, "an open request needs a surface_id and a hello")
+	}
+	if s.full(req.SurfaceId) {
+		return nil, status.Error(codes.ResourceExhausted, "the server holds as many sessions as it allows; try again later")
 	}
 	surf, cfg, err := s.resolve(ctx, req.SurfaceId)
 	if err != nil {
@@ -171,8 +231,11 @@ func (s *ServeServer) Open(ctx context.Context, req *servev1.OpenRequest) (*serv
 		sess:      sess,
 		answered:  map[string]bool{},
 	}
-	for _, old := range s.add(id, e) {
-		old.sess.Close()
+	dropped, ok := s.add(id, e)
+	closeAll(dropped)
+	if !ok {
+		sess.Close()
+		return nil, status.Error(codes.ResourceExhausted, "the server holds as many sessions as it allows; try again later")
 	}
 	return &servev1.OpenResponse{SessionId: id, Snapshot: e.snapshot(tree, rev)}, nil
 }
@@ -242,35 +305,77 @@ func newSessionID() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b[:]), nil
 }
 
-// add holds e under id and returns the sessions the limits dropped.
-func (s *ServeServer) add(id string, e *serveEntry) []*serveEntry {
+// full reports whether an Open of surfaceID would be refused for the
+// server's limit. It sweeps first.
+func (s *ServeServer) full(surfaceID string) bool {
+	s.mu.Lock()
+	dropped := s.sweep(s.now())
+	full := len(s.live) >= s.max && s.surfaceLen(surfaceID) < s.perSurface
+	s.mu.Unlock()
+	closeAll(dropped)
+	return full
+}
+
+func (s *ServeServer) surfaceLen(surfaceID string) int {
+	if l := s.bySurface[surfaceID]; l != nil {
+		return l.Len()
+	}
+	return 0
+}
+
+// add holds e under id. It returns the sessions it dropped, and false
+// when the server is at its limit and e is not held. A surface at its own
+// limit drops its least recently used session; no other surface loses one.
+func (s *ServeServer) add(id string, e *serveEntry) ([]*serveEntry, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	dropped := s.sweep(now)
-	for len(s.live) >= s.max && len(s.live) > 0 {
-		var lru string
-		for k, v := range s.live {
-			if lru == "" || v.lastUsed.Before(s.live[lru].lastUsed) {
-				lru = k
-			}
-		}
-		dropped = append(dropped, s.live[lru])
-		delete(s.live, lru)
+	sl := s.bySurface[e.surfaceID]
+	if sl == nil {
+		sl = list.New()
+		s.bySurface[e.surfaceID] = sl
 	}
-	e.lastUsed = now
+	if sl.Len() >= s.perSurface {
+		old := sl.Back().Value.(*serveEntry)
+		s.remove(old)
+		dropped = append(dropped, old)
+	} else if len(s.live) >= s.max {
+		if sl.Len() == 0 {
+			delete(s.bySurface, e.surfaceID)
+		}
+		return dropped, false
+	}
+	e.id, e.lastUsed = id, now
+	e.useElem = s.byUse.PushFront(e)
+	e.surfElem = sl.PushFront(e)
 	s.live[id] = e
-	return dropped
+	return dropped, true
 }
 
-// sweep drops the sessions idle past the TTL. The caller holds mu.
+// remove takes e out of every index. The caller holds mu.
+func (s *ServeServer) remove(e *serveEntry) {
+	delete(s.live, e.id)
+	s.byUse.Remove(e.useElem)
+	if sl := s.bySurface[e.surfaceID]; sl != nil {
+		sl.Remove(e.surfElem)
+		if sl.Len() == 0 {
+			delete(s.bySurface, e.surfaceID)
+		}
+	}
+}
+
+// sweep drops the sessions idle past the TTL, oldest first. The caller
+// holds mu.
 func (s *ServeServer) sweep(now time.Time) []*serveEntry {
 	var dropped []*serveEntry
-	for k, v := range s.live {
-		if now.Sub(v.lastUsed) > s.ttl {
-			dropped = append(dropped, v)
-			delete(s.live, k)
+	for b := s.byUse.Back(); b != nil; b = s.byUse.Back() {
+		e := b.Value.(*serveEntry)
+		if now.Sub(e.lastUsed) <= s.ttl {
+			break
 		}
+		s.remove(e)
+		dropped = append(dropped, e)
 	}
 	return dropped
 }
@@ -282,9 +387,7 @@ func (s *ServeServer) use(ctx context.Context, id string) (*serveEntry, error) {
 	dropped := s.sweep(s.now())
 	e := s.live[id]
 	s.mu.Unlock()
-	for _, d := range dropped {
-		d.sess.Close()
-	}
+	closeAll(dropped)
 	if e == nil {
 		return nil, status.Error(codes.FailedPrecondition, "the session is not live; call Open")
 	}
@@ -297,6 +400,10 @@ func (s *ServeServer) use(ctx context.Context, id string) (*serveEntry, error) {
 		return nil, status.Error(codes.FailedPrecondition, "the session is not live; call Open")
 	}
 	e.lastUsed = s.now()
+	s.byUse.MoveToFront(e.useElem)
+	if sl := s.bySurface[e.surfaceID]; sl != nil {
+		sl.MoveToFront(e.surfElem)
+	}
 	s.mu.Unlock()
 	return e, nil
 }
@@ -305,7 +412,7 @@ func (s *ServeServer) use(ctx context.Context, id string) (*serveEntry, error) {
 func (s *ServeServer) end(id string, e *serveEntry) {
 	s.mu.Lock()
 	if s.live[id] == e {
-		delete(s.live, id)
+		s.remove(e)
 	}
 	s.mu.Unlock()
 	e.sess.Close()

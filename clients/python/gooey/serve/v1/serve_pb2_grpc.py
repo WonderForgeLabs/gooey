@@ -46,9 +46,11 @@ class ServeServiceServicer:
         """Open starts a session and returns its first snapshot. The client
         sends only the surface id and its hello. Errors: PERMISSION_DENIED
         when the host's authorize hook refuses the caller, NOT_FOUND for an
-        unknown surface, INVALID_ARGUMENT when the server refuses the
-        client (an old role set, markup or a namespace the role set does not
-        allow), INTERNAL for anything else, with no host detail.
+        unknown surface, INVALID_ARGUMENT when the client's own choice is
+        refused (an old role set, a capability namespace its hello does not
+        list), RESOURCE_EXHAUSTED when the server holds all the sessions it
+        allows, INTERNAL for anything else, with no host detail. That
+        includes stored markup that the role set refuses: it is the host's.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
