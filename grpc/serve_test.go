@@ -786,6 +786,19 @@ func TestServeServerRefusesAnOpenAtTheServerLimit(t *testing.T) {
 	}
 }
 
+func TestServeServerOpenAfterCloseIsUnavailable(t *testing.T) {
+	h := newServeHarness(t, nil, nil)
+	o := h.open(t)
+	h.srv.Close()
+	_, err := h.client.Open(context.Background(), &servev1.OpenRequest{SurfaceId: "s1", Hello: serveHello("nfc")})
+	mustCode(t, err, codes.Unavailable)
+	if n := h.srv.liveCount(); n != 0 {
+		t.Errorf("%d sessions are held by a closed server", n)
+	}
+	_, err = o.get(h, nil)
+	mustCode(t, err, codes.FailedPrecondition)
+}
+
 func TestNewServeServerRefusesNonPositiveLimits(t *testing.T) {
 	resolve := func(context.Context, string) (serve.Surface, serve.Config, error) {
 		return serve.Surface{}, serve.Config{}, nil

@@ -70,6 +70,7 @@ type ServeServer struct {
 	once sync.Once
 
 	mu        sync.Mutex
+	shut      bool
 	live      map[string]*serveEntry
 	byUse     *list.List            // every session, most recently used first
 	bySurface map[string]*list.List // each surface's sessions, most recently used first
@@ -95,7 +96,15 @@ type ServeServer struct {
 // surface holds more than its maximum (that surface's least recently used
 // goes) and on Close. At the server's maximum an Open is refused.
 // Sessions past the TTL are swept at each call and by a janitor on a
-// ticker, which Close stops.
+// ticker, which Close stops. An Open after Close is UNAVAILABLE.
+//
+// Two limits are known and accepted (#610). On a surface that several
+// people may open, one caller's Opens can drop another caller's session,
+// because the per-surface limit evicts that surface's least recently used
+// session whoever owns it. And an authorized caller can fill the server's
+// limit, so other callers' Opens are refused, because there is no quota
+// per principal. A host binds each surface to one person, so that only
+// they can open it.
 func NewServeServer(
 	resolve func(ctx context.Context, surfaceID string) (serve.Surface, serve.Config, error),
 	authorize func(ctx context.Context, surfaceID string) error,
@@ -164,6 +173,7 @@ type serveEntry struct {
 func (s *ServeServer) Close() {
 	s.once.Do(func() { close(s.done) })
 	s.mu.Lock()
+	s.shut = true
 	live := s.live
 	s.live = map[string]*serveEntry{}
 	s.byUse.Init()
@@ -194,7 +204,7 @@ func (s *ServeServer) Open(ctx context.Context, req *servev1.OpenRequest) (*serv
 		return nil, status.Error(codes.InvalidArgument, "an open request needs a surface_id and a hello")
 	}
 	if s.full(req.SurfaceId) {
-		return nil, status.Error(codes.ResourceExhausted, "the server holds as many sessions as it allows; try again later")
+		return nil, errServeFull
 	}
 	surf, cfg, err := s.resolve(ctx, req.SurfaceId)
 	if err != nil {
@@ -231,11 +241,11 @@ func (s *ServeServer) Open(ctx context.Context, req *servev1.OpenRequest) (*serv
 		sess:      sess,
 		answered:  map[string]bool{},
 	}
-	dropped, ok := s.add(id, e)
+	dropped, err := s.add(id, e)
 	closeAll(dropped)
-	if !ok {
+	if err != nil {
 		sess.Close()
-		return nil, status.Error(codes.ResourceExhausted, "the server holds as many sessions as it allows; try again later")
+		return nil, err
 	}
 	return &servev1.OpenResponse{SessionId: id, Snapshot: e.snapshot(tree, rev)}, nil
 }
@@ -305,6 +315,11 @@ func newSessionID() (string, error) {
 	return base64.RawURLEncoding.EncodeToString(b[:]), nil
 }
 
+var (
+	errServeFull   = status.Error(codes.ResourceExhausted, "the server holds as many sessions as it allows; try again later")
+	errServeClosed = status.Error(codes.Unavailable, "the server is closed")
+)
+
 // full reports whether an Open of surfaceID would be refused for the
 // server's limit. It sweeps first.
 func (s *ServeServer) full(surfaceID string) bool {
@@ -323,14 +338,17 @@ func (s *ServeServer) surfaceLen(surfaceID string) int {
 	return 0
 }
 
-// add holds e under id. It returns the sessions it dropped, and false
-// when the server is at its limit and e is not held. A surface at its own
+// add holds e under id. It returns the sessions it dropped, and a
+// status error when the server is at its limit or closed and e is not held. A surface at its own
 // limit drops its least recently used session; no other surface loses one.
-func (s *ServeServer) add(id string, e *serveEntry) ([]*serveEntry, bool) {
+func (s *ServeServer) add(id string, e *serveEntry) ([]*serveEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	dropped := s.sweep(now)
+	if s.shut {
+		return dropped, errServeClosed
+	}
 	sl := s.bySurface[e.surfaceID]
 	if sl == nil {
 		sl = list.New()
@@ -344,13 +362,13 @@ func (s *ServeServer) add(id string, e *serveEntry) ([]*serveEntry, bool) {
 		if sl.Len() == 0 {
 			delete(s.bySurface, e.surfaceID)
 		}
-		return dropped, false
+		return dropped, errServeFull
 	}
 	e.id, e.lastUsed = id, now
 	e.useElem = s.byUse.PushFront(e)
 	e.surfElem = sl.PushFront(e)
 	s.live[id] = e
-	return dropped, true
+	return dropped, nil
 }
 
 // remove takes e out of every index. The caller holds mu.

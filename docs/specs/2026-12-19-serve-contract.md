@@ -182,6 +182,19 @@ ends every session), and by the server's limits. Every limit is positive;
   own limit, is `RESOURCE_EXHAUSTED`. It never drops another surface's
   session.
 
+Two limits are known and accepted, and tracked in
+[#610](https://github.com/WonderForgeLabs/gooey/issues/610):
+
+- On a surface that several people may open, one caller's `Open` can drop
+  another caller's session. The per-surface limit drops that surface's
+  least recently used session, whoever owns it.
+- An authorized caller can fill the server's limit, so that other
+  callers' `Open` is `RESOURCE_EXHAUSTED`. There is no quota per
+  principal.
+
+A host binds each surface to one person, so that only they can open it.
+The limits then cannot reach across people.
+
 The least recently used session is found in constant time: the server
 keeps its sessions in lists ordered by use, one for all and one per
 surface.
@@ -204,6 +217,7 @@ diffs and not bytes. A client further behind gets a snapshot.
 | `Open`: no id or no hello | `INVALID_ARGUMENT` |
 | `Open`: a refusal that depends on the client (`serve.ErrRefused`: an old role set, a capability namespace the hello does not list) | `INVALID_ARGUMENT`, with the message |
 | `Open`: the server holds all the sessions it allows | `RESOURCE_EXHAUSTED` |
+| `Open`: the server is closed | `UNAVAILABLE`; a closed server holds no session and starts none |
 | `Act`: stale node | not an error: `stale_snapshot` |
 | `Act`: unknown or answered request id | `NOT_FOUND` |
 | `Act`: not exactly one action, or a surface that is not the session's | `INVALID_ARGUMENT` |
@@ -272,6 +286,7 @@ generated trees are checked for drift, as for `control.v1`.
 `TestServeServerPerSurfaceLimitDropsOnlyItsOwnLeastRecentlyUsed`,
 `TestServeServerOneSurfacesOpensNeverEvictAnothers`,
 `TestServeServerRefusesAnOpenAtTheServerLimit`,
+`TestServeServerOpenAfterCloseIsUnavailable`,
 `TestNewServeServerRefusesNonPositiveLimits` and
 `TestServeNodeToProto`.
 
