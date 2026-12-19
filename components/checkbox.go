@@ -85,3 +85,10 @@ func (c *Checkbox) HandleMouse(ev input.MouseEvent) bool {
 	}
 	return false
 }
+
+// Semantics reports a checkbox; Value and States.Checked carry the state.
+func (c *Checkbox) Semantics() gooey.Semantics {
+	on := c.IsChecked()
+	return gooey.Semantics{Role: gooey.RoleCheck, Name: c.label(), Value: on,
+		States: gooey.States{Checked: on}, Hints: map[string]any{"switch": false}}
+}

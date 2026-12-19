@@ -93,3 +93,6 @@ func (im *Image) Render(f *gooey.Frame) {
 	}
 	graphics.DrawHalfblock(f.Cells, src, r.X, r.Y, r.W, r.H)
 }
+
+// Semantics reports an image. Image has no alt text, so Name is empty.
+func (i *Image) Semantics() gooey.Semantics { return gooey.Semantics{Role: gooey.RoleImage} }

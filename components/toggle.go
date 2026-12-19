@@ -662,3 +662,17 @@ func (s *Segmented) segmentAt(x, y int) (int, bool) {
 	}
 	return 0, false
 }
+
+// Semantics reports a switch-style check.
+func (t *Toggle) Semantics() gooey.Semantics {
+	on := t.IsChecked()
+	return gooey.Semantics{Role: gooey.RoleCheck, Name: getStr(t.Label), Value: on,
+		States: gooey.States{Checked: on, Disabled: t.disabled()}, Hints: map[string]any{"switch": true}}
+}
+
+// Semantics reports a choice; Value is the selected index.
+func (s *Segmented) Semantics() gooey.Semantics {
+	return gooey.Semantics{Role: gooey.RoleChoice, Value: getInt(s.Selected),
+		States: gooey.States{Disabled: s.disabled()},
+		Hints:  map[string]any{"options": getStrs(s.Options)}}
+}

@@ -212,3 +212,10 @@ func (b *Button) HandleMouse(ev input.MouseEvent) bool {
 	}
 	return false
 }
+
+// Semantics reports a button named by its Content, mnemonic marker removed.
+func (b *Button) Semantics() gooey.Semantics {
+	name, _, _ := b.display()
+	return gooey.Semantics{Role: gooey.RoleButton, Name: name,
+		States: gooey.States{Disabled: b.disabled()}}
+}

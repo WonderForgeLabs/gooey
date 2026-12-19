@@ -143,3 +143,10 @@ func (s *Spinner) Render(f *gooey.Frame) {
 		}
 	}
 }
+
+// Semantics reports an indeterminate progress, Busy while it spins.
+func (s *Spinner) Semantics() gooey.Semantics {
+	spinning := s.Enabled == nil || s.Enabled.Get()
+	return gooey.Semantics{Role: gooey.RoleProgress, Name: getStr(s.Label),
+		States: gooey.States{Busy: spinning}, Hints: map[string]any{"determinate": false}}
+}

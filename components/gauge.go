@@ -57,3 +57,9 @@ func (g *Gauge) Render(f *gooey.Frame) {
 	x += renderFillMeter(f, x, b.Y, barW, v, st, st)
 	renderMeterReadout(f, x, b.Y, b.X+b.W-x, v, st)
 }
+
+// Semantics reports a determinate meter.
+func (g *Gauge) Semantics() gooey.Semantics {
+	return gooey.Semantics{Role: gooey.RoleProgress, Name: getStr(g.Label), Value: g.value(),
+		Hints: map[string]any{"determinate": true, "min": 0, "max": 100}}
+}
