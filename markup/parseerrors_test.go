@@ -32,12 +32,31 @@ func TestADocumentHasExactlyOneRootAndItsSyntaxErrorsSayWhere(t *testing.T) {
 		{
 			name: "garbage after the root",
 			src:  "<Gooey><Text>a</Text></Gooey>\n<",
-			want: []string{"line 2"},
+			want: []string{"line 2:"},
 		},
 		{
 			name: "syntax error inside the tree",
 			src:  "<Gooey>\n<VStack>\n<Text>a & b</Text>\n</VStack>\n</Gooey>",
-			want: []string{"line 3"},
+			want: []string{"line 3:"},
+		},
+		{
+			// encoding/xml does not check text outside the root: it comes
+			// back as an ordinary CharData token, with no error.
+			name: "text after the root",
+			src:  "<Gooey><Text>a</Text></Gooey>\n\noops\n",
+			want: []string{"line 3:", "text outside the root", "oops"},
+		},
+		{
+			name: "text before the root",
+			src:  "oops\n<Gooey><Text>a</Text></Gooey>",
+			want: []string{"line 1:", "text outside the root", "oops"},
+		},
+		{
+			// The line is where the second root's start tag BEGINS, not
+			// the line of its closing '>' after a multi-line attribute list.
+			name: "second root with a multi-line start tag",
+			src:  "<Gooey><Text>a</Text></Gooey>\n<Gooey\n  Theme=\"x\"\n>\n</Gooey>",
+			want: []string{"line 2:", "second top-level element"},
 		},
 		{
 			name: "unclosed root",
@@ -64,11 +83,15 @@ func TestADocumentHasExactlyOneRootAndItsSyntaxErrorsSayWhere(t *testing.T) {
 }
 
 // TestTrailingWhitespaceAndCommentsAfterTheRootStillLoad is the other side
-// of #590's fix: only a second ELEMENT or a syntax error is refused. A
-// newline, a comment or a processing instruction after </Gooey> is legal
-// XML and common in hand-written files.
+// of #590's fix: only a second ELEMENT, text outside the root or a syntax
+// error is refused. A byte-order mark, a newline, a comment or a
+// processing instruction around <Gooey> is legal XML and common in
+// hand-written files.
 func TestTrailingWhitespaceAndCommentsAfterTheRootStillLoad(t *testing.T) {
 	src := "<?xml version=\"1.0\"?>\n<!-- head -->\n<Gooey><Text>a</Text></Gooey>\n<!-- tail -->\n\n"
+	if _, err := Build([]byte("\ufeff"+src), &Context{Dispatcher: gooey.NewDispatcher()}); err != nil {
+		t.Fatalf("a document that starts with a byte-order mark failed to load: %v", err)
+	}
 	if _, err := Build([]byte(src), &Context{Dispatcher: gooey.NewDispatcher()}); err != nil {
 		t.Fatalf("a document with a prolog, comments and trailing whitespace failed to load: %v", err)
 	}

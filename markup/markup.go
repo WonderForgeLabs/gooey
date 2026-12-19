@@ -1061,6 +1061,11 @@ func parse(src []byte) (Element, map[string]string, error) {
 	var stack []*Element
 	var root *Element
 	for {
+		// The position BEFORE Token is where the token starts: the
+		// whitespace before a tag is its own CharData token. Read after
+		// Token, it is where the token ends, which for a start tag with
+		// a multi-line attribute list is the line of its closing '>'.
+		line, _ := dec.InputPos()
 		tok, err := dec.Token()
 		if err == io.EOF {
 			break
@@ -1075,7 +1080,6 @@ func parse(src []byte) (Element, map[string]string, error) {
 		switch t := tok.(type) {
 		case xml.StartElement:
 			if len(stack) == 0 && root != nil {
-				line, _ := dec.InputPos()
 				return Element{}, nil, fmt.Errorf("markup: line %d: a second top-level element <%s> after <%s>; a document has exactly one root", line, t.Name.Local, root.Name)
 			}
 			e := Element{Name: t.Name.Local, Space: t.Name.Space, Attrs: map[string]string{}}
@@ -1128,6 +1132,18 @@ func parse(src []byte) (Element, map[string]string, error) {
 		case xml.CharData:
 			if len(stack) > 0 {
 				stack[len(stack)-1].Text += string(t)
+				continue
+			}
+			// encoding/xml does not check text outside the root: it is
+			// an ordinary CharData token with no error, so a stray word
+			// after </Gooey> loaded until this check (#590 review). A
+			// byte-order mark is not content.
+			text := string(t)
+			lead := len(text) - len(strings.TrimLeft(text, " \t\r\n\ufeff"))
+			if body := strings.TrimSpace(strings.TrimLeft(text, "\ufeff")); body != "" {
+				at := line + strings.Count(text[:lead], "\n")
+				first, _, _ := strings.Cut(body, "\n")
+				return Element{}, nil, fmt.Errorf("markup: line %d: text outside the root element: %q", at, strings.TrimSpace(first))
 			}
 		}
 	}
