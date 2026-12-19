@@ -56,3 +56,30 @@ func TestGenuinelyBadImageBytesAreStillRejected(t *testing.T) {
 			"\"no picture\", and corruption must still be reported")
 	}
 }
+
+// TestRecordsRoundTripTypedValue: a records value survives the wire both
+// ways, a nested field keeps its kind, and an empty row stays a row.
+func TestRecordsRoundTripTypedValue(t *testing.T) {
+	in := control.RecordsValue([]map[string]control.Value{
+		{"Name": control.StringValue("a"), "N": control.IntValue(7), "On": control.BoolValue(true)},
+		{},
+		{"F": control.FloatValue(2.5), "J": control.JSONValue([]byte(`{"x":1}`))},
+	})
+	tv := valueToProto(in)
+	if tv == nil || tv.GetRecordsValue() == nil {
+		t.Fatalf("a KindRecords value did not encode as records_value: %v", tv)
+	}
+	if n := len(tv.GetRecordsValue().GetRows()); n != 3 {
+		t.Fatalf("encoded %d rows, want 3", n)
+	}
+	got, err := valueFromProto(tv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Kind != control.KindRecords || !got.Equal(in) {
+		t.Fatalf("round trip = %+v, want %+v", got, in)
+	}
+	if kindFromProto(kindToProto(control.KindRecords)) != control.KindRecords {
+		t.Fatal("KindRecords does not round-trip through ValueKind")
+	}
+}

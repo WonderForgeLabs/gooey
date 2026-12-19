@@ -75,6 +75,8 @@ func kindToProto(k control.Kind) controlv1.ValueKind {
 		return controlv1.ValueKind_VALUE_KIND_COLOR
 	case control.KindAny:
 		return controlv1.ValueKind_VALUE_KIND_ANY
+	case control.KindRecords:
+		return controlv1.ValueKind_VALUE_KIND_RECORDS
 	}
 	return controlv1.ValueKind_VALUE_KIND_UNSPECIFIED
 }
@@ -95,6 +97,8 @@ func kindFromProto(k controlv1.ValueKind) control.Kind {
 		return control.KindColor
 	case controlv1.ValueKind_VALUE_KIND_ANY:
 		return control.KindAny
+	case controlv1.ValueKind_VALUE_KIND_RECORDS:
+		return control.KindRecords
 	}
 	return control.KindUnspecified
 }
@@ -125,6 +129,18 @@ func valueToProto(v control.Value) *controlv1.TypedValue {
 		// none — never a re-encoding, which would be a different file and
 		// would put an encoder on the read path.
 		tv.Kind = &controlv1.TypedValue_ImageBytes{ImageBytes: control.ImageBytesOf(v.Image)}
+	case control.KindRecords:
+		rows := make([]*controlv1.Record, len(v.Records))
+		for i, row := range v.Records {
+			fields := make(map[string]*controlv1.TypedValue, len(row))
+			for k, f := range row {
+				if ftv := valueToProto(f); ftv != nil {
+					fields[k] = ftv
+				}
+			}
+			rows[i] = &controlv1.Record{Fields: fields}
+		}
+		tv.Kind = &controlv1.TypedValue_RecordsValue{RecordsValue: &controlv1.Records{Rows: rows}}
 	default:
 		return nil
 	}
@@ -181,6 +197,20 @@ func valueFromProto(tv *controlv1.TypedValue) (control.Value, error) {
 				strings.Join(imaging.Names(), ", "))
 		}
 		return control.DecodedImageValue(img, k.ImageBytes), nil
+	case *controlv1.TypedValue_RecordsValue:
+		rows := make([]map[string]control.Value, len(k.RecordsValue.GetRows()))
+		for i, row := range k.RecordsValue.GetRows() {
+			m := make(map[string]control.Value, len(row.GetFields()))
+			for name, f := range row.GetFields() {
+				fv, err := valueFromProto(f)
+				if err != nil {
+					return control.Value{}, status.Errorf(codes.InvalidArgument, "records row %d field %q: %v", i, name, err)
+				}
+				m[name] = fv
+			}
+			rows[i] = m
+		}
+		return control.RecordsValue(rows), nil
 	}
 	return control.Value{}, status.Error(codes.InvalidArgument, "unknown typed value case")
 }

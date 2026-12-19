@@ -963,3 +963,33 @@ func TestMultiLineTemplateSetsRowHeight(t *testing.T) {
 		t.Fatalf("rows = %v, want %v", got, want)
 	}
 }
+
+// TestItemsViewKeyNamesTheRowKey: Key names the record field that
+// identifies a row, so a reorder keeps each record's key; with no Key a
+// row is keyed by its index; a record missing the field falls back to
+// its index.
+func TestItemsViewKeyNamesTheRowKey(t *testing.T) {
+	recs := prop.NewSource([]map[string]any{
+		{"Id": "x", "Title": "one"},
+		{"Id": 42, "Title": "two"},
+		{"Title": "three"},
+	})
+	v := &ItemsView{Items: RecordsSource(recs), Key: "Id", Template: func(m map[string]any) (gooey.Component, error) {
+		return titleTemplate(m)
+	}}
+	gooey.NewComposer(v, 20, 5)
+	if got := []string{v.RowKey(0), v.RowKey(1), v.RowKey(2)}; got[0] != "x" || got[1] != "42" || got[2] != "2" {
+		t.Fatalf("keys = %v, want [x 42 2]", got)
+	}
+	recs.Set([]map[string]any{{"Id": 42, "Title": "two"}, {"Id": "x", "Title": "one"}})
+	if v.RowKey(0) != "42" || v.RowKey(1) != "x" {
+		t.Fatalf("after a reorder keys = %q %q, want 42 x", v.RowKey(0), v.RowKey(1))
+	}
+	if v.RowKey(9) != "9" {
+		t.Fatalf("a key past the end = %q, want its index", v.RowKey(9))
+	}
+	v.Key = ""
+	if v.RowKey(0) != "0" || v.RowKey(1) != "1" {
+		t.Fatalf("with no Key the keys are %q %q, want the indexes", v.RowKey(0), v.RowKey(1))
+	}
+}

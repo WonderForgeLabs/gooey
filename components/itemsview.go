@@ -1,8 +1,10 @@
 package components
 
 import (
+	"fmt"
 	"image"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/WonderForgeLabs/gooey"
@@ -63,6 +65,9 @@ type ItemsView struct {
 	// the already-selected row. It is an Action, so a command with a When
 	// condition simply does not fire while the condition is false.
 	Activate gooey.Action
+	// Key names the record field whose value identifies a row (markup
+	// attribute Key). Empty means a row is keyed by its index. See RowKey.
+	Key string
 	// Template builds one row's subtree from that row's value handles.
 	Template ItemFactory
 	// Highlight adds the house selection visual: the selected row's cells
@@ -148,6 +153,14 @@ func Items[T any](p *prop.Property[[]T], project func(T) map[string]any) *prop.P
 	})
 }
 
+// RecordsSource adapts a bound list of records to an ItemSource
+// property: each row is its record map, field name to value, with no
+// projection. A field of a type the row handles know becomes a live
+// handle, as in Items.
+func RecordsSource(p *prop.Property[[]map[string]any]) *prop.Property[ItemSource] {
+	return Items(p, func(m map[string]any) map[string]any { return m })
+}
+
 // ItemsOf is the inner half of Items: a slice and a projection, with no
 // property around them. It is for a viewmodel that must build the source
 // inside its OWN computed, which is what you need the moment a
@@ -181,6 +194,37 @@ func (s *sliceSource[T]) At(i int) map[string]any {
 		return nil
 	}
 	return s.project(s.items[i])
+}
+
+// RowKey is the stable identity of item i: the string form of its Key
+// field, so a row keeps its key when the list reorders. It is the index
+// when Key is empty, and also when item i is past the end or has no
+// value for the field. A tree walker reads it to name a row.
+func (v *ItemsView) RowKey(i int) string {
+	if v.Key == "" {
+		return strconv.Itoa(i)
+	}
+	src := v.source()
+	if src == nil || i < 0 || i >= src.Len() {
+		return strconv.Itoa(i)
+	}
+	f, ok := src.At(i)[v.Key]
+	if !ok {
+		return strconv.Itoa(i)
+	}
+	switch x := f.(type) {
+	case string:
+		return x
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case bool:
+		return strconv.FormatBool(x)
+	case float64:
+		return strconv.FormatFloat(x, 'g', -1, 64)
+	}
+	return fmt.Sprint(f)
 }
 
 // AcceptsFocus shadows the FocusState mixin so NoFocus can take the view

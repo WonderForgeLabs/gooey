@@ -956,6 +956,7 @@ The marker is persistent: it lives in the layer for as long as it is attached, s
 | Attribute | Meaning |
 |---|---|
 | `Items` | **Required.** Binding to a `*prop.Property[components.ItemSource]` — build one with `components.Items` (below). |
+| `Key` | Optional literal: the item field whose value identifies a row, so a row keeps its identity when the list reorders. Empty means a row is keyed by its index. A literal only; a `{{...}}` value is a load error. `ItemsView.RowKey(i)` returns the key of item `i` as a string, and falls back to the index when the item has no such field. |
 | `Selected` | Optional binding to a `*prop.Property[int]`, shared with the viewmodel: the view Sets it on navigation and reads it to scroll and highlight. Absent means the list is not selectable. |
 | `SelectionChanged` | Optional command, resolved like `Click`. Runs after the **view** moves the selection — a key, a click, the wheel — not when the viewmodel Sets `Selected` itself, and not when a gesture clamps to the row already selected: it reports change, not intent. `handlers/temporal/cmd/temporalops` binds it to a describe call so the detail pane follows the selection. |
 | `Focusable` | `"false"` takes the view out of the tab order. For lists that are display surfaces for a selection some *other* component drives — finder's results pane, whose query line owns the keyboard fzf-style. A click still selects by hit-test. Anything other than `"true"`/`"false"` is a load error — **including an empty value**, which loaded and meant `"false"` until [#470](https://github.com/WonderForgeLabs/gooey/pull/470). There is no empty bool, so `Focusable=""` is a typo; asking for the default already has a spelling, which is to omit the attribute. |
@@ -978,6 +979,8 @@ The exception that is worth stating in prose is the load-time cycle ancestry, be
 ```
 
 The map's keys are what the template's bindings resolve against; its values become property handles the view Sets as the item changes. `string`, `bool`, `int`, `float64`, `render.Style`, `render.Color`, `[]int` and `image.Image` become live handles; anything else crosses as a fixed literal for the life of the row (useful for a `gooey.Command`, not for anything that changes).
+
+A list that arrives as data, a `*prop.Property[[]map[string]any]` such as a `records` handle, needs no projection: `components.RecordsSource(rows)` makes each record map the row's values as they are.
 
 A picture may be projected either way, and both follow the record when rows are reused — the reuse bug behind that rule is [#217](https://github.com/WonderForgeLabs/gooey/issues/217), fixed in [PR #274](https://github.com/WonderForgeLabs/gooey/pull/274). Project the `image.Image` itself for a picture the record already holds; project a `*prop.Property[image.Image]` — `components.Img(...)`, or a handle the app keeps — when the app wants to fill it in **after** the row exists, as an async thumbnail does. A handle the app owns and Sets later reaches the row without the collection re-projecting at all.
 
@@ -1717,13 +1720,13 @@ A control file can declare its own property surface. Declarations are direct chi
 | Attribute | Meaning |
 |---|---|
 | `Name` | Required. The attribute callers set, and the path the control's own markup binds (`{{.Title}}`). Cannot be `Name`, `Tooltip`, or a layout attribute — those belong to the element. |
-| `Type` | Required. One of `string`, `int`, `bool`, `float`, `duration`, `color`, `any` — or one of the **bind-only** kinds `style`, `image`, `series`, which accept a `{{...}}` handle and refuse a literal. |
+| `Type` | Required. One of `string`, `int`, `bool`, `float`, `duration`, `color`, `any` — or one of the **bind-only** kinds `style`, `image`, `series`, `records`, which accept a `{{...}}` handle and refuse a literal. |
 | `Default` | The literal used when the attribute is absent, coerced by `Type`. A bad default fails the load of the *control*, not of the page. |
 | `Required` | `true` makes an absent attribute a load error. Exclusive with `Default` — a default is what makes an attribute optional. |
 
 Literal syntax per type is the obvious one: `strconv` for `int`/`bool`/`float`, `time.ParseDuration` for `duration` (`600ms`), `#rgb`/`#rrggbb` for `color`. `any` is the escape hatch for app types that have no markup literal; it accepts whatever handle the parent holds, unchecked, and takes no `Default`.
 
-The three **bind-only** kinds refuse a literal for one shared reason: `Declarations()` is a pure function of the control's bytes — it doubles as the wire schema — so it has no page context to resolve one against. A `style` literal is a name looked up in `Context.Styles`, an `image` literal is a path resolved against the instantiating page's `fs.FS`, and a `series` literal would let a declared property accept text the `<Sparkline Values>` it feeds refuses. Half a literal — one checked on whichever page happens to omit the attribute — is worse than none, and passing the handle loses nothing. They take no `Default`; the zero handle is the empty state.
+The **bind-only** kinds refuse a literal for one shared reason: `Declarations()` is a pure function of the control's bytes — it doubles as the wire schema — so it has no page context to resolve one against. A `style` literal is a name looked up in `Context.Styles`, an `image` literal is a path resolved against the instantiating page's `fs.FS`, a `series` literal would let a declared property accept text the `<Sparkline Values>` it feeds refuses, and a `records` value (`[]map[string]any`, a list of rows of field name to value) is data a host supplies, with no text form. `components.RecordsSource` wraps a `records` handle as the `Items` of an `<ItemsView>`. Half a literal — one checked on whichever page happens to omit the attribute — is worse than none, and passing the handle loses nothing. They take no `Default`; the zero handle is the empty state.
 
 ### What happens at the instantiation site
 

@@ -384,8 +384,13 @@ func buildItemsView(e Element, ctx *Context) (gooey.Component, error) {
 		return w, nil
 	}
 
+	key, err := litString(e, "Key")
+	if err != nil {
+		return nil, err
+	}
 	v := &components.ItemsView{
 		Items:    items,
+		Key:      key,
 		Template: factory,
 		// The house highlight steps aside for a template that names the
 		// reserved value: mentioning _selected is how a template says it
