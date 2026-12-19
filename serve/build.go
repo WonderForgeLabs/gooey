@@ -2,6 +2,7 @@ package serve
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
@@ -13,11 +14,18 @@ import (
 // to nothing. Call it on the goroutine that owns the property graph.
 //
 // IDs. The root is "r". A child's ID is its parent's ID, "/", and a
-// segment: the child's markup Name when it has one, else its index among
-// its parent's children. Tab i of a Tabs has segment i. Item i of an
-// ItemsView has segment "k:"+key when the row has a value for the view's
-// Key (ItemsView.RowKeyOK), else "i:"+i, so a key never equals an index
-// segment and a keyed row keeps its ID when the list reorders.
+// segment: "n:" and the child's markup Name when it has one, else its
+// index among its parent's children. Tab i of a Tabs has segment i. Item
+// i of an ItemsView has segment "k:" and the key when the row has a value
+// for the view's Key (ItemsView.RowKeyOK), else "i:"+i; when a key
+// repeats in one list, the first row keeps it and each later row gets
+// "i:"+i. A Name or key is escaped: "%" becomes "%25" and "/" becomes
+// "%2F". So no two segments under one parent are equal, and a keyed row
+// keeps its ID when the list reorders.
+//
+// Visibility. A Collapsed or Hidden component is left out, with its
+// subtree. A tab's content is the exception: Tabs owns its pages'
+// visibility, so every tab holds its content whichever tab is selected.
 //
 // Shape. A component with no role (gooey.RoleNone) is not a node of its
 // own: with one child it is folded, and the child's node takes its place
@@ -56,6 +64,14 @@ var containerRoles = map[gooey.Role]bool{
 type fieldHinter interface{ FieldHints() map[string]any }
 
 func (w *treeWalk) node(c gooey.Component, id string) *Node {
+	if c == nil || !visible(c) {
+		return nil
+	}
+	return w.build(c, id)
+}
+
+// build is node without the visibility check.
+func (w *treeWalk) build(c gooey.Component, id string) *Node {
 	if c == nil {
 		return nil
 	}
@@ -122,9 +138,28 @@ func (w *treeWalk) children(id string, kids []gooey.Component, grid *components.
 
 func (w *treeWalk) segment(c gooey.Component, i int) string {
 	if name := w.names[c]; name != "" {
-		return name
+		return "n:" + esc(name)
 	}
 	return strconv.Itoa(i)
+}
+
+// esc keeps a Name or key from looking like a path: it percent-encodes
+// "%" and "/".
+func esc(s string) string {
+	return strings.NewReplacer("%", "%25", "/", "%2F").Replace(s)
+}
+
+// visible reports whether c is Visible, reading a bound Visibility from
+// its source.
+func visible(c gooey.Component) bool {
+	l := gooey.LayoutOf(c)
+	if l == nil {
+		return true
+	}
+	if src := l.VisibilitySource(); src != nil {
+		return src() == gooey.Visible
+	}
+	return l.Visibility == gooey.Visible
 }
 
 func (w *treeWalk) tabs(t *components.Tabs, id string) []*Node {
@@ -136,7 +171,7 @@ func (w *treeWalk) tabs(t *components.Tabs, id string) []*Node {
 		if it.Header != nil {
 			tab.Name = it.Header.Get()
 		}
-		if n := w.node(it.Content, tid+"/"+w.segment(it.Content, 0)); n != nil {
+		if n := w.build(it.Content, tid+"/"+w.segment(it.Content, 0)); n != nil {
 			tab.Children = []*Node{n}
 		}
 		out = append(out, tab)
@@ -157,11 +192,13 @@ func (w *treeWalk) items(v *components.ItemsView, id string) []*Node {
 		sel = v.Selected.Get()
 	}
 	out := make([]*Node, 0, src.Len())
+	seen := map[string]bool{}
 	for i := range src.Len() {
 		seg := "i:" + strconv.Itoa(i)
 		key, keyed := v.RowKeyOK(i)
-		if keyed {
-			seg = "k:" + key
+		if keyed && !seen[key] {
+			seen[key] = true
+			seg = "k:" + esc(key)
 		}
 		it := &Node{ID: id + "/" + seg, Role: gooey.RoleItem, States: gooey.States{Selected: i == sel}}
 		if keyed {

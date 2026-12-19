@@ -3,6 +3,7 @@ package serve
 import (
 	"encoding/json"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -94,7 +95,7 @@ func TestTreeIdsAreDeterministic(t *testing.T) {
 		t.Fatalf("two builds of one document differ:\n%s\n%s", da, db)
 	}
 	want := []string{
-		"r", "r/title",
+		"r", "r/n:title",
 		"r/1", "r/1/0", "r/1/1",
 		"r/2", "r/2/0", "r/2/0/0", "r/2/1", "r/2/1/0",
 		"r/3",
@@ -108,11 +109,11 @@ func TestTreeIdsAreDeterministic(t *testing.T) {
 
 func TestNamedElementIdUsesName(t *testing.T) {
 	n, _ := buildTree(t, `<VStack><Text Name="title">a</Text><Text>b</Text><HStack Name="bar"><Text Name="x">c</Text><Text>d</Text></HStack></VStack>`, testContext())
-	if got, want := ids(n), []string{"r", "r/title", "r/1", "r/bar", "r/bar/x", "r/bar/1"}; !slices.Equal(got, want) {
+	if got, want := ids(n), []string{"r", "r/n:title", "r/1", "r/n:bar", "r/n:bar/n:x", "r/n:bar/1"}; !slices.Equal(got, want) {
 		t.Fatalf("ids = %v, want %v", got, want)
 	}
-	if got := mustFind(t, n, "r/title").Name; got != "a" {
-		t.Errorf("r/title Name = %q, want a", got)
+	if got := mustFind(t, n, "r/n:title").Name; got != "a" {
+		t.Errorf("r/n:title Name = %q, want a", got)
 	}
 }
 
@@ -184,7 +185,7 @@ func TestTreeHasNoTerminalOnlyNodes(t *testing.T) {
 		t.Fatalf("terminal realized %d rows; the test needs a window smaller than the list", k)
 	}
 	n := Tree(root, namesOf(ctx))
-	listNode := mustFind(t, n, "r/list")
+	listNode := mustFind(t, n, "r/n:list")
 	if len(listNode.Children) != len(list) {
 		t.Fatalf("list has %d items, want every item of the source (%d)", len(listNode.Children), len(list))
 	}
@@ -326,14 +327,163 @@ func TestFieldHintsComeFromValidate(t *testing.T) {
 func TestNodesCarryTheirActions(t *testing.T) {
 	n, _ := buildTree(t, everyRoleDoc, everyRoleContext())
 	for id, want := range map[string][]Action{
-		"r/title": nil,
-		"r/1/1":   {{Kind: "invoke", Name: "Click"}},
-		"r/2":     {{Kind: "set", Name: "Selected"}},
-		"r/3":     {{Kind: "set", Name: "Text"}},
-		"r/4":     nil,
+		"r/n:title": nil,
+		"r/1/1":     {{Kind: "invoke", Name: "Click"}},
+		"r/2":       {{Kind: "set", Name: "Selected"}},
+		"r/3":       {{Kind: "set", Name: "Text"}},
+		"r/4":       nil,
+		"r/4/i:0":   nil,
 	} {
 		if got := mustFind(t, n, id).Actions; !slices.Equal(got, want) {
 			t.Errorf("%s actions = %v, want %v", id, got, want)
+		}
+	}
+	ctx := testContext()
+	ctx.Values["Open"] = gooey.Command(func() {})
+	inputs, _ := buildTree(t, `<VStack>
+  <Checkbox Label="c" Checked="{{.Checked}}"/>
+  <Toggle Label="t" Checked="{{.Checked}}"/>
+  <Segmented Options="One,Two" Selected="{{.Selected}}"/>
+  <ItemsView Items="{{.Items}}" Selected="{{.Selected}}" Activate="{{.Open}}"><ItemsView.ItemTemplate><Text>{{.Label}}</Text></ItemsView.ItemTemplate></ItemsView>
+</VStack>`, ctx)
+	for id, want := range map[string][]Action{
+		"r/0":     {{Kind: "set", Name: "Checked"}},
+		"r/1":     {{Kind: "set", Name: "Checked"}},
+		"r/2":     {{Kind: "set", Name: "Selected"}},
+		"r/3":     {{Kind: "set", Name: "Selected"}},
+		"r/3/i:0": {{Kind: "invoke", Name: "Activate"}},
+		"r/3/i:1": {{Kind: "invoke", Name: "Activate"}},
+	} {
+		if got := mustFind(t, inputs, id).Actions; !slices.Equal(got, want) {
+			t.Errorf("%s actions = %v, want %v", id, got, want)
+		}
+	}
+}
+
+// Ruling 14: no two nodes share an id, whatever the Names and keys.
+func TestTreeIdsAreUnique(t *testing.T) {
+	keyed := func(keys ...string) *prop.Property[[]map[string]any] {
+		var rows []map[string]any
+		for _, k := range keys {
+			rows = append(rows, map[string]any{"ID": k, "Label": k})
+		}
+		return prop.NewSource(rows)
+	}
+	cases := map[string]struct {
+		body string
+		rows *prop.Property[[]map[string]any]
+		want []string
+	}{
+		"numeric Name beside unnamed siblings": {
+			body: `<VStack><Text>a</Text><Text>b</Text><Text Name="1">c</Text></VStack>`,
+			want: []string{"r", "r/0", "r/1", "r/n:1"},
+		},
+		"Name with a slash": {
+			body: `<VStack><HStack Name="a"><Text Name="b">x</Text></HStack><Text Name="a/b">y</Text><Text Name="a%2Fb">z</Text></VStack>`,
+			want: []string{"r", "r/n:a", "r/n:a/n:b", "r/n:a%2Fb", "r/n:a%252Fb"},
+		},
+		"duplicate keys": {
+			body: keyedList,
+			rows: keyed("a", "a", "b", "a"),
+			want: []string{"r", "r/k:a", "r/k:a/0", "r/i:1", "r/i:1/0", "r/k:b", "r/k:b/0", "r/i:3", "r/i:3/0"},
+		},
+		"key with a slash": {
+			body: keyedList,
+			rows: keyed("a", "a/0", "a%2F0"),
+			want: []string{"r", "r/k:a", "r/k:a/0", "r/k:a%2F0", "r/k:a%2F0/0", "r/k:a%252F0", "r/k:a%252F0/0"},
+		},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx := testContext()
+			if c.rows != nil {
+				ctx = recordsContext(c.rows)
+			}
+			n, _ := buildTree(t, c.body, ctx)
+			if got := ids(n); !slices.Equal(got, c.want) {
+				t.Errorf("ids = %v, want %v", got, c.want)
+			}
+			assertUnique(t, n)
+		})
+	}
+	t.Run("nested lists", func(t *testing.T) {
+		inner := components.RecordsSource(keyed("x", "x", "y"))
+		outer := prop.NewSource([]map[string]any{
+			{"ID": "a", "Inner": inner}, {"ID": "a", "Inner": inner}, {"Inner": inner},
+		})
+		ctx := recordsContext(outer)
+		n, _ := buildTree(t, `<ItemsView Items="{{.Rows}}" Key="ID"><ItemsView.ItemTemplate>`+
+			`<ItemsView Items="{{.Inner}}" Key="ID"><ItemsView.ItemTemplate><Text>{{.Label}}</Text></ItemsView.ItemTemplate></ItemsView>`+
+			`</ItemsView.ItemTemplate></ItemsView>`, ctx)
+		if got := len(ids(n)); got != 1+3*(2+3*2) {
+			t.Errorf("tree has %d nodes, want every row of every list: %v", got, ids(n))
+		}
+		assertUnique(t, n)
+	})
+}
+
+func assertUnique(t *testing.T, n *Node) {
+	t.Helper()
+	seen := map[string]bool{}
+	walkAll(n, func(x *Node) {
+		if seen[x.ID] {
+			t.Errorf("id %q is used twice", x.ID)
+		}
+		seen[x.ID] = true
+	})
+}
+
+// Ruling 15: a Collapsed or Hidden component and its subtree are not in
+// the tree.
+func TestCollapsedComponentsAreLeftOut(t *testing.T) {
+	ctx := testContext()
+	show := prop.NewSource(true)
+	ctx.Values["Show"] = show
+	body := `<VStack><Text>a</Text><HStack Name="more" Visibility="{{.Show}}"><Text>b</Text><Text>c</Text></HStack></VStack>`
+	root, err := markup.Build(page(body), ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if find(Tree(root, namesOf(ctx)), "r/n:more") == nil {
+		t.Fatal("a Visible component is not in the tree")
+	}
+	show.Set(false)
+	if n := Tree(root, namesOf(ctx)); find(n, "r/n:more") != nil {
+		t.Fatalf("a Collapsed component is in the tree: %v", ids(n))
+	}
+	hidden := &components.Text{Content: components.Str("h")}
+	gooey.LayoutOf(hidden).Visibility = gooey.Hidden
+	n := Tree(&components.VStack{Children: []gooey.Component{hidden, &components.Text{Content: components.Str("v")}}}, nil)
+	if got, want := ids(n), []string{"r", "r/1"}; !slices.Equal(got, want) {
+		t.Errorf("ids = %v, want the Hidden text left out: %v", got, want)
+	}
+}
+
+// Tabs owns its pages' visibility: once a terminal has composed the
+// page, the unselected tab's content is Collapsed, and it stays in the
+// tree.
+func TestEveryTabHoldsItsContent(t *testing.T) {
+	root, err := markup.Build(page(`<Tabs><Tab Header="One"><Text>a</Text></Tab><Tab Header="Two"><Text>b</Text></Tab></Tabs>`), testContext())
+	if err != nil {
+		t.Fatal(err)
+	}
+	gooey.NewComposer(root, 20, 4).Frame()
+	n := Tree(root, nil)
+	for _, id := range []string{"r/0/0", "r/1/0"} {
+		mustFind(t, n, id)
+	}
+}
+
+// A served row's template sees whether it is the selected row.
+func TestServedRowKnowsItIsSelected(t *testing.T) {
+	ctx := testContext()
+	ctx.Values["Selected"].(*prop.Property[int]).Set(1)
+	n, _ := buildTree(t, `<ItemsView Items="{{.Items}}" Selected="{{.Selected}}"><ItemsView.ItemTemplate>`+
+		`<Checkbox Checked="{{._selected}}" Label="{{.Label}}"/></ItemsView.ItemTemplate></ItemsView>`, ctx)
+	for i, want := range []bool{false, true} {
+		box := mustFind(t, n, "r/i:"+strconv.Itoa(i)+"/0")
+		if box.States.Checked != want {
+			t.Errorf("row %d template sees selected = %v, want %v", i, box.States.Checked, want)
 		}
 	}
 }

@@ -36,7 +36,8 @@ var propertySlots = map[string]string{"Behaviors": "", "Resources": "", "ItemTem
 // terminal-only elements (Canvas, KeyBinding, MenuBar, ...), Includes,
 // UserControls and host-registered elements. A registered element or
 // Include that shadows an allowed name is refused too, as is the Tooltip
-// attribute and a literal Image Src (a file path in the host's FS).
+// attribute and a literal Image Src (a file path in the host's FS). A
+// Name given to two elements is refused: it identifies one node.
 //
 // For KindNotification it also refuses a document that is not a
 // notification: one or two Text (title, then body), at most one Image, at
@@ -51,7 +52,7 @@ func Validate(src []byte, kind Kind, ctx *markup.Context) error {
 	if err != nil {
 		return err
 	}
-	w := &walker{kind: kind, ctx: ctx, space: root.Space, counts: map[string]int{}}
+	w := &walker{kind: kind, ctx: ctx, space: root.Space, counts: map[string]int{}, names: map[string]bool{}}
 	if err := w.walk(root, true); err != nil {
 		return err
 	}
@@ -77,6 +78,7 @@ type walker struct {
 	ctx    *markup.Context
 	space  string
 	counts map[string]int
+	names  map[string]bool
 }
 
 func (w *walker) walk(e markup.Element, isRoot bool) error {
@@ -107,6 +109,12 @@ func (w *walker) walk(e markup.Element, isRoot bool) error {
 func (w *walker) check(e markup.Element) error {
 	if err := w.refusedName(e); err != nil {
 		return err
+	}
+	if name := e.Attrs["Name"]; name != "" {
+		if w.names[name] {
+			return fmt.Errorf("serve: the Name %q is given twice; a served Name identifies one node", name)
+		}
+		w.names[name] = true
 	}
 	if _, ok := e.Attrs["Tooltip"]; ok {
 		return fmt.Errorf("serve: the Tooltip attribute on <%s> has no role in role set v%d and cannot be served", e.Name, RoleSetVersion)

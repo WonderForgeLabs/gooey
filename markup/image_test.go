@@ -193,8 +193,21 @@ func TestImageRefWithoutSrcLoads(t *testing.T) {
 	if im.Ref == nil || im.Ref.Get() != "x.png" {
 		t.Fatalf("Ref = %v, want x.png", im.Ref)
 	}
-	if _, n := gooey.NewComposer(root, 4, 2).Frame(); n < 0 {
-		t.Fatalf("frame painted %d nodes", n)
+	sem := gooey.SemanticsOf(root)
+	if sem.Role != gooey.RoleImage {
+		t.Fatalf("root role = %q, want image", sem.Role)
+	}
+	if v, ok := sem.Value.(map[string]any); !ok || v["name"] != "x.png" || v["mediaType"] != "image/png" {
+		t.Fatalf("semantic value = %v, want {name x.png, mediaType image/png}", sem.Value)
+	}
+	// With no Src the image paints nothing: every cell stays blank.
+	f, _ := gooey.NewComposer(root, 4, 2).Frame()
+	for y := range 2 {
+		for x := range 4 {
+			if c := f.Cells.At(x, y); c.Rune != ' ' && c.Rune != 0 {
+				t.Errorf("cell (%d,%d) = %q, want blank", x, y, c.Rune)
+			}
+		}
 	}
 }
 

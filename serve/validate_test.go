@@ -209,3 +209,16 @@ func TestRoleSetV1HasEveryRoleButNone(t *testing.T) {
 		t.Fatalf("RoleSetVersion = %d, want 1", RoleSetVersion)
 	}
 }
+
+// Ruling 14: a served Name identifies one node, so a Name given twice is
+// refused.
+func TestValidateRefusesDuplicateNames(t *testing.T) {
+	dup := `<VStack><Text Name="a">x</Text><HStack><Text Name="a">y</Text></HStack></VStack>`
+	err := Validate(page(dup), KindPage, testContext())
+	if err == nil || !strings.Contains(err.Error(), `Name "a" is given twice`) {
+		t.Fatalf("err = %v, want the duplicate Name refusal", err)
+	}
+	if err := Validate(page(`<VStack><Text Name="a">x</Text><Text Name="b">y</Text></VStack>`), KindPage, testContext()); err != nil {
+		t.Fatalf("distinct Names refused: %v", err)
+	}
+}
