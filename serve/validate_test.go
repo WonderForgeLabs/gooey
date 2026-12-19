@@ -1,9 +1,11 @@
 package serve
 
 import (
+	"github.com/WonderForgeLabs/gooey"
 	"image"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/markup"
@@ -17,6 +19,7 @@ func testContext() *markup.Context {
 		"Selected": prop.NewSource(0),
 		"Value":    prop.NewSource(5),
 		"Logo":     prop.NewSource[image.Image](image.NewNRGBA(image.Rect(0, 0, 1, 1))),
+		"Blob":     prop.NewSource("a.png"),
 		"Items":    components.Items(prop.NewSource([]string{"a", "b"}), func(s string) map[string]any { return map[string]any{"Label": s} }),
 	}}
 }
@@ -76,7 +79,7 @@ func TestValidateRefusesTerminalOnlyElements(t *testing.T) {
 			if err == nil {
 				t.Fatalf("<%s> was accepted", name)
 			}
-			if !strings.Contains(err.Error(), "<"+name+">") || !strings.Contains(err.Error(), "no role") {
+			if !strings.Contains(err.Error(), "<"+name+">") || !strings.Contains(err.Error(), "not in role set") {
 				t.Fatalf("error does not name the element and the rule: %v", err)
 			}
 		})
@@ -91,7 +94,7 @@ func TestValidateRefusesTheTooltipAttribute(t *testing.T) {
 }
 
 func TestValidateNotificationShape(t *testing.T) {
-	ok := `<VStack><Text>Title</Text><Text>Body</Text><Image Src="{{.Logo}}" Cols="4" Rows="2"/><ProgressBar Value="{{.Value}}"/>` +
+	ok := `<VStack><Text>Title</Text><Text>Body</Text><Image Src="{{.Logo}}" Ref="{{.Blob}}" Cols="4" Rows="2"/><ProgressBar Value="{{.Value}}"/>` +
 		`<HStack><Button Content="a"/><Button Content="b"/><Button Content="c"/></HStack></VStack>`
 	if err := Validate(page(ok), KindNotification, testContext()); err != nil {
 		t.Fatalf("a full notification: %v", err)
@@ -99,7 +102,7 @@ func TestValidateNotificationShape(t *testing.T) {
 	bad := map[string]struct{ body, want string }{
 		"four buttons": {`<VStack><Text>T</Text><Button Content="1"/><Button Content="2"/><Button Content="3"/><Button Content="4"/></VStack>`, "<Button>"},
 		"two bodies":   {`<VStack><Text>T</Text><Text>B</Text><Text>B2</Text></VStack>`, "<Text>"},
-		"two images":   {`<VStack><Text>T</Text><Image Src="{{.Logo}}" Cols="4" Rows="2"/><Image Src="{{.Logo}}" Cols="4" Rows="2"/></VStack>`, "<Image>"},
+		"two images":   {`<VStack><Text>T</Text><Image Src="{{.Logo}}" Ref="{{.Blob}}" Cols="4" Rows="2"/><Image Src="{{.Logo}}" Ref="{{.Blob}}" Cols="4" Rows="2"/></VStack>`, "<Image>"},
 		"two progress": {`<VStack><Text>T</Text><ProgressBar Value="{{.Value}}"/><ProgressBar Value="{{.Value}}"/></VStack>`, "<ProgressBar>"},
 		"no title":     {`<VStack><Button Content="a"/></VStack>`, "title"},
 		"a field":      {`<VStack><Text>T</Text><TextBox Text="{{.Text}}"/></VStack>`, "<TextBox>"},
@@ -114,6 +117,71 @@ func TestValidateNotificationShape(t *testing.T) {
 				t.Fatalf("the same markup as a page: %v", err)
 			}
 		})
+	}
+}
+
+func TestValidateAllowsMetaElements(t *testing.T) {
+	src := []byte(`<Gooey><Gooey.Resources><Resource Key="n" Type="int" Value="1"/>` +
+		`<Style Key="hot"><Setter Property="Bold" Value="true"/></Style></Gooey.Resources>` +
+		`<TextBox Text="{{.Text}}"><TextBox.Behaviors><Validate Required="true"/></TextBox.Behaviors></TextBox></Gooey>`)
+	if err := Validate(src, KindPage, testContext()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateStyledNotification(t *testing.T) {
+	src := []byte(`<Gooey><Gooey.Resources><Style Key="hot"><Setter Property="Bold" Value="true"/></Style></Gooey.Resources>` +
+		`<VStack><Text Style="hot">Title</Text><Text>Body</Text></VStack></Gooey>`)
+	if err := Validate(src, KindNotification, testContext()); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateRefusesWhatIsNotAllowlisted(t *testing.T) {
+	inc := fstest.MapFS{"card.gooey": {Data: []byte(`<Gooey><Text>c</Text></Gooey>`)}}
+	card := func(markup.Element, *markup.Context) (gooey.Component, error) { return &components.Text{}, nil }
+	cases := map[string]struct {
+		body string
+		mod  func(*markup.Context)
+		want string
+	}{
+		"Include": {`<Card/>`, func(c *markup.Context) { c.Includes = inc }, "an Include"},
+		"UserControl": {`<Card/>`, func(c *markup.Context) {
+			c.Components = map[string]markup.Builder{"Card": markup.UserControl(inc, "card.gooey", nil)}
+		}, "UserControl"},
+		"host element":              {`<Card/>`, func(c *markup.Context) { c.Components = map[string]markup.Builder{"Card": card} }, "host-registered"},
+		"shadowed Text":             {`<Text>a</Text>`, func(c *markup.Context) { c.Components = map[string]markup.Builder{"Text": card} }, "host-registered"},
+		"unlisted":                  {`<ColorPicker/>`, nil, "<ColorPicker>"},
+		"Slider":                    {`<Slider/>`, nil, "<Slider>"},
+		"ValidationMarker":          {`<ValidationMarker/>`, nil, "<ValidationMarker>"},
+		"other namespace":           {`<net:Text xmlns:net="urn:x">a</net:Text>`, nil, "namespace"},
+		"unlisted property element": {`<VStack><VStack.Tooltips><Text>a</Text></VStack.Tooltips></VStack>`, nil, "property element"},
+		"behaviour":                 {`<Button Content="a"><Button.Behaviors><KeyBinding Gesture="ctrl+s"/></Button.Behaviors></Button>`, nil, "<KeyBinding>"},
+		"file Src":                  {`<Image Src="secret.png" Cols="2" Rows="1"/>`, nil, "file path"},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx := testContext()
+			if c.mod != nil {
+				c.mod(ctx)
+			}
+			for _, k := range []Kind{KindPage, KindSheet, KindNotification} {
+				err := Validate(page(c.body), k, ctx)
+				if err == nil || !strings.Contains(err.Error(), c.want) {
+					t.Fatalf("%s: got %v, want an error with %q", k, err, c.want)
+				}
+			}
+		})
+	}
+}
+
+func TestValidateSyntaxErrorPassesThrough(t *testing.T) {
+	_, want := markup.Parse([]byte(`<Gooey><Text></Gooey>`))
+	if want == nil {
+		t.Fatal("fixture parses")
+	}
+	if got := Validate([]byte(`<Gooey><Text></Gooey>`), KindPage, testContext()); got == nil || got.Error() != want.Error() {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 
@@ -138,6 +206,6 @@ func TestRoleSetV1HasEveryRoleButNone(t *testing.T) {
 		}
 	}
 	if RoleSetVersion != 1 {
-		t.Fatal("version")
+		t.Fatalf("RoleSetVersion = %d, want 1", RoleSetVersion)
 	}
 }

@@ -971,7 +971,8 @@ func Build(src []byte, ctx *Context) (gooey.Component, error) {
 
 // Parse reads src into its element tree without building anything, so a
 // host can inspect the elements a document uses as they are written. The
-// root is the <Gooey> element; its parse errors are Build's.
+// root is the <Gooey> element; its parse errors are Build's. It does not
+// run checkElementNames, so it says nothing about the context.
 func Parse(src []byte) (Element, error) {
 	root, _, err := parse(src)
 	return root, err
