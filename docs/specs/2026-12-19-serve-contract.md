@@ -21,7 +21,7 @@ generated Go, Python and TypeScript are committed.
 
 ## Package and service
 
-`package gooey.serve.v1`, one file, `service ServeService` with three RPCs:
+`package gooey.serve.v1`, one file, `service ServeService` with these RPCs:
 
 | RPC | Request | Response |
 |---|---|---|
@@ -138,12 +138,26 @@ callback, and asks a second one whether the caller may use it:
 grpc.NewServeServer(resolve, authorize, opts...)
 // resolve:   func(ctx context.Context, surfaceID string) (serve.Surface, serve.Config, error)
 // authorize: func(ctx context.Context, surfaceID string) error
+// option:    grpc.WithOnChange(func(ctx context.Context, surfaceID string, values map[string]any, revision int64))
 ```
 
 The host decides what it stores, who may see it and what `OnCommand` does.
 `resolve` runs on every `Open`. Its error is `grpc.ErrSurfaceNotFound` for
 `NOT_FOUND`, a gRPC status error that the host chose, or anything else,
 which is `INTERNAL` with no detail on the wire.
+
+### Storing what a session changed
+
+`WithOnChange` sets a hook that the server calls after each act that
+moves a session's revision. It gets the act's context, the surface id,
+the session's values after the act (`serve.Session.Values`, the same
+keys and types the surface was opened with) and the new revision. A host
+stores the values there, so that its next `Open` of the surface builds
+from them. The hook runs on the goroutine of the `Act` call, after the
+act, with none of the server's locks held, so it may block and may call
+the server. Acts that race on one session may call it out of revision
+order, so a host keeps the values of the highest revision. An act that
+changes nothing, a refused act and a stale act do not call it.
 
 ### Authorization
 
@@ -182,7 +196,7 @@ ends every session), and by the server's limits. Every limit is positive;
   own limit, is `RESOURCE_EXHAUSTED`. It never drops another surface's
   session.
 
-Two limits are known and accepted, and tracked in
+These limits are known and accepted, and tracked in
 [#610](https://github.com/WonderForgeLabs/gooey/issues/610):
 
 - On a surface that several people may open, one caller's `Open` can drop
@@ -194,6 +208,16 @@ Two limits are known and accepted, and tracked in
 
 A host binds each surface to one person, so that only they can open it.
 The limits then cannot reach across people.
+
+The reference server also has these limits:
+
+- It reads the host's store only at `Open`. A change the host makes to a
+  stored surface reaches a client only through a new `Open`: nothing
+  pushes it into a live session, and a live session keeps the tree it
+  built.
+- Capability requests live in the session's memory. A request is lost
+  when its session is evicted or the server restarts, and a session that
+  a host rebuilds from stored values holds none.
 
 The least recently used session is found in constant time: the server
 keeps its sessions in lists ordered by use, one for all and one per
@@ -236,13 +260,19 @@ outcome: its role set version and its list of capabilities.
 
 ## For hosts: realtime carries ids only
 
-The contract has no push stream. A host that wants a client to hear of a
-change, for example through a WebSocket, a server-sent event or a mobile
-push, sends only the surface id and the revision. The client then calls
-`Get` with `since_revision`. A push channel that carried content would be a
-second path for the tree, outside the host's access checks and unable to
-say stale. It is also the one that a notification service sees. The
-content crosses only the `Serve` RPCs.
+The contract has no push stream, and the reference server
+(`grpc.NewServeServer`) cannot put a host's change into a live session:
+it builds a session only at `Open`. With it, a host that wants a client
+to hear of a change, for example through a WebSocket, a server-sent
+event or a mobile push, sends only the surface id. The client then calls
+`Open` again and draws the new snapshot.
+
+A host's own server may also update its live sessions. Then a push may
+carry the surface id and the new revision, and the client calls `Get`
+with `since_revision`. Either way a push channel carries ids only. One
+that carried content would be a second path for the tree, outside the
+host's access checks and unable to say stale. It is also the one that a
+notification service sees. The content crosses only the `Serve` RPCs.
 
 ## Evolution
 
@@ -287,6 +317,7 @@ generated trees are checked for drift, as for `control.v1`.
 `TestServeServerOneSurfacesOpensNeverEvictAnothers`,
 `TestServeServerRefusesAnOpenAtTheServerLimit`,
 `TestServeServerOpenAfterCloseIsUnavailable`,
+`TestServeServerOnChangeGetsTheValuesOfEachRevision`,
 `TestNewServeServerRefusesNonPositiveLimits` and
 `TestServeNodeToProto`.
 

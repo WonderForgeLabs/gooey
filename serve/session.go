@@ -44,8 +44,9 @@ type Hello struct {
 // OnCommand runs for each serve:Command an act fired, in the order they
 // fired. It runs on the goroutine that called Apply, after the act's
 // graph work is done and with no lock held, so it may block and may call
-// the Session. The first error it returns is Apply's error. Styles
-// resolves Style="name" attributes.
+// the Session. It must not read prop properties: it runs outside the
+// graph lock (see the package doc). The first error it returns is
+// Apply's error. Styles resolves Style="name" attributes.
 type Config struct {
 	OnCommand func(surfaceID, name string, args []string) error
 	Styles    map[string]render.Style
@@ -75,12 +76,16 @@ var (
 	ErrUnknownRequest = errors.New("serve: unknown or answered capability request")
 	// ErrClosed is the error of an act on a closed session.
 	ErrClosed = errors.New("serve: the session is closed")
-	// ErrRefused is what errors.Is finds in a refusal the client caused:
-	// an act on a node that has no such action or is disabled, a value
-	// that does not parse, a client on an old role set, markup or a
-	// namespace the role set does not allow. The error's own text says
-	// why and is safe to show the client. Any other error is the host's
-	// or the server's.
+	// ErrRefused is what errors.Is finds in a refusal the client caused,
+	// whose text says why and is safe to show the client. From Apply: an
+	// act on a node that has no such action or is disabled, a value that
+	// does not parse or is out of range, a binding that is not settable,
+	// and too many unanswered capability requests. From Open: only a
+	// client on an old role set and a capability namespace the hello does
+	// not list. Validate's refusals are ErrRefused when Validate is called
+	// directly, but at Open the markup is the host's: Open reports its
+	// refusal as the host's fault, not as ErrRefused. Any other error is
+	// the host's or the server's.
 	ErrRefused = errors.New("serve: refused")
 )
 

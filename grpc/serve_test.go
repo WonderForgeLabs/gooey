@@ -305,6 +305,55 @@ func TestServeServerRoundTrip(t *testing.T) {
 	}
 }
 
+// WithOnChange hears of each act that moved the revision, with the
+// session's values after it and the new revision, and with none of the
+// server's locks held: the hook can call the server back. An act that
+// changes nothing, and a refused act, call it not at all.
+func TestServeServerOnChangeGetsTheValuesOfEachRevision(t *testing.T) {
+	type change struct {
+		surface  string
+		values   map[string]any
+		revision int64
+	}
+	var (
+		changes []change
+		h       *serveHarness
+		session string
+	)
+	h = newServeHarness(t, nil, nil, WithOnChange(func(ctx context.Context, surfaceID string, values map[string]any, revision int64) {
+		changes = append(changes, change{surfaceID, values, revision})
+		if _, err := h.srv.Get(ctx, &servev1.GetRequest{SessionId: session}); err != nil {
+			t.Errorf("the hook could not call the server back: %v", err)
+		}
+	}))
+	o := h.open(t)
+	session = o.id
+	who := nodeID(t, o.snap.Node, "who")
+
+	resp, err := o.act(h, setValueAct(o.snap.Revision, who, "ann"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rev := resp.GetDiff().GetToRevision()
+	if len(changes) != 1 {
+		t.Fatalf("the hook ran %d times for one act that moved the revision, want once", len(changes))
+	}
+	c := changes[0]
+	if c.surface != "s1" || c.revision != rev || c.values["Who"] != "ann" || c.values["Show"] != true {
+		t.Errorf("hook got %+v, want s1 at revision %d with Who ann and the other values kept", c, rev)
+	}
+
+	if _, err := o.act(h, setValueAct(rev, who, "ann")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.act(h, setValueAct(rev, nodeID(t, o.snap.Node, "echo"), "x")); status.Code(err) != codes.InvalidArgument {
+		t.Fatalf("a set on a text gave %v, want INVALID_ARGUMENT", err)
+	}
+	if len(changes) != 1 {
+		t.Errorf("the hook ran for an act that moved no revision: %+v", changes[1:])
+	}
+}
+
 func TestServeServerStaleActIsAnAnswerNotAnError(t *testing.T) {
 	h := newServeHarness(t, nil, nil)
 	o := h.open(t)
