@@ -21,6 +21,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"regexp"
@@ -1061,11 +1062,22 @@ func parse(src []byte) (Element, map[string]string, error) {
 	var root *Element
 	for {
 		tok, err := dec.Token()
-		if err != nil {
+		if err == io.EOF {
 			break
+		}
+		if err != nil {
+			// An *xml.SyntaxError already names its line. Returning it,
+			// rather than breaking out as this loop once did, is what
+			// keeps a mid-tree typo from surfacing as "no root element"
+			// and a typo after the root from loading at all (#590).
+			return Element{}, nil, fmt.Errorf("markup: %w", err)
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			if len(stack) == 0 && root != nil {
+				line, _ := dec.InputPos()
+				return Element{}, nil, fmt.Errorf("markup: line %d: a second top-level element <%s> after <%s>; a document has exactly one root", line, t.Name.Local, root.Name)
+			}
 			e := Element{Name: t.Name.Local, Space: t.Name.Space, Attrs: map[string]string{}}
 			for _, a := range t.Attr {
 				if a.Name.Space == "xmlns" && a.Value == "" {

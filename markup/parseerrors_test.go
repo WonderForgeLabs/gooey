@@ -1,0 +1,75 @@
+package markup
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/WonderForgeLabs/gooey"
+)
+
+// TestADocumentHasExactlyOneRootAndItsSyntaxErrorsSayWhere pins #590.
+// parse once broke out of its token loop on ANY decoder error and kept
+// whichever top-level element closed last, so:
+//
+//   - two <Gooey> roots built the second one and said nothing;
+//   - a syntax error after the root closed was ignored, and the file loaded;
+//   - a syntax error inside the tree surfaced as "markup: no root element",
+//     with no line, so nothing pointed the author at the bad byte.
+//
+// Every one of these is resolvable at load time, so each must fail there
+// and say what is wrong.
+func TestADocumentHasExactlyOneRootAndItsSyntaxErrorsSayWhere(t *testing.T) {
+	cases := []struct {
+		name string
+		src  string
+		want []string // every fragment must appear in the error
+	}{
+		{
+			name: "two roots",
+			src:  "<Gooey><Text>first</Text></Gooey>\n<Gooey><Text>second</Text></Gooey>",
+			want: []string{"second top-level element", "<Gooey>"},
+		},
+		{
+			name: "garbage after the root",
+			src:  "<Gooey><Text>a</Text></Gooey>\n<",
+			want: []string{"line 2"},
+		},
+		{
+			name: "syntax error inside the tree",
+			src:  "<Gooey>\n<VStack>\n<Text>a & b</Text>\n</VStack>\n</Gooey>",
+			want: []string{"line 3"},
+		},
+		{
+			name: "unclosed root",
+			src:  "<Gooey>\n<Text>a</Text>\n",
+			want: []string{"unexpected EOF"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Build([]byte(tc.src), &Context{Dispatcher: gooey.NewDispatcher()})
+			if err == nil {
+				t.Fatalf("%q built without error; want a load error naming %q", tc.src, tc.want)
+			}
+			for _, w := range tc.want {
+				if !strings.Contains(err.Error(), w) {
+					t.Errorf("error %q does not contain %q", err, w)
+				}
+			}
+			if strings.Contains(err.Error(), "no root element") {
+				t.Errorf("error %q blames a missing root; the document has one", err)
+			}
+		})
+	}
+}
+
+// TestTrailingWhitespaceAndCommentsAfterTheRootStillLoad is the other side
+// of #590's fix: only a second ELEMENT or a syntax error is refused. A
+// newline, a comment or a processing instruction after </Gooey> is legal
+// XML and common in hand-written files.
+func TestTrailingWhitespaceAndCommentsAfterTheRootStillLoad(t *testing.T) {
+	src := "<?xml version=\"1.0\"?>\n<!-- head -->\n<Gooey><Text>a</Text></Gooey>\n<!-- tail -->\n\n"
+	if _, err := Build([]byte(src), &Context{Dispatcher: gooey.NewDispatcher()}); err != nil {
+		t.Fatalf("a document with a prolog, comments and trailing whitespace failed to load: %v", err)
+	}
+}
