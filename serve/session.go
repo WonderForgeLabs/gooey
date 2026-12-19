@@ -1,8 +1,11 @@
 package serve
 
 import (
+	"bytes"
+	"encoding/xml"
 	"errors"
 	"fmt"
+	"maps"
 	"sync"
 
 	"github.com/WonderForgeLabs/gooey"
@@ -37,11 +40,11 @@ type Hello struct {
 
 // Config is the host's side of a session.
 //
-// OnCommand runs when a client invokes a node bound to a serve:Command.
-// It runs on the session's goroutine while the session holds the
-// property graph, so it must return promptly and must not call the
-// Session. Its error is Apply's error. Styles resolves Style="name"
-// attributes.
+// OnCommand runs for each serve:Command an act fired, in the order they
+// fired. It runs on the goroutine that called Apply, after the act's
+// graph work is done and with no lock held, so it may block and may call
+// the Session. The first error it returns is Apply's error. Styles
+// resolves Style="name" attributes.
 type Config struct {
 	OnCommand func(surfaceID, name string, args []string) error
 	Styles    map[string]render.Style
@@ -54,6 +57,13 @@ const (
 	ServeURI            = "wonderforge.io/gooey/serve"
 	CapabilityURIPrefix = "wonderforge.io/gooey/cap/"
 )
+
+// gooeyURI is the default namespace a served document may declare.
+const gooeyURI = "wonderforge.io/gooey/2026"
+
+// MaxPendingRequests is how many capability requests a session holds
+// unanswered. An act that would make one more is refused with an error.
+const MaxPendingRequests = 64
 
 var (
 	// ErrStale is the error of an act on a node that is not in the
@@ -79,7 +89,8 @@ var graphMu sync.Mutex
 // The graph belongs to the session's own goroutine. Every method posts
 // its work on the session's Dispatcher and waits for that goroutine to
 // run it, so the methods are safe to call from any goroutine; calls run
-// one at a time.
+// one at a time. A panic in that work closes the session and is the
+// method's error; the process keeps running.
 type Session struct {
 	id   string
 	cfg  Config
@@ -97,22 +108,34 @@ type Session struct {
 	tree     *Node
 	rev      int64
 	actNode  string
+	actErr   error
+	calls    []commandCall
 	requests []CapabilityRequest
 	pending  map[string]markup.Target
 	nextReq  int64
-	cmdErr   error
+}
+
+// commandCall is one serve:Command an act fired, run after the act.
+type commandCall struct {
+	name string
+	args []string
 }
 
 // Open builds s for the client that sent h and starts its session.
 //
-// It refuses a client whose role set is older than RoleSetVersion,
+// It refuses a client whose role set is older than RoleSetVersion, a
+// document that declares a namespace other than the default Gooey
+// namespace, ServeURI and CapabilityURIPrefix plus a capability in h,
 // markup that Validate refuses, and a value of a type Surface does not
-// list. The document's handler namespaces are granted to this session
-// alone: ServeURI, and one capability proxy namespace per capability in
-// h. Markup that names any other capability fails to load.
+// list. The session is sealed: the namespaces it grants are its own, and
+// it reaches no namespace registered process-wide (markup.Context
+// Sealed).
 func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 	if h.RoleSetVersion < RoleSetVersion {
 		return nil, fmt.Errorf("serve: client %q draws role set v%d; this server needs role set v%d", h.Client, h.RoleSetVersion, RoleSetVersion)
+	}
+	if err := checkNamespaces(s.Markup, h); err != nil {
+		return nil, err
 	}
 	ss := &Session{
 		id: s.ID, cfg: cfg, disp: gooey.NewDispatcher(),
@@ -121,7 +144,7 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 	}
 	go ss.loop()
 	var err error
-	ok := ss.run(func() {
+	rerr := ss.run(func() {
 		var vctx, ctx *markup.Context
 		if vctx, err = ss.context(s.Values, h); err != nil {
 			return
@@ -143,8 +166,8 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 		}
 		ss.tree = Tree(ss.root, ss.names)
 	})
-	if !ok {
-		err = ErrClosed
+	if rerr != nil {
+		err = rerr
 	}
 	if err != nil {
 		ss.Close()
@@ -153,8 +176,44 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 	return ss, nil
 }
 
-// context builds a fresh binding context over vals. It runs on the
-// session's goroutine, and the handles it makes become the session's.
+// checkNamespaces refuses a document that declares, on any element, a
+// namespace the session does not grant.
+func checkNamespaces(src []byte, h Hello) error {
+	granted := map[string]bool{ServeURI: true}
+	for _, c := range h.Capabilities {
+		if c != "" {
+			granted[CapabilityURIPrefix+c] = true
+		}
+	}
+	dec := xml.NewDecoder(bytes.NewReader(src))
+	for {
+		tok, err := dec.RawToken()
+		if err != nil {
+			// The end of the document, or a syntax error that Validate
+			// reports with markup's own message.
+			return nil
+		}
+		el, ok := tok.(xml.StartElement)
+		if !ok {
+			continue
+		}
+		for _, a := range el.Attr {
+			switch {
+			case a.Name.Space == "" && a.Name.Local == "xmlns":
+				if a.Value != gooeyURI {
+					return fmt.Errorf("serve: <%s> declares the default namespace %q; a served document may declare only %q", el.Name.Local, a.Value, gooeyURI)
+				}
+			case a.Name.Space == "xmlns":
+				if !granted[a.Value] {
+					return fmt.Errorf("serve: <%s> declares xmlns:%s=%q, which this session does not grant; a served document may declare %s and %s<capability> for a capability the client listed", el.Name.Local, a.Name.Local, a.Value, ServeURI, CapabilityURIPrefix)
+				}
+			}
+		}
+	}
+}
+
+// context builds a fresh sealed binding context over vals. It runs on
+// the session's goroutine, and the handles it makes become the session's.
 func (s *Session) context(vals map[string]any, h Hello) (*markup.Context, error) {
 	s.handles = map[string]any{}
 	values := map[string]any{}
@@ -171,7 +230,7 @@ func (s *Session) context(vals map[string]any, h Hello) (*markup.Context, error)
 		case float64:
 			s.handles[k] = prop.NewSource(x)
 		case []map[string]any:
-			p := prop.NewSource(x)
+			p := prop.NewSource(copyRecords(x))
 			s.handles[k] = p
 			values[k] = components.RecordsSource(p)
 			continue
@@ -186,7 +245,19 @@ func (s *Session) context(vals map[string]any, h Hello) (*markup.Context, error)
 			providers[CapabilityURIPrefix+c] = capabilityNamespace{s, c}
 		}
 	}
-	return &markup.Context{Values: values, Styles: s.cfg.Styles, Providers: providers, Dispatcher: s.disp}, nil
+	return &markup.Context{Values: values, Styles: s.cfg.Styles, Providers: providers, Dispatcher: s.disp, Sealed: true}, nil
+}
+
+// copyRecords copies a records slice and each of its rows.
+func copyRecords(rs []map[string]any) []map[string]any {
+	if rs == nil {
+		return nil
+	}
+	out := make([]map[string]any, len(rs))
+	for i, r := range rs {
+		out[i] = maps.Clone(r)
+	}
+	return out
 }
 
 // Snapshot returns the current tree and its revision. The tree is
@@ -198,9 +269,9 @@ func (s *Session) Snapshot() (*Node, int64) {
 	return n, rev
 }
 
-// Values returns the surface's current values, the ones a host stores
-// to rebuild the session: the same keys and types Open was given. After
-// Close it returns nil.
+// Values returns a copy of the surface's current values, the ones a
+// host stores to rebuild the session: the same keys and types Open was
+// given. After Close it returns nil.
 func (s *Session) Values() map[string]any {
 	var out map[string]any
 	s.run(func() {
@@ -218,7 +289,7 @@ func (s *Session) Values() map[string]any {
 			case *prop.Property[float64]:
 				out[k] = p.Get()
 			case *prop.Property[[]map[string]any]:
-				out[k] = p.Get()
+				out[k] = copyRecords(p.Get())
 			}
 		}
 	})
@@ -228,9 +299,11 @@ func (s *Session) Values() map[string]any {
 // Close stops the session's goroutine. Work it has not started is
 // dropped. Safe to call more than once and from any goroutine.
 func (s *Session) Close() {
-	s.once.Do(func() { close(s.quit) })
+	s.stop()
 	<-s.stopped
 }
+
+func (s *Session) stop() { s.once.Do(func() { close(s.quit) }) }
 
 // loop is the session's goroutine: it drains the Dispatcher, holding
 // graphMu, until Close.
@@ -241,37 +314,50 @@ func (s *Session) loop() {
 		case <-s.quit:
 			return
 		case <-s.disp.Wake():
-			graphMu.Lock()
-			s.disp.Drain()
-			graphMu.Unlock()
+			s.drain()
 		}
 	}
 }
 
-// run posts fn to the session's goroutine and waits for it. It reports
-// false, without running fn, when the session is closed.
-func (s *Session) run(fn func()) bool {
+func (s *Session) drain() {
+	graphMu.Lock()
+	defer graphMu.Unlock()
+	s.disp.Drain()
+}
+
+// run posts fn to the session's goroutine and waits for it. It returns
+// ErrClosed, without running fn, when the session is closed. A panic in
+// fn closes the session and is run's error.
+func (s *Session) run(fn func()) error {
 	s.callMu.Lock()
 	defer s.callMu.Unlock()
 	select {
 	case <-s.stopped:
-		return false
+		return ErrClosed
 	default:
 	}
-	done := make(chan struct{})
+	done := make(chan error, 1)
 	s.disp.Post(func() {
+		depth := prop.EvalDepth()
+		defer func() {
+			if r := recover(); r != nil {
+				prop.ResetEval(depth)
+				s.stop()
+				done <- fmt.Errorf("serve: session %q closed after a panic: %v", s.id, r)
+			}
+		}()
 		fn()
-		close(done)
+		done <- nil
 	})
 	select {
-	case <-done:
-		return true
+	case err := <-done:
+		return err
 	case <-s.stopped:
 		select {
-		case <-done:
-			return true
+		case err := <-done:
+			return err
 		default:
-			return false
+			return ErrClosed
 		}
 	}
 }

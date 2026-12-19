@@ -52,19 +52,37 @@ type Result struct {
 // calls Config.OnCommand, and a capability command makes a
 // CapabilityRequest. SetValue converts the string to the bound
 // property's type (strconv.ParseBool for Checked, strconv.Atoi for
-// Selected) and refuses one that does not parse, writing nothing. A
+// Selected) and refuses one that does not parse, or a Selected index
+// outside the component's choices, writing nothing. A
 // CapabilityResult delivers its Value into the request's `into` target,
 // once, whatever NodeID says; an unknown or answered request ID is
 // ErrUnknownRequest.
 //
 // Each act that changes the tree or makes capability requests moves the
-// revision on by one and returns the diff. An OnCommand error is
-// returned with the act's Result.
+// revision on by one and returns the diff. An act that would hold more
+// than MaxPendingRequests unanswered requests makes no new one and
+// returns an error. The serve:Commands an act fired call OnCommand after
+// the act's graph work, in order; the first error is returned with the
+// act's Result.
 func (s *Session) Apply(a Act) (Result, error) {
 	var res Result
 	var err error
-	if !s.run(func() { res, err = s.apply(a) }) {
-		return Result{}, ErrClosed
+	var calls []commandCall
+	if rerr := s.run(func() {
+		s.actNode, s.actErr, s.calls = a.NodeID, nil, nil
+		res, err = s.apply(a)
+		if err == nil {
+			err = s.actErr
+		}
+		calls = s.calls
+		s.actNode, s.actErr, s.calls = "", nil, nil
+	}); rerr != nil {
+		return Result{}, rerr
+	}
+	for _, c := range calls {
+		if cerr := s.cfg.OnCommand(s.id, c.name, c.args); cerr != nil && err == nil {
+			err = cerr
+		}
 	}
 	return res, err
 }
@@ -112,13 +130,8 @@ func (s *Session) apply(a Act) (Result, error) {
 		if !hasAction(t.node, ActionInvoke, a.Invoke) {
 			return Result{Revision: s.rev}, fmt.Errorf("serve: node %q has no invoke action %q", a.NodeID, a.Invoke)
 		}
-		s.actNode, s.cmdErr = a.NodeID, nil
 		err := invoke(t)
 		s.settle()
-		if err == nil {
-			err = s.cmdErr
-		}
-		s.actNode, s.cmdErr = "", nil
 		return s.commit(), err
 	}
 
@@ -253,7 +266,14 @@ func setValue(c gooey.Component, name, v string) error {
 		x.SetChecked(b)
 		return nil
 	case *components.Segmented:
-		i, err := parseIndex(v)
+		n := x.Count
+		if x.Child == nil {
+			n = 0
+			if x.Options != nil {
+				n = len(x.Options.Get())
+			}
+		}
+		i, err := parseIndex(v, n)
 		if err != nil {
 			return err
 		}
@@ -263,7 +283,7 @@ func setValue(c gooey.Component, name, v string) error {
 		x.Select(i)
 		return nil
 	case *components.Tabs:
-		i, err := parseIndex(v)
+		i, err := parseIndex(v, len(x.Items))
 		if err != nil {
 			return err
 		}
@@ -273,7 +293,13 @@ func setValue(c gooey.Component, name, v string) error {
 		x.Select(i)
 		return nil
 	case *components.ItemsView:
-		i, err := parseIndex(v)
+		n := 0
+		if x.Items != nil {
+			if src := x.Items.Get(); src != nil {
+				n = src.Len()
+			}
+		}
+		i, err := parseIndex(v, n)
 		if err != nil {
 			return err
 		}
@@ -306,10 +332,14 @@ func parseBool(v string) (bool, error) {
 	return b, nil
 }
 
-func parseIndex(v string) (int, error) {
+// parseIndex parses v as an index into n choices.
+func parseIndex(v string, n int) (int, error) {
 	i, err := strconv.Atoi(v)
 	if err != nil {
 		return 0, fmt.Errorf("%q is not an index", v)
+	}
+	if i < 0 || i >= n {
+		return 0, fmt.Errorf("index %d is outside the %d choices", i, n)
 	}
 	return i, nil
 }

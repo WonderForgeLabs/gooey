@@ -146,6 +146,14 @@ type Context struct {
 	// grant leaking to the others. A control loaded from this context
 	// inherits it.
 	Providers map[string]HandlerProvider
+	// Sealed stops this context reaching the process-global registries:
+	// a handler namespace resolves from Providers only, and no value
+	// namespace resolves at all. A host serving markup it did not write
+	// seals the context, so a namespace registered for its own pages
+	// with RegisterHandlers or RegisterValues is not granted to that
+	// markup. A control or template row built from a sealed context is
+	// sealed too.
+	Sealed bool
 	// Named collects Name="..." components during build — the
 	// code-behind lookup surface (Find[T] reads from this).
 	Named map[string]gooey.Component

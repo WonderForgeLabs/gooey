@@ -120,6 +120,9 @@ func (ctx *Context) valueHandle(x *handlerExpr) (*prop.Property[string], error) 
 		return nil, fmt.Errorf("markup: undeclared namespace prefix %q — add xmlns:%s=\"…\" to an element of this document", x.Prefix, x.Prefix)
 	}
 	p, ok := lookupValueProvider(uri)
+	if ctx.Sealed {
+		p, ok = nil, false
+	}
 	if !ok {
 		// The most common way to get here is reaching for a namespace
 		// that exists but is event-only, so say which half is missing
@@ -127,6 +130,9 @@ func (ctx *Context) valueHandle(x *handlerExpr) (*prop.Property[string], error) 
 		if _, isHandler := ctx.providerFor(uri); isHandler {
 			return nil, fmt.Errorf("markup: {{%s:%s …}} is in a value position, but %q is registered as a HANDLER namespace (event-only): invoke it from an event attribute, as Click=\"{{%s:%s … | into .Target}}\"",
 				x.Prefix, x.Fn, uri, x.Prefix, x.Fn)
+		}
+		if ctx.Sealed {
+			return nil, fmt.Errorf("markup: namespace %q (prefix %q) is a value namespace, and this context is sealed: it grants none", uri, x.Prefix)
 		}
 		return nil, fmt.Errorf("markup: namespace %q (prefix %q) has no registered value provider; the host app must call markup.RegisterValues(%q, …). Granted: %v",
 			uri, x.Prefix, uri, RegisteredValues())

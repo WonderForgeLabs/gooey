@@ -7,15 +7,23 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/markup"
+	"github.com/WonderForgeLabs/gooey/prop"
 )
 
-const nsDecls = `xmlns:serve="wonderforge.io/gooey/serve" xmlns:nfc="wonderforge.io/gooey/cap/nfc"`
+// served wraps body in a document that declares the serve prefix.
+func served(body string) []byte {
+	return []byte(`<Gooey xmlns:serve="wonderforge.io/gooey/serve">` + body + `</Gooey>`)
+}
 
-// served wraps body in a document that declares the serve and nfc
-// prefixes.
-func served(body string) []byte { return []byte(`<Gooey ` + nsDecls + `>` + body + `</Gooey>`) }
+// servedNFC also declares the nfc capability's prefix.
+func servedNFC(body string) []byte {
+	return []byte(`<Gooey xmlns:serve="wonderforge.io/gooey/serve" xmlns:nfc="wonderforge.io/gooey/cap/nfc">` + body + `</Gooey>`)
+}
 
 func hello(caps ...string) Hello {
 	return Hello{Client: "test", RoleSetVersion: RoleSetVersion, Capabilities: caps}
@@ -45,6 +53,7 @@ const formDoc = `<VStack>
   <Checkbox Name="ok" Label="ok" Checked="{{.OK}}"/>
   <Segmented Name="size" Options="S|M|L" Selected="{{.Size}}"/>
   <ItemsView Name="rows" Items="{{.Rows}}" Key="ID" Selected="{{.Row}}"><ItemsView.ItemTemplate><Text>{{.Label}}</Text></ItemsView.ItemTemplate></ItemsView>
+  <Tabs Name="tabs" Selected="{{.Tab}}"><Tab Header="One"><Text>a</Text></Tab><Tab Header="Two"><Text>b</Text></Tab></Tabs>
 </VStack>`
 
 func formSurface() Surface {
@@ -53,6 +62,7 @@ func formSurface() Surface {
 		"OK":   false,
 		"Size": 0,
 		"Row":  0,
+		"Tab":  0,
 		"Rows": []map[string]any{{"ID": "a", "Label": "A"}, {"ID": "b", "Label": "B"}},
 	}}
 }
@@ -168,6 +178,7 @@ func TestSetValueUpdatesTheBoundPropertyAndDiffs(t *testing.T) {
 		{"r/n:ok", "true", "OK", true},
 		{"r/n:size", "2", "Size", 2},
 		{"r/n:rows", "1", "Row", 1},
+		{"r/n:tabs", "1", "Tab", 1},
 	} {
 		if _, err := s.Apply(Act{SurfaceID: "s1", NodeID: c.node, SetValue: strp(c.value)}); err != nil {
 			t.Fatalf("set %s = %s: %v", c.node, c.value, err)
@@ -240,7 +251,7 @@ const scanDoc = `<VStack>
 </VStack>`
 
 func scanSurface() Surface {
-	return Surface{ID: "s1", Kind: KindPage, Markup: served(scanDoc), Values: map[string]any{"Tag": ""}}
+	return Surface{ID: "s1", Kind: KindPage, Markup: servedNFC(scanDoc), Values: map[string]any{"Tag": ""}}
 }
 
 func TestCapabilityRoundTrip(t *testing.T) {
@@ -255,8 +266,8 @@ func TestCapabilityRoundTrip(t *testing.T) {
 		t.Fatalf("invoke gave %d capability requests, want 1", len(res.Requests))
 	}
 	req := res.Requests[0]
-	if req.RequestID == "" || req.Capability != "nfc" || req.NodeID != "r/n:scan" || !slices.Equal(req.Args, []string{"Read", "ntag"}) {
-		t.Fatalf("request = %+v, want a fresh id, nfc, r/n:scan, [Read ntag]", req)
+	if req.RequestID == "" || req.Capability != "nfc" || req.Fn != "Read" || req.NodeID != "r/n:scan" || !slices.Equal(req.Args, []string{"ntag"}) {
+		t.Fatalf("request = %+v, want a fresh id, nfc, Read, r/n:scan, [ntag]", req)
 	}
 	if res.Revision != rev+1 {
 		t.Errorf("a capability request gave revision %d, want %d", res.Revision, rev+1)
@@ -407,6 +418,7 @@ func TestRebuildFromValuesGivesSameTree(t *testing.T) {
 		{SurfaceID: "s1", NodeID: "r/n:ok", SetValue: strp("true")},
 		{SurfaceID: "s1", NodeID: "r/n:size", SetValue: strp("1")},
 		{SurfaceID: "s1", NodeID: "r/n:rows", SetValue: strp("1")},
+		{SurfaceID: "s1", NodeID: "r/n:tabs", SetValue: strp("1")},
 	} {
 		if _, err := s.Apply(a); err != nil {
 			t.Fatal(err)
@@ -429,5 +441,246 @@ func TestRebuildFromValuesGivesSameTree(t *testing.T) {
 	}
 	if ops := Diff(tree, tree2); len(ops) != 0 {
 		t.Errorf("diff between the two: %+v", ops)
+	}
+}
+
+func TestOpenRefusesUngrantedNamespaces(t *testing.T) {
+	const handlerURI, valueURI = "evil.example/x", "evil.example/env"
+	markup.RegisterHandlers(handlerURI, markup.HandlerFunc(func(c *markup.Call) (gooey.Command, error) {
+		return func() { t.Error("a globally registered handler ran from served markup") }, nil
+	}))
+	t.Cleanup(func() { markup.RegisterHandlers(handlerURI, nil) })
+	markup.RegisterValues(valueURI, markup.ValueFunc(func(c *markup.Call) (*prop.Property[string], error) {
+		return prop.NewSource("secret"), nil
+	}))
+	t.Cleanup(func() { markup.RegisterValues(valueURI, nil) })
+
+	docs := map[string]string{
+		"global handler":   `<Gooey xmlns:x="` + handlerURI + `"><Button Name="b" Content="b" Click="{{x:Go}}"/></Gooey>`,
+		"global value":     `<Gooey><VStack xmlns:env="` + valueURI + `"><Text>{{env:Home}}</Text></VStack></Gooey>`,
+		"ungranted cap":    `<Gooey xmlns:cam="wonderforge.io/gooey/cap/camera"><Button Content="b" Click="{{cam:Shoot}}"/></Gooey>`,
+		"language x":       `<Gooey xmlns:x="` + markup.XNamespace + `"><Text>a</Text></Gooey>`,
+		"foreign default":  `<Gooey xmlns="urn:other"><Text>a</Text></Gooey>`,
+		"declared, unused": `<Gooey><Text xmlns:x="` + handlerURI + `">a</Text></Gooey>`,
+	}
+	for name, doc := range docs {
+		s, err := Open(Surface{ID: "s1", Kind: KindPage, Markup: []byte(doc)}, hello("nfc"), Config{})
+		if err == nil {
+			s.Close()
+			t.Errorf("%s: Open accepted it", name)
+			continue
+		}
+		if !strings.Contains(err.Error(), "namespace") && !strings.Contains(err.Error(), "xmlns") {
+			t.Errorf("%s: error %q does not name the namespace", name, err)
+		}
+	}
+	if _, err := Open(Surface{ID: "s1", Kind: KindPage, Markup: []byte(`<Gooey xmlns="wonderforge.io/gooey/2026"><Text>a</Text></Gooey>`)}, hello(), Config{}); err != nil {
+		t.Errorf("the default Gooey namespace was refused: %v", err)
+	}
+
+	// The session's context is sealed whatever the document declares.
+	ss := &Session{}
+	ctx, err := ss.context(nil, hello())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"global handler", "global value"} {
+		if _, err := markup.Build([]byte(docs[name]), ctx); err == nil {
+			t.Errorf("%s: the session's context resolved a global namespace", name)
+		}
+	}
+}
+
+func TestABlockedOnCommandDoesNotStallAnotherSession(t *testing.T) {
+	entered, release := make(chan struct{}), make(chan struct{})
+	doc := served(`<Button Name="go" Content="Go" Click="{{serve:Command ` + "`wait`" + `}}"/>`)
+	a := open(t, Surface{ID: "a", Kind: KindPage, Markup: doc}, hello(), Config{OnCommand: func(string, string, []string) error {
+		close(entered)
+		<-release
+		return nil
+	}})
+	b := open(t, formSurface(), hello(), Config{})
+	var once sync.Once
+	free := func() { once.Do(func() { close(release) }) }
+	t.Cleanup(free) // before a's Close, so a failure cannot hang it
+
+	applied := make(chan error, 1)
+	go func() {
+		_, err := a.Apply(Act{SurfaceID: "a", NodeID: "r", Invoke: "Click"})
+		applied <- err
+	}()
+	<-entered
+	got := make(chan struct{})
+	go func() {
+		b.Snapshot()
+		a.Snapshot() // the blocked session's own graph is free too
+		close(got)
+	}()
+	select {
+	case <-got:
+	case <-time.After(5 * time.Second):
+		t.Fatal("a blocked OnCommand stalled Snapshot")
+	}
+	free()
+	if err := <-applied; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPendingCapabilityRequestsAreBounded(t *testing.T) {
+	s := open(t, scanSurface(), hello("nfc"), Config{})
+	var first string
+	for i := range MaxPendingRequests {
+		res, err := s.Apply(Act{SurfaceID: "s1", NodeID: "r/n:scan", Invoke: "Click"})
+		if err != nil || len(res.Requests) != 1 {
+			t.Fatalf("request %d: %v, %+v", i, err, res)
+		}
+		if i == 0 {
+			first = res.Requests[0].RequestID
+		}
+	}
+	_, rev := s.Snapshot()
+	res, err := s.Apply(Act{SurfaceID: "s1", NodeID: "r/n:scan", Invoke: "Click"})
+	if err == nil || len(res.Requests) != 0 || res.Revision != rev {
+		t.Fatalf("one request past the bound gave %v, %+v; want an error, no request, revision %d", err, res, rev)
+	}
+	if _, err := s.Apply(Act{SurfaceID: "s1", NodeID: "r/n:scan", CapabilityResult: &CapabilityResult{RequestID: first, Value: "x"}}); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := s.Apply(Act{SurfaceID: "s1", NodeID: "r/n:scan", Invoke: "Click"}); err != nil || len(res.Requests) != 1 {
+		t.Errorf("after an answer freed a slot: %v, %+v", err, res)
+	}
+}
+
+func TestSetValueRefusesAnIndexOutOfRange(t *testing.T) {
+	s := open(t, formSurface(), hello(), Config{})
+	_, rev := s.Snapshot()
+	for _, c := range []struct{ node, value, key string }{
+		{"r/n:size", "3", "Size"}, {"r/n:size", "-1", "Size"},
+		{"r/n:rows", "2", "Row"}, {"r/n:rows", "-1", "Row"},
+		{"r/n:tabs", "2", "Tab"}, {"r/n:tabs", "-1", "Tab"},
+	} {
+		if _, err := s.Apply(Act{SurfaceID: "s1", NodeID: c.node, SetValue: strp(c.value)}); err == nil {
+			t.Errorf("set %s = %s was accepted", c.node, c.value)
+		}
+		if got := s.Values()[c.key]; got != 0 {
+			t.Errorf("a refused set %s = %s wrote %s = %v", c.node, c.value, c.key, got)
+		}
+	}
+	if _, now := s.Snapshot(); now != rev {
+		t.Errorf("refused sets moved the revision from %d to %d", rev, now)
+	}
+}
+
+func TestSetValueFiresChangedCommandsWithItsNode(t *testing.T) {
+	var got []string
+	s := open(t, Surface{ID: "s1", Kind: KindPage, Markup: servedNFC(`<VStack>
+  <Segmented Name="pick" Options="a|b" Selected="{{.Pick}}" Changed="{{serve:Command ` + "`picked`" + ` .Pick}}"/>
+  <Segmented Name="scan" Options="a|b" Selected="{{.Scan}}" Changed="{{nfc:Read | into .Tag}}"/>
+</VStack>`), Values: map[string]any{"Pick": 0, "Scan": 0, "Tag": ""}}, hello("nfc"), Config{OnCommand: func(_, name string, args []string) error {
+		got = append(got, name+" "+strings.Join(args, " "))
+		return errors.New("host said no")
+	}})
+	if _, err := s.Apply(Act{SurfaceID: "s1", NodeID: "r/n:pick", SetValue: strp("1")}); err == nil || !strings.Contains(err.Error(), "host said no") {
+		t.Errorf("the Changed command's OnCommand error gave %v", err)
+	}
+	if !slices.Equal(got, []string{"picked 1"}) {
+		t.Errorf("OnCommand calls = %q, want [picked 1]", got)
+	}
+	res, err := s.Apply(Act{SurfaceID: "s1", NodeID: "r/n:scan", SetValue: strp("1")})
+	if err != nil || len(res.Requests) != 1 || res.Requests[0].NodeID != "r/n:scan" {
+		t.Errorf("a capability fired by Changed: %v, %+v; want one request on r/n:scan", err, res.Requests)
+	}
+}
+
+// sessionOver starts a session over a component tree built in Go, for
+// what markup cannot build from plain values.
+func sessionOver(t *testing.T, root gooey.Component) *Session {
+	t.Helper()
+	s := &Session{id: "s", disp: gooey.NewDispatcher(), quit: make(chan struct{}), stopped: make(chan struct{}), pending: map[string]markup.Target{}}
+	go s.loop()
+	t.Cleanup(s.Close)
+	if err := s.run(func() { s.root, s.tree = root, Tree(root, nil) }); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestActsOnADisabledNodeOrAComputedBindingAreRefused(t *testing.T) {
+	ran := false
+	btn := &components.Button{Content: prop.NewSource("go"), Click: gooey.NewCommand(func() { ran = true }).When(prop.NewSource(false))}
+	src := prop.NewSource("a")
+	box := &components.TextBox{Text: prop.NewComputed(func() string { return src.Get() + "!" })}
+	s := sessionOver(t, &components.VStack{Children: []gooey.Component{btn, box}})
+
+	if _, err := s.Apply(Act{SurfaceID: "s", NodeID: "r/0", Invoke: "Click"}); err == nil || !strings.Contains(err.Error(), "disabled") {
+		t.Errorf("invoke on a disabled button gave %v", err)
+	}
+	if _, err := s.Apply(Act{SurfaceID: "s", NodeID: "r/1", SetValue: strp("b")}); err == nil || !strings.Contains(err.Error(), "settable") {
+		t.Errorf("set on a computed binding gave %v", err)
+	}
+	s.run(func() {
+		if ran || src.Get() != "a" {
+			t.Errorf("a refused act ran (%v) or wrote (%q)", ran, src.Get())
+		}
+	})
+}
+
+func TestApplyAfterCloseIsErrClosed(t *testing.T) {
+	s, err := Open(formSurface(), hello(), Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Close()
+	s.Close()
+	if _, err := s.Apply(Act{SurfaceID: "s1", NodeID: "r/n:who", SetValue: strp("x")}); !errors.Is(err, ErrClosed) {
+		t.Errorf("Apply after Close gave %v, want ErrClosed", err)
+	}
+	if n, rev := s.Snapshot(); n != nil || rev != 0 {
+		t.Errorf("Snapshot after Close gave %v, %d", n, rev)
+	}
+	if v := s.Values(); v != nil {
+		t.Errorf("Values after Close gave %v", v)
+	}
+}
+
+func TestAPanicClosesOnlyItsSession(t *testing.T) {
+	boom := prop.NewSource(false)
+	label := prop.NewComputed(func() string {
+		if boom.Get() {
+			panic("computed boom")
+		}
+		return "ok"
+	})
+	for name, root := range map[string]gooey.Component{
+		"command": &components.Button{Content: prop.NewSource("go"), Click: gooey.Command(func() { panic("command boom") })},
+		"computed": &components.VStack{Children: []gooey.Component{
+			&components.Button{Content: prop.NewSource("go"), Click: gooey.Command(func() { boom.Set(true) })},
+			&components.TextBox{Text: label},
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			other := open(t, formSurface(), hello(), Config{})
+			s := sessionOver(t, root)
+			node := "r"
+			if name == "computed" {
+				node = "r/0"
+			}
+			_, err := s.Apply(Act{SurfaceID: "s", NodeID: node, Invoke: "Click"})
+			if err == nil || !strings.Contains(err.Error(), "panic") {
+				t.Fatalf("a panicking act gave %v", err)
+			}
+			if _, err := s.Apply(Act{SurfaceID: "s", NodeID: node, Invoke: "Click"}); !errors.Is(err, ErrClosed) {
+				t.Errorf("the session after a panic gave %v, want ErrClosed", err)
+			}
+			if _, err := other.Apply(Act{SurfaceID: "s1", NodeID: "r/n:who", SetValue: strp("still here")}); err != nil {
+				t.Errorf("another session after the panic: %v", err)
+			}
+			var depth int
+			other.run(func() { depth = prop.EvalDepth() })
+			if depth != 0 {
+				t.Errorf("the panic left %d evaluations running", depth)
+			}
+		})
 	}
 }

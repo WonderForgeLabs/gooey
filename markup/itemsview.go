@@ -234,6 +234,7 @@ func buildItemsView(e Element, ctx *Context) (gooey.Component, error) {
 			Elements:  ctx.Elements,
 			Rules:     ctx.Rules,
 			Providers: ctx.Providers,
+			Sealed:    ctx.Sealed,
 			Dir:       ctx.Dir,
 			Variant:   ctx.Variant,
 			// THE ROW'S ARM SCOPE, CONSTRUCTED rather than inherited,

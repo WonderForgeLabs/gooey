@@ -11,18 +11,19 @@ import (
 // CapabilityRequest asks the client to run a device capability for a
 // node, then answer with a CapabilityResult carrying RequestID.
 //
-// Capability is the capability's name from the client's hello. Args
-// holds the function the markup called, then the call's arguments as
-// they read when the node was invoked: {{nfc:Read `ntag` | into .Tag}}
-// gives Capability "nfc" and Args ["Read", "ntag"].
+// Capability is the capability's name from the client's hello and Fn
+// the function the markup called. Args are the call's arguments as they
+// read when the node was invoked: {{nfc:Read `ntag` | into .Tag}} gives
+// Capability "nfc", Fn "Read" and Args ["ntag"].
 type CapabilityRequest struct {
-	RequestID, Capability, NodeID string
-	Args                          []string
+	RequestID, Capability, Fn, NodeID string
+	Args                              []string
 }
 
 // serveNamespace is the ServeURI provider: {{serve:Command `name` …}}
-// calls Config.OnCommand with the surface ID, the name and the other
-// arguments as they read when the node is invoked.
+// queues a call of Config.OnCommand with the surface ID, the name and
+// the other arguments as they read when the node is invoked. Apply makes
+// the call after the act's graph work.
 type serveNamespace struct{ s *Session }
 
 func (n serveNamespace) NewCommand(c *markup.Call) (gooey.Command, error) {
@@ -41,9 +42,7 @@ func (n serveNamespace) NewCommand(c *markup.Call) (gooey.Command, error) {
 		for i, a := range args[1:] {
 			vals[i] = a.String()
 		}
-		if err := s.cfg.OnCommand(s.id, args[0].String(), vals); err != nil {
-			s.cmdErr = err
-		}
+		s.calls = append(s.calls, commandCall{name: args[0].String(), args: vals})
 	}, nil
 }
 
@@ -58,14 +57,19 @@ type capabilityNamespace struct {
 func (n capabilityNamespace) NewCommand(c *markup.Call) (gooey.Command, error) {
 	s, name, fn, args, target := n.s, n.name, c.Fn, c.Args, c.Target
 	return func() {
-		vals := make([]string, 0, len(args)+1)
-		vals = append(vals, fn)
-		for _, a := range args {
-			vals = append(vals, a.String())
+		if len(s.pending) >= MaxPendingRequests {
+			if s.actErr == nil {
+				s.actErr = fmt.Errorf("serve: %d capability requests are unanswered; %s:%s makes no new one", len(s.pending), name, fn)
+			}
+			return
+		}
+		vals := make([]string, len(args))
+		for i, a := range args {
+			vals[i] = a.String()
 		}
 		s.nextReq++
 		id := strconv.FormatInt(s.nextReq, 10)
 		s.pending[id] = target
-		s.requests = append(s.requests, CapabilityRequest{RequestID: id, Capability: name, NodeID: s.actNode, Args: vals})
+		s.requests = append(s.requests, CapabilityRequest{RequestID: id, Capability: name, Fn: fn, NodeID: s.actNode, Args: vals})
 	}, nil
 }
