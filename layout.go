@@ -45,8 +45,9 @@ const (
 	//
 	// Hidden renders no content and is NOT HIT-TESTED, rather than
 	// "does not paint", which is what this said and is wrong in both
-	// halves. A hidden CONTAINER still fills its own bounds (a hidden
-	// LEAF writes no cells since #508, which removed its pre-clear);
+	// halves. A hidden CONTAINER still fills its own bounds, erasing an
+	// earlier sibling it overlaps (#591); a hidden LEAF writes no cells
+	// since #508, which removed its pre-clear;
 	// and since #465
 	// FocusManager.HitTest skips a hidden NODE, so a press over a
 	// hidden button lands on whatever is beneath it. Only the node —

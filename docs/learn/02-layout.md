@@ -197,7 +197,8 @@ neither value does that; move them.
 
 This step used to say Hidden "paints nothing", and that is retired: a
 hidden CONTAINER still fills its own bounds (its visible children paint
-over the fill). A hidden LEAF writes no cells, so a visible sibling it
+over the fill), and that fill erases any earlier sibling it overlaps
+([#591](https://github.com/WonderForgeLabs/gooey/issues/591)). A hidden LEAF writes no cells, so a visible sibling it
 overlaps stays on screen; until
 [#508](https://github.com/WonderForgeLabs/gooey/issues/508) it
 pre-cleared its bounds and erased that sibling. "Renders no content" is

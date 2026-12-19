@@ -1245,9 +1245,10 @@ func (c *Composer) Frame() (*Frame, int) {
 	c.over = clearToCap(c.over)
 	for _, n := range c.paint {
 		// A non-paintable node is never forced from below: it has nothing
-		// on screen to restore, and forcing it would run its pre-clear
-		// over cells the restore pass just repainted (a Hidden overlay
-		// keeps its bounds but owns no pixels).
+		// on screen to restore. A hidden CONTAINER would also run its
+		// fill over cells the restore pass just repainted (a Hidden
+		// overlay keeps its bounds but owns no pixels); a hidden leaf has
+		// had no pre-clear since #508.
 		if n.stamp != c.frameSeq && n.bounds.W > 0 && n.bounds.H > 0 && paintable(n.w) {
 			if !cellPassthrough(n.w) && !decoratesCells(n.w) {
 				for _, p := range c.over {
