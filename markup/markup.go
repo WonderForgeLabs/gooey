@@ -969,6 +969,14 @@ func Build(src []byte, ctx *Context) (gooey.Component, error) {
 	return doc.build(ctx)
 }
 
+// Parse reads src into its element tree without building anything, so a
+// host can inspect the elements a document uses as they are written. The
+// root is the <Gooey> element; its parse errors are Build's.
+func Parse(src []byte) (Element, error) {
+	root, _, err := parse(src)
+	return root, err
+}
+
 // Find retrieves a named component with its concrete type.
 func Find[T gooey.Component](ctx *Context, name string) (T, error) {
 	var zero T
