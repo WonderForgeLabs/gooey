@@ -113,7 +113,7 @@ func (w *walker) check(e markup.Element) error {
 	}
 	if e.Name == "Image" {
 		if src := strings.TrimSpace(e.Attrs["Src"]); src != "" && !strings.HasPrefix(src, "{{") {
-			return fmt.Errorf("serve: <Image> Src %q is a file path; served images bind Src and name the blob with Ref", src)
+			return fmt.Errorf("serve: <Image> Src %q is a file path; a served image names its blob with Ref", src)
 		}
 	}
 	if metaElements[e.Name] || w.kind != KindNotification {

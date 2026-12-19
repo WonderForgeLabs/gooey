@@ -1,0 +1,237 @@
+package serve
+
+import (
+	"strconv"
+
+	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/components"
+)
+
+// Tree walks root into its semantic tree. names maps a component to its
+// markup Name (the inverse of markup.Context.Named); nil names nothing.
+// Tree reads properties outside any evaluation context, so it subscribes
+// to nothing. Call it on the goroutine that owns the property graph.
+//
+// IDs. The root is "r". A child's ID is its parent's ID, "/", and a
+// segment: the child's markup Name when it has one, else its index among
+// its parent's children. Tab i of a Tabs has segment i. Item i of an
+// ItemsView has segment "k:"+key when the row has a value for the view's
+// Key (ItemsView.RowKeyOK), else "i:"+i, so a key never equals an index
+// segment and a keyed row keeps its ID when the list reorders.
+//
+// Shape. A component with no role (gooey.RoleNone) is not a node of its
+// own: with one child it is folded, and the child's node takes its place
+// and its ID; with no child it is dropped; with several it is a RoleNone
+// grouping node, folded too when only one of its children makes a node.
+// Only RoleNone components and the container roles (stack, grid, group)
+// contribute their ChildComponents; any other role is a leaf, so a
+// component's terminal-only internals are never nodes. Attachments
+// (behaviours) are never nodes. A Tabs holds one RoleTab node per tab,
+// named by its header and holding the tab's content. An ItemsView holds
+// one RoleItem node per item of its source, each built from its template
+// (the whole list, not the rows the terminal realized), with the item's
+// "key" hint when it has one. A Grid child's node carries a "cell" hint,
+// [row, col, rowSpan, colSpan]. A field's hints include its Validate
+// behaviour's FieldHints.
+func Tree(root gooey.Component, names map[gooey.Component]string) *Node {
+	w := &treeWalk{names: names}
+	if n := w.node(root, "r"); n != nil {
+		return n
+	}
+	return &Node{ID: "r"}
+}
+
+type treeWalk struct {
+	names map[gooey.Component]string
+}
+
+// containerRoles are the roles whose ChildComponents are their nodes'
+// children.
+var containerRoles = map[gooey.Role]bool{
+	gooey.RoleStack: true, gooey.RoleGrid: true, gooey.RoleGroup: true,
+}
+
+// fieldHinter is a behaviour that gives its host field client-side
+// validation hints (markup.Validate).
+type fieldHinter interface{ FieldHints() map[string]any }
+
+func (w *treeWalk) node(c gooey.Component, id string) *Node {
+	if c == nil {
+		return nil
+	}
+	s := gooey.SemanticsOf(c)
+	if s.Role == gooey.RoleNone {
+		kids := childrenOf(c)
+		if len(kids) == 1 {
+			return w.node(kids[0], id)
+		}
+		nodes := w.children(id, kids, nil)
+		switch len(nodes) {
+		case 0:
+			return nil
+		case 1:
+			return nodes[0]
+		}
+		return &Node{ID: id, Children: nodes}
+	}
+	n := &Node{ID: id, Role: s.Role, Name: s.Name, Value: s.Value, States: s.States,
+		Hints: copyHints(s.Hints), Style: s.Style, Actions: actionsOf(c)}
+	switch x := c.(type) {
+	case *components.Tabs:
+		n.Children = w.tabs(x, id)
+	case *components.ItemsView:
+		n.Children = w.items(x, id)
+	case *components.Grid:
+		n.Children = w.children(id, x.Children, x)
+	default:
+		if containerRoles[s.Role] {
+			n.Children = w.children(id, childrenOf(c), nil)
+		}
+	}
+	if s.Role == gooey.RoleField {
+		if a, ok := c.(gooey.Attacher); ok {
+			for _, x := range a.Attachments() {
+				if fh, ok := x.(fieldHinter); ok {
+					for k, v := range fh.FieldHints() {
+						n.setHint(k, v)
+					}
+				}
+			}
+		}
+	}
+	return n
+}
+
+// children builds the nodes of kids, the children of the node id. grid,
+// when not nil, is their Grid, and each node gets its cell hint.
+func (w *treeWalk) children(id string, kids []gooey.Component, grid *components.Grid) []*Node {
+	var out []*Node
+	for i, k := range kids {
+		n := w.node(k, id+"/"+w.segment(k, i))
+		if n == nil {
+			continue
+		}
+		if grid != nil {
+			r, c, rs, cs := grid.Cell(k)
+			n.setHint("cell", []int{r, c, rs, cs})
+		}
+		out = append(out, n)
+	}
+	return out
+}
+
+func (w *treeWalk) segment(c gooey.Component, i int) string {
+	if name := w.names[c]; name != "" {
+		return name
+	}
+	return strconv.Itoa(i)
+}
+
+func (w *treeWalk) tabs(t *components.Tabs, id string) []*Node {
+	sel := t.Index()
+	out := make([]*Node, 0, len(t.Items))
+	for i, it := range t.Items {
+		tid := id + "/" + strconv.Itoa(i)
+		tab := &Node{ID: tid, Role: gooey.RoleTab, States: gooey.States{Selected: i == sel}}
+		if it.Header != nil {
+			tab.Name = it.Header.Get()
+		}
+		if n := w.node(it.Content, tid+"/"+w.segment(it.Content, 0)); n != nil {
+			tab.Children = []*Node{n}
+		}
+		out = append(out, tab)
+	}
+	return out
+}
+
+func (w *treeWalk) items(v *components.ItemsView, id string) []*Node {
+	if v.Items == nil {
+		return nil
+	}
+	src := v.Items.Get()
+	if src == nil {
+		return nil
+	}
+	sel := -1
+	if v.Selected != nil {
+		sel = v.Selected.Get()
+	}
+	out := make([]*Node, 0, src.Len())
+	for i := range src.Len() {
+		seg := "i:" + strconv.Itoa(i)
+		key, keyed := v.RowKeyOK(i)
+		if keyed {
+			seg = "k:" + key
+		}
+		it := &Node{ID: id + "/" + seg, Role: gooey.RoleItem, States: gooey.States{Selected: i == sel}}
+		if keyed {
+			it.setHint("key", key)
+		}
+		if v.Activate != nil {
+			it.Actions = []Action{{Kind: ActionInvoke, Name: "Activate"}}
+		}
+		row, err := v.BuildItem(i)
+		if err != nil {
+			it.States.Invalid = err.Error()
+		} else if n := w.node(row, it.ID+"/"+w.segment(row, 0)); n != nil {
+			it.Children = []*Node{n}
+		}
+		out = append(out, it)
+	}
+	return out
+}
+
+// actionsOf lists what a client may do to c: invoke its bound command,
+// or set its bound input.
+func actionsOf(c gooey.Component) []Action {
+	set := func(bound bool, name string) []Action {
+		if !bound {
+			return nil
+		}
+		return []Action{{Kind: ActionSet, Name: name}}
+	}
+	switch x := c.(type) {
+	case *components.Button:
+		if x.Click != nil {
+			return []Action{{Kind: ActionInvoke, Name: "Click"}}
+		}
+	case *components.Checkbox:
+		return set(x.Checked != nil, "Checked")
+	case *components.Toggle:
+		return set(x.Checked != nil, "Checked")
+	case *components.Segmented:
+		return set(x.Selected != nil, "Selected")
+	case *components.Tabs:
+		return set(x.Selected != nil, "Selected")
+	case *components.TextBox:
+		return set(x.Text != nil, "Text")
+	case *components.ItemsView:
+		return set(x.Selected != nil, "Selected")
+	}
+	return nil
+}
+
+func childrenOf(c gooey.Component) []gooey.Component {
+	if ct, ok := c.(gooey.Container); ok {
+		return ct.ChildComponents()
+	}
+	return nil
+}
+
+func copyHints(h map[string]any) map[string]any {
+	if len(h) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(h))
+	for k, v := range h {
+		out[k] = v
+	}
+	return out
+}
+
+func (n *Node) setHint(k string, v any) {
+	if n.Hints == nil {
+		n.Hints = map[string]any{}
+	}
+	n.Hints[k] = v
+}

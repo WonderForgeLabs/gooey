@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/imaging"
 	"github.com/WonderForgeLabs/gooey/prop"
@@ -171,5 +172,42 @@ func TestImageRefAttributeSetsRef(t *testing.T) {
 	}
 	if im.Ref == nil || im.Ref.Get() != "x.jpg" {
 		t.Fatalf("Ref = %v, want x.jpg", im.Ref)
+	}
+}
+
+// A served image is a blob reference, so Ref alone is enough: Src is
+// optional when Ref names the image, and the image paints nothing.
+func TestImageRefWithoutSrcLoads(t *testing.T) {
+	ctx := &Context{Values: map[string]any{}}
+	root, err := Build([]byte(`<Gooey><Image Name="pic" Ref="x.png" Cols="2" Rows="1"/></Gooey>`), ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	im, err := Find[*components.Image](ctx, "pic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if im.Src != nil {
+		t.Errorf("Src = %v, want nil", im.Src)
+	}
+	if im.Ref == nil || im.Ref.Get() != "x.png" {
+		t.Fatalf("Ref = %v, want x.png", im.Ref)
+	}
+	if _, n := gooey.NewComposer(root, 4, 2).Frame(); n < 0 {
+		t.Fatalf("frame painted %d nodes", n)
+	}
+}
+
+// Without Src, Ref must name the image: an Image with neither, or with
+// an empty Ref, is still a load error.
+func TestImageNeedsSrcOrRef(t *testing.T) {
+	for name, src := range map[string]string{
+		"neither":   `<Gooey><Image Cols="4" Rows="2"/></Gooey>`,
+		"empty Ref": `<Gooey><Image Ref="" Cols="4" Rows="2"/></Gooey>`,
+	} {
+		_, err := Build([]byte(src), &Context{Values: map[string]any{}})
+		if err == nil || !strings.Contains(err.Error(), "needs Src or Ref") {
+			t.Errorf("%s: err = %v, want the Src-or-Ref load error", name, err)
+		}
 	}
 }

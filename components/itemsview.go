@@ -463,6 +463,23 @@ func (v *ItemsView) place(b gooey.Rect) {
 	}
 }
 
+// BuildItem builds item i's template instance for a tree walker that
+// needs every item, not only the realized window. Each call builds a new
+// instance from the item's current values; the view's own rows are not
+// touched. It returns nil and no error when i is out of range or the
+// view has no template.
+func (v *ItemsView) BuildItem(i int) (gooey.Component, error) {
+	src := v.source()
+	if src == nil || i < 0 || i >= src.Len() || v.Template == nil {
+		return nil, nil
+	}
+	r, err := v.newRow(i, src.At(i))
+	if err != nil {
+		return nil, err
+	}
+	return r.child, nil
+}
+
 func (v *ItemsView) measuredRowH(b gooey.Rect) int {
 	if len(v.rows) == 0 || b.H <= 0 {
 		return v.rowH
