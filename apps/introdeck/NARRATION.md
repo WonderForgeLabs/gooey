@@ -251,7 +251,7 @@ agreed on was text.
 
        Build it first:  sh guests.sh -->
   <Border Grid.Row="1" Title="scene · a gooey app, hosted inside a gooey app" Style="island">
-    <Terminal Cmd="cd ../scene &amp;&amp; ./scene -fps 24"/>
+    <Terminal Cmd="cd ../scene  &amp;&amp; go run . -fps 24"/>
   </Border>
 
   <Text Grid.Row="2" Style="dim">every cell is one character · ▀ · top half is the foreground colour, bottom half is the background · click the island to drive it, ctrl+alt+any key to release</Text>
@@ -299,7 +299,7 @@ presenting from. We'll get to that.
 
        Build it first:  sh guests.sh -->
   <Border Grid.Row="1" Title="soundboard · a gooey app, hosted" Style="island">
-    <Terminal Cmd="cd ../soundboard &amp;&amp; ./soundboard -bpm 124"/>
+    <Terminal Cmd="cd ../soundboard &amp;&amp; go run . -bpm 124"/>
   </Border>
 
   <Text Grid.Row="2" Style="dim">the grid is drawn as characters · the waveform under it is drawn as pixels · same frame, chosen by what the data is</Text>
@@ -348,7 +348,7 @@ half-blocks. The program doesn't know which.
        Click the island to capture input, then z through m play;
        ctrl+alt+any key gives the keyboard back to the deck. -->
   <Border Grid.Row="1" Title="synth · click it, then play it" Style="island">
-    <Terminal Cmd="cd ../synth &amp;&amp; ./synth"/>
+    <Terminal Cmd="cd ../synth &amp;&amp; go run ."/>
   </Border>
 
   <Text Grid.Row="2" Style="dim">a 48 kHz audio thread · one property change per frame · the bars and the border are the same tree</Text>
@@ -1429,7 +1429,7 @@ from here.
   <Grid Grid.Row="1" Cols="*,*">
 
     <Border Grid.Col="0" Title="introtarget — an app with nothing in it" Style="island">
-      <Terminal Cmd="../introtarget/introtarget -mcp 127.0.0.1:7900"/>
+      <Terminal Cmd="go run ../introtarget -mcp 127.0.0.1:7900"/>
     </Border>
 
     <Border Grid.Col="1" Title="the door · MCP on 127.0.0.1:7900" Style="island">
@@ -1496,7 +1496,7 @@ with any of this in mind.
   <Grid Grid.Row="1" Cols="*,*">
 
     <Border Grid.Col="0" Title="introtarget — an app with nothing in it" Style="island">
-      <Terminal Cmd="../introtarget/introtarget -mcp 127.0.0.1:7900"/>
+      <Terminal Cmd="go run ../introtarget -mcp 127.0.0.1:7900"/>
     </Border>
 
     <Border Grid.Col="1" Title="the door · MCP on 127.0.0.1:7900" Style="island">
@@ -1561,7 +1561,7 @@ And I'd rather be told no like that than be trusted more than I've earned.
   <Grid Grid.Row="1" Cols="*,*">
 
     <Border Grid.Col="0" Title="introtarget — an app with nothing in it" Style="island">
-      <Terminal Cmd="../introtarget/introtarget -mcp 127.0.0.1:7900"/>
+      <Terminal Cmd="go run ../introtarget -mcp 127.0.0.1:7900"/>
     </Border>
 
     <Border Grid.Col="1" Title="the door · MCP on 127.0.0.1:7900" Style="island">
