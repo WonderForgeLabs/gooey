@@ -331,10 +331,10 @@ not a shortcut.
 Inside an evaluating node — a paint node's `Render`, a validator, a style
 computed — `Get` subscribes. Anywhere else — `Measure`/`Arrange`, an event
 handler, a Composer sweep — the identical call is a plain read. Layout runs
-deliberately outside any evaluation context (`composer.go:1104`, in
+deliberately outside any evaluation context (`composer.go:1106`, in
 `Composer.Frame`), which is why `MeasureChild` can sync `Layout.Visibility`
 from a bound source without creating a dependency; the Composer arms a
-separate observer for that (`Composer.armVisibility`, `composer.go:816`).
+separate observer for that (`Composer.armVisibility`, `composer.go:818`).
 
 **Every component's `Render` is its own paint node.** `Composer.build`
 (`composer.go:677`) wraps each `Render` in a `prop.NewComputed`
@@ -409,7 +409,11 @@ landed in [PR #88](https://github.com/WonderForgeLabs/gooey/pull/88)):
 - a **hidden** container and a container with a declared `HasBackground`
   handle *do* fill their bounds, and are marked `covered` — which makes the
   z-ordered pass force their subtree to repaint above them in the same
-  frame.
+  frame. For a **hidden** container that fill also erases any EARLIER
+  sibling it overlaps, which forcing cannot reach. That is the #508
+  defect in container form, tracked as
+  [#591](https://github.com/WonderForgeLabs/gooey/issues/591): check
+  that the issue is still open before you read the fill as the contract.
 
 **Z-order is document order in TWO layers, and "declare it last" was never
 the second one.** `Composer.orderPaint` walks the tree in depth-first

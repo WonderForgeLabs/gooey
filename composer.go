@@ -732,10 +732,12 @@ func (c *Composer) build(w Component, prev map[Component]*paintNode, parent *pai
 					n.covered = true
 				}
 			} else if !paintable(w) {
-				// A hidden container's chrome must leave the screen the
-				// same way a hidden leaf's content does. Clearing its
-				// bounds wipes its (still visible) children too — the
-				// z-ordered pass in Frame repaints them above it.
+				// A hidden container fills its bounds and is covered, so
+				// the z-ordered pass in Frame repaints its (still
+				// visible) children above it. The fill also erases any
+				// EARLIER sibling it overlaps, and forcing cannot reach
+				// that sibling. That is a known defect, tracked as #591;
+				// a hidden leaf has had no fill since #508.
 				fillRect(c.frame.Cells, r, c.clearStyle(n))
 				n.covered = true
 			} else if bp := backgroundProp(w); bp != nil {
