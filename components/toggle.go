@@ -674,5 +674,5 @@ func (t *Toggle) Semantics() gooey.Semantics {
 func (s *Segmented) Semantics() gooey.Semantics {
 	return gooey.Semantics{Role: gooey.RoleChoice, Value: getInt(s.Selected),
 		States: gooey.States{Disabled: s.disabled()},
-		Hints:  map[string]any{"options": getStrs(s.Options)}}
+		Hints:  map[string]any{"options": append([]string(nil), getStrs(s.Options)...)}}
 }

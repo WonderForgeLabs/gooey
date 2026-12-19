@@ -2094,6 +2094,7 @@ var defImage = &ElementDef{
 	Known: true,
 	Attrs: []AttrSpec{
 		{Name: "Cols", Kind: KindBinding, Binds: BindsEither, GoType: "int", Required: true, Origin: OriginBuiltin},
+		{Name: "Ref", Kind: KindText, Binds: BindsEither, Origin: OriginBuiltin},
 		{Name: "Rows", Kind: KindBinding, Binds: BindsEither, GoType: "int", Required: true, Origin: OriginBuiltin},
 		{Name: "Src", Kind: KindBinding, Binds: BindsEither, GoType: "image.Image", Required: true, Origin: OriginBuiltin},
 	},

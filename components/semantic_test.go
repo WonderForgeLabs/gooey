@@ -50,6 +50,11 @@ func TestSemanticsOfStockComponents(t *testing.T) {
 			Role: gooey.RoleField, Value: "abc", States: gooey.States{Invalid: "too short"},
 			Hints: map[string]any{"kind": "text"}}},
 		{"Image", &Image{}, gooey.Semantics{Role: gooey.RoleImage}},
+		{"ImageEmptyRef", &Image{Ref: Str("")}, gooey.Semantics{Role: gooey.RoleImage}},
+		{"ImageRef", &Image{Ref: Str("photo.png")}, gooey.Semantics{Role: gooey.RoleImage,
+			Value: map[string]any{"name": "photo.png", "mediaType": "image/png"}}},
+		{"ImageUnknownExt", &Image{Ref: Str("photo.zzqq")}, gooey.Semantics{Role: gooey.RoleImage,
+			Value: map[string]any{"name": "photo.zzqq", "mediaType": ""}}},
 		{"ProgressBar", &ProgressBar{Value: prop.NewSource(40), Label: Str("Upload")}, gooey.Semantics{
 			Role: gooey.RoleProgress, Name: "Upload", Value: 40,
 			Hints: map[string]any{"determinate": true, "min": 0, "max": 100}}},
