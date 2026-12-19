@@ -1,0 +1,315 @@
+package serve
+
+import (
+	"fmt"
+	"strconv"
+
+	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/components"
+	"github.com/WonderForgeLabs/gooey/prop"
+)
+
+// Act is one thing a client did on a surface. Exactly one of Invoke,
+// SetValue, CapabilityResult and Dismissed is set.
+//
+// Invoke names an "invoke" action of the node ("Click", "Activate").
+// SetValue is the new value of the node's "set" action, as a string.
+// CapabilityResult answers a CapabilityRequest. Dismissed says the
+// client closed the surface; the session changes nothing for it.
+// RevisionSeen is the revision the client drew when it acted.
+type Act struct {
+	SurfaceID        string
+	RevisionSeen     int64
+	NodeID           string
+	Invoke           string
+	SetValue         *string
+	CapabilityResult *CapabilityResult
+	Dismissed        bool
+}
+
+// CapabilityResult is a client's answer to a CapabilityRequest.
+type CapabilityResult struct {
+	RequestID, Value string
+}
+
+// Result is what an act did. Revision is the session's revision after
+// it; Ops turn the tree at the previous revision into the tree at this
+// one; Requests are the capability requests the act made. Snapshot is
+// set only when the act was refused as stale.
+type Result struct {
+	Revision int64
+	Ops      []Op
+	Requests []CapabilityRequest
+	Snapshot *Node
+}
+
+// Apply applies a to the surface.
+//
+// An act whose node is not in the current tree is refused: the Result
+// holds the current snapshot and revision, and the error is ErrStale.
+// An act on a node that is in the tree applies whatever its
+// RevisionSeen. Invoke runs the node's bound command; a serve:Command
+// calls Config.OnCommand, and a capability command makes a
+// CapabilityRequest. SetValue converts the string to the bound
+// property's type (strconv.ParseBool for Checked, strconv.Atoi for
+// Selected) and refuses one that does not parse, writing nothing. A
+// CapabilityResult delivers its Value into the request's `into` target,
+// once, whatever NodeID says; an unknown or answered request ID is
+// ErrUnknownRequest.
+//
+// Each act that changes the tree or makes capability requests moves the
+// revision on by one and returns the diff. An OnCommand error is
+// returned with the act's Result.
+func (s *Session) Apply(a Act) (Result, error) {
+	var res Result
+	var err error
+	if !s.run(func() { res, err = s.apply(a) }) {
+		return Result{}, ErrClosed
+	}
+	return res, err
+}
+
+func (s *Session) apply(a Act) (Result, error) {
+	if a.SurfaceID != s.id {
+		return Result{}, fmt.Errorf("serve: the act is for surface %q; this session serves %q", a.SurfaceID, s.id)
+	}
+	kinds := 0
+	for _, set := range []bool{a.Invoke != "", a.SetValue != nil, a.CapabilityResult != nil, a.Dismissed} {
+		if set {
+			kinds++
+		}
+	}
+	if kinds != 1 {
+		return Result{}, fmt.Errorf("serve: an act needs exactly one of invoke, set_value, capability_result and dismissed; it has %d", kinds)
+	}
+	if a.Dismissed {
+		return Result{Revision: s.rev}, nil
+	}
+	if a.CapabilityResult != nil {
+		t, ok := s.pending[a.CapabilityResult.RequestID]
+		if !ok {
+			return Result{Revision: s.rev}, fmt.Errorf("%w: %q", ErrUnknownRequest, a.CapabilityResult.RequestID)
+		}
+		delete(s.pending, a.CapabilityResult.RequestID)
+		t.Deliver(a.CapabilityResult.Value)
+		s.settle()
+		return s.commit(), nil
+	}
+
+	now, targets := treeAndTargets(s.root, s.names)
+	if findNode(s.tree, a.NodeID) == nil || findNode(now, a.NodeID) == nil {
+		return s.stale(now)
+	}
+	t, ok := targets[a.NodeID]
+	if !ok {
+		return Result{Revision: s.rev}, fmt.Errorf("serve: node %q has no action", a.NodeID)
+	}
+	if t.node.States.Disabled {
+		return Result{Revision: s.rev}, fmt.Errorf("serve: node %q is disabled", a.NodeID)
+	}
+
+	if a.Invoke != "" {
+		if !hasAction(t.node, ActionInvoke, a.Invoke) {
+			return Result{Revision: s.rev}, fmt.Errorf("serve: node %q has no invoke action %q", a.NodeID, a.Invoke)
+		}
+		s.actNode, s.cmdErr = a.NodeID, nil
+		err := invoke(t)
+		s.settle()
+		if err == nil {
+			err = s.cmdErr
+		}
+		s.actNode, s.cmdErr = "", nil
+		return s.commit(), err
+	}
+
+	name := setName(t.node)
+	if name == "" {
+		return Result{Revision: s.rev}, fmt.Errorf("serve: node %q takes no value", a.NodeID)
+	}
+	if err := setValue(t.c, name, *a.SetValue); err != nil {
+		return Result{Revision: s.rev}, fmt.Errorf("serve: node %q: %w", a.NodeID, err)
+	}
+	s.settle()
+	return s.commit(), nil
+}
+
+// stale refuses an act on a node that is gone, from the tree last sent
+// or from now, the tree as it is now. now becomes the current tree, at a
+// new revision when it differs from the one last sent.
+func (s *Session) stale(now *Node) (Result, error) {
+	if len(Diff(s.tree, now)) > 0 {
+		s.tree = now
+		s.rev++
+	}
+	return Result{Revision: s.rev, Snapshot: s.tree}, ErrStale
+}
+
+// commit reads the tree after an act, moves the revision on when the
+// tree changed or the act made requests, and returns the diff.
+func (s *Session) commit() Result {
+	now := Tree(s.root, s.names)
+	ops := Diff(s.tree, now)
+	reqs := s.requests
+	s.requests = nil
+	if len(ops) > 0 || len(reqs) > 0 {
+		s.rev++
+	}
+	s.tree = now
+	return Result{Revision: s.rev, Ops: ops, Requests: reqs}
+}
+
+func findNode(n *Node, id string) *Node {
+	if n == nil {
+		return nil
+	}
+	if n.ID == id {
+		return n
+	}
+	for _, c := range n.Children {
+		if f := findNode(c, id); f != nil {
+			return f
+		}
+	}
+	return nil
+}
+
+func hasAction(n *Node, kind, name string) bool {
+	for _, a := range n.Actions {
+		if a.Kind == kind && a.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func setName(n *Node) string {
+	for _, a := range n.Actions {
+		if a.Kind == ActionSet {
+			return a.Name
+		}
+	}
+	return ""
+}
+
+// invoke runs t's command the way the terminal does: an item activation
+// selects the item first.
+func invoke(t actTarget) error {
+	switch c := t.c.(type) {
+	case *components.Button:
+		if !gooey.CanExecute(c.Click) {
+			return fmt.Errorf("serve: the command cannot run now")
+		}
+		c.Click.Run()
+	case *components.ItemsView:
+		if !gooey.CanExecute(c.Activate) {
+			return fmt.Errorf("serve: the command cannot run now")
+		}
+		if c.Selected != nil && c.Selected.Settable() && c.Selected.Get() != t.item {
+			c.Selected.Set(t.item)
+			if gooey.CanExecute(c.SelectionChanged) {
+				c.SelectionChanged.Run()
+			}
+		}
+		c.Activate.Run()
+	default:
+		return fmt.Errorf("serve: %T has no command", t.c)
+	}
+	return nil
+}
+
+// setValue writes v, converted, to c's property name, through the
+// component's own setter where it has one so its Changed command runs.
+func setValue(c gooey.Component, name, v string) error {
+	switch x := c.(type) {
+	case *components.TextBox:
+		if err := settable(x.Text, "Text"); err != nil {
+			return err
+		}
+		if x.Text.Get() != v {
+			x.Text.Set(v)
+			if gooey.CanExecute(x.Changed) {
+				x.Changed.Run()
+			}
+		}
+		return nil
+	case *components.Checkbox:
+		b, err := parseBool(v)
+		if err != nil {
+			return err
+		}
+		if err := settable(x.Checked, "Checked"); err != nil {
+			return err
+		}
+		x.Checked.Set(b)
+		return nil
+	case *components.Toggle:
+		b, err := parseBool(v)
+		if err != nil {
+			return err
+		}
+		if err := settable(x.Checked, "Checked"); err != nil {
+			return err
+		}
+		x.SetChecked(b)
+		return nil
+	case *components.Segmented:
+		i, err := parseIndex(v)
+		if err != nil {
+			return err
+		}
+		if err := settable(x.Selected, "Selected"); err != nil {
+			return err
+		}
+		x.Select(i)
+		return nil
+	case *components.Tabs:
+		i, err := parseIndex(v)
+		if err != nil {
+			return err
+		}
+		if err := settable(x.Selected, "Selected"); err != nil {
+			return err
+		}
+		x.Select(i)
+		return nil
+	case *components.ItemsView:
+		i, err := parseIndex(v)
+		if err != nil {
+			return err
+		}
+		if err := settable(x.Selected, "Selected"); err != nil {
+			return err
+		}
+		if x.Selected.Get() != i {
+			x.Selected.Set(i)
+			if gooey.CanExecute(x.SelectionChanged) {
+				x.SelectionChanged.Run()
+			}
+		}
+		return nil
+	}
+	return fmt.Errorf("%T takes no value for %s", c, name)
+}
+
+func settable[T any](p *prop.Property[T], name string) error {
+	if p == nil || !p.Settable() {
+		return fmt.Errorf("%s is not a settable binding", name)
+	}
+	return nil
+}
+
+func parseBool(v string) (bool, error) {
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		return false, fmt.Errorf("%q is not a bool", v)
+	}
+	return b, nil
+}
+
+func parseIndex(v string) (int, error) {
+	i, err := strconv.Atoi(v)
+	if err != nil {
+		return 0, fmt.Errorf("%q is not an index", v)
+	}
+	return i, nil
+}

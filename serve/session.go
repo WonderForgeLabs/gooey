@@ -1,0 +1,285 @@
+package serve
+
+import (
+	"errors"
+	"fmt"
+	"sync"
+
+	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/components"
+	"github.com/WonderForgeLabs/gooey/markup"
+	"github.com/WonderForgeLabs/gooey/prop"
+	"github.com/WonderForgeLabs/gooey/render"
+)
+
+// Surface is what a host stores for one served surface: its markup, the
+// values the markup binds and the revision of its state. Version changes
+// when the markup changes, Revision when the state changes.
+//
+// Values are plain Go values, keyed by the binding's root name: string,
+// int, int64, bool, float64, and []map[string]any for the records an
+// ItemsView lists.
+type Surface struct {
+	ID                string
+	Kind              Kind
+	Version, Revision int64
+	Markup            []byte
+	Values            map[string]any
+}
+
+// Hello is what a client says when it connects: its name, the role set
+// version it draws, and the device capabilities it can run.
+type Hello struct {
+	Client         string
+	RoleSetVersion int
+	Capabilities   []string
+}
+
+// Config is the host's side of a session.
+//
+// OnCommand runs when a client invokes a node bound to a serve:Command.
+// It runs on the session's goroutine while the session holds the
+// property graph, so it must return promptly and must not call the
+// Session. Its error is Apply's error. Styles resolves Style="name"
+// attributes.
+type Config struct {
+	OnCommand func(surfaceID, name string, args []string) error
+	Styles    map[string]render.Style
+}
+
+// The namespace URIs a served document may declare. ServeURI grants
+// Command; CapabilityURIPrefix plus a capability the client's hello
+// lists grants that capability's proxy namespace.
+const (
+	ServeURI            = "wonderforge.io/gooey/serve"
+	CapabilityURIPrefix = "wonderforge.io/gooey/cap/"
+)
+
+var (
+	// ErrStale is the error of an act on a node that is not in the
+	// current tree. Its Result holds the current snapshot.
+	ErrStale = errors.New("serve: the act's node is not in the current tree")
+	// ErrUnknownRequest is the error of a capability result whose
+	// request ID the session never issued or has already answered.
+	ErrUnknownRequest = errors.New("serve: unknown or answered capability request")
+	// ErrClosed is the error of an act on a closed session.
+	ErrClosed = errors.New("serve: the session is closed")
+)
+
+// graphMu serializes property graph work across every session in the
+// process. Package prop keeps its evaluation stack in a package
+// variable and has no locking, so two sessions' goroutines must never
+// evaluate at the same time. Each session's goroutine holds graphMu
+// while it drains its Dispatcher.
+var graphMu sync.Mutex
+
+// Session is one surface built headless for one client. It holds the
+// component tree, the property graph and the last tree sent.
+//
+// The graph belongs to the session's own goroutine. Every method posts
+// its work on the session's Dispatcher and waits for that goroutine to
+// run it, so the methods are safe to call from any goroutine; calls run
+// one at a time.
+type Session struct {
+	id   string
+	cfg  Config
+	disp *gooey.Dispatcher
+
+	callMu  sync.Mutex
+	quit    chan struct{}
+	stopped chan struct{}
+	once    sync.Once
+
+	// Owned by the session's goroutine.
+	root     gooey.Component
+	names    map[gooey.Component]string
+	handles  map[string]any
+	tree     *Node
+	rev      int64
+	actNode  string
+	requests []CapabilityRequest
+	pending  map[string]markup.Target
+	nextReq  int64
+	cmdErr   error
+}
+
+// Open builds s for the client that sent h and starts its session.
+//
+// It refuses a client whose role set is older than RoleSetVersion,
+// markup that Validate refuses, and a value of a type Surface does not
+// list. The document's handler namespaces are granted to this session
+// alone: ServeURI, and one capability proxy namespace per capability in
+// h. Markup that names any other capability fails to load.
+func Open(s Surface, h Hello, cfg Config) (*Session, error) {
+	if h.RoleSetVersion < RoleSetVersion {
+		return nil, fmt.Errorf("serve: client %q draws role set v%d; this server needs role set v%d", h.Client, h.RoleSetVersion, RoleSetVersion)
+	}
+	ss := &Session{
+		id: s.ID, cfg: cfg, disp: gooey.NewDispatcher(),
+		quit: make(chan struct{}), stopped: make(chan struct{}),
+		rev: s.Revision, pending: map[string]markup.Target{},
+	}
+	go ss.loop()
+	var err error
+	ok := ss.run(func() {
+		var vctx, ctx *markup.Context
+		if vctx, err = ss.context(s.Values, h); err != nil {
+			return
+		}
+		if err = Validate(s.Markup, s.Kind, vctx); err != nil {
+			return
+		}
+		// A fresh context, so the session's handles are the ones the
+		// built tree binds.
+		if ctx, err = ss.context(s.Values, h); err != nil {
+			return
+		}
+		if ss.root, err = markup.Build(s.Markup, ctx); err != nil {
+			return
+		}
+		ss.names = map[gooey.Component]string{}
+		for n, c := range ctx.Named {
+			ss.names[c] = n
+		}
+		ss.tree = Tree(ss.root, ss.names)
+	})
+	if !ok {
+		err = ErrClosed
+	}
+	if err != nil {
+		ss.Close()
+		return nil, err
+	}
+	return ss, nil
+}
+
+// context builds a fresh binding context over vals. It runs on the
+// session's goroutine, and the handles it makes become the session's.
+func (s *Session) context(vals map[string]any, h Hello) (*markup.Context, error) {
+	s.handles = map[string]any{}
+	values := map[string]any{}
+	for k, v := range vals {
+		switch x := v.(type) {
+		case string:
+			s.handles[k] = prop.NewSource(x)
+		case int:
+			s.handles[k] = prop.NewSource(x)
+		case int64:
+			s.handles[k] = prop.NewSource(x)
+		case bool:
+			s.handles[k] = prop.NewSource(x)
+		case float64:
+			s.handles[k] = prop.NewSource(x)
+		case []map[string]any:
+			p := prop.NewSource(x)
+			s.handles[k] = p
+			values[k] = components.RecordsSource(p)
+			continue
+		default:
+			return nil, fmt.Errorf("serve: value %q is %T; a surface value is a string, int, int64, bool, float64 or []map[string]any", k, v)
+		}
+		values[k] = s.handles[k]
+	}
+	providers := map[string]markup.HandlerProvider{ServeURI: serveNamespace{s}}
+	for _, c := range h.Capabilities {
+		if c != "" {
+			providers[CapabilityURIPrefix+c] = capabilityNamespace{s, c}
+		}
+	}
+	return &markup.Context{Values: values, Styles: s.cfg.Styles, Providers: providers, Dispatcher: s.disp}, nil
+}
+
+// Snapshot returns the current tree and its revision. The tree is
+// shared: do not change it. After Close it returns nil and 0.
+func (s *Session) Snapshot() (*Node, int64) {
+	var n *Node
+	var rev int64
+	s.run(func() { n, rev = s.tree, s.rev })
+	return n, rev
+}
+
+// Values returns the surface's current values, the ones a host stores
+// to rebuild the session: the same keys and types Open was given. After
+// Close it returns nil.
+func (s *Session) Values() map[string]any {
+	var out map[string]any
+	s.run(func() {
+		out = make(map[string]any, len(s.handles))
+		for k, h := range s.handles {
+			switch p := h.(type) {
+			case *prop.Property[string]:
+				out[k] = p.Get()
+			case *prop.Property[int]:
+				out[k] = p.Get()
+			case *prop.Property[int64]:
+				out[k] = p.Get()
+			case *prop.Property[bool]:
+				out[k] = p.Get()
+			case *prop.Property[float64]:
+				out[k] = p.Get()
+			case *prop.Property[[]map[string]any]:
+				out[k] = p.Get()
+			}
+		}
+	})
+	return out
+}
+
+// Close stops the session's goroutine. Work it has not started is
+// dropped. Safe to call more than once and from any goroutine.
+func (s *Session) Close() {
+	s.once.Do(func() { close(s.quit) })
+	<-s.stopped
+}
+
+// loop is the session's goroutine: it drains the Dispatcher, holding
+// graphMu, until Close.
+func (s *Session) loop() {
+	defer close(s.stopped)
+	for {
+		select {
+		case <-s.quit:
+			return
+		case <-s.disp.Wake():
+			graphMu.Lock()
+			s.disp.Drain()
+			graphMu.Unlock()
+		}
+	}
+}
+
+// run posts fn to the session's goroutine and waits for it. It reports
+// false, without running fn, when the session is closed.
+func (s *Session) run(fn func()) bool {
+	s.callMu.Lock()
+	defer s.callMu.Unlock()
+	select {
+	case <-s.stopped:
+		return false
+	default:
+	}
+	done := make(chan struct{})
+	s.disp.Post(func() {
+		fn()
+		close(done)
+	})
+	select {
+	case <-done:
+		return true
+	case <-s.stopped:
+		select {
+		case <-done:
+			return true
+		default:
+			return false
+		}
+	}
+}
+
+// settle runs the work handlers posted while an act ran (an `into`
+// target's Set, for one), so the tree read next includes it. It runs on
+// the session's goroutine; callMu keeps callers' work out of the queue.
+func (s *Session) settle() {
+	for s.disp.Drain() > 0 {
+	}
+}

@@ -1,5 +1,7 @@
 // Package serve holds what a server needs to serve a Gooey page to a
-// semantic client: the role set, the surface kinds and markup validation.
+// semantic client: the role set, the surface kinds, markup validation,
+// the semantic tree and its diffs, and the headless Session that applies
+// a client's acts.
 package serve
 
 import "github.com/WonderForgeLabs/gooey"

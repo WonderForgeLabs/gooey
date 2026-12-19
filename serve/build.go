@@ -42,15 +42,31 @@ import (
 // [row, col, rowSpan, colSpan]. A field's hints include its Validate
 // behaviour's FieldHints.
 func Tree(root gooey.Component, names map[gooey.Component]string) *Node {
-	w := &treeWalk{names: names}
+	n, _ := treeAndTargets(root, names)
+	return n
+}
+
+// treeAndTargets is Tree, plus the component behind each node ID that
+// has an action.
+func treeAndTargets(root gooey.Component, names map[gooey.Component]string) (*Node, map[string]actTarget) {
+	w := &treeWalk{names: names, targets: map[string]actTarget{}}
 	if n := w.node(root, "r"); n != nil {
-		return n
+		return n, w.targets
 	}
-	return &Node{ID: "r"}
+	return &Node{ID: "r"}, w.targets
 }
 
 type treeWalk struct {
-	names map[gooey.Component]string
+	names   map[gooey.Component]string
+	targets map[string]actTarget
+}
+
+// actTarget is what a node's actions run on: its component, and for an
+// ItemsView item node, the view and the item's index.
+type actTarget struct {
+	node *Node
+	c    gooey.Component
+	item int
 }
 
 // containerRoles are the roles whose ChildComponents are their nodes'
@@ -92,6 +108,9 @@ func (w *treeWalk) build(c gooey.Component, id string) *Node {
 	}
 	n := &Node{ID: id, Role: s.Role, Name: s.Name, Value: s.Value, States: s.States,
 		Hints: copyHints(s.Hints), Style: s.Style, Actions: actionsOf(c)}
+	if n.Actions != nil {
+		w.targets[id] = actTarget{node: n, c: c, item: -1}
+	}
 	switch x := c.(type) {
 	case *components.Tabs:
 		n.Children = w.tabs(x, id)
@@ -206,6 +225,7 @@ func (w *treeWalk) items(v *components.ItemsView, id string) []*Node {
 		}
 		if v.Activate != nil {
 			it.Actions = []Action{{Kind: ActionInvoke, Name: "Activate"}}
+			w.targets[it.ID] = actTarget{node: it, c: v, item: i}
 		}
 		row, err := v.BuildItem(i)
 		if err != nil {
