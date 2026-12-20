@@ -222,9 +222,11 @@ Three things stay client-side and never come from the workflow:
    quit key would not do: it fires only on what the tree *declines*,
    which is the right default everywhere except here.)
 3. **One reserved property, `Echo`.** Handler receipts land there
-   (``Click="{{wf:Signal `approve` | into .Echo}}"``), which keeps the
-   client's voice ("terminal sent: sent approve") out of the workflow's
-   ("workflow says: …"). Everything else in the values map is the
+   (``Click="{{wf:Signal `approve` .Screen | into .Echo}}"``), which keeps
+   the client's voice ("terminal sent: sent approve 2") out of the
+   workflow's ("workflow says: …"). The receipt names every argument the
+   key sent, so it ends with the screen token (see "Known rough edges"
+   below). Everything else in the values map is the
    workflow's, and the workflow gets the last word on it: a value the
    client wrote optimistically is reconciled by the next poll.
 

@@ -29,6 +29,11 @@ func newEnv(t *testing.T) *testsuite.TestWorkflowEnvironment {
 	env.RegisterActivityWithOptions(func(context.Context, Request) (Quote, error) {
 		return Quote{Estimate: "$1", Lead: "soon"}, nil
 	}, activity.RegisterOptions{Name: "PriceRequest"})
+	for _, name := range []string{"ReserveCapacity", "ProvisionResource", "NotifyOwner"} {
+		env.RegisterActivityWithOptions(func(context.Context, Request, string) (StepResult, error) {
+			return StepResult{Detail: "ok"}, nil
+		}, activity.RegisterOptions{Name: name})
+	}
 	return env
 }
 
@@ -79,6 +84,54 @@ func TestASignalFromAnOlderScreenIsDropped(t *testing.T) {
 	}
 	if got := seen.Values["Screen"]; got != "3" {
 		t.Fatalf("Screen = %q, want 3", got)
+	}
+}
+
+// A continue pressed on the choose screen of an earlier round moves nothing,
+// though the request is valid: continue is the one signal that moves the stage on.
+func TestAContinueFromAnEarlierRoundIsDropped(t *testing.T) {
+	env := newEnv(t)
+	at(env, 1*time.Second, SignalChoose, 1, "tier", "small")
+	at(env, 2*time.Second, SignalChoose, 1, "region", "us-east")
+	at(env, 3*time.Second, SignalContinue, 1) // review is screen 2
+	at(env, 4*time.Second, SignalReject, 2)   // back to choose, screen 3
+	at(env, 5*time.Second, SignalContinue, 1) // from the first round's choose screen
+	var seen UIState
+	env.RegisterDelayedCallback(func() { seen = ui(t, env) }, 6*time.Second)
+	env.RegisterDelayedCallback(func() { env.CancelWorkflow() }, 7*time.Second)
+
+	env.ExecuteWorkflow(ProvisionWizard)
+
+	if seen.Stage != stageChoose || seen.Version != 3 {
+		t.Fatalf("served stage %q v%d, want %q v3: the stale continue moved the stage", seen.Stage, seen.Version, stageChoose)
+	}
+}
+
+// A finish or restart from an older screen leaves the done stage serving. A run
+// that closed would answer no later query, so the second read would fail.
+func TestAFinishFromAnOlderScreenLeavesTheRunOpen(t *testing.T) {
+	env := newEnv(t)
+	at(env, 1*time.Second, SignalChoose, 1, "tier", "small")
+	at(env, 2*time.Second, SignalChoose, 1, "region", "us-east")
+	at(env, 3*time.Second, SignalContinue, 1) // review is screen 2
+	at(env, 4*time.Second, SignalApprove, 2)
+	var done UIState
+	env.RegisterDelayedCallback(func() {
+		done = ui(t, env)
+		env.SignalWorkflow(SignalFinish, []string{strconv.Itoa(done.Version - 1)})
+		env.SignalWorkflow(SignalRestart, []string{strconv.Itoa(done.Version - 1)})
+	}, 10*time.Second)
+	var seen UIState
+	env.RegisterDelayedCallback(func() { seen = ui(t, env) }, 11*time.Second)
+	env.RegisterDelayedCallback(func() { env.CancelWorkflow() }, 12*time.Second)
+
+	env.ExecuteWorkflow(ProvisionWizard)
+
+	if done.Stage != stageDone {
+		t.Fatalf("served stage %q before the stale signals, want %q", done.Stage, stageDone)
+	}
+	if seen.Stage != stageDone || seen.Version != done.Version {
+		t.Fatalf("served stage %q v%d, want %q v%d: a stale finish or restart was applied", seen.Stage, seen.Version, stageDone, done.Version)
 	}
 }
 
