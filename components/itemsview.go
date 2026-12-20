@@ -933,3 +933,12 @@ func (h *rowHighlight) apply(f *gooey.Frame, on bool) {
 		}
 	}
 }
+
+// Semantics reports a list; Value is the selected index when selectable.
+func (v *ItemsView) Semantics() gooey.Semantics {
+	s := gooey.Semantics{Role: gooey.RoleList}
+	if v.Selected != nil {
+		s.Value = v.Selected.Get()
+	}
+	return s
+}

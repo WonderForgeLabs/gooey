@@ -301,3 +301,10 @@ func offsets(sizes []int, start int) []int {
 }
 
 func (g *Grid) Render(f *gooey.Frame) {}
+
+// Semantics reports the track counts. A missing definition list is one
+// star track, as in Measure.
+func (g *Grid) Semantics() gooey.Semantics {
+	return gooey.Semantics{Role: gooey.RoleGrid, Hints: map[string]any{
+		"rows": max(len(g.Rows), 1), "columns": max(len(g.Cols), 1)}}
+}

@@ -155,3 +155,21 @@ func TestImageFromBytesWithoutAnyFSIsALoadError(t *testing.T) {
 		t.Fatalf("err = %v, want the no-file-system load error", err)
 	}
 }
+
+func TestImageRefAttributeSetsRef(t *testing.T) {
+	fsys := fstest.MapFS{
+		"page.gooey": {Data: []byte(`<Gooey><Image Name="pic" Src="a.png" Ref="x.jpg" Cols="2" Rows="1"/></Gooey>`)},
+		"a.png":      {Data: pngBytes(t, 2, 2)},
+	}
+	ctx := &Context{Values: map[string]any{}}
+	if _, err := Load(fsys, "page.gooey", ctx); err != nil {
+		t.Fatal(err)
+	}
+	im, err := Find[*components.Image](ctx, "pic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if im.Ref == nil || im.Ref.Get() != "x.jpg" {
+		t.Fatalf("Ref = %v, want x.jpg", im.Ref)
+	}
+}

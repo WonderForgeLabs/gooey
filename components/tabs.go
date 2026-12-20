@@ -346,3 +346,9 @@ func (t *Tabs) headerAt(x int) (int, bool) {
 	}
 	return 0, false
 }
+
+// Semantics reports the strip: Value is the selected page index.
+func (t *Tabs) Semantics() gooey.Semantics {
+	return gooey.Semantics{Role: gooey.RoleTabs, Value: getInt(t.Selected),
+		States: gooey.States{Disabled: t.disabled()}}
+}
