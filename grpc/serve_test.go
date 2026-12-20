@@ -53,13 +53,15 @@ func (h *serveHarness) stored(id string) (serve.Surface, serve.Config, error) {
 		return serve.Surface{}, serve.Config{}, ErrSurfaceNotFound
 	}
 	h.opens++
-	return serve.Surface{
-			ID: id, Kind: serve.KindPage, Version: 2, Revision: 5,
-			Markup: []byte(serveFormDoc), Values: serveValues(),
-		}, serve.Config{OnCommand: func(surfaceID, name string, args []string) error {
-			h.calls = append(h.calls, hostCall{surfaceID, name, args})
-			return nil
-		}}, nil
+	surface := serve.Surface{
+		ID: id, Kind: serve.KindPage, Version: 2, Revision: 5,
+		Markup: []byte(serveFormDoc), Values: serveValues(),
+	}
+	cfg := serve.Config{OnCommand: func(surfaceID, name string, args []string) error {
+		h.calls = append(h.calls, hostCall{surfaceID, name, args})
+		return nil
+	}}
+	return surface, cfg, nil
 }
 
 func allowAll(context.Context, string) error { return nil }
