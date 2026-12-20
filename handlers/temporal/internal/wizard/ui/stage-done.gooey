@@ -10,8 +10,8 @@
       <Text Grid.Row="5">  estimate:  {{.Estimate}}</Text>
 
       <HStack Grid.Row="7" Gap="1">
-        <Button Content="n new request" Click="{{wf:Signal `restart` | into .Echo}}"/>
-        <Button Content="f finish workflow" Style="warn" Click="{{wf:Signal `finish` | into .Echo}}"/>
+        <Button Content="n new request" Click="{{wf:Signal `restart` .Screen | into .Echo}}"/>
+        <Button Content="f finish workflow" Style="warn" Click="{{wf:Signal `finish` .Screen | into .Echo}}"/>
       </HStack>
 
       <Border Grid.Row="9" Title=" workflow says " Style="panel">
@@ -23,7 +23,7 @@
       </Border>
       <Text Grid.Row="13" Style="dim">n rewinds the wizard to step 1 · f completes the workflow · ctrl+c quit</Text>
     </Grid>
-    <KeyBinding Gesture="n" Command="{{wf:Signal `restart` | into .Echo}}"/>
-    <KeyBinding Gesture="f" Command="{{wf:Signal `finish` | into .Echo}}"/>
+    <KeyBinding Gesture="n" Command="{{wf:Signal `restart` .Screen | into .Echo}}"/>
+    <KeyBinding Gesture="f" Command="{{wf:Signal `finish` .Screen | into .Echo}}"/>
   </Border>
 </Gooey>
