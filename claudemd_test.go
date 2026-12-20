@@ -2,6 +2,7 @@ package gooey
 
 import (
 	"errors"
+	"flag"
 	"fmt"
 	"go/ast"
 	goparser "go/parser"
@@ -1055,9 +1056,29 @@ func TestCLAUDEMDCitationsResolve(t *testing.T) {
 				"it is the first.", doc)
 		}
 
+		if *fixCitations {
+			fixed, changed, unresolved := fixCitationLines(md, readLines)
+			for _, c := range changed {
+				t.Logf("%s: rewrote %s", doc, c)
+			}
+			for _, u := range unresolved {
+				t.Logf("%s: left %s; the symbol cannot be found again without a guess", doc, u)
+			}
+			if fixed != md {
+				if err := os.WriteFile(doc, []byte(fixed), 0o644); err != nil {
+					t.Fatalf("writing %s: %v", doc, err)
+				}
+				md = fixed
+			}
+		}
+
 		problems, got, n := citationProblems(md, readLines)
 		for _, p := range problems {
 			t.Errorf("%s %s (#466)", doc, p)
+		}
+		if len(problems) > 0 && !*fixCitations {
+			t.Logf("to re-derive the line numbers of citations that name a symbol, run: " +
+				"go test . -run TestCLAUDEMDCitationsResolve -fix-citations (#505)")
 		}
 		forms = append(forms, got...)
 		identChecked += n
@@ -2530,4 +2551,247 @@ func buildVendoredByPackage(collidesWith map[string]map[string]bool) (map[string
 		return nil
 	})
 	return out, err
+}
+
+// fixCitations is the rewrite mode of TestCLAUDEMDCitationsResolve
+// (#505). Each green PR updates CLAUDE.md's line citations to the
+// numbers that are correct on ITS branch. When two PRs shift the same
+// file, the second one to merge brings numbers that are wrong by the
+// first one's shift, and main goes red although nobody wrote anything
+// wrong. With this flag the line number becomes an output: the test
+// re-derives it from the symbol the citation names and writes the file.
+//
+//	go test . -run TestCLAUDEMDCitationsResolve -fix-citations
+//
+// It changes only citations that name an identifier (the citeForms).
+// A bare `file:N` names nothing that can be found again, so it is left
+// for the check to report.
+var fixCitations = flag.Bool("fix-citations", false,
+	"rewrite drifted CLAUDE.md citation line numbers from the symbols they name (#505)")
+
+// citedLine is where ident now is in the file whose block-comment-free
+// lines are code, for a citation that says lo-hi. ok is false when the
+// symbol cannot be found again without a guess.
+//
+// The order is what keeps it from guessing:
+//
+//  1. the cited line (or range) still holds the symbol: keep it;
+//  2. exactly one DECLARATION of it: a method of the named receiver for
+//     a dotted name, else any func, type, var or const of that name;
+//  3. exactly one line in the file that mentions it at all;
+//  4. the nearest mention inside citeWindow, as the check's own "Write N"
+//     advice already picks.
+//
+// Past that there are several candidates and no rule to choose between
+// them, so the citation is left for a person.
+func citedLine(ident string, code []string, lo, hi int) (line int, ok bool) {
+	leaf, recv := ident, ""
+	if i := strings.LastIndex(ident, "."); i >= 0 {
+		leaf, recv = ident[i+1:], ident[:i]
+		if j := strings.LastIndex(recv, "."); j >= 0 {
+			recv = recv[j+1:]
+		}
+	}
+	word := identRe(leaf)
+	var mentions []int
+	for i := range code {
+		if word.MatchString(codeOnly(code[i : i+1])) {
+			mentions = append(mentions, i+1)
+		}
+	}
+	for _, m := range mentions {
+		if m >= lo && m <= max(lo, hi) {
+			return lo, true
+		}
+	}
+	only := func(re *regexp.Regexp) (int, bool) {
+		found := 0
+		for _, m := range mentions {
+			if re.MatchString(codeOnly(code[m-1 : m])) {
+				if found != 0 {
+					return 0, false
+				}
+				found = m
+			}
+		}
+		return found, found != 0
+	}
+	q := regexp.QuoteMeta(leaf)
+	if recv != "" {
+		method := regexp.MustCompile(`^\s*func\s*\([^)]*\b` + regexp.QuoteMeta(recv) +
+			`(?:\[[^\]]*\])?\)\s*` + q + `\b`)
+		if m, ok := only(method); ok {
+			return m, true
+		}
+	}
+	decl := regexp.MustCompile(`^\s*(?:func\s*(?:\([^)]*\)\s*)?|type\s+|var\s+|const\s+)` + q + `\b`)
+	if m, ok := only(decl); ok {
+		return m, true
+	}
+	if len(mentions) == 1 {
+		return mentions[0], true
+	}
+	for d := 1; d <= citeWindow; d++ {
+		if slices.Contains(mentions, lo-d) {
+			return lo - d, true
+		}
+		if slices.Contains(mentions, lo+d) {
+			return lo + d, true
+		}
+	}
+	return 0, false
+}
+
+// fixCitationLines returns md with every identifier-checked citation
+// re-pointed at the line citedLine finds. A range moves by the same
+// amount at both ends. changed and unresolved describe each citation
+// that moved or could not be found again, for the log.
+//
+// One citation can match more than one form. The edit is keyed on the
+// citation's own position in md, so it is applied once; if two forms
+// disagree about where it should go, it is left unchanged and reported.
+func fixCitationLines(md string, read func(string) ([]string, error)) (fixed string, changed, unresolved []string) {
+	type edit struct {
+		start, end int
+		text, from string
+	}
+	edits := map[int]edit{}
+	conflict := map[int]bool{}
+	codeOf := map[string][]string{}
+	for _, form := range citeForms {
+		for _, ix := range form.re.FindAllStringSubmatchIndex(md, -1) {
+			m := make([]string, len(ix)/2)
+			for g := range m {
+				if ix[2*g] >= 0 {
+					m[g] = md[ix[2*g]:ix[2*g+1]]
+				}
+			}
+			ident, path, lo, hi := form.fields(m)
+			if lo < 1 || hi < lo || reIdentIsPath.MatchString(ident) {
+				continue // the check reports these; there is nothing to re-derive
+			}
+			code, seen := codeOf[path]
+			if !seen {
+				if s, err := read(path); err == nil {
+					code = blockFree(s)
+				}
+				codeOf[path] = code
+			}
+			if code == nil {
+				continue
+			}
+			old := fmt.Sprintf("`%s:%d", path, lo)
+			if hi > lo {
+				old += fmt.Sprintf("-%d", hi)
+			}
+			old += "`"
+			k := strings.Index(md[ix[0]:ix[1]], old)
+			if k < 0 {
+				continue
+			}
+			start := ix[0] + k
+			at, ok := citedLine(ident, code, lo, hi)
+			if !ok {
+				unresolved = append(unresolved, fmt.Sprintf("%s for %s", old, ident))
+				conflict[start] = true
+				continue
+			}
+			if at == lo {
+				continue
+			}
+			text := fmt.Sprintf("`%s:%d", path, at)
+			if hi > lo {
+				text += fmt.Sprintf("-%d", hi+at-lo)
+			}
+			text += "`"
+			if e, dup := edits[start]; dup && e.text != text {
+				conflict[start] = true
+				unresolved = append(unresolved, fmt.Sprintf("%s for %s: forms disagree (%s or %s)", old, ident, e.text, text))
+				continue
+			}
+			edits[start] = edit{start: start, end: start + len(old), text: text, from: old + " for " + ident}
+		}
+	}
+	starts := make([]int, 0, len(edits))
+	for s := range edits {
+		if !conflict[s] {
+			starts = append(starts, s)
+		}
+	}
+	sort.Sort(sort.Reverse(sort.IntSlice(starts)))
+	for _, s := range starts {
+		e := edits[s]
+		md = md[:e.start] + e.text + md[e.end:]
+		changed = append(changed, e.from+" -> "+e.text)
+	}
+	slices.Sort(changed)
+	return md, changed, unresolved
+}
+
+// TestFixCitationLinesReDerivesWhatTheCheckRejects pins #505's rewrite
+// mode against a fixture: a drift past citeWindow (the merge case, which
+// "Write N" cannot reach), a range, a drift inside the window, a call
+// site with one mention, a symbol it must not guess at, and a citation
+// that is already right. The fixed text must then pass the check, and a
+// second pass must change nothing.
+func TestFixCitationLinesReDerivesWhatTheCheckRejects(t *testing.T) {
+	file := []string{
+		"package fake", // 1
+		"",
+		"// Frame is documented here.",
+		"func (c *Composer) Frame() {}", // 4
+		"",
+		"func (c *Composer) build() {", // 6
+		"	n := prop.NewComputed(nil)",  // 7
+		"	_ = n",
+		"}", // 9
+		"",
+		"func helper() { Ambig(); Ambig() }", // 11
+		"",
+		"var x = Ambig", // 13
+		"",
+		"func (o *Other) Frame() {}", // 15
+		"",
+		"func near() {}", // 17
+	}
+	read := func(p string) ([]string, error) {
+		if p == "fake.go" {
+			return file, nil
+		}
+		return nil, errors.New("no such file")
+	}
+	md := "" +
+		"`Composer.Frame` (`fake.go:40`) far away.\n" +
+		"(`Composer.build`, `fake.go:30-33`) a range.\n" +
+		"`prop.NewComputed` (`fake.go:9`) a call, in the window.\n" +
+		"`Ambig` (`fake.go:40`) cannot be told apart.\n" +
+		"`near` (`fake.go:17`) is right.\n"
+
+	got, changed, unresolved := fixCitationLines(md, read)
+	want := "" +
+		"`Composer.Frame` (`fake.go:4`) far away.\n" +
+		"(`Composer.build`, `fake.go:6-9`) a range.\n" +
+		"`prop.NewComputed` (`fake.go:7`) a call, in the window.\n" +
+		"`Ambig` (`fake.go:40`) cannot be told apart.\n" +
+		"`near` (`fake.go:17`) is right.\n"
+	if got != want {
+		t.Errorf("fixCitationLines rewrote\n%s\ninto\n%s\nwant\n%s", md, got, want)
+	}
+	if len(changed) != 3 {
+		t.Errorf("changed = %q, want the three re-derived citations", changed)
+	}
+	if len(unresolved) != 1 || !strings.Contains(unresolved[0], "Ambig") {
+		t.Errorf("unresolved = %q, want only Ambig: two mentions, no single declaration, "+
+			"none inside the window, so any choice would be a guess", unresolved)
+	}
+
+	// The fixed text passes the check except for the one left for a person.
+	problems, _, _ := citationProblems(got, read)
+	if len(problems) != 1 || !strings.Contains(problems[0], "fake.go:40") {
+		t.Errorf("after the fix the check reports %q; want only the Ambig citation", problems)
+	}
+	again, changed2, _ := fixCitationLines(got, read)
+	if again != got || len(changed2) != 0 {
+		t.Errorf("a second pass changed %q; the rewrite must be idempotent", changed2)
+	}
 }
