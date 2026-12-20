@@ -1137,13 +1137,16 @@ func parse(src []byte) (Element, map[string]string, error) {
 			// encoding/xml does not check text outside the root: it is
 			// an ordinary CharData token with no error, so a stray word
 			// after </Gooey> loaded until this check (#590 review). A
-			// byte-order mark is not content.
-			text := string(t)
-			lead := len(text) - len(strings.TrimLeft(text, " \t\r\n\ufeff"))
-			if body := strings.TrimSpace(strings.TrimLeft(text, "\ufeff")); body != "" {
-				at := line + strings.Count(text[:lead], "\n")
+			// byte-order mark is not content. Whitespace here is XML's
+			// own set (XML 1.0 section 2.3), not unicode.IsSpace: a
+			// no-break space is content. One cutset for both the check
+			// and the line count keeps the line on the text it names.
+			const xmlSpace = " \t\r\n"
+			text := strings.TrimPrefix(string(t), "\ufeff")
+			if body := strings.TrimLeft(text, xmlSpace); body != "" {
+				at := line + strings.Count(text[:len(text)-len(body)], "\n")
 				first, _, _ := strings.Cut(body, "\n")
-				return Element{}, nil, fmt.Errorf("markup: line %d: text outside the root element: %q", at, strings.TrimSpace(first))
+				return Element{}, nil, fmt.Errorf("markup: line %d: text outside the root element: %q", at, strings.TrimRight(first, xmlSpace))
 			}
 		}
 	}

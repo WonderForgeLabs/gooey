@@ -47,6 +47,21 @@ func TestADocumentHasExactlyOneRootAndItsSyntaxErrorsSayWhere(t *testing.T) {
 			want: []string{"line 3:", "text outside the root", "oops"},
 		},
 		{
+			// XML whitespace is space, tab, CR and LF only (XML 1.0
+			// section 2.3). A no-break space is content, so it is text
+			// outside the root, on the line where it sits.
+			name: "a no-break space after the root",
+			src:  "<Gooey><Text>a</Text></Gooey>\n\u00a0\n",
+			want: []string{"line 2:", "text outside the root"},
+		},
+		{
+			// The error names the first content and its line: the
+			// no-break space on line 2, not the word on line 3.
+			name: "a no-break space before text after the root",
+			src:  "<Gooey><Text>a</Text></Gooey>\n\u00a0\noops\n",
+			want: []string{"line 2:", `"\u00a0"`},
+		},
+		{
 			name: "text before the root",
 			src:  "oops\n<Gooey><Text>a</Text></Gooey>",
 			want: []string{"line 1:", "text outside the root", "oops"},
