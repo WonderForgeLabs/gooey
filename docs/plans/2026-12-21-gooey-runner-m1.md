@@ -54,8 +54,6 @@ hosts/README.md, CLAUDE.md, docs/ADR/001-…, docs/specs/2026-12-21-gooey-runner
 
 ### Task 1: The `gooey:host` world, and `host.Run` through a registered runner
 
-<!-- spec-tests: planned -->
-
 **Files:**
 - Create: `hosts/wit/world.wit`, `hosts/wit/deps/*/` (copies), `host/runner.go`, `host/runner_test.go`
 - Modify: `host/run_wasip1.go` (delete the `//go:wasmimport gooey_host process_run` path)
@@ -174,8 +172,6 @@ hosts/README.md, CLAUDE.md, docs/ADR/001-…, docs/specs/2026-12-21-gooey-runner
 
 ### Task 5: CI builds and the standalone binaries
 
-<!-- spec-tests: planned -->
-
 **Files:**
 - Modify: `.github/workflows/ci.yml` (the `rust` job; a `gooey-binaries` job)
 
@@ -190,8 +186,6 @@ hosts/README.md, CLAUDE.md, docs/ADR/001-…, docs/specs/2026-12-21-gooey-runner
 - [ ] **Step 6: Commit** `ci: build the player and standalone gooey binaries for Linux and Windows`.
 
 ### Task 6: Docs
-
-<!-- spec-tests: planned -->
 
 **Files:**
 - Modify: `hosts/README.md`, `CLAUDE.md` (Verify: the player module and its build script), `docs/ADR/001-wasm-core-and-rust-host.md` (decision 1 and Consequences: the core runs as a component built by componentize-go, exporting `wasi:cli/run`; the player module is on Go 1.27; `process_run` is gone), `docs/specs/2026-12-21-gooey-runner-design.md` (§9 step 1 done, with the PR)
