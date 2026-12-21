@@ -6,7 +6,7 @@
 # workspace resolves that across the module boundary, so nothing has to be
 # prebuilt. But a guest that does not build opens as a red island in the
 # middle of a take, and a cold cache compiles on stage. This builds each
-# guest first, so a broken one fails here and the cache is warm.
+# guest first, so a broken one fails here and every package is compiled.
 #
 # The list is not written here. A guest is a bare `../name` token in a
 # `Cmd=` attribute whose directory under apps/ holds a go.mod — "a sibling
@@ -20,7 +20,11 @@
 # no `/`.
 #
 # Nothing is written into the tree: each build goes to /dev/null, which
-# still fills the build cache that `go run` reads.
+# still fills the build cache of compiled packages that `go run` reads.
+# It does not fill `go run`'s cache of linked executables (Go 1.24+), so
+# the first `go run` of each guest still links, but compiles nothing.
+# Measured with go1.26: `go run -x` after this build invokes the linker
+# once, and a second `go run` does not.
 #
 # TestGuestScriptBuildsEveryGuestTheDeckRuns pins this script's answer
 # against an independent walk of NARRATION.md, so the two cannot drift.

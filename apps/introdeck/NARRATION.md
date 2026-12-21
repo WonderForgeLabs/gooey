@@ -23,8 +23,9 @@ capability arriving, not a feature being toured.
 
 **Before a run.** Several beats host a real program, each in its own module,
 run with `go run`. If one does not build, the island says so in red — so
-build them all before the take, which also warms the cache so no beat
-compiles on stage:
+build them all before the take. That also compiles every package, so no
+beat compiles on stage; the first run of each guest still links, which
+is short:
 
 ```sh
 sh guests.sh
