@@ -53,6 +53,10 @@ func Document(fsys fs.FS, name string, disp *gooey.Dispatcher) (gooey.Content, *
 		values[d.Name] = v
 	}
 
+	// Process-wide, and each call replaces the last call's grants (the fs
+	// root among them). That is right for the player, which runs one
+	// document per process; this package's tests rely on running serially
+	// (no t.Parallel) for the same reason.
 	markup.RegisterValues(strhandlers.URI, strhandlers.New())
 	markup.RegisterValues(sethandlers.URI, sethandlers.New())
 	markup.RegisterValues(envhandlers.URI, envhandlers.New())

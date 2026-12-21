@@ -1,7 +1,9 @@
 package load_test
 
 import (
+	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -29,7 +31,7 @@ func page(body string) fstest.MapFS {
 
 // build loads name from fsys the way the player does and returns the
 // built tree with its context.
-func build(t *testing.T, fsys fstest.MapFS, disp *gooey.Dispatcher) (gooey.Component, *markup.Context) {
+func build(t *testing.T, fsys fs.FS, disp *gooey.Dispatcher) (gooey.Component, *markup.Context) {
 	t.Helper()
 	content, ctx, err := load.Document(fsys, "page.gooey", disp)
 	if err != nil {
@@ -91,16 +93,39 @@ func TestUndeclaredNamespaceIsALoadError(t *testing.T) {
 	}
 }
 
-func TestFsReadCannotLeaveTheRoot(t *testing.T) {
-	fsys := page(`  <x:Property Name="Path" Type="string"/>
+func TestFsReadRefusesAPathOutsideTheRoot(t *testing.T) {
+	// The page's root is a directory with a secret file BESIDE it, read
+	// through os.DirFS, the FS type the player hands Document. This checks
+	// the fs namespace's own refusal on a real directory. The boundary the
+	// player relies on is the WASI preopen of the document's directory as
+	// /, which this native test cannot reach; the Rust host's tests check
+	// it (Task 3).
+	tmp := t.TempDir()
+	dir := filepath.Join(tmp, "doc")
+	secret := filepath.Join(tmp, "secret.txt")
+	src := page(`  <x:Property Name="Path" Type="string"/>
   <x:Property Name="Out" Type="string" Default="(nothing yet)"/>
   <VStack>
     <Button Content="read" Click="{{fs:Read .Path | into .Out}}"/>
     <Text>{{.Out}}</Text>
-  </VStack>`)
-	fsys["notes.txt"] = &fstest.MapFile{Data: []byte("the notes")}
+  </VStack>`)["page.gooey"].Data
+	for name, data := range map[string][]byte{
+		filepath.Join(dir, "page.gooey"): src,
+		filepath.Join(dir, "notes.txt"):  []byte("the notes"),
+		secret:                           []byte("SECRET"),
+	} {
+		if err := os.MkdirAll(filepath.Dir(name), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(secret, filepath.Join(dir, "link.txt")); err != nil {
+		t.Fatal(err)
+	}
 	disp := gooey.NewDispatcher()
-	root, ctx := build(t, fsys, disp)
+	root, ctx := build(t, os.DirFS(dir), disp)
 	comp := gooey.NewComposer(root, 30, 4)
 	path := ctx.Values["Path"].(*prop.Property[string])
 	out := ctx.Values["Out"].(*prop.Property[string])
@@ -123,8 +148,49 @@ func TestFsReadCannotLeaveTheRoot(t *testing.T) {
 	if got := read("notes.txt"); got != "the notes" {
 		t.Fatalf("fs:Read notes.txt = %q, want the file", got)
 	}
-	if got := read("../notes.txt"); !strings.HasPrefix(got, "ERROR") {
-		t.Fatalf("fs:Read ../notes.txt = %q, want the fs namespace's ERROR result", got)
+	for _, p := range []string{"../secret.txt", secret} {
+		if got := read(p); !strings.HasPrefix(got, "ERROR") || strings.Contains(got, "SECRET") {
+			t.Fatalf("fs:Read %q = %q, want the fs namespace's ERROR result", p, got)
+		}
+	}
+	// os.DirFS FOLLOWS a symlink out of its directory, so natively the
+	// link delivers the secret. The fs namespace does not stop it, and
+	// nothing in this package does: only the WASI preopen does, and that
+	// is why Task 3 must test a symlink out of the document's directory.
+	// If this starts failing, os.DirFS or the fs namespace began refusing
+	// the escape; update this comment and Task 3's test.
+	if got := read("link.txt"); got != "SECRET" {
+		t.Fatalf("fs:Read link.txt = %q; os.DirFS was measured to follow a symlink out of its root", got)
+	}
+}
+
+func TestBadDefaultIsALoadError(t *testing.T) {
+	fsys := page(`  <x:Property Name="Count" Type="int" Default="x"/>
+  <Text>{{.Count}}</Text>`)
+	if _, _, err := load.Document(fsys, "page.gooey", gooey.NewDispatcher()); err == nil {
+		t.Fatal("Document accepted Type=\"int\" Default=\"x\"")
+	}
+	if err := load.Check(fsys, "page.gooey"); err == nil {
+		t.Fatal("Check accepted Type=\"int\" Default=\"x\"")
+	}
+}
+
+// A top-level page has no caller to supply a Required declaration, so it
+// gets the type's zero handle (Declaration.AbsentValue) rather than an
+// error.
+func TestRequiredDeclarationGetsTheZeroHandle(t *testing.T) {
+	fsys := page(`  <x:Property Name="Count" Type="int" Required="true"/>
+  <Text>n={{.Count}}</Text>`)
+	root, ctx := build(t, fsys, gooey.NewDispatcher())
+	count, ok := ctx.Values["Count"].(*prop.Property[int])
+	if !ok {
+		t.Fatalf("Count is %T, want *prop.Property[int]", ctx.Values["Count"])
+	}
+	if got := count.Get(); got != 0 {
+		t.Fatalf("Count = %d, want the zero value", got)
+	}
+	if got := screen(root); !strings.Contains(got, "n=0") {
+		t.Fatalf("want %q on screen:\n%s", "n=0", got)
 	}
 }
 
