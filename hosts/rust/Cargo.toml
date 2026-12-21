@@ -1,0 +1,12 @@
+[workspace]
+resolver = "3"
+members = ["gooey-host"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+crossterm = "0.29"
+wasmtime = "52"
+wasmtime-wasi = "52"

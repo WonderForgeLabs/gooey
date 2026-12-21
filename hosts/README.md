@@ -4,9 +4,9 @@ A Gooey terminal app builds for WASI with the standard Go toolchain and
 runs under any WASI runtime:
 
 ```sh
-cd cmd/state
-GOOS=wasip1 GOARCH=wasm go build -o /tmp/state.wasm .
-../../hosts/wasmtime/run.sh /tmp/state.wasm .
+GOOS=wasip1 GOARCH=wasm go build -o /tmp/state.wasm ./cmd/state
+(cd hosts/rust && cargo build --release)
+hosts/rust/target/release/gooey-host /tmp/state.wasm cmd/state
 ```
 
 ## What the host does
@@ -32,10 +32,34 @@ every goroutine until a key arrived.
 
 ## The hosts here
 
+- `rust/` (`gooey-host`): the reference host, on the `wasmtime` crate.
+  `gooey-host APP.wasm [DIR]` does the steps above itself: raw mode and
+  the size through `crossterm`, the reset on every exit (a panic
+  included), DIR read-only as `/`, and only `COLUMNS`, `LINES` and `TERM`
+  in the module's environment. `cargo fmt --all --check`, `cargo clippy
+  --workspace --all-targets -- -D warnings` and `cargo test --workspace`
+  in `hosts/rust` are what CI's `rust` job runs.
 - `wasmtime/run.sh`: the Wasmtime CLI with the steps above.
 - `dotnet/WasmHost`: a demo host in .NET on the Wasmtime NuGet package.
   It does the same steps from C#. .NET's console writes its own
   keypad-mode sequences at start and exit; they are harmless to Gooey.
 
-The reference host is Rust, on the `wasmtime` crate, where the Component
-Model, WASI 0.3, Gooey's own imports and terminal resize land (#634).
+The Rust host is where the Component Model, Gooey's own imports (packs,
+processes, the network) and terminal resize land (#634).
+
+## Which demos run
+
+Measured 2026-12-21 on linux/arm64 with `gooey-host`: every `cmd/*` and
+`apps/*` builds with `GOOS=wasip1`. These start, take keys and quit
+cleanly: `cmd/` browser, cards, colors, finder, logview, markuplog,
+pixels, probe, props, reader, state, sysmon, toolkit, typeahead, and
+`apps/` intro, introdeck, introtarget, scene, soundboard, store, synth,
+wysiwyg. `cmd/browser` and `cmd/markuplog` look for files from the repo
+root, so DIR is the root for them.
+
+The rest stop at start on something a WASI module does not have:
+
+- `cmd/prefs`: no `$HOME` or `$XDG_CONFIG_HOME` (the host passes neither).
+- `apps/gitui`: runs `git` (process launching).
+- `apps/kanban`, `apps/dynamic-activities`: reach Temporal over the network
+  (kanban also starts a companion process).

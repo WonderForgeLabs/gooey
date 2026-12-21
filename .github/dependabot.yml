@@ -149,3 +149,15 @@ updates:
 #
 # Land #452 first. If it cannot go first, `interval: monthly` here keeps the
 # jam from re-forming weekly. Raised in review of #453.
+
+  # The Rust host's workspace (hosts/rust). Its Cargo.lock is committed, and
+  # CI builds --locked.
+  - package-ecosystem: cargo
+    directory: '/hosts/rust'
+    schedule:
+      interval: weekly
+    groups:
+      cargo:
+        patterns:
+          - '*'
+    open-pull-requests-limit: 3

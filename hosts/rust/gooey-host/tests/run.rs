@@ -1,0 +1,36 @@
+use gooey_host::{Options, run};
+
+#[test]
+fn proc_exit_code_is_the_result() {
+    let wat = r#"(module
+      (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+      (memory (export "memory") 1)
+      (func (export "_start") (call $exit (i32.const 7))))"#;
+    assert_eq!(run(wat.as_bytes(), &Options::default()).unwrap(), 7);
+}
+
+#[test]
+fn returning_from_start_is_zero() {
+    let wat = r#"(module (memory (export "memory") 1) (func (export "_start")))"#;
+    assert_eq!(run(wat.as_bytes(), &Options::default()).unwrap(), 0);
+}
+
+#[test]
+fn the_module_sees_only_the_variables_it_is_given() {
+    // Exits with environ_sizes_get's count.
+    let wat = r#"(module
+      (import "wasi_snapshot_preview1" "environ_sizes_get" (func $sizes (param i32 i32) (result i32)))
+      (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
+      (memory (export "memory") 1)
+      (func (export "_start")
+        (drop (call $sizes (i32.const 0) (i32.const 4)))
+        (call $exit (i32.load (i32.const 0)))))"#;
+    let opts = Options {
+        env: vec![
+            ("COLUMNS".into(), "80".into()),
+            ("LINES".into(), "24".into()),
+        ],
+        ..Options::default()
+    };
+    assert_eq!(run(wat.as_bytes(), &opts).unwrap(), 2);
+}
