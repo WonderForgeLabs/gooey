@@ -475,12 +475,11 @@ jobs:
       # Checks every module THIS LEG will build, not just the root one.
       # A root-only check reads as sufficient and is not: the loop below
       # `cd`s into each module in the tier, and a nested module is free to
-      # declare a stricter `go` directive than root. Today every go.mod and
-      # go.work in the tree pins the same version, so the two are
-      # indistinguishable — which is exactly why the weaker one would sit
-      # here unnoticed until the day they diverge, and then report
-      # "compatible" while a module several tiers away fails with the
-      # toolchain error this step exists to pre-empt.
+      # declare a stricter `go` directive than root. hosts/player does:
+      # componentize-go needs Go 1.27.1, so its go.mod (and go.work, which
+      # must be at least every module's) asks for more than root's. A
+      # root-only check would report "compatible" while that module fails
+      # with the toolchain error this step exists to pre-empt.
       - name: Check the image's Go satisfies every module in this leg
         env:
           MODE: ${{ matrix.mode }}

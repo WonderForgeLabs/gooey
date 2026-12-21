@@ -100,8 +100,6 @@ hosts/README.md, CLAUDE.md, docs/ADR/001-…, docs/specs/2026-12-21-gooey-runner
 
 ### Task 2: The player (`hosts/player`)
 
-<!-- spec-tests: planned -->
-
 **Files:**
 - Create: `hosts/player/go.mod` (module `github.com/WonderForgeLabs/gooey/hosts/player`, `go 1.27.1`, `replace github.com/WonderForgeLabs/gooey => ../..`), `hosts/player/load/load.go`, `hosts/player/load/load_test.go`, `hosts/player/main/` (componentize-go output plus `export_wasi_cli_run/run.go`), `hosts/player/build.sh`, `hosts/player/samples/hello.gooey`, `hosts/player/samples/notes.txt`
 

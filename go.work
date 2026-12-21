@@ -1,4 +1,4 @@
-go 1.25.10
+go 1.27.1
 
 use (
 	.
@@ -15,6 +15,7 @@ use (
 	./grpc
 	./handlers/exec
 	./handlers/temporal
+	./hosts/player
 	./imagefmt/svg
 	./mcp
 	./packs/temporal-batch

@@ -1,0 +1,75 @@
+// Package load builds a markup-only .gooey document the way the player
+// runs it: with Gooey's built-in namespaces granted and the page's own
+// <x:Property> declarations as its state. It has no WebAssembly in it, so
+// it tests natively.
+package load
+
+import (
+	"io/fs"
+
+	"github.com/WonderForgeLabs/gooey"
+	envhandlers "github.com/WonderForgeLabs/gooey/handlers/env"
+	fshandlers "github.com/WonderForgeLabs/gooey/handlers/fs"
+	sethandlers "github.com/WonderForgeLabs/gooey/handlers/sets"
+	strhandlers "github.com/WonderForgeLabs/gooey/handlers/str"
+	"github.com/WonderForgeLabs/gooey/markup"
+)
+
+// Document reads name from fsys and returns it as an app's content, with
+// the context it builds against.
+//
+// A top-level page has no instantiation site to give its <x:Property>
+// declarations values, so Document makes one handle per declaration
+// (Declaration.AbsentValue, which carries the Default) and puts it in
+// Context.Values. Those handles are the document's whole state: a
+// TextBox bound to {{.Who}} writes the same property a Text reading
+// {{.Who}} shows.
+//
+// The grants are the str, sets and env value namespaces (env with no
+// names granted) and the fs handler namespace rooted at fsys, which is
+// the read-only boundary for every path the page names. All four
+// registrations are process-wide, and the player's process runs one
+// document, so they are its grants alone.
+//
+// disp is the Dispatcher handler results come back through; a document
+// that uses fs: fails to load without one. A caller whose Dispatcher is
+// made later (gooey.App's) sets the returned Context's Dispatcher before
+// the content is built.
+func Document(fsys fs.FS, name string, disp *gooey.Dispatcher) (gooey.Content, *markup.Context, error) {
+	src, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		return nil, nil, err
+	}
+	decls, err := markup.Declarations(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	values := make(map[string]any, len(decls))
+	for _, d := range decls {
+		v, err := d.AbsentValue()
+		if err != nil {
+			return nil, nil, err
+		}
+		values[d.Name] = v
+	}
+
+	markup.RegisterValues(strhandlers.URI, strhandlers.New())
+	markup.RegisterValues(sethandlers.URI, sethandlers.New())
+	markup.RegisterValues(envhandlers.URI, envhandlers.New())
+	markup.RegisterHandlers(fshandlers.URI, fshandlers.New(fsys))
+
+	ctx := &markup.Context{Values: values, Dispatcher: disp}
+	return markup.Page(fsys, name, ctx), ctx, nil
+}
+
+// Check builds the document once, with no terminal, and returns the
+// error loading it gives: bad markup, an undeclared or ungranted
+// namespace, a binding to a name the page does not declare.
+func Check(fsys fs.FS, name string) error {
+	content, _, err := Document(fsys, name, gooey.NewDispatcher())
+	if err != nil {
+		return err
+	}
+	_, err = content.Build()
+	return err
+}

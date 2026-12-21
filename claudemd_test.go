@@ -232,6 +232,13 @@ func TestCLAUDEMDNamesNoDeletedModule(t *testing.T) {
 		}
 		seen[ref] = true
 
+		// A Cargo workspace is not a Go module, stale or otherwise:
+		// `hosts/` holds the Go player module beside the Rust host, so the
+		// derived namespace reaches `hosts/rust` too, which the doc names
+		// on purpose (its own Verify block).
+		if _, err := os.Stat(filepath.Join(ref, "Cargo.toml")); err == nil {
+			continue
+		}
 		if _, err := os.Stat(filepath.Join(ref, "go.mod")); err != nil {
 			t.Errorf("%s names module %q, which has no go.mod (%v). A module that "+
 				"was renamed or deleted leaves the doc pointing readers at nothing.",

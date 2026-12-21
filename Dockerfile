@@ -15,7 +15,10 @@
 # -it is mandatory: these are TUIs and term.Open() needs a real tty. Without it
 # the binary exits with "no tty", which is also the image's smoke test.
 
-FROM golang:1.25-bookworm AS build
+# 1.27, not root go.mod's 1.25: `COPY . .` brings go.work, which must be at
+# least every module's go version, and hosts/player needs 1.27.1. This
+# image sets GOTOOLCHAIN=local, so an older Go refuses the workspace.
+FROM golang:1.27-bookworm AS build
 WORKDIR /src
 
 COPY go.mod go.sum ./
