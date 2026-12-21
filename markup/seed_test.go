@@ -7,6 +7,7 @@ import (
 	"testing/fstest"
 
 	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/components"
 )
 
 // seedable is every element a palette can insert: the ones that build a
@@ -350,5 +351,27 @@ func TestAContainerSeedKeepsItsOwnChildren(t *testing.T) {
 	if len(kids) < 2 {
 		t.Errorf("<VStack>'s seed built %d child component(s); the children it names "+
 			"inline are the ones that must appear, not a re-seeded substitute", len(kids))
+	}
+}
+
+// TestSegmentedSeedOffersMoreThanOneSegment pins #589. The literal Options
+// grammar splits on `|` (optionList), and the seed once said
+// `Options="One,Two"`: it loaded, it occupied space, and the palette
+// inserted ONE segment labelled "One,Two". A segmented control with a
+// single segment is not a choice, so the load-and-occupy check above
+// cannot see this; the option count can.
+func TestSegmentedSeedOffersMoreThanOneSegment(t *testing.T) {
+	comp, err := composeSeed(t, defSegmented)
+	if err != nil {
+		t.Fatalf("<Segmented>'s seed does not load: %v", err)
+	}
+	seg, ok := comp.(*components.Segmented)
+	if !ok {
+		t.Fatalf("<Segmented>'s seed built a %T, not a *components.Segmented", comp)
+	}
+	if opts := seg.Options.Get(); len(opts) < 2 {
+		t.Errorf("<Segmented>'s seed builds %d segment(s) %q; a palette-added "+
+			"segmented control needs at least two to be a choice. The literal "+
+			"Options grammar separates with `|`, not `,`.", len(opts), opts)
 	}
 }

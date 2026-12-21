@@ -33,6 +33,7 @@ package wizard
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -55,6 +56,16 @@ const (
 	SignalRestart  = "restart"
 	SignalFinish   = "finish"
 )
+
+// screenTokens is the version marker of the screen token (#47). Served markup
+// passes `.Screen`, the markup version it was built from, as the LAST argument
+// of each `wf:Signal`, and the workflow drops a signal whose screen is not the
+// one it serves now. A key pressed between a swap and the client's rebuild is
+// dispatched against the outgoing tree, so its signal names the old screen and
+// is never applied when its stage listens again. A run with no marker reads no
+// token: the token is the last argument, so the arguments it reads by position
+// stay where they are.
+const screenTokens = "screen-tokens"
 
 // Stage names double as the markup file names the loader activity serves.
 const (
@@ -95,6 +106,7 @@ type wizard struct {
 	acts workflow.Context // ctx with activity options applied
 
 	st      UIState
+	tokens  bool // screenTokens is in effect for this run
 	req     Request
 	ticket  string
 	log     []string
@@ -107,6 +119,7 @@ type wizard struct {
 // from "new numbers" without guessing.
 var initialValues = []struct{ key, val string }{
 	{"Stage", ""},
+	{"Screen", ""},
 	{"Served", ""},
 	{"Tier", "(not chosen)"},
 	{"Region", "(not chosen)"},
@@ -135,6 +148,7 @@ func ProvisionWizard(ctx workflow.Context) (Summary, error) {
 	if err := workflow.SetQueryHandler(ctx, QueryUI, w.query); err != nil {
 		return Summary{}, err
 	}
+	w.tokens = workflow.GetVersion(ctx, screenTokens, workflow.DefaultVersion, 1) == 1
 	w.reset()
 
 	stage := stageChoose
@@ -195,6 +209,7 @@ func (w *wizard) enter(stage string) error {
 	w.st.Version++
 	w.st.Revision++
 	w.set("Stage", stage)
+	w.set("Screen", strconv.Itoa(w.st.Version))
 
 	info := workflow.GetInfo(w.ctx)
 	w.set("Served", fmt.Sprintf("served by workflow %s · run %s · stage %s · markup v%d · %s UTC",
@@ -216,6 +231,24 @@ func (w *wizard) set(key, val string) {
 	}
 	w.st.Values[key] = val
 	w.st.Revision++
+}
+
+// receive takes one signal off c. With screenTokens in effect, the last
+// argument names the screen that sent it: one from another screen is logged
+// and dropped, and receive reports false. The arguments come back without the
+// token.
+func (w *wizard) receive(c workflow.ReceiveChannel, name string) ([]string, bool) {
+	var args []string
+	c.Receive(w.ctx, &args)
+	if !w.tokens {
+		return args, true
+	}
+	last := len(args) - 1
+	if last < 0 || args[last] != strconv.Itoa(w.st.Version) {
+		w.logf("dropped %s sent from an older screen", name)
+		return nil, false
+	}
+	return args[:last], true
 }
 
 func (w *wizard) logf(format string, args ...any) {
@@ -251,12 +284,10 @@ func (w *wizard) choose() (string, error) {
 
 		sel := workflow.NewSelector(w.ctx)
 		sel.AddReceive(picks, func(c workflow.ReceiveChannel, _ bool) {
-			c.Receive(w.ctx, &picked)
+			picked, _ = w.receive(c, SignalChoose)
 		})
 		sel.AddReceive(next, func(c workflow.ReceiveChannel, _ bool) {
-			var ignored []string
-			c.Receive(w.ctx, &ignored)
-			advance = true
+			_, advance = w.receive(c, SignalContinue)
 		})
 		sel.Select(w.ctx)
 
@@ -317,16 +348,18 @@ func (w *wizard) review() (string, error) {
 	var next string
 	sel := workflow.NewSelector(w.ctx)
 	sel.AddReceive(approve, func(c workflow.ReceiveChannel, _ bool) {
-		var ignored []string
-		c.Receive(w.ctx, &ignored)
-		next = stageProvision
+		if _, ok := w.receive(c, SignalApprove); ok {
+			next = stageProvision
+		}
 	})
 	sel.AddReceive(reject, func(c workflow.ReceiveChannel, _ bool) {
-		var ignored []string
-		c.Receive(w.ctx, &ignored)
-		next = stageChoose
+		if _, ok := w.receive(c, SignalReject); ok {
+			next = stageChoose
+		}
 	})
-	sel.Select(w.ctx)
+	for next == "" {
+		sel.Select(w.ctx)
+	}
 
 	if next == stageChoose {
 		w.set("Notice", "sent back — change the request and continue again")
@@ -399,16 +432,18 @@ func (w *wizard) done() (string, error) {
 	var next string
 	sel := workflow.NewSelector(w.ctx)
 	sel.AddReceive(restart, func(c workflow.ReceiveChannel, _ bool) {
-		var ignored []string
-		c.Receive(w.ctx, &ignored)
-		next = stageChoose
+		if _, ok := w.receive(c, SignalRestart); ok {
+			next = stageChoose
+		}
 	})
 	sel.AddReceive(finish, func(c workflow.ReceiveChannel, _ bool) {
-		var ignored []string
-		c.Receive(w.ctx, &ignored)
-		next = stageClosed
+		if _, ok := w.receive(c, SignalFinish); ok {
+			next = stageClosed
+		}
 	})
-	sel.Select(w.ctx)
+	for next == "" {
+		sel.Select(w.ctx)
+	}
 
 	if next == stageChoose {
 		// A real deployment would ContinueAsNew here rather than loop, so
