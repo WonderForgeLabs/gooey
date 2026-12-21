@@ -201,7 +201,7 @@ func TestTreeHasNoTerminalOnlyNodes(t *testing.T) {
 		}
 	}
 	walkAll(n, func(x *Node) {
-		if !slices.Contains(RoleSetV1, x.Role) {
+		if !slices.Contains(RoleSetV1(), x.Role) {
 			t.Errorf("node %s role %q is not in role set v1", x.ID, x.Role)
 		}
 	})

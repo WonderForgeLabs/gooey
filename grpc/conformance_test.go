@@ -809,7 +809,7 @@ func checkRefusal(t *testing.T, dir string) {
 		t.Fatalf("unknown refusal reason %q", want.Reason)
 	}
 	known := map[string]bool{}
-	for _, r := range serve.RoleSetV1 {
+	for _, r := range serve.RoleSetV1() {
 		known[string(r)] = true
 	}
 	var unknown []string
@@ -836,7 +836,7 @@ func checkRefusal(t *testing.T, dir string) {
 func TestConformanceCasesCoverTheRoleSet(t *testing.T) {
 	seen := map[string]bool{}
 	inSet := map[string]bool{}
-	for _, r := range serve.RoleSetV1 {
+	for _, r := range serve.RoleSetV1() {
 		inSet[string(r)] = true
 	}
 	for _, name := range subdirs(t, filepath.Join(conformanceDir, "server")) {
@@ -861,7 +861,7 @@ func TestConformanceCasesCoverTheRoleSet(t *testing.T) {
 		walk(snap.Node)
 	}
 	var missing []string
-	for _, r := range serve.RoleSetV1 {
+	for _, r := range serve.RoleSetV1() {
 		if !seen[string(r)] {
 			missing = append(missing, string(r))
 		}
