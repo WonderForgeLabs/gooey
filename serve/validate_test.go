@@ -1,12 +1,12 @@
 package serve
 
 import (
-	"github.com/WonderForgeLabs/gooey"
 	"image"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
@@ -194,7 +194,7 @@ func TestValidateMissingValueIsALoadError(t *testing.T) {
 
 func TestRoleSetV1HasEveryRoleButNone(t *testing.T) {
 	seen := map[string]bool{}
-	for _, r := range RoleSetV1 {
+	for _, r := range RoleSetV1() {
 		if r == "" || seen[string(r)] {
 			t.Fatalf("role %q empty or repeated", r)
 		}
@@ -207,6 +207,125 @@ func TestRoleSetV1HasEveryRoleButNone(t *testing.T) {
 	}
 	if RoleSetVersion != 1 {
 		t.Fatalf("RoleSetVersion = %d, want 1", RoleSetVersion)
+	}
+	got := RoleSetV1()
+	got[0] = "changed"
+	if RoleSetV1()[0] != gooey.RoleStack {
+		t.Fatal("changing the returned slice changed the role set")
+	}
+}
+
+// noop is a handler provider whose commands do nothing.
+var noop = markup.HandlerFunc(func(*markup.Call) (gooey.Command, error) { return func() {}, nil })
+
+func TestValidateRefusesUngrantedNamespaces(t *testing.T) {
+	const grantedURI, globalURI, valueURI = "urn:test:serve-granted", "urn:test:serve-global", "urn:test:serve-value"
+	markup.RegisterHandlers(globalURI, noop)
+	t.Cleanup(func() { markup.RegisterHandlers(globalURI, nil) })
+	markup.RegisterValues(valueURI, markup.ValueFunc(func(*markup.Call) (*prop.Property[string], error) { return prop.NewSource("v"), nil }))
+	t.Cleanup(func() { markup.RegisterValues(valueURI, nil) })
+	ctx := func() *markup.Context {
+		c := testContext()
+		c.Dispatcher = gooey.NewDispatcher()
+		c.Providers = map[string]markup.HandlerProvider{grantedURI: noop}
+		return c
+	}
+
+	ok := map[string]string{
+		"a granted namespace": `<Gooey xmlns:g="` + grantedURI + `"><Button Content="go" Click="{{g:Go}}"/></Gooey>`,
+		"the x namespace":     `<Gooey xmlns:x="` + markup.XNamespace + `"><Text>a</Text></Gooey>`,
+	}
+	for name, doc := range ok {
+		if err := Validate([]byte(doc), KindPage, ctx()); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	bad := map[string]struct{ doc, want string }{
+		"a global handler namespace": {`<Gooey xmlns:sh="` + globalURI + `"><Button Content="go" Click="{{sh:Run}}"/></Gooey>`, `xmlns:sh="` + globalURI + `"`},
+		"a value namespace":          {`<Gooey xmlns:v="` + valueURI + `"><Text>{{v:Get}}</Text></Gooey>`, `xmlns:v="` + valueURI + `"`},
+		"an unused declaration":      {`<Gooey><VStack xmlns:sh="` + globalURI + `"><Text>a</Text></VStack></Gooey>`, `xmlns:sh=`},
+		"an undeclared prefix":       {`<Gooey><Button Content="go" Click="{{sh:Run}}"/></Gooey>`, `the prefix "sh"`},
+		"a call in text":             {`<Gooey xmlns:g="` + grantedURI + `"><Text>{{g:Go}}</Text></Gooey>`, "value position"},
+		"a call in an attribute":     {`<Gooey xmlns:g="` + grantedURI + `"><Button Content="{{g:Go}}"/></Gooey>`, "value position"},
+	}
+	for name, c := range bad {
+		err := Validate([]byte(c.doc), KindPage, ctx())
+		if err == nil || !strings.HasPrefix(err.Error(), "serve: ") || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want a serve refusal with %q", name, err, c.want)
+		}
+	}
+}
+
+// A value namespace registered process-wide must not reach served text,
+// even under a URI the context grants as a handler namespace.
+func TestValidateRefusesAGlobalValueUnderAGrantedURI(t *testing.T) {
+	const uri = "urn:test:serve-both"
+	markup.RegisterValues(uri, markup.ValueFunc(func(*markup.Call) (*prop.Property[string], error) { return prop.NewSource("v"), nil }))
+	t.Cleanup(func() { markup.RegisterValues(uri, nil) })
+	ctx := testContext()
+	ctx.Providers = map[string]markup.HandlerProvider{uri: noop}
+	doc := []byte(`<Gooey xmlns:b="` + uri + `"><Text>{{b:Get}}</Text></Gooey>`)
+	if _, err := markup.Build(doc, testContext()); err != nil {
+		t.Fatalf("fixture: markup builds the call: %v", err)
+	}
+	err := Validate(doc, KindPage, ctx)
+	if err == nil || !strings.Contains(err.Error(), "value position") {
+		t.Fatalf("got %v, want the value-position refusal", err)
+	}
+}
+
+func TestValidateRefusesBareEventNames(t *testing.T) {
+	saved := 0
+	ctx := testContext()
+	ctx.Handlers = map[string]gooey.Action{"Save": gooey.Command(func() { saved++ })}
+	ctx.Values["Save"] = gooey.Command(func() { saved++ })
+	if _, err := markup.Build(page(`<Button Content="s" Click="Save"/>`), ctx); err != nil {
+		t.Fatalf("fixture: markup resolves the bare name: %v", err)
+	}
+	for _, body := range []string{
+		`<Button Content="s" Click="Save"/>`,
+		`<ItemsView Items="{{.Items}}" Activate="Save"><ItemsView.ItemTemplate><Text>{{.Label}}</Text></ItemsView.ItemTemplate></ItemsView>`,
+		`<TextBox Text="{{.Text}}" Changed="Save"/>`,
+	} {
+		err := Validate(page(body), KindPage, ctx)
+		if err == nil || !strings.Contains(err.Error(), "code-behind handler") {
+			t.Errorf("%s: got %v, want the code-behind refusal", body, err)
+		}
+	}
+	if err := Validate(page(`<Button Content="s" Click="{{.Save}}"/>`), KindPage, ctx); err != nil {
+		t.Fatalf("a bound event: %v", err)
+	}
+}
+
+// buildImage reads a Src that markup.IsBinding refuses as a file path,
+// whatever braces it carries, so Validate refuses it too.
+func TestValidateRefusesABraceSrcThatIsAPath(t *testing.T) {
+	if markup.IsBinding("{{ x }}") {
+		t.Fatal("fixture: {{ x }} is a binding")
+	}
+	err := Validate(page(`<Image Src="{{ x }}" Cols="2" Rows="1"/>`), KindPage, testContext())
+	if err == nil || !strings.Contains(err.Error(), "file path") {
+		t.Fatalf("got %v, want the file-path refusal", err)
+	}
+}
+
+// Markup resolves a built-in name before the Includes convention, so an
+// Include file named after a role element does not shadow it.
+func TestValidateAllowsAnIncludeNamedAfterABuiltIn(t *testing.T) {
+	ctx := testContext()
+	ctx.Includes = fstest.MapFS{"text.gooey": {Data: []byte(`<Gooey><Button Content="x"/></Gooey>`)}}
+	if err := Validate(page(`<Text>a</Text>`), KindPage, ctx); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestValidateRefusesAnUnknownKind(t *testing.T) {
+	for _, k := range []Kind{"", "Page", "dialog"} {
+		err := Validate(page(`<Text>a</Text>`), k, testContext())
+		if err == nil || !strings.Contains(err.Error(), "not a surface kind") {
+			t.Errorf("kind %q: got %v, want the unknown-kind refusal", k, err)
+		}
 	}
 }
 
