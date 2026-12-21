@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
@@ -53,17 +54,6 @@ type nodeStyle struct {
 	Bold, Dim, Underline, Reverse bool
 }
 
-// target is where a click on a drawn element lands in the app's layout. A
-// bar target maps the click's fraction across this client's bar onto the
-// app's bar (x0, w) on row y.
-type target struct {
-	x, y int
-	bar  bool
-	x0   int
-	w    int
-	barW int // this client's bar width, in cells
-}
-
 func parseHex(h string) render.Color {
 	var r, g, b uint8
 	if _, err := fmt.Sscanf(h, "#%02x%02x%02x", &r, &g, &b); err != nil {
@@ -72,27 +62,13 @@ func parseHex(h string) render.Color {
 	return render.RGB(r, g, b)
 }
 
-// own registers the app's style for n under a fresh name and returns it,
-// or base when the app gives n no style.
-func (v *view) own(n *node, base string) string {
-	if n.Focused || n.Style == nil {
-		return style(n, base)
-	}
-	v.n++
-	k := fmt.Sprintf("s%d", v.n)
-	st := n.Style
-	v.styles[k] = render.Style{Fg: parseHex(st.Fg), Bg: parseHex(st.Bg), Bold: st.Bold, Dim: st.Dim, Underline: st.Underline, Reverse: st.Reverse}
-	return k
-}
-
-// view is one built screen: the markup, its values, and the click target
-// of each named element.
+// view is one built screen: the markup, its values, and the app node each
+// named element stands for.
 type view struct {
-	src     strings.Builder
-	values  map[string]any
-	styles  map[string]render.Style
-	targets map[string]target
-	n       int
+	src    strings.Builder
+	values map[string]any
+	nodes  map[string]*node
+	n      int
 }
 
 func (v *view) text(s string) string {
@@ -102,50 +78,54 @@ func (v *view) text(s string) string {
 	return "{{." + k + "}}"
 }
 
-func (v *view) name(t *target) string {
+func (v *view) name(n *node) string {
 	v.n++
 	k := fmt.Sprintf("n%d", v.n)
-	if t != nil {
-		v.targets[k] = *t
-	}
+	v.nodes[k] = n
 	return k
 }
 
-func center(b *rect) *target {
-	if b == nil {
-		return nil
-	}
-	return &target{x: b.X + b.W/2, y: b.Y + b.H/2}
-}
-
-func style(n *node, base string) string {
-	if n.Focused {
-		return base + "-focus"
-	}
-	return base
-}
-
-// draw writes the markup for n. Every element is a display element: this
-// client has nothing focusable of its own, because focus is the app's.
+// draw writes the markup for n with the SAME Gooey components the app
+// uses, so every default look matches; the app's resolved style is bound
+// where it sends one. Every element gets a Name, so after the build the
+// app's focus, caret and picker channel can be set on the component, and
+// a click can be mapped back to the element's place in the app's layout.
 func (v *view) draw(n *node) {
 	w := &v.src
+	nm := func() string { return v.name(n) }
+	st := func() string {
+		if n.Style == nil {
+			return ""
+		}
+		v.n++
+		k := fmt.Sprintf("st%d", v.n)
+		s := n.Style
+		v.values[k] = prop.NewSource(render.Style{Fg: parseHex(s.Fg), Bg: parseHex(s.Bg), Bold: s.Bold, Dim: s.Dim, Underline: s.Underline, Reverse: s.Reverse})
+		return fmt.Sprintf(` Style="{{.%s}}"`, k)
+	}
+	bind := func(val any) string {
+		v.n++
+		k := fmt.Sprintf("b%d", v.n)
+		v.values[k] = val
+		return "{{." + k + "}}"
+	}
+	num := func(x any) int {
+		f, _ := x.(float64)
+		return int(f)
+	}
 	switch n.Role {
 	case "stack":
 		tag := "VStack"
 		if n.Hints["axis"] == "horizontal" {
 			tag = "HStack"
 		}
-		gap := 0
-		if g, ok := n.Hints["gap"].(float64); ok {
-			gap = int(g)
-		}
-		fmt.Fprintf(w, "<%s Gap=\"%d\">", tag, gap)
+		fmt.Fprintf(w, `<%s Gap="%d">`, tag, num(n.Hints["gap"]))
 		for _, c := range n.Children {
 			v.draw(c)
 		}
 		fmt.Fprintf(w, "</%s>", tag)
 	case "group":
-		fmt.Fprintf(w, `<Border Title="%s" Style="frame"><VStack Gap="1">`, v.text(n.Label))
+		fmt.Fprintf(w, `<Border Name="%s" Title="%s"%s><VStack Gap="0">`, nm(), v.text(n.Label), st())
 		for _, c := range n.Children {
 			v.draw(c)
 		}
@@ -155,115 +135,27 @@ func (v *view) draw(n *node) {
 		if str, ok := n.Value.(string); ok && str != "" {
 			s = str
 		}
-		st := "plain"
-		if n.Name == "hint" || n.Name == "url" {
-			st = "dim"
-		}
-		fmt.Fprintf(w, `<Text Name="%s" Style="%s">%s</Text>`, v.name(center(n.Bounds)), v.own(n, st), v.text(s))
-	case "color":
-		// The app's picker: a row per channel, a bar of this client's own
-		// width, the selected channel marked; then a swatch of the colour.
-		const barW = 24
-		ch, _ := n.Hints["channel"].(float64)
-		labelW, _ := n.Hints["labelW"].(float64)
-		appBarW, _ := n.Hints["barW"].(float64)
-		w.WriteString(`<VStack Gap="0">`)
-		for i, name := range []string{"r", "g", "b"} {
-			val, _ := n.Hints[name].(float64)
-			fill := int(val) * barW / 255
-			bar := strings.Repeat("█", fill) + strings.Repeat("░", barW-fill)
-			c := [3]uint8{}
-			c[i] = uint8(val)
-			v.n++
-			k := fmt.Sprintf("s%d", v.n)
-			v.styles[k] = render.Style{Fg: render.RGB(max(c[0], 40), max(c[1], 40), max(c[2], 40))}
-			label := strings.ToUpper(name) + " "
-			lst := "dim"
-			if int(ch) == i {
-				lst = "plain-focus"
-				if !n.Focused {
-					lst = "plain"
-				}
-			}
-			var t *target
-			if n.Bounds != nil {
-				t = &target{bar: true, x0: n.Bounds.X + int(labelW), w: int(appBarW), y: n.Bounds.Y + i, barW: barW}
-			}
-			fmt.Fprintf(w, `<HStack Gap="0"><Text Style="%s">%s</Text><Text Name="%s" Style="%s">%s</Text><Text Style="dim">%s</Text></HStack>`,
-				lst, v.text(label), v.name(t), k, v.text(bar), v.text(fmt.Sprintf(" %3d", int(val))))
-		}
-		hex, _ := n.Value.(string)
-		v.n++
-		sw := fmt.Sprintf("s%d", v.n)
-		v.styles[sw] = render.Style{Bg: parseHex(hex)}
-		fmt.Fprintf(w, `<HStack Gap="1"><Text Style="%s">%s</Text><Text Style="dim">%s</Text></HStack>`, sw, v.text(strings.Repeat(" ", 12)), v.text(hex))
-		w.WriteString(`</VStack>`)
+		fmt.Fprintf(w, `<Text Name="%s"%s>%s</Text>`, nm(), st(), v.text(s))
 	case "check":
-		box := "[ ]"
-		if n.States["Checked"] == true {
-			box = "[x]"
-		}
-		fmt.Fprintf(w, `<Text Name="%s" Style="%s">%s</Text>`, v.name(center(n.Bounds)), v.own(n, "plain"), v.text(box+" "+n.Label))
+		fmt.Fprintf(w, `<Checkbox Name="%s" Label="%s" Checked="%s"%s/>`, nm(), v.text(n.Label), bind(prop.NewSource(n.States["Checked"] == true)), st())
 	case "choice":
-		w.WriteString(`<HStack Gap="0">`)
-		opts, _ := n.Hints["options"].([]any)
-		sel := -1
-		if f, ok := n.Value.(float64); ok {
-			sel = int(f)
+		var opts []string
+		if os, ok := n.Hints["options"].([]any); ok {
+			for _, o := range os {
+				opts = append(opts, fmt.Sprint(o))
+			}
 		}
-		x := 0
-		if n.Bounds != nil {
-			x = n.Bounds.X
-		}
-		for i, o := range opts {
-			label := fmt.Sprint(o)
-			st := "opt"
-			if i == sel {
-				st = "opt-on"
-			}
-			if n.Focused {
-				st += "-focus"
-			}
-			// The app draws " A │ B │ C": the middle of option i's cells.
-			var t *target
-			if n.Bounds != nil {
-				t = &target{x: x + 1 + len(label)/2, y: n.Bounds.Y}
-			}
-			fmt.Fprintf(w, `<Text Name="%s" Style="%s">%s</Text>`, v.name(t), st, v.text(" "+label+" "))
-			if i < len(opts)-1 {
-				fmt.Fprintf(w, `<Text Style="dim">%s</Text>`, v.text("│"))
-			}
-			x += len(label) + 3
-		}
-		w.WriteString(`</HStack>`)
+		fmt.Fprintf(w, `<Segmented Name="%s" Options="%s" Selected="%s"/>`, nm(), strings.Join(opts, "|"), bind(prop.NewSource(num(n.Value))))
 	case "field":
 		s, _ := n.Value.(string)
-		r := []rune(s)
-		shown := s
-		if n.Focused {
-			at := len(r)
-			if n.Caret != nil {
-				at = min(max(*n.Caret, 0), len(r))
-			}
-			if n.Selection != nil {
-				lo, hi := min(max(n.Selection[0], 0), len(r)), min(max(n.Selection[1], 0), len(r))
-				shown = string(r[:lo]) + "[" + string(r[lo:hi]) + "]" + string(r[hi:])
-			} else {
-				shown = string(r[:at]) + "▏" + string(r[at:])
-			}
-		}
-		fmt.Fprintf(w, `<Text Name="%s" Style="%s">%s</Text>`, v.name(center(n.Bounds)), style(n, "field"), v.text(" "+shown+" "))
+		fmt.Fprintf(w, `<TextBox Name="%s" Text="%s"/>`, nm(), bind(prop.NewSource(s)))
 	case "progress":
-		pct := 0
-		if f, ok := n.Value.(float64); ok {
-			pct = int(f)
-		}
-		k := fmt.Sprintf("p%d", v.n+1)
-		v.n++
-		v.values[k] = prop.NewSource(pct)
-		fmt.Fprintf(w, `<ProgressBar Value="{{.%s}}"/>`, k)
+		fmt.Fprintf(w, `<ProgressBar Name="%s" Value="%s"/>`, nm(), bind(prop.NewSource(num(n.Value))))
 	case "button":
-		fmt.Fprintf(w, `<Text Name="%s" Style="%s">%s</Text>`, v.name(center(n.Bounds)), style(n, "btn"), v.text("[ "+n.Label+" ]"))
+		fmt.Fprintf(w, `<Button Name="%s" Content="%s"%s/>`, nm(), v.text(n.Label), st())
+	case "color":
+		hex, _ := n.Value.(string)
+		fmt.Fprintf(w, `<ColorPicker Name="%s" Value="%s"/>`, nm(), bind(prop.NewSource(parseHex(hex))))
 	default:
 		if len(n.Children) == 0 {
 			return
@@ -276,36 +168,27 @@ func (v *view) draw(n *node) {
 	}
 }
 
-var styles = map[string]render.Style{
-	"plain":        {},
-	"dim":          {Fg: render.RGB(140, 136, 160)},
-	"frame":        {Fg: render.RGB(120, 90, 220)},
-	"plain-focus":  {Fg: render.RGB(240, 160, 32), Bold: true},
-	"dim-focus":    {Fg: render.RGB(240, 160, 32)},
-	"btn":          {Fg: render.RGB(150, 120, 255), Bold: true},
-	"btn-focus":    {Fg: render.RGB(20, 18, 28), Bg: render.RGB(240, 160, 32), Bold: true},
-	"field":        {Fg: render.RGB(230, 228, 240), Bg: render.RGB(48, 44, 60)},
-	"field-focus":  {Fg: render.RGB(255, 255, 255), Bg: render.RGB(70, 60, 110), Bold: true},
-	"opt":          {Fg: render.RGB(200, 198, 210)},
-	"opt-on":       {Fg: render.RGB(255, 255, 255), Bg: render.RGB(108, 76, 224), Bold: true},
-	"opt-focus":    {Fg: render.RGB(240, 160, 32)},
-	"opt-on-focus": {Fg: render.RGB(20, 18, 28), Bg: render.RGB(240, 160, 32), Bold: true},
-}
-
-// root holds the drawn screen and takes every key and click for the app.
+// root holds the drawn screen. It previews every key and click before the
+// components below see one and sends it to the app, so those components
+// only ever draw.
 type root struct {
 	gooey.Base
-	inner   gooey.Component
-	named   map[string]gooey.Component
-	targets map[string]target
-	poke    chan struct{}
+	inner gooey.Component
+	named map[string]gooey.Component
+	nodes map[string]*node
+	poke  chan struct{}
 }
 
 func (r *root) Measure(avail gooey.Size) gooey.Size { return r.inner.Measure(avail) }
-func (r *root) Arrange(b gooey.Rect)                { r.Base.Arrange(b); r.inner.Arrange(b) }
-func (r *root) Render(*gooey.Frame)                 {}
-func (r *root) ChildComponents() []gooey.Component  { return []gooey.Component{r.inner} }
-func (r *root) AcceptsFocus() bool                  { return true }
+func (r *root) Arrange(b gooey.Rect) {
+	r.Base.Arrange(b)
+	r.inner.Arrange(b)
+}
+func (r *root) Render(*gooey.Frame)                {}
+func (r *root) ChildComponents() []gooey.Component { return []gooey.Component{r.inner} }
+func (r *root) AcceptsFocus() bool                 { return true }
+
+func (r *root) PreviewKey(ev input.KeyEvent) bool { return r.HandleKey(ev) }
 
 func (r *root) HandleKey(ev input.KeyEvent) bool {
 	if ev.Key == input.KeyRune && ev.Rune == 'c' && ev.Mods == input.ModCtrl {
@@ -314,47 +197,75 @@ func (r *root) HandleKey(ev input.KeyEvent) bool {
 	if res := gooey_mirror_remote.Keys([]string{ev.String()}); res.IsErr() {
 		status = res.Err()
 	}
-	r.nudge()
+	nudge(r.poke)
 	return true
 }
 
-func (r *root) HandleMouse(ev input.MouseEvent) bool {
+// Picker geometry, as components/colorpicker.go lays it out.
+const pickerLabelW, pickerReadoutW = 2, 4
+
+func (g *root) PreviewMouse(ev input.MouseEvent) bool {
 	if ev.Kind != input.MousePress || ev.Button != input.ButtonLeft {
 		return true
 	}
-	// The element under the pointer in THIS layout, then its place in the
-	// app's layout.
+	// The element under the pointer in THIS layout...
 	best, area := "", 1<<30
-	for k, c := range r.named {
+	for k, c := range g.named {
 		b, ok := c.(gooey.Bounded)
-		if !ok {
+		if !ok || g.nodes[k] == nil || g.nodes[k].Bounds == nil {
 			continue
 		}
 		rc := b.Bounds()
 		if ev.X >= rc.X && ev.X < rc.X+rc.W && ev.Y >= rc.Y && ev.Y < rc.Y+rc.H && rc.W*rc.H < area {
-			if _, ok := r.targets[k]; ok {
-				best, area = k, rc.W*rc.H
-			}
+			best, area = k, rc.W*rc.H
 		}
 	}
-	if t, ok := r.targets[best]; ok {
-		x, y := t.x, t.y
-		if t.bar {
-			rc := r.named[best].(gooey.Bounded).Bounds()
-			f := float64(ev.X-rc.X) / float64(max(1, t.barW-1))
-			x, y = t.x0+int(f*float64(max(0, t.w-1))+0.5), t.y
-		}
-		if res := gooey_mirror_remote.Click(int32(x), int32(y)); res.IsErr() {
-			status = res.Err()
-		}
-		r.nudge()
+	n := g.nodes[best]
+	if n == nil {
+		return true
 	}
+	// ...and the same place in the app's: the same offset into the same
+	// component, or the same fraction along a colour bar.
+	mb := g.named[best].(gooey.Bounded).Bounds()
+	ab := *n.Bounds
+	dx, dy := ev.X-mb.X, ev.Y-mb.Y
+	x, y := ab.X+min(dx, ab.W-1), ab.Y+min(dy, ab.H-1)
+	if n.Role == "color" && dx >= pickerLabelW {
+		mw := mb.W - pickerLabelW - pickerReadoutW
+		aw, _ := n.Hints["barW"].(float64)
+		if mw > 1 && dx-pickerLabelW < mw {
+			f := float64(dx-pickerLabelW) / float64(mw-1)
+			x = ab.X + pickerLabelW + int(f*(aw-1)+0.5)
+		}
+	}
+	if res := gooey_mirror_remote.Click(int32(x), int32(y)); res.IsErr() {
+		status = res.Err()
+	}
+	nudge(g.poke)
 	return true
 }
 
-func (r *root) nudge() {
+// show is called on the UI goroutine once r is the app's tree: this
+// client's own focus goes to r, which previews every input, and the
+// component the app has focused is marked focused, so it draws with its
+// own focused look.
+func (r *root) show(app *gooey.App) {
+	if c := app.Composer(); c != nil {
+		c.Focus().SetFocus(r)
+	}
+	for k, n := range r.nodes {
+		if !n.Focused {
+			continue
+		}
+		if ft, ok := r.named[k].(gooey.FocusTarget); ok {
+			ft.SetFocused(true)
+		}
+	}
+}
+
+func nudge(poke chan struct{}) {
 	select {
-	case r.poke <- struct{}{}:
+	case poke <- struct{}{}:
 	default:
 	}
 }
@@ -362,10 +273,7 @@ func (r *root) nudge() {
 var status string
 
 func build(t *node, poke chan struct{}) (*root, error) {
-	v := &view{values: map[string]any{}, styles: map[string]render.Style{}, targets: map[string]target{}}
-	for k, st := range styles {
-		v.styles[k] = st
-	}
+	v := &view{values: map[string]any{}, nodes: map[string]*node{}}
 	v.src.WriteString(`<Gooey><VStack Gap="1">`)
 	v.draw(t)
 	note := "mirror client (WASM in a Rust host): every key and click goes to the app · ctrl+c quits"
@@ -374,12 +282,30 @@ func build(t *node, poke chan struct{}) (*root, error) {
 	}
 	fmt.Fprintf(&v.src, `<Text Style="dim">%s</Text>`, v.text(note))
 	v.src.WriteString(`</VStack></Gooey>`)
-	ctx := &markup.Context{Values: v.values, Styles: v.styles}
+	ctx := &markup.Context{Values: v.values, Styles: map[string]render.Style{"dim": {Dim: true}}}
 	c, err := markup.Build([]byte(v.src.String()), ctx)
 	if err != nil {
 		return nil, err
 	}
-	return &root{inner: c, named: ctx.Named, targets: v.targets, poke: poke}, nil
+	// The app's caret and picker channel, set on the components themselves,
+	// so each draws exactly as the app's does. Focus is set in show, once
+	// the tree is attached.
+	for k, n := range v.nodes {
+		comp := ctx.Named[k]
+		if comp == nil {
+			continue
+		}
+		if tb, ok := comp.(*components.TextBox); ok && n.Caret != nil {
+			tb.SetCaret(*n.Caret)
+		}
+		if cp, ok := comp.(*components.ColorPicker); ok {
+			ch, _ := n.Hints["channel"].(float64)
+			for i := 0; i < int(ch); i++ {
+				cp.HandleKey(input.Named(input.KeyDown))
+			}
+		}
+	}
+	return &root{inner: c, named: ctx.Named, nodes: v.nodes, poke: poke}, nil
 }
 
 // Run is the component's wasi:cli/run export: the host calls it, and the
@@ -414,6 +340,7 @@ func run() error {
 		return err
 	}
 	app := gooey.NewApp(gooey.Tree(first))
+	app.Post(func() { first.show(app) })
 
 	go func() {
 		last := raw
@@ -434,6 +361,7 @@ func run() error {
 			app.Post(func() {
 				if r, err := build(t, poke); err == nil {
 					app.Swap(r)
+					app.Post(func() { r.show(app) })
 				}
 			})
 		}
