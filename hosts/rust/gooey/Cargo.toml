@@ -1,0 +1,12 @@
+[package]
+name = "gooey"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "gooey"
+path = "src/main.rs"
+
+[dependencies]
+gooey-host = { path = "../gooey-host" }
