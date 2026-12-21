@@ -353,8 +353,9 @@ jobs:
   # must not cancel the vet leg that would have named a different set of
   # modules.
   #
-  # No `go build ./...` anywhere, including the root, where it used to
-  # run: a main package writes an executable into the tree (this repo has
+  # No `go build ./...` in the test matrix, including the root, where it
+  # used to run (the rust job's wasip1 build writes to $RUNNER_TEMP): a
+  # main package writes an executable into the tree (this repo has
   # committed five that way), and `go vet` type-checks every package plus
   # its tests, so it strictly subsumes build as an error detector.
   test:
@@ -941,9 +942,11 @@ jobs:
           GOARCH: wasm
         run: |
           set -euo pipefail
-          go build ./...
-          # shellcheck disable=SC2046 # one package path per word
-          go vet ./host $(go list ./hosts/player/... | grep -v '/wit/imports/')
+          # -o: a main package must not write an executable into the tree.
+          go build -o "$RUNNER_TEMP/wasip1/" ./...
+          pkgs=$(go list ./hosts/player/... | grep -v '/wit/imports/')
+          # shellcheck disable=SC2086 # one package path per word
+          go vet ./host $pkgs
 
       # gooey-binaries embeds this very file, so it is built once.
       - uses: actions/upload-artifact@v4

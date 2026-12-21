@@ -183,7 +183,7 @@ workspace needs (ADR-001, Consequences). Verify it on its own, as
 (cd hosts/player && OUT=$PWD/target ./build.sh)
 git diff --exit-code hosts/player/wit   # build.sh regenerates the committed bindings
 export GOOEY_PLAYER_WASM=$PWD/hosts/player/target/player.wasm
-(export GOOS=wasip1 GOARCH=wasm && go build ./... &&
+(export GOOS=wasip1 GOARCH=wasm && go build -o "$(mktemp -d)/" ./... &&
   go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/))
 cd hosts/rust
 cargo fmt --all --check

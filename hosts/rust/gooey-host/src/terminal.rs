@@ -63,8 +63,9 @@ fn restore() {
 /// gives a process that a signal ended. Without it a signal ends the
 /// process with no drop run, and the terminal stays raw, on the alternate
 /// screen and in mouse mode. In raw mode ctrl+c is a key, so SIGINT comes
-/// only from `kill`. The wait is on a thread of its own, so a guest that
-/// never returns still ends.
+/// from `kill`, or from ctrl+c while a child holds the terminal
+/// (`--allow-process`), which ends gooey too (#658). The wait is on a
+/// thread of its own, so a guest that never returns still ends.
 #[cfg(unix)]
 pub fn restore_on_signal() -> Result<()> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
