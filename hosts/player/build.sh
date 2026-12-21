@@ -9,6 +9,15 @@ set -eu
 cd "$(dirname "$0")"
 out=${OUT:-target}
 
+# Before anything is deleted: a missing tool fails here, by name, and
+# leaves the committed bindings in place.
+for t in go gofmt componentize-go; do
+  command -v "$t" >/dev/null || {
+    echo "build.sh: $t is not on PATH (see the comment at the top of this file)" >&2
+    exit 1
+  }
+done
+
 # The bindings are regenerated from ../wit on every build, so a change to
 # the world reaches them. wit/exports/export_wasi_cli_run/run.go is the
 # export's body, not generated, and stays. --pkg-name keeps go.mod's
