@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"golang.org/x/term"
@@ -57,8 +58,11 @@ type Screen struct {
 	// out is where output goes when it is not tty: a WASI module reads
 	// stdin and writes stdout, which are two files (Open in
 	// term_wasip1.go). Nil means tty carries both directions.
-	out      *os.File
-	oldState *term.State
+	out *os.File
+	// inputClosed stops a WASI read loop (term_wasip1.go closeInput),
+	// which closing stdin there cannot do without losing it for good.
+	inputClosed atomic.Bool
+	oldState    *term.State
 
 	// Decoder ownership. A Screen that started a decoder must be able to
 	// prove it died before teardown returns — see Events and Restore.
@@ -93,7 +97,7 @@ func (s *Screen) File() *os.File { return s.writer() }
 // readInput reads the terminal's input. A WASI module waits for input
 // without blocking its only thread (term_wasip1.go); everywhere else this
 // is a plain read of the tty.
-func (s *Screen) readInput(p []byte) (int, error) { return readFile(s.tty, p) }
+func (s *Screen) readInput(p []byte) (int, error) { return readFile(s.tty, p, &s.inputClosed) }
 
 func (s *Screen) writer() *os.File {
 	if s.out != nil {
@@ -287,7 +291,7 @@ func (s *Screen) Restore() {
 		s.restoreRaw(s.oldState)
 		s.oldState = nil
 	}
-	s.tty.Close()
+	s.closeInput()
 	s.decLeaked = !s.joinDecoder()
 }
 

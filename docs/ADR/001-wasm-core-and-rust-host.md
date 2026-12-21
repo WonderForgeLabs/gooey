@@ -109,7 +109,11 @@ graph TD
 
 - `hosts/rust` is a Cargo workspace with its own CI job (`rust` in
   `ci.yml`), copied from eh-homelab/ScadBuddy's.
-- A demo that needs a process, the network or `$HOME` waits for the
-  matching host import.
+- The first host import exists: `gooey_host.process_run` (Go: `host.Run`),
+  granted whole with `--allow-process`, off by default. It hands the
+  terminal to the child and takes it back; `cmd/browser` launches demos
+  through it.
+- A demo that needs the network, `$HOME` or a captured process waits for
+  the matching host import.
 - Design: `docs/specs/2026-12-21-packages-and-wasm-functions.md`
   (branch `docs/packages-and-wasm-functions`).

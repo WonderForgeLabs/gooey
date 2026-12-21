@@ -1,12 +1,17 @@
-//! gooey-host APP.wasm [DIR]: runs a Gooey terminal app built for WASI in
-//! this terminal, with DIR (default: the current directory) as its `/`.
+//! gooey-host [--allow-process] APP.wasm [DIR]: runs a Gooey terminal app
+//! built for WASI in this terminal, with DIR (default: the current
+//! directory) as its `/`. --allow-process lets it run programs on this
+//! machine (gooey_host.process_run), each given the terminal until it
+//! exits.
 
 use std::io::Write;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use crossterm::terminal;
-use gooey_host::{Options, run};
+use std::sync::Arc;
+
+use gooey_host::{Handoff, Options, run, tty};
 use wasmtime::error::Context;
 use wasmtime::{Result, bail};
 
@@ -36,6 +41,24 @@ impl Drop for RawTerminal {
     }
 }
 
+/// Gives the terminal to a child: stop reading it and leave raw mode; then
+/// take it back.
+struct TerminalHandoff {
+    input: tty::Input,
+}
+
+impl Handoff for TerminalHandoff {
+    fn before(&self) {
+        self.input.pause();
+        let _ = terminal::disable_raw_mode();
+    }
+
+    fn after(&self) {
+        let _ = terminal::enable_raw_mode();
+        self.input.resume();
+    }
+}
+
 fn main() -> ExitCode {
     match real_main() {
         Ok(code) => ExitCode::from(code as u8),
@@ -47,9 +70,10 @@ fn main() -> ExitCode {
 }
 
 fn real_main() -> Result<i32> {
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    let allow_process = args.next_if(|a| a == "--allow-process").is_some();
     let Some(path) = args.next() else {
-        bail!("usage: gooey-host APP.wasm [DIR]");
+        bail!("usage: gooey-host [--allow-process] APP.wasm [DIR]");
     };
     let dir = match args.next() {
         Some(d) => PathBuf::from(d),
@@ -68,11 +92,19 @@ fn real_main() -> Result<i32> {
         env.push(("TERM".to_string(), t));
     }
 
+    let (input, stdin) = tty::start();
+    let processes: Option<Arc<dyn Handoff>> = if allow_process {
+        Some(Arc::new(TerminalHandoff { input }))
+    } else {
+        None
+    };
     let opts = Options {
         args: vec![path],
         env,
         dir: Some(dir),
+        stdin: Some(stdin),
+        processes,
     };
     let _raw = RawTerminal::enter()?;
-    run(&wasm, &opts)
+    run(&wasm, opts)
 }

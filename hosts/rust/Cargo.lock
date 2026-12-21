@@ -653,6 +653,8 @@ name = "gooey-host"
 version = "0.1.0"
 dependencies = [
  "crossterm",
+ "libc",
+ "tokio",
  "wasmtime",
  "wasmtime-wasi",
 ]

@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"structs"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -21,6 +22,9 @@ import (
 
 func openTerminal() (*Screen, error) { return FromFiles(os.Stdin, os.Stdout), nil }
 
+// closeInput ends the read loop and leaves stdin open (readFile).
+func (s *Screen) closeInput() { s.inputClosed.Store(true) }
+
 // readFile waits until f has input, then reads it.
 //
 // A WASI module runs on one thread, and Go reads stdin with a blocking
@@ -30,9 +34,17 @@ func openTerminal() (*Screen, error) { return FromFiles(os.Stdin, os.Stdout), ni
 // So the wait happens here instead: poll_oneoff asks whether the
 // descriptor is readable without blocking, and between checks the
 // goroutine sleeps, which lets the rest of the program run.
-func readFile(f *os.File, p []byte) (int, error) {
+//
+// closed ends the wait with os.ErrClosed. Restore sets it instead of
+// closing the file, because the file is the module's only stdin: closed,
+// it could not be opened again for the next Screen (a child process
+// that borrowed the terminal returns to an app that reads nothing).
+func readFile(f *os.File, p []byte, closed *atomic.Bool) (int, error) {
 	fd := uint32(f.Fd())
 	for {
+		if closed.Load() {
+			return 0, os.ErrClosed
+		}
 		ready, err := readable(fd)
 		if err != nil {
 			return 0, err

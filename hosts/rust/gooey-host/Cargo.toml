@@ -6,5 +6,7 @@ publish.workspace = true
 
 [dependencies]
 crossterm.workspace = true
+libc.workspace = true
+tokio.workspace = true
 wasmtime.workspace = true
 wasmtime-wasi.workspace = true
