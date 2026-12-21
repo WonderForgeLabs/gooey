@@ -42,14 +42,44 @@ impl RawTerminal {
 
 impl Drop for RawTerminal {
     fn drop(&mut self) {
-        let mut out = std::io::stdout();
-        let _ = out.write_all(RESET);
-        let _ = out.flush();
-        let _ = terminal::disable_raw_mode();
+        restore();
         // crossterm's disable_raw_mode sets back only the raw-mode bits.
         #[cfg(windows)]
         self.modes.restore();
     }
+}
+
+/// The reset and cooked mode: all that dropping a [`RawTerminal`] does on
+/// unix.
+fn restore() {
+    let mut out = std::io::stdout();
+    let _ = out.write_all(RESET);
+    let _ = out.flush();
+    let _ = terminal::disable_raw_mode();
+}
+
+/// On SIGTERM, SIGHUP or SIGINT, does what dropping a [`RawTerminal`]
+/// does and exits with 128 plus the signal's number, the code a shell
+/// gives a process that a signal ended. Without it a signal ends the
+/// process with no drop run, and the terminal stays raw, on the alternate
+/// screen and in mouse mode. In raw mode ctrl+c is a key, so SIGINT comes
+/// only from `kill`. The wait is on a thread of its own, so a guest that
+/// never returns still ends.
+#[cfg(unix)]
+pub fn restore_on_signal() -> Result<()> {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    let mut signals =
+        signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT]).context("signals")?;
+    std::thread::Builder::new()
+        .name("gooey-signals".into())
+        .spawn(move || {
+            if let Some(signo) = signals.forever().next() {
+                restore();
+                std::process::exit(128 + signo);
+            }
+        })
+        .context("starting the signal thread")?;
+    Ok(())
 }
 
 /// The terminal's (columns, rows). WASI has no way to ask it, so a guest

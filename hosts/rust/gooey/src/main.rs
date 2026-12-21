@@ -76,6 +76,11 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
                 stdout: None,
                 stderr: Some(Box::new(err.clone())),
             };
+            #[cfg(unix)]
+            if let Err(e) = terminal::restore_on_signal() {
+                eprintln!("gooey: {e:#}");
+                return Ok(1);
+            }
             let raw = match RawTerminal::enter() {
                 Ok(raw) => raw,
                 Err(e) => {

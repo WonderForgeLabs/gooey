@@ -653,6 +653,7 @@ name = "gooey"
 version = "0.1.0"
 dependencies = [
  "gooey-host",
+ "libc",
 ]
 
 [[package]]
@@ -661,6 +662,7 @@ version = "0.1.0"
 dependencies = [
  "crossterm",
  "libc",
+ "signal-hook",
  "tokio",
  "wasmtime",
  "wasmtime-wasi",

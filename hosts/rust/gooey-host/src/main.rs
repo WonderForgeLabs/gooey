@@ -51,6 +51,8 @@ fn real_main() -> Result<i32> {
         dir: Some(dir),
         stdin,
     };
+    #[cfg(unix)]
+    terminal::restore_on_signal()?;
     let _raw = RawTerminal::enter()?;
     run(&wasm, opts)
 }

@@ -9,7 +9,9 @@ crossterm.workspace = true
 wasmtime.workspace = true
 wasmtime-wasi.workspace = true
 
-# The pausable stdin reader (src/tty.rs) is unix-only.
+# The pausable stdin reader (src/tty.rs) and the restore on a signal
+# (terminal::restore_on_signal) are unix-only.
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
+signal-hook.workspace = true
 tokio.workspace = true

@@ -10,3 +10,7 @@ path = "src/main.rs"
 
 [dependencies]
 gooey-host = { path = "../gooey-host" }
+
+# tests/cli.rs runs gooey on a pty.
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true

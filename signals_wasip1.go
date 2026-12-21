@@ -9,7 +9,10 @@ import "os"
 // none.
 //
 // The app gives up nothing: ctrl+c arrives as a key in raw mode, and
-// SIGTERM ends the host process.
+// SIGTERM, SIGHUP or SIGINT sent to the host ends it. On unix, `gooey`
+// and `gooey-host` put the terminal back first and exit with 128 plus
+// the signal's number (hosts/rust/gooey-host/src/terminal.rs
+// restore_on_signal).
 //
 // Subscribing would cost more than nothing. signal.Notify starts
 // os/signal's loop, and in go1.27.5 on wasip1 the runtime's wait for a
