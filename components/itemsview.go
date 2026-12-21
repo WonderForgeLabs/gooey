@@ -6,6 +6,7 @@ import (
 	"math"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/WonderForgeLabs/gooey"
@@ -236,13 +237,57 @@ func (v *ItemsView) RowKeyOK(i int) (key string, ok bool) {
 	case bool:
 		return strconv.FormatBool(x), true
 	case float64:
-		if x == math.Trunc(x) {
-			// A whole number keeps its digits: 1000000, not 1e+06.
-			return strconv.FormatFloat(x, 'f', -1, 64), true
-		}
-		return strconv.FormatFloat(x, 'g', -1, 64), true
+		return jsNumber(x), true
 	}
 	return fmt.Sprint(f), true
+}
+
+// jsNumber writes x as JavaScript's Number toString does (ECMA-262,
+// Number::toString), so a client that reads the same JSON number writes
+// the same key: the shortest digits that round-trip, plain from 1e-6 up
+// to below 1e21 (1000000, 0.000001), and an exponent outside that
+// (1e+21, 1e-7).
+func jsNumber(x float64) string {
+	switch {
+	case math.IsNaN(x):
+		return "NaN"
+	case math.IsInf(x, 1):
+		return "Infinity"
+	case math.IsInf(x, -1):
+		return "-Infinity"
+	case x == 0:
+		return "0"
+	}
+	sign := ""
+	if x < 0 {
+		sign, x = "-", -x
+	}
+	// 'e' with precision -1 gives the shortest round-trip digits:
+	// d.ddde±x. digits are those k digits, and n is the exponent of the
+	// first one plus one, so x = 0.digits × 10^n.
+	e := strconv.FormatFloat(x, 'e', -1, 64)
+	mant, exp, _ := strings.Cut(e, "e")
+	digits := strings.Replace(mant, ".", "", 1)
+	n, _ := strconv.Atoi(exp)
+	n++
+	k := len(digits)
+	switch {
+	case k <= n && n <= 21:
+		return sign + digits + strings.Repeat("0", n-k)
+	case 0 < n && n <= 21:
+		return sign + digits[:n] + "." + digits[n:]
+	case -6 < n && n <= 0:
+		return sign + "0." + strings.Repeat("0", -n) + digits
+	}
+	m := digits[:1]
+	if k > 1 {
+		m += "." + digits[1:]
+	}
+	ex, es := n-1, "+"
+	if ex < 0 {
+		ex, es = -ex, "-"
+	}
+	return sign + m + "e" + es + strconv.Itoa(ex)
 }
 
 // AcceptsFocus shadows the FocusState mixin so NoFocus can take the view

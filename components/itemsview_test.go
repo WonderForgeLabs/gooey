@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -1017,15 +1018,30 @@ func TestItemsViewRowKeyOKSaysWhereTheKeyCameFrom(t *testing.T) {
 	}
 }
 
-// TestItemsViewRowKeyOKFormatsWholeFloatsWithoutAnExponent: a float64 key
-// that is a whole number keeps its digits, so 1000000 is "1000000" and
-// not "1e+06"; any other float keeps its shortest form.
-func TestItemsViewRowKeyOKFormatsWholeFloatsWithoutAnExponent(t *testing.T) {
-	recs := prop.NewSource([]map[string]any{{"Id": 1000000.0}, {"Id": 3.0}, {"Id": 2.5}, {"Id": 1e-7}})
-	v := &ItemsView{Items: RecordsSource(recs), Key: "Id"}
-	for i, want := range []string{"1000000", "3", "2.5", "1e-07"} {
-		if k, ok := v.RowKeyOK(i); k != want || !ok {
-			t.Errorf("RowKeyOK(%d) = %q, %v; want %q, true", i, k, ok, want)
+// TestItemsViewRowKeyOKWritesFloatsAsJavaScriptDoes: a float64 key is
+// written as JavaScript's Number toString writes it, so a client that
+// reads the same JSON number agrees on the row's id: plain digits from
+// 1e-6 up to below 1e21, an exponent outside that. Review of #616 (a
+// whole 1e300 was 301 digits).
+func TestItemsViewRowKeyOKWritesFloatsAsJavaScriptDoes(t *testing.T) {
+	cases := []struct {
+		x    float64
+		want string
+	}{
+		{1000000, "1000000"}, {3, "3"}, {2.5, "2.5"}, {-5, "-5"}, {0, "0"}, {math.Copysign(0, -1), "0"},
+		{123.456, "123.456"}, {0.1, "0.1"}, {0.000001, "0.000001"}, {1e-7, "1e-7"}, {1.5e-7, "1.5e-7"},
+		{1e20, "100000000000000000000"}, {1e21, "1e+21"}, {-1e21, "-1e+21"}, {1.5e21, "1.5e+21"},
+		{1e300, "1e+300"}, {123456789012345680000, "123456789012345680000"},
+		{math.Inf(1), "Infinity"}, {math.NaN(), "NaN"},
+	}
+	recs := make([]map[string]any, len(cases))
+	for i, c := range cases {
+		recs[i] = map[string]any{"Id": c.x}
+	}
+	v := &ItemsView{Items: RecordsSource(prop.NewSource(recs)), Key: "Id"}
+	for i, c := range cases {
+		if k, ok := v.RowKeyOK(i); k != c.want || !ok {
+			t.Errorf("RowKeyOK of %v = %q, %v; want %q, true", c.x, k, ok, c.want)
 		}
 	}
 }
