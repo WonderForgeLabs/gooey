@@ -1,0 +1,17 @@
+package gooey:host@0.1.0;
+
+interface process {
+  variant run-error {
+    refused,              // the host did not grant process launching
+    bad-request(string),  // a directory outside the module's root, an empty argv
+    not-started(string),  // the program could not be started
+  }
+  // Runs argv in dir (a path in the module's file system) attached to the
+  // host's terminal, and waits for it.
+  run: func(dir: string, argv: list<string>) -> result<s32, run-error>;
+}
+
+world player {
+  import process;
+  export wasi:cli/run@0.2.12;
+}
