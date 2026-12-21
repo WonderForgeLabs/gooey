@@ -559,7 +559,7 @@ Space, enter and a click on the label flip it. What makes it a *rocker* rather t
 
 | Attribute | Meaning |
 |---|---|
-| `Options` | **Required.** Either a literal pipe-separated list (`Options="Day \| Week \| Month"`, whitespace trimmed) or a binding to a `*prop.Property[[]string]`. Only `\|` separates — the designer palette's own seed writes `Options="One,Two"` and so inserts a single segment labelled `One,Two` (tracked in [#589](https://github.com/WonderForgeLabs/gooey/issues/589)). |
+| `Options` | **Required.** Either a literal pipe-separated list (`Options="Day \| Week \| Month"`, whitespace trimmed) or a binding to a `*prop.Property[[]string]`. Only `\|` separates: `Options="One,Two"` is a single segment labelled `One,Two`. The designer palette's seed writes `Options="One\|Two"` (fixed in [#593](https://github.com/WonderForgeLabs/gooey/pull/593)). |
 | `Selected` | **Required binding** to a `*prop.Property[int]`, clamped into range on read. |
 | `Hovered` | Optional binding to a `*prop.Property[int]` that the control **writes**: the segment under the pointer, `-1` outside. Bind-only — a literal would discard every write. Bind it to drive a `Tooltip` over wordless segments ([#398](https://github.com/WonderForgeLabs/gooey/issues/398)). |
 | `Changed` | Optional command, run after the selection moves. |
