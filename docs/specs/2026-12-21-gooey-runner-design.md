@@ -1,0 +1,208 @@
+# The Gooey runner: open a `.gooey` file and it runs
+
+Status: design, 2026-12-21. Decisions marked "owner" are the owner's words
+from the design conversation; decisions marked "call" are the author's,
+open to correction.
+
+## 1. Intent
+
+A standalone executable that is the program for `.gooey` files: start it
+from a shell with a document and the app runs in that terminal;
+double-click a document in a file manager and you pick an engine to run
+it in. The owner: "I want a standalone executable that registers as a
+handler for .gooey files. That is the rust renderer", and "it's literally
+a runner".
+
+It is the same thing `hosts/rust` (`gooey-host`) started as, grown up:
+ADR-001 (`docs/ADR/001-wasm-core-and-rust-host.md`) already makes the
+Rust host the place that runs Gooey's core as WASM, owns the terminal and
+grants every capability. The runner adds the document as the unit you
+open, the engines that draw it, and the OS integration.
+
+## 2. Behaviour
+
+- **From a shell:** `gooey app.gooey` runs the app in that terminal (the
+  console engine). No prompt. (owner: option C, "started from shell, runs
+  console in that terminal")
+- **Double-clicked:** the runner shows an engine picker (owner: "it
+  prompts you to pick an engine"):
+  - **Console**: launches the system's terminal application with
+    `gooey app.gooey` inside it.
+  - **Web (TypeScript in Tauri)**: a webview window the runner opens
+    itself (owner: "typescript via Tauri").
+  - **.NET MAUI desktop**: a native window (owner: ".net maui (desktop?)").
+- The picker lists only the engines available on this machine: MAUI has
+  no Linux desktop target (Windows and macOS only), so it is absent on
+  Linux; Web needs the system webview.
+- **Remembering (call):** the picker has an "always use this engine for
+  .gooey files" box; `gooey settings` (or the picker opened with a
+  modifier key, builder's choice) clears it. Without it the picker shows
+  every time.
+
+```
+┌─ Open status-board.gooey with ───────────┐
+│  ( ) Console   — in a terminal window    │
+│  (•) Web       — a window on this desktop│
+│                                          │
+│  [ ] Always use this for .gooey files    │
+│                        [Cancel]  [Open]  │
+└──────────────────────────────────────────┘
+```
+
+## 3. What is one executable, and what is not
+
+The runner is one Rust executable, `gooey` (call: the name; `gooey-host`
+becomes its library crate). It holds:
+
+- the entry points (shell, double-click, `gooey register`, `gooey settings`);
+- the core host: wasmtime, the embedded Gooey core as WASM, the host
+  imports (process, files, later network and terminal resize), the
+  grants (ADR-001; OPA later);
+- the console engine (in-place in a shell; launches the system terminal
+  with itself when double-clicked);
+- the Web engine: a Tauri / `wry` webview window in the same process,
+  with the TypeScript renderer bundled into the executable as web assets;
+- the picker, drawn in that same webview (call: no second UI toolkit).
+
+**The MAUI engine is not in it.** .NET MAUI cannot live in a Rust
+process, so it is a separate .NET executable (`gooey-maui`, call), built
+from the same MAUI renderer as ScadBuddy's phone client. The runner
+starts it and serves the app to it; the runner still owns the app, MAUI
+only draws.
+
+## 4. How it runs
+
+### 4.1 The player
+
+The core embedded in the runner is a generic **player**: a Go program
+(`cmd/player`, call) built with `GOOS=wasip1`, compiled once into the
+runner (`include_bytes!`). It loads the document named in its arguments
+through the markup loader, with Gooey's built-in handler and value
+namespaces (`net`, `fs`, `env`, `str`, `sets`), and later resolves the
+document's `<Gooey.Packages>` (epic #633). No code is compiled per app.
+
+Consequence, stated plainly: today every `.gooey` in the repo pairs with
+a `main.go` that supplies its view model and commands. Until
+`<Gooey.Packages>` exists, the runner runs documents whose logic is only
+markup plus the built-in namespaces. A document that needs its own code
+waits for packages. The first slice therefore ships one or more
+markup-only sample documents to prove the runner end to end.
+
+### 4.2 Two modes of the player
+
+- **Console mode:** the player renders with Gooey's own cell and pixel
+  renderer to stdout and reads keys from stdin, exactly as `cmd/*` demos
+  do under `gooey-host` today (measured 2026-12-21: 22 of 26 run).
+- **Serve mode:** the player runs the headless semantic backend (the
+  served-UI stack, #604–#616) and speaks `gooey.serve.v1` (`Open`, `Get`,
+  `Act`) instead of drawing.
+
+### 4.3 Serve over the module's stdio (call)
+
+A WASI module cannot open a socket, so the runner carries
+`gooey.serve.v1`. The call: in serve mode the player's stdin and stdout
+are a **framed `gooey.serve.v1` stream**, each message a length-prefixed
+protobuf of the service's request and response types. The runner writes
+requests to the module's stdin and reads responses from its stdout.
+
+- No new host import and no custom ABI: the bridge is the contract the
+  served-UI stack already defines, carried on stdio.
+- The Web engine talks to the runner over Tauri's in-process IPC; the
+  runner forwards to the module.
+- The MAUI engine talks to the runner over a local `gooey.serve.v1` gRPC
+  endpoint the runner serves (tonic) on a loopback or Unix socket, bound
+  to the session and to the child it started.
+
+The alternative was host imports for serve (`gooey_host.serve_push` and
+friends); it adds an ABI the stack's contract already covers.
+
+### 4.4 Renderers
+
+The Web and MAUI engines draw the semantic tree, so they show the served
+role set only: no `Canvas`, no pixel graphics, no terminal-only
+elements. They are the same renderers as the served-UI clients
+(ScadBuddy's web and phone clients); the runner is one more host for
+them, and the conformance suite (#616) is how both prove they draw the
+same thing. Neither renderer exists yet; the runner's Web and MAUI
+engines wait for them.
+
+## 5. Grants: a double-clicked document is untrusted
+
+A document opened by double-click came from anywhere. Following ADR-001
+(host grants, packs ask, v0 whole-capability grants):
+
+- default: the document's own directory, read-only, mapped to `/`;
+  `COLUMNS`, `LINES`, `TERM`; nothing else;
+- no process launching, no network, no secrets by default;
+- `gooey --allow-process app.gooey` (and later named environment
+  profiles) from a shell is how a user grants more. The picker shows no
+  grant controls in the first slice (call).
+
+## 6. OS integration
+
+- **Linux (first, call):** `gooey register` writes, for the current
+  user, a shared-MIME-info type (`application/x-gooey`, glob `*.gooey`)
+  under `~/.local/share/mime/packages/` and a `.desktop` entry under
+  `~/.local/share/applications/` with `Exec=gooey --picker %f`, then runs
+  `update-mime-database` and `update-desktop-database` and sets the
+  default with `xdg-mime default`. `gooey unregister` undoes it. No
+  installer and no root.
+- **Console engine on Linux:** the first that exists of `$TERMINAL`,
+  `x-terminal-emulator`, `gnome-terminal`, `konsole`, `xterm` (call), run
+  with `gooey app.gooey`.
+- **Windows and macOS:** later. Windows registers a ProgID for `.gooey`
+  in the user's registry and launches Windows Terminal (`wt.exe`) or the
+  console host for the console engine. macOS needs an `.app` bundle
+  declaring a document type (UTI) and launches Terminal.app. Both are
+  where the MAUI engine exists.
+
+## 7. Goals, non-goals, anti-goals
+
+- **Goals:** one executable to install; opening a document is the whole
+  user story; the same document runs in every engine; the runner is the
+  only holder of authority.
+- **Non-goals now:** rendering terminal-only elements in Web or MAUI;
+  per-app native builds; an installer; Windows and macOS packaging in the
+  first slice; running the core inside the Web or MAUI engine (they stay
+  renderers of a tree the runner serves).
+- **Anti-goals:** a double-clicked document that can run programs or
+  reach the network without the user granting it; a second UI model for
+  the engines (they draw the served tree, nothing else); bundling
+  Chromium (Tauri uses the system webview).
+
+## 8. Approaches considered
+
+- **(A) Core embedded as WASM in the runner** (chosen, owner "Yes"):
+  one process; packages sandboxed; the runner carries serve for the Web
+  and MAUI engines. Matches ADR-001.
+- **(B) A native Go player as a child process serving `gooey.serve.v1`
+  on a socket:** fastest to all three engines, but packages would run
+  unsandboxed in native Go, against ADR-001, and it would be rebuilt when
+  packages arrive. Rejected.
+- **Electron for the Web engine:** replaced by Tauri (owner: "typescript
+  via Tauri"): Rust like the runner, the system webview, no bundled
+  Chromium.
+
+## 9. Order of work
+
+1. **The runner, console engine:** `gooey app.gooey` in a shell, the
+   embedded player in console mode, one markup-only sample document.
+   Builds on `hosts/rust` (#647).
+2. **Double-click on Linux:** `gooey register`, the picker in a webview,
+   the console engine launching the system terminal.
+3. **Serve mode and the Web engine:** the player's framed serve stream,
+   the Tauri window, the TypeScript renderer (shared with the web
+   client). Needs the served-UI stack merged.
+4. **The MAUI desktop engine:** `gooey-maui` on Windows and macOS over
+   the runner's local gRPC endpoint. Needs the MAUI renderer.
+5. **Windows and macOS registration and packaging.**
+
+## 10. Left to the builder
+
+- Crate layout under `hosts/rust` (runner binary beside the library).
+- The framing of the stdio serve stream (length prefix width, a version
+  byte), as long as it carries `gooey.serve.v1` messages unchanged.
+- How the picker's webview page is built and bundled.
+- Where the remembered engine choice is stored (the platform's config
+  directory).
+- The sample documents.
