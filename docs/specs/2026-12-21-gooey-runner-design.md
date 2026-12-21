@@ -79,7 +79,11 @@ for servers and SSH sessions, without the picker and the Web engine.
 
 **The MAUI engine is not in it.** .NET MAUI cannot live in a Rust
 process, so it is a separate .NET executable (`gooey-maui`, call), built
-from the same MAUI renderer as ScadBuddy's phone client. The runner
+on the MAUI renderer (`clients/dotnet/Gooey.Maui`). ScadBuddy's phone app
+is MAUI today, but the owner (2026-12-21): "SB doesn't need to be maui";
+Tauri 2 also targets Android and iOS, so the web renderer may serve the
+phone too. The MAUI engine stays here because the owner listed it. The
+runner
 starts it and serves the app to it; the runner still owns the app, MAUI
 only draws.
 
