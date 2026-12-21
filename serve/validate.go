@@ -59,9 +59,11 @@ func init() {
 // the resource block (Resources, Resource, Style, Setter) are accepted, and
 // every other element is refused by name for every kind. That includes
 // terminal-only elements (Canvas, KeyBinding, MenuBar, ...), Includes,
-// UserControls and host-registered elements. A registered element or
-// Include that shadows an allowed name is refused too, as is the Tooltip
-// attribute and a literal Image Src (a file path in the host's FS).
+// UserControls and host-registered elements. A registered element that
+// shadows an allowed name is refused too, as is the Tooltip attribute and
+// a literal Image Src (a file path in the host's FS). An Include named
+// after a built-in element shadows nothing, because markup resolves the
+// built-in first, so it is not refused.
 //
 // Served markup reaches only the capabilities ctx grants it:
 //
