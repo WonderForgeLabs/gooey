@@ -2752,8 +2752,9 @@ func fixCitationLines(md string, read func(string) ([]string, error)) (fixed str
 // TestFixCitationLinesReDerivesWhatTheCheckRejects pins #505's rewrite
 // mode against a fixture. It must move: a drift past citeWindow (the
 // merge case, which "Write N" cannot reach), a drift inside the window,
-// a call site with one mention, and a symbol with two mentions and no
-// declaration, one of them inside the window. It must leave, and report:
+// a call site with one mention inside the window, a call site with one
+// mention far away (only the last rule reaches it), and a symbol with two
+// mentions and no declaration, one of them inside the window. It must leave, and report:
 // a symbol it cannot tell apart, a dotted name whose receiver no longer
 // declares it while another receiver does, a declaration that disagrees
 // with an in-window call site, a drifted range, and a citation whose
@@ -2783,9 +2784,9 @@ func TestFixCitationLinesReDerivesWhatTheCheckRejects(t *testing.T) {
 		"func Dup() {}", // 19
 		"",
 		"func run() {",
-		"	_ = 1",
-		"	Dup()",   // 23
-		"	Twice()", // 24
+		"	lonely()", // 22
+		"	Dup()",    // 23
+		"	Twice()",  // 24
 		"}",
 		"",
 		"",
@@ -2811,6 +2812,7 @@ func TestFixCitationLinesReDerivesWhatTheCheckRejects(t *testing.T) {
 		"`Composer.Frame` (`fake.go:40`) far away.\n" +
 		"`prop.NewComputed` (`fake.go:9`) a call, in the window.\n" +
 		"`Twice` (`fake.go:25`) two mentions, one in the window.\n" +
+		"`lonely` (`fake.go:60`) one call site, far away.\n" +
 		"`near` (`fake.go:17`) is right.\n" +
 		"`Ambig` (`fake.go:40`) cannot be told apart.\n" +
 		"`Gone.Paint` (`fake.go:60`) only another receiver declares it.\n" +
@@ -2824,13 +2826,14 @@ func TestFixCitationLinesReDerivesWhatTheCheckRejects(t *testing.T) {
 		"`Composer.Frame` (`fake.go:4`) far away.\n" +
 		"`prop.NewComputed` (`fake.go:7`) a call, in the window.\n" +
 		"`Twice` (`fake.go:24`) two mentions, one in the window.\n" +
+		"`lonely` (`fake.go:22`) one call site, far away.\n" +
 		"`near` (`fake.go:17`) is right.\n" +
 		md[strings.Index(md, "`Ambig`"):]
 	if got != want {
 		t.Errorf("fixCitationLines rewrote\n%s\ninto\n%s\nwant\n%s", md, got, want)
 	}
-	if len(changed) != 3 {
-		t.Errorf("changed = %q, want the three re-derived citations", changed)
+	if len(changed) != 4 {
+		t.Errorf("changed = %q, want the four re-derived citations", changed)
 	}
 	left := map[string]bool{}
 	for _, u := range unresolved {
