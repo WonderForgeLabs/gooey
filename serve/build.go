@@ -38,9 +38,11 @@ import (
 // named by its header and holding the tab's content. An ItemsView holds
 // one RoleItem node per item of its source, each built from its template
 // (the whole list, not the rows the terminal realized), with the item's
-// "key" hint when it has one. A Grid child's node carries a "cell" hint,
-// [row, col, rowSpan, colSpan]. A field's hints include its Validate
-// behaviour's FieldHints.
+// "key" hint when it has one. The nodes under an item carry no "set"
+// action: each Tree builds the rows afresh, so a value set on a row's
+// input would be lost (Validate refuses such inputs in served markup).
+// A Grid child's node carries a "cell" hint, [row, col, rowSpan,
+// colSpan]. A field's hints include its Validate behaviour's FieldHints.
 func Tree(root gooey.Component, names map[gooey.Component]string) *Node {
 	n, _ := treeAndTargets(root, names)
 	return n
@@ -59,6 +61,8 @@ func treeAndTargets(root gooey.Component, names map[gooey.Component]string) (*No
 type treeWalk struct {
 	names   map[gooey.Component]string
 	targets map[string]actTarget
+	// inItem is set while the walk is inside an ItemsView row.
+	inItem bool
 }
 
 // actTarget is what a node's actions run on: its component, and for an
@@ -107,7 +111,7 @@ func (w *treeWalk) build(c gooey.Component, id string) *Node {
 		return &Node{ID: id, Children: nodes}
 	}
 	n := &Node{ID: id, Role: s.Role, Name: s.Name, Value: s.Value, States: s.States,
-		Hints: copyHints(s.Hints), Style: s.Style, Actions: actionsOf(c)}
+		Hints: copyHints(s.Hints), Style: s.Style, Actions: w.actions(c)}
 	if n.Actions != nil {
 		w.targets[id] = actTarget{node: n, c: c, item: -1}
 	}
@@ -230,40 +234,90 @@ func (w *treeWalk) items(v *components.ItemsView, id string) []*Node {
 		row, err := v.BuildItem(i)
 		if err != nil {
 			it.States.Invalid = err.Error()
-		} else if n := w.node(row, it.ID+"/"+w.segment(row, 0)); n != nil {
-			it.Children = []*Node{n}
+		} else {
+			outer := w.inItem
+			w.inItem = true
+			if n := w.node(row, it.ID+"/"+w.segment(row, 0)); n != nil {
+				it.Children = []*Node{n}
+			}
+			w.inItem = outer
 		}
 		out = append(out, it)
 	}
 	return out
 }
 
+// actions is actionsOf(c), less its "set" actions inside a row.
+func (w *treeWalk) actions(c gooey.Component) []Action {
+	as := actionsOf(c)
+	if !w.inItem {
+		return as
+	}
+	var out []Action
+	for _, a := range as {
+		if a.Kind != ActionSet {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// input is one input a client may set: its markup element, the
+// attribute (and action name) that holds its value, and bound, which
+// reports whether c is that input and whether its value is bound.
+type input struct {
+	element, attr string
+	bound         func(c gooey.Component) (is, bound bool)
+}
+
+// inputs is every input a client may set. actionsOf gives a bound one a
+// "set" action, and Validate refuses each one that carries its attr
+// inside an ItemTemplate, so the two cannot disagree. The attrs are
+// binding-only in the markup catalog, so an input carries its attr
+// exactly when its value is bound.
+var inputs = []input{
+	{"Checkbox", "Checked", func(c gooey.Component) (bool, bool) {
+		x, ok := c.(*components.Checkbox)
+		return ok, ok && x.Checked != nil
+	}},
+	{"Toggle", "Checked", func(c gooey.Component) (bool, bool) {
+		x, ok := c.(*components.Toggle)
+		return ok, ok && x.Checked != nil
+	}},
+	{"Segmented", "Selected", func(c gooey.Component) (bool, bool) {
+		x, ok := c.(*components.Segmented)
+		return ok, ok && x.Selected != nil
+	}},
+	{"Tabs", "Selected", func(c gooey.Component) (bool, bool) {
+		x, ok := c.(*components.Tabs)
+		return ok, ok && x.Selected != nil
+	}},
+	{"TextBox", "Text", func(c gooey.Component) (bool, bool) {
+		x, ok := c.(*components.TextBox)
+		return ok, ok && x.Text != nil
+	}},
+	{"ItemsView", "Selected", func(c gooey.Component) (bool, bool) {
+		x, ok := c.(*components.ItemsView)
+		return ok, ok && x.Selected != nil
+	}},
+}
+
 // actionsOf lists what a client may do to c: invoke its bound command,
 // or set its bound input.
 func actionsOf(c gooey.Component) []Action {
-	set := func(bound bool, name string) []Action {
-		if !bound {
-			return nil
-		}
-		return []Action{{Kind: ActionSet, Name: name}}
-	}
-	switch x := c.(type) {
-	case *components.Button:
+	if x, ok := c.(*components.Button); ok {
 		if x.Click != nil {
 			return []Action{{Kind: ActionInvoke, Name: "Click"}}
 		}
-	case *components.Checkbox:
-		return set(x.Checked != nil, "Checked")
-	case *components.Toggle:
-		return set(x.Checked != nil, "Checked")
-	case *components.Segmented:
-		return set(x.Selected != nil, "Selected")
-	case *components.Tabs:
-		return set(x.Selected != nil, "Selected")
-	case *components.TextBox:
-		return set(x.Text != nil, "Text")
-	case *components.ItemsView:
-		return set(x.Selected != nil, "Selected")
+		return nil
+	}
+	for _, in := range inputs {
+		if is, bound := in.bound(c); is {
+			if !bound {
+				return nil
+			}
+			return []Action{{Kind: ActionSet, Name: in.attr}}
+		}
 	}
 	return nil
 }
