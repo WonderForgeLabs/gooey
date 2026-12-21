@@ -130,32 +130,41 @@ markup-only sample documents to prove the runner end to end.
   served-UI stack, #604–#616) and speaks `gooey.serve.v1` (`Open`, `Get`,
   `Act`) instead of drawing.
 
-### 4.3 Serve over the module's stdio (call)
+### 4.3 The host protocol is a WIT world
 
-A WASI module cannot open a socket, so the runner carries
-`gooey.serve.v1`. The call: in serve mode the player's stdin and stdout
-are a **framed `gooey.serve.v1` stream**, each message a length-prefixed
-protobuf of the service's request and response types. The runner writes
-requests to the module's stdin and reads responses from its stdout.
+The runner and the player talk through one WIT world, `gooey:host`, as
+the packages design and ADR-001 already require ("everything that touches
+the host is a WIT import"). No hand-made ABI.
 
-- No new host import and no custom ABI: the bridge is the contract the
-  served-UI stack already defines, carried on stdio.
-- It fits because every `ServeService` call is unary
-  (`proto/gooey/serve/v1/serve.proto` on #611): `Open` returns the first
-  snapshot, `Get` returns a diff (or a snapshot) since a revision the
-  client holds, `Act` applies one act. So the stream is strictly one
-  request, then its response; no stream ids, no unsolicited frames, and
-  the one-threaded module answers each in turn. A renderer learns of
-  changes by calling `Get`; the runner calls `Get` after each `Act` and
-  on a short timer, and pushes what comes back to the engine (call).
-- The Web engine talks to the runner over Tauri's in-process IPC; the
-  runner forwards to the module.
-- The MAUI engine talks to the runner over a local `gooey.serve.v1` gRPC
-  endpoint the runner serves (tonic) on a loopback or Unix socket, bound
-  to the session and to the child it started.
+- **Imports (the host provides):** `gooey:host/process` (`run`, the
+  terminal handoff of #647), and later `gooey:host/terminal` (size,
+  resize), files, network, secrets, each granted by the runner.
+- **Exports (the host calls):** `gooey:serve/session` with `open`, `get`
+  and `act`, carrying the `gooey.serve.v1` messages. Every
+  `ServeService` call is unary (`proto/gooey/serve/v1/serve.proto` on
+  #611), so a plain function call fits: no streams. A renderer learns of
+  changes by calling `get`; the runner calls it after each `act` and on a
+  short timer, and pushes what comes back to the engine (call).
+- The Web engine reaches the runner over Tauri IPC and the MAUI engine
+  over a local `gooey.serve.v1` gRPC endpoint (tonic) bound to the child
+  it started; the runner turns both into calls on the export.
+- The runner's side is generated with wasmtime's `bindgen!`; the player's
+  side with componentize-go (Bytecode Alliance), which builds a component
+  from a Go module and a WIT world.
 
-The alternative was host imports for serve (`gooey_host.serve_push` and
-friends); it adds an ABI the stack's contract already covers.
+**Correction of #647:** `gooey_host.process_run` there is a hand-made
+core-module import (pointers, NUL-separated strings, numeric codes),
+built because the Go core is a plain WASI preview 1 module and a plain
+module cannot use WIT. It is interim: it is replaced by
+`gooey:host/process` when the player builds as a component.
+
+**Open, measured next:** componentize-go's README asks for Go 1.27.1 or
+later and shows a custom WIT export; whether a Go component can also
+import a custom host interface is not shown in its docs. A spike builds a
+tiny Go component with one custom import and one custom export and runs
+it from Rust. If imports do not work yet, the player stays a preview 1
+module behind a thin adapter that follows the same WIT world, so the
+contract does not change.
 
 ### 4.4 Renderers
 
@@ -242,7 +251,7 @@ A document opened by double-click came from anywhere. Following ADR-001
    Builds on `hosts/rust` (#647).
 2. **Double-click on Linux:** `gooey register`, the picker in a webview,
    the console engine launching the system terminal.
-3. **Serve mode and the Web engine:** the player's framed serve stream,
+3. **Serve mode and the Web engine:** the player's `gooey:serve` export,
    the Tauri window, the TypeScript renderer (shared with the web
    client). Needs the served-UI stack merged.
 4. **The MAUI desktop engine:** `gooey-maui` on Windows and macOS over
@@ -252,8 +261,6 @@ A document opened by double-click came from anywhere. Following ADR-001
 ## 10. Left to the builder
 
 - Crate layout under `hosts/rust` (runner binary beside the library).
-- The framing of the stdio serve stream (length prefix width, a version
-  byte), as long as it carries `gooey.serve.v1` messages unchanged.
 - How the picker's webview page is built and bundled.
 - Where the remembered engine choice is stored (the platform's config
   directory).
