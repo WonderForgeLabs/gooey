@@ -597,10 +597,10 @@ func TestSetValueFiresChangedCommandsWithItsNode(t *testing.T) {
 // what markup cannot build from plain values.
 func sessionOver(t *testing.T, root gooey.Component) *Session {
 	t.Helper()
-	s := &Session{id: "s", disp: gooey.NewDispatcher(), quit: make(chan struct{}), stopped: make(chan struct{}), pending: map[string]markup.Target{}}
+	s := &Session{id: "s", disp: gooey.NewDispatcher(), quit: make(chan struct{}), stopped: make(chan struct{}), pending: map[string]pendingRequest{}}
 	go s.loop()
 	t.Cleanup(s.Close)
-	if err := s.run(func() { s.root, s.tree = root, Tree(root, nil) }); err != nil {
+	if err := s.run(func() { s.root = root; s.tree, s.targets = treeAndTargets(root, nil) }); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -767,4 +767,29 @@ func TestSetOnARowInputIsRefused(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Pending lists the unanswered capability requests in the order they were
+// made, and drops one once it is answered. Review of #611.
+func TestPendingListsUnansweredRequestsInOrder(t *testing.T) {
+	s := open(t, scanSurface(), hello("nfc"), Config{})
+	var made []CapabilityRequest
+	for range 3 {
+		res, err := s.Apply(Act{SurfaceID: "s1", NodeID: "r/n:scan", Invoke: "Click"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		made = append(made, res.Requests...)
+	}
+	if got := s.Pending(); !slices.EqualFunc(got, made, func(a, b CapabilityRequest) bool {
+		return a.RequestID == b.RequestID && a.Fn == b.Fn && slices.Equal(a.Args, b.Args)
+	}) {
+		t.Fatalf("Pending = %+v, want %+v", got, made)
+	}
+	if _, err := s.Apply(Act{SurfaceID: "s1", CapabilityResult: &CapabilityResult{RequestID: made[1].RequestID, Value: "x"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Pending(); len(got) != 2 || got[0].RequestID != made[0].RequestID || got[1].RequestID != made[2].RequestID {
+		t.Errorf("after answering %s, Pending = %+v", made[1].RequestID, got)
+	}
 }

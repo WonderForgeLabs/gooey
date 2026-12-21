@@ -64,7 +64,8 @@ The file passes `buf lint` with the `STANDARD` rules and no
   action list, so `hints` and `actions` sit in wrapper messages (`HintSet`,
   `ActionSet`). A `value` that is present with no case set clears the
   value. `name` and `style` are `optional` strings.
-- **`Snapshot`**: `surface`, `node` and `revision`.
+- **`Snapshot`**: `surface`, `node`, `revision` and `requests`, the
+  capability requests the session still waits on.
 - **`Diff`**: `surface_id`, `from_revision`, `to_revision`, `ops` and
   `requests`. The ops turn the tree at `from_revision` into the tree at
   `to_revision`.
@@ -113,8 +114,11 @@ A document may call a device capability the client listed in its hello:
    The session writes `value` into the call's `into` target, once. The
    answer is a diff of the tree.
 
-A client that missed step 1 finds the request in a `Get` diff. A request
-that is answered is no longer listed. A `request_id` that is unknown or
+A client that missed step 1 finds the request in a `Get` diff, or, when
+it resyncs from a `Snapshot` (a `Get` without `since_revision`, a
+`since_revision` the history no longer holds, or a `stale_snapshot`), in
+the snapshot's `requests`, which lists every request still unanswered. A
+request that is answered is no longer listed. A `request_id` that is unknown or
 already answered is `NOT_FOUND`. A session holds a bounded number of
 unanswered requests, `serve.MaxPendingRequests`, and an act that would
 make one more is refused.
@@ -307,6 +311,8 @@ generated trees are checked for drift, as for `control.v1`.
 `TestServeServerCommandFlowsToTheHost`,
 `TestServeServerHidesHostCommandErrors`,
 `TestServeServerCapabilityFlow`,
+`TestServeServerSnapshotCarriesUnansweredRequests`,
+`TestServeHistoryTrimDropsWhatItTrims`,
 `TestServeServerEachOpenIsItsOwnSession`,
 `TestServeServerAuthorizeGatesEveryCall`,
 `TestServeServerAuthorizeStatusErrorsPassThrough`,

@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"encoding/json"
 	"strconv"
 	"strings"
 
@@ -46,6 +47,7 @@ import (
 // input would be lost (Validate refuses such inputs in served markup).
 // A Grid child's node carries a "cell" hint, [row, col, rowSpan,
 // colSpan]. A field's hints include its Validate behaviour's FieldHints.
+// A Value or hint that the wire cannot carry (see encodable) is left out.
 func Tree(root gooey.Component, names map[gooey.Component]string) *Node {
 	n, _ := treeAndTargets(root, names)
 	return n
@@ -119,7 +121,7 @@ func (w *treeWalk) build(c gooey.Component, id string) *Node {
 		}
 		return groupNode(id, nodes)
 	}
-	n := &Node{ID: id, Role: s.Role, Name: s.Name, Value: s.Value, States: s.States,
+	n := &Node{ID: id, Role: s.Role, Name: s.Name, Value: encodable(s.Value), States: s.States,
 		Hints: copyHints(s.Hints), Style: s.Style, Actions: w.actions(c)}
 	if n.Actions != nil {
 		w.targets[id] = actTarget{node: n, c: c, item: -1}
@@ -141,7 +143,9 @@ func (w *treeWalk) build(c gooey.Component, id string) *Node {
 			for _, x := range a.Attachments() {
 				if fh, ok := x.(fieldHinter); ok {
 					for k, v := range fh.FieldHints() {
-						n.setHint(k, v)
+						if v = encodable(v); v != nil {
+							n.setHint(k, v)
+						}
 					}
 				}
 			}
@@ -271,32 +275,62 @@ func (w *treeWalk) actions(c gooey.Component) []Action {
 	return out
 }
 
+// input is one input a client may set: its markup element, the
+// attribute (and action name) that holds its value, and bound, which
+// reports whether c is that input and whether its value is bound.
+type input struct {
+	element, attr string
+	bound         func(c gooey.Component) (is, bound bool)
+}
+
+// inputs is every input a client may set. actionsOf gives a bound one a
+// "set" action, and Validate refuses each one that carries its attr
+// inside an ItemTemplate, so the two cannot disagree. The attrs are
+// binding-only in the markup catalog, so an input carries its attr
+// exactly when its value is bound.
+var inputs = []input{
+	{"Checkbox", "Checked", func(c gooey.Component) (bool, bool) {
+		x, ok := c.(*components.Checkbox)
+		return ok, ok && x.Checked != nil
+	}},
+	{"Toggle", "Checked", func(c gooey.Component) (bool, bool) {
+		x, ok := c.(*components.Toggle)
+		return ok, ok && x.Checked != nil
+	}},
+	{"Segmented", "Selected", func(c gooey.Component) (bool, bool) {
+		x, ok := c.(*components.Segmented)
+		return ok, ok && x.Selected != nil
+	}},
+	{"Tabs", "Selected", func(c gooey.Component) (bool, bool) {
+		x, ok := c.(*components.Tabs)
+		return ok, ok && x.Selected != nil
+	}},
+	{"TextBox", "Text", func(c gooey.Component) (bool, bool) {
+		x, ok := c.(*components.TextBox)
+		return ok, ok && x.Text != nil
+	}},
+	{"ItemsView", "Selected", func(c gooey.Component) (bool, bool) {
+		x, ok := c.(*components.ItemsView)
+		return ok, ok && x.Selected != nil
+	}},
+}
+
 // actionsOf lists what a client may do to c: invoke its bound command,
 // or set its bound input.
 func actionsOf(c gooey.Component) []Action {
-	set := func(bound bool, name string) []Action {
-		if !bound {
-			return nil
-		}
-		return []Action{{Kind: ActionSet, Name: name}}
-	}
-	switch x := c.(type) {
-	case *components.Button:
+	if x, ok := c.(*components.Button); ok {
 		if x.Click != nil {
 			return []Action{{Kind: ActionInvoke, Name: "Click"}}
 		}
-	case *components.Checkbox:
-		return set(x.Checked != nil, "Checked")
-	case *components.Toggle:
-		return set(x.Checked != nil, "Checked")
-	case *components.Segmented:
-		return set(x.Selected != nil, "Selected")
-	case *components.Tabs:
-		return set(x.Selected != nil, "Selected")
-	case *components.TextBox:
-		return set(x.Text != nil, "Text")
-	case *components.ItemsView:
-		return set(x.Selected != nil, "Selected")
+		return nil
+	}
+	for _, in := range inputs {
+		if is, bound := in.bound(c); is {
+			if !bound {
+				return nil
+			}
+			return []Action{{Kind: ActionSet, Name: in.attr}}
+		}
 	}
 	return nil
 }
@@ -308,15 +342,36 @@ func childrenOf(c gooey.Component) []gooey.Component {
 	return nil
 }
 
+// copyHints copies h, less the hints the wire cannot carry (encodable).
 func copyHints(h map[string]any) map[string]any {
-	if len(h) == 0 {
-		return nil
-	}
 	out := make(map[string]any, len(h))
 	for k, v := range h {
-		out[k] = v
+		if v = encodable(v); v != nil {
+			out[k] = v
+		}
+	}
+	if len(out) == 0 {
+		return nil
 	}
 	return out
+}
+
+// encodable returns v, or nil when the wire cannot carry it: a value
+// that is not a string, int, int64, bool or float64 and does not marshal
+// to JSON (a map holding a NaN, a func, a chan). The gRPC binding drops
+// such a value too. Diff compares values by their JSON, so one left in
+// the tree would look changed on every diff and move the revision on
+// every act. A float64 is a scalar on the wire, NaN and ±Inf included,
+// and sameJSON compares it as one.
+func encodable(v any) any {
+	switch v.(type) {
+	case nil, string, int, int64, bool, float64:
+		return v
+	}
+	if _, err := json.Marshal(v); err != nil {
+		return nil
+	}
+	return v
 }
 
 func (n *Node) setHint(k string, v any) {

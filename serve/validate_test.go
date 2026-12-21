@@ -2,6 +2,7 @@ package serve
 
 import (
 	"errors"
+	"fmt"
 	"image"
 	"strings"
 	"testing"
@@ -234,7 +235,6 @@ func TestValidateRefusesUngrantedNamespaces(t *testing.T) {
 
 	ok := map[string]string{
 		"a granted namespace": `<Gooey xmlns:g="` + grantedURI + `"><Button Content="go" Click="{{g:Go}}"/></Gooey>`,
-		"the x namespace":     `<Gooey xmlns:x="` + markup.XNamespace + `"><Text>a</Text></Gooey>`,
 	}
 	for name, doc := range ok {
 		if err := Validate([]byte(doc), KindPage, ctx()); err != nil {
@@ -246,6 +246,7 @@ func TestValidateRefusesUngrantedNamespaces(t *testing.T) {
 		"a global handler namespace": {`<Gooey xmlns:sh="` + globalURI + `"><Button Content="go" Click="{{sh:Run}}"/></Gooey>`, `xmlns:sh="` + globalURI + `"`},
 		"a value namespace":          {`<Gooey xmlns:v="` + valueURI + `"><Text>{{v:Get}}</Text></Gooey>`, `xmlns:v="` + valueURI + `"`},
 		"an unused declaration":      {`<Gooey><VStack xmlns:sh="` + globalURI + `"><Text>a</Text></VStack></Gooey>`, `xmlns:sh=`},
+		"the x namespace":            {`<Gooey xmlns:x="` + markup.XNamespace + `"><Text>a</Text></Gooey>`, `xmlns:x="` + markup.XNamespace + `"`},
 		"an undeclared prefix":       {`<Gooey><Button Content="go" Click="{{sh:Run}}"/></Gooey>`, `the prefix "sh"`},
 		"a call in text":             {`<Gooey xmlns:g="` + grantedURI + `"><Text>{{g:Go}}</Text></Gooey>`, "value position"},
 		"a call in an attribute":     {`<Gooey xmlns:g="` + grantedURI + `"><Button Content="{{g:Go}}"/></Gooey>`, "value position"},
@@ -344,14 +345,19 @@ func TestValidateRefusesDuplicateNames(t *testing.T) {
 }
 
 // Ruling 33: inputs inside an ItemsView row are read-only in role set v1.
-// An ItemTemplate may not hold a settable input, nor a handler that
-// delivers into a property; the same markup outside a row is accepted,
-// and a row may still hold text, a button and a nested list.
+// An ItemTemplate may not hold an input that carries its value
+// attribute, nor a handler that delivers into a property; the same
+// markup outside a row is accepted, and a row may still hold text, a
+// button and a nested list.
 func TestValidateRefusesRowInputs(t *testing.T) {
 	ctx := func() *markup.Context {
 		c := testContext()
 		c.Providers = map[string]markup.HandlerProvider{"urn:nfc": nfcStub{}}
 		c.Dispatcher = gooey.NewDispatcher()
+		sub := components.Items(prop.NewSource([]string{"x"}), func(s string) map[string]any { return map[string]any{"Label": s} })
+		c.Values["Items"] = components.Items(prop.NewSource([]string{"a", "b"}), func(s string) map[string]any {
+			return map[string]any{"Label": s, "Sub": sub}
+		})
 		return c
 	}
 	row := func(inner string) string {
@@ -364,14 +370,16 @@ func TestValidateRefusesRowInputs(t *testing.T) {
 		"TextBox":   `<TextBox Text="{{.Label}}"/>`,
 		"Checkbox":  `<Checkbox Checked="{{._selected}}" Label="{{.Label}}"/>`,
 		"Toggle":    `<Toggle Checked="{{._selected}}" Label="{{.Label}}"/>`,
-		"Segmented": `<Segmented Options="a|b"/>`,
+		"Segmented": `<Segmented Options="a|b" Selected="{{._index}}"/>`,
+		"Tabs":      `<Tabs Selected="{{._index}}"><Tab Header="a"><Text>{{.Label}}</Text></Tab></Tabs>`,
+		"ItemsView": `<ItemsView Items="{{.Sub}}" Selected="{{._index}}"><ItemsView.ItemTemplate><Text>{{.Label}}</Text></ItemsView.ItemTemplate></ItemsView>`,
 		"into":      `<Button Content="scan" Click="{{nfc:Read ` + "`tag`" + ` | into .Label}}"/>`,
 		"nested":    `<VStack><Text>{{.Label}}</Text><HStack><TextBox Text="{{.Label}}"/></HStack></VStack>`,
 	}
 	for name, inner := range refused {
 		t.Run(name, func(t *testing.T) {
 			err := Validate(doc(row(inner)), KindPage, ctx())
-			if err == nil || !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "ItemTemplate") {
+			if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "inside an <ItemsView.ItemTemplate>") {
 				t.Fatalf("got %v, want a refusal that names the ItemTemplate", err)
 			}
 		})
@@ -379,6 +387,7 @@ func TestValidateRefusesRowInputs(t *testing.T) {
 	for name, body := range map[string]string{
 		"text and button":   row(`<HStack><Text>{{.Label}}</Text><Button Content="x" Click="{{nfc:Read ` + "`tag`" + `}}"/></HStack>`),
 		"into in a literal": row(`<Button Content="x" Click="{{nfc:Read ` + "`a | into b`" + `}}"/>`),
+		"a nested list":     row(`<ItemsView Items="{{.Sub}}"><ItemsView.ItemTemplate><Text>{{.Label}}</Text></ItemsView.ItemTemplate></ItemsView>`),
 		"inputs outside a row": `<VStack><TextBox Text="{{.Text}}"/><Button Content="scan" Click="{{nfc:Read ` + "`tag`" + ` | into .Text}}"/>` +
 			row(`<Text>{{.Label}}</Text>`) + `</VStack>`,
 	} {
@@ -387,6 +396,48 @@ func TestValidateRefusesRowInputs(t *testing.T) {
 				t.Fatalf("refused: %v", err)
 			}
 		})
+	}
+}
+
+// The inputs table names real catalog elements, each with its value
+// attribute binding-only, and each entry's bound recognizes the
+// element's own component. Validate's row rule reads the attribute and
+// actionsOf the component, so a wrong entry would let the two disagree.
+func TestInputsMatchTheCatalog(t *testing.T) {
+	protos := map[string]gooey.Component{
+		"Checkbox": &components.Checkbox{}, "Toggle": &components.Toggle{},
+		"Segmented": &components.Segmented{}, "Tabs": &components.Tabs{},
+		"TextBox": &components.TextBox{}, "ItemsView": &components.ItemsView{},
+	}
+	specs := map[string]markup.ElementSpec{}
+	for _, e := range markup.BuiltinElements() {
+		specs[e.Name] = e
+	}
+	for _, in := range inputs {
+		e, ok := specs[in.element]
+		if !ok {
+			t.Errorf("%s is not a built-in element", in.element)
+			continue
+		}
+		proto := protos[in.element]
+		if got := fmt.Sprintf("%T", proto); got != e.Go {
+			t.Errorf("%s builds %s; the test's prototype is %s", in.element, e.Go, got)
+		}
+		if is, _ := in.bound(proto); !is {
+			t.Errorf("%s: bound does not recognize the element's own component %T", in.element, proto)
+		}
+		var found bool
+		for _, a := range e.Attrs {
+			if a.Name == in.attr {
+				found = true
+				if a.Binds != markup.BindsBinding {
+					t.Errorf("%s %s is not binding-only, so carrying it does not mean it is bound", in.element, in.attr)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("%s has no attribute %s", in.element, in.attr)
+		}
 	}
 }
 

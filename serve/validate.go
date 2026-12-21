@@ -31,10 +31,6 @@ var metaElements = map[string]bool{
 // name. A slot not listed here is refused.
 var propertySlots = map[string]string{"Behaviors": "", "Resources": "", "ItemTemplate": "ItemsView"}
 
-// rowInputs are the inputs an ItemTemplate may not hold: the semantic
-// tree builds its rows afresh, so a value set on one would be lost.
-var rowInputs = map[string]bool{"TextBox": true, "Checkbox": true, "Toggle": true, "Segmented": true}
-
 // handlerRe matches a handler expression and captures its body after
 // ns:Func; intoRe finds an `into` stage in a body whose backtick
 // literals are blanked.
@@ -89,15 +85,19 @@ func init() {
 //
 // Inputs inside an ItemsView row are read-only in role set v1, because
 // the semantic tree builds its rows afresh and a value set on a row
-// would be lost. So an ItemTemplate may not hold a settable input
-// (TextBox, Checkbox, Toggle, Segmented), nor a handler that delivers
-// its result into a property (`| into .Target`).
+// would be lost. So an ItemTemplate may not hold an input that carries
+// its value attribute (TextBox Text, Checkbox or Toggle Checked,
+// Segmented, Tabs or ItemsView Selected: the inputs table that also
+// gives a node its "set" action), nor a handler that delivers its result
+// into a property (`| into .Target`).
 //
 // Served markup reaches only the capabilities ctx grants it:
 //
 //   - an xmlns:prefix declaration must name a handler namespace in
-//     ctx.Providers, or markup.XNamespace. The process-global registries
-//     (markup.RegisterHandlers, markup.RegisterValues) grant nothing here.
+//     ctx.Providers. The process-global registries (markup.RegisterHandlers,
+//     markup.RegisterValues) grant nothing here, and the language namespace
+//     markup.XNamespace is refused too: served markup declares no
+//     x:Property. serve.Open applies the same rule.
 //   - a {{prefix:Func …}} expression is allowed only as a whole event
 //     attribute, and its prefix must name a namespace in ctx.Providers. A
 //     value-namespace call in text or in any other attribute is refused.
@@ -129,7 +129,7 @@ func Validate(src []byte, kind Kind, ctx *markup.Context) error {
 		return err
 	}
 	for _, prefix := range slices.Sorted(maps.Keys(ns)) {
-		if uri := ns[prefix]; uri != markup.XNamespace && !granted(ctx, uri) {
+		if uri := ns[prefix]; !granted(ctx, uri) {
 			return refuse("serve: xmlns:%s=%q is not a handler namespace the context grants; served markup may declare only the namespaces in Context.Providers", prefix, uri)
 		}
 	}
@@ -171,7 +171,7 @@ type walker struct {
 }
 
 func (w *walker) walk(e markup.Element, isRoot bool) error {
-	if !isRoot && e.Space != markup.XNamespace {
+	if !isRoot {
 		if err := w.check(e); err != nil {
 			return err
 		}
@@ -220,13 +220,8 @@ func (w *walker) check(e markup.Element) error {
 		}
 	}
 	if w.inRow {
-		if rowInputs[e.Name] {
-			return refuse("serve: <%s> is inside an <ItemsView.ItemTemplate>; inputs in a served row are read-only in role set v%d", e.Name, RoleSetVersion)
-		}
-		for _, k := range slices.Sorted(maps.Keys(e.Attrs)) {
-			if v := e.Attrs[k]; delivers(v) {
-				return refuse("serve: <%s %s=%q> delivers into a property inside an <ItemsView.ItemTemplate>; a served row cannot keep a value in role set v%d", e.Name, k, v, RoleSetVersion)
-			}
+		if err := rowInput(e); err != nil {
+			return err
 		}
 	}
 	if metaElements[e.Name] || w.kind != KindNotification {
@@ -242,12 +237,29 @@ func (w *walker) check(e markup.Element) error {
 	return nil
 }
 
+// rowInput refuses e, an element inside an ItemTemplate, when it is an
+// input that carries its value attribute or a handler that delivers into
+// a property.
+func rowInput(e markup.Element) error {
+	for _, in := range inputs {
+		if _, ok := e.Attrs[in.attr]; ok && in.element == e.Name {
+			return refuse("serve: <%s %s> is inside an <ItemsView.ItemTemplate>; inputs in a served row are read-only in role set v%d", e.Name, in.attr, RoleSetVersion)
+		}
+	}
+	for _, k := range slices.Sorted(maps.Keys(e.Attrs)) {
+		if v := e.Attrs[k]; delivers(v) {
+			return refuse("serve: <%s %s=%q> delivers into a property inside an <ItemsView.ItemTemplate>; a served row cannot keep a value in role set v%d", e.Name, k, v, RoleSetVersion)
+		}
+	}
+	return nil
+}
+
 // expressions refuses the namespace expressions and event values of e
 // that reach past what the context grants.
 func (w *walker) expressions(e markup.Element) error {
 	for _, attr := range slices.Sorted(maps.Keys(e.Attrs)) {
 		v := e.Attrs[attr]
-		if !eventAttrs[e.Name][attr] || e.Space == markup.XNamespace {
+		if !eventAttrs[e.Name][attr] {
 			if err := w.noCalls(v, fmt.Sprintf("<%s %s>", e.Name, attr)); err != nil {
 				return err
 			}

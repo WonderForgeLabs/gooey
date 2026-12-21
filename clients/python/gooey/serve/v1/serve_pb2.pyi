@@ -109,14 +109,16 @@ class Node(_message.Message):
     def __init__(self, id: _Optional[str] = ..., role: _Optional[str] = ..., name: _Optional[str] = ..., value: _Optional[_Union[_types_pb2.TypedValue, _Mapping]] = ..., states: _Optional[_Union[States, _Mapping]] = ..., hints: _Optional[_Mapping[str, _types_pb2.TypedValue]] = ..., actions: _Optional[_Iterable[_Union[Action, _Mapping]]] = ..., style: _Optional[str] = ..., children: _Optional[_Iterable[_Union[Node, _Mapping]]] = ...) -> None: ...
 
 class Snapshot(_message.Message):
-    __slots__ = ("surface", "node", "revision")
+    __slots__ = ("surface", "node", "revision", "requests")
     SURFACE_FIELD_NUMBER: _ClassVar[int]
     NODE_FIELD_NUMBER: _ClassVar[int]
     REVISION_FIELD_NUMBER: _ClassVar[int]
+    REQUESTS_FIELD_NUMBER: _ClassVar[int]
     surface: Surface
     node: Node
     revision: int
-    def __init__(self, surface: _Optional[_Union[Surface, _Mapping]] = ..., node: _Optional[_Union[Node, _Mapping]] = ..., revision: _Optional[int] = ...) -> None: ...
+    requests: _containers.RepeatedCompositeFieldContainer[CapabilityRequest]
+    def __init__(self, surface: _Optional[_Union[Surface, _Mapping]] = ..., node: _Optional[_Union[Node, _Mapping]] = ..., revision: _Optional[int] = ..., requests: _Optional[_Iterable[_Union[CapabilityRequest, _Mapping]]] = ...) -> None: ...
 
 class HintSet(_message.Message):
     __slots__ = ("values",)

@@ -590,10 +590,14 @@ func (x *Node) GetChildren() []*Node {
 
 // Snapshot is the whole tree at one revision.
 type Snapshot struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Surface       *Surface               `protobuf:"bytes,1,opt,name=surface,proto3" json:"surface,omitempty"`
-	Node          *Node                  `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
-	Revision      int64                  `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Surface  *Surface               `protobuf:"bytes,1,opt,name=surface,proto3" json:"surface,omitempty"`
+	Node     *Node                  `protobuf:"bytes,2,opt,name=node,proto3" json:"node,omitempty"`
+	Revision int64                  `protobuf:"varint,3,opt,name=revision,proto3" json:"revision,omitempty"`
+	// The capability requests the session still waits on, in the order
+	// they were made. A client that resyncs from a snapshot answers these
+	// as it would the requests of a diff.
+	Requests      []*CapabilityRequest `protobuf:"bytes,4,rep,name=requests,proto3" json:"requests,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -647,6 +651,13 @@ func (x *Snapshot) GetRevision() int64 {
 		return x.Revision
 	}
 	return 0
+}
+
+func (x *Snapshot) GetRequests() []*CapabilityRequest {
+	if x != nil {
+		return x.Requests
+	}
+	return nil
 }
 
 // HintSet is a node's whole hint map, so an update can say "no hints"
@@ -1627,11 +1638,12 @@ const file_gooey_serve_v1_serve_proto_rawDesc = "" +
 	"\n" +
 	"HintsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x122\n" +
-	"\x05value\x18\x02 \x01(\v2\x1c.gooey.control.v1.TypedValueR\x05value:\x028\x01\"\x83\x01\n" +
+	"\x05value\x18\x02 \x01(\v2\x1c.gooey.control.v1.TypedValueR\x05value:\x028\x01\"\xc2\x01\n" +
 	"\bSnapshot\x121\n" +
 	"\asurface\x18\x01 \x01(\v2\x17.gooey.serve.v1.SurfaceR\asurface\x12(\n" +
 	"\x04node\x18\x02 \x01(\v2\x14.gooey.serve.v1.NodeR\x04node\x12\x1a\n" +
-	"\brevision\x18\x03 \x01(\x03R\brevision\"\x9f\x01\n" +
+	"\brevision\x18\x03 \x01(\x03R\brevision\x12=\n" +
+	"\brequests\x18\x04 \x03(\v2!.gooey.serve.v1.CapabilityRequestR\brequests\"\x9f\x01\n" +
 	"\aHintSet\x12;\n" +
 	"\x06values\x18\x01 \x03(\v2#.gooey.serve.v1.HintSet.ValuesEntryR\x06values\x1aW\n" +
 	"\vValuesEntry\x12\x10\n" +
@@ -1769,37 +1781,38 @@ var file_gooey_serve_v1_serve_proto_depIdxs = []int32{
 	7,  // 6: gooey.serve.v1.Node.children:type_name -> gooey.serve.v1.Node
 	4,  // 7: gooey.serve.v1.Snapshot.surface:type_name -> gooey.serve.v1.Surface
 	7,  // 8: gooey.serve.v1.Snapshot.node:type_name -> gooey.serve.v1.Node
-	23, // 9: gooey.serve.v1.HintSet.values:type_name -> gooey.serve.v1.HintSet.ValuesEntry
-	6,  // 10: gooey.serve.v1.ActionSet.actions:type_name -> gooey.serve.v1.Action
-	24, // 11: gooey.serve.v1.NodeFields.value:type_name -> gooey.control.v1.TypedValue
-	5,  // 12: gooey.serve.v1.NodeFields.states:type_name -> gooey.serve.v1.States
-	9,  // 13: gooey.serve.v1.NodeFields.hints:type_name -> gooey.serve.v1.HintSet
-	10, // 14: gooey.serve.v1.NodeFields.actions:type_name -> gooey.serve.v1.ActionSet
-	0,  // 15: gooey.serve.v1.Op.op:type_name -> gooey.serve.v1.OpKind
-	7,  // 16: gooey.serve.v1.Op.node:type_name -> gooey.serve.v1.Node
-	11, // 17: gooey.serve.v1.Op.fields:type_name -> gooey.serve.v1.NodeFields
-	12, // 18: gooey.serve.v1.Diff.ops:type_name -> gooey.serve.v1.Op
-	13, // 19: gooey.serve.v1.Diff.requests:type_name -> gooey.serve.v1.CapabilityRequest
-	8,  // 20: gooey.serve.v1.GetResponse.snapshot:type_name -> gooey.serve.v1.Snapshot
-	15, // 21: gooey.serve.v1.GetResponse.diff:type_name -> gooey.serve.v1.Diff
-	20, // 22: gooey.serve.v1.ActRequest.act:type_name -> gooey.serve.v1.Act
-	14, // 23: gooey.serve.v1.Act.capability_result:type_name -> gooey.serve.v1.CapabilityResult
-	18, // 24: gooey.serve.v1.Act.dismissed:type_name -> gooey.serve.v1.Dismissed
-	15, // 25: gooey.serve.v1.ActResponse.diff:type_name -> gooey.serve.v1.Diff
-	8,  // 26: gooey.serve.v1.ActResponse.stale_snapshot:type_name -> gooey.serve.v1.Snapshot
-	24, // 27: gooey.serve.v1.Node.HintsEntry.value:type_name -> gooey.control.v1.TypedValue
-	24, // 28: gooey.serve.v1.HintSet.ValuesEntry.value:type_name -> gooey.control.v1.TypedValue
-	2,  // 29: gooey.serve.v1.ServeService.Open:input_type -> gooey.serve.v1.OpenRequest
-	16, // 30: gooey.serve.v1.ServeService.Get:input_type -> gooey.serve.v1.GetRequest
-	19, // 31: gooey.serve.v1.ServeService.Act:input_type -> gooey.serve.v1.ActRequest
-	3,  // 32: gooey.serve.v1.ServeService.Open:output_type -> gooey.serve.v1.OpenResponse
-	17, // 33: gooey.serve.v1.ServeService.Get:output_type -> gooey.serve.v1.GetResponse
-	21, // 34: gooey.serve.v1.ServeService.Act:output_type -> gooey.serve.v1.ActResponse
-	32, // [32:35] is the sub-list for method output_type
-	29, // [29:32] is the sub-list for method input_type
-	29, // [29:29] is the sub-list for extension type_name
-	29, // [29:29] is the sub-list for extension extendee
-	0,  // [0:29] is the sub-list for field type_name
+	13, // 9: gooey.serve.v1.Snapshot.requests:type_name -> gooey.serve.v1.CapabilityRequest
+	23, // 10: gooey.serve.v1.HintSet.values:type_name -> gooey.serve.v1.HintSet.ValuesEntry
+	6,  // 11: gooey.serve.v1.ActionSet.actions:type_name -> gooey.serve.v1.Action
+	24, // 12: gooey.serve.v1.NodeFields.value:type_name -> gooey.control.v1.TypedValue
+	5,  // 13: gooey.serve.v1.NodeFields.states:type_name -> gooey.serve.v1.States
+	9,  // 14: gooey.serve.v1.NodeFields.hints:type_name -> gooey.serve.v1.HintSet
+	10, // 15: gooey.serve.v1.NodeFields.actions:type_name -> gooey.serve.v1.ActionSet
+	0,  // 16: gooey.serve.v1.Op.op:type_name -> gooey.serve.v1.OpKind
+	7,  // 17: gooey.serve.v1.Op.node:type_name -> gooey.serve.v1.Node
+	11, // 18: gooey.serve.v1.Op.fields:type_name -> gooey.serve.v1.NodeFields
+	12, // 19: gooey.serve.v1.Diff.ops:type_name -> gooey.serve.v1.Op
+	13, // 20: gooey.serve.v1.Diff.requests:type_name -> gooey.serve.v1.CapabilityRequest
+	8,  // 21: gooey.serve.v1.GetResponse.snapshot:type_name -> gooey.serve.v1.Snapshot
+	15, // 22: gooey.serve.v1.GetResponse.diff:type_name -> gooey.serve.v1.Diff
+	20, // 23: gooey.serve.v1.ActRequest.act:type_name -> gooey.serve.v1.Act
+	14, // 24: gooey.serve.v1.Act.capability_result:type_name -> gooey.serve.v1.CapabilityResult
+	18, // 25: gooey.serve.v1.Act.dismissed:type_name -> gooey.serve.v1.Dismissed
+	15, // 26: gooey.serve.v1.ActResponse.diff:type_name -> gooey.serve.v1.Diff
+	8,  // 27: gooey.serve.v1.ActResponse.stale_snapshot:type_name -> gooey.serve.v1.Snapshot
+	24, // 28: gooey.serve.v1.Node.HintsEntry.value:type_name -> gooey.control.v1.TypedValue
+	24, // 29: gooey.serve.v1.HintSet.ValuesEntry.value:type_name -> gooey.control.v1.TypedValue
+	2,  // 30: gooey.serve.v1.ServeService.Open:input_type -> gooey.serve.v1.OpenRequest
+	16, // 31: gooey.serve.v1.ServeService.Get:input_type -> gooey.serve.v1.GetRequest
+	19, // 32: gooey.serve.v1.ServeService.Act:input_type -> gooey.serve.v1.ActRequest
+	3,  // 33: gooey.serve.v1.ServeService.Open:output_type -> gooey.serve.v1.OpenResponse
+	17, // 34: gooey.serve.v1.ServeService.Get:output_type -> gooey.serve.v1.GetResponse
+	21, // 35: gooey.serve.v1.ServeService.Act:output_type -> gooey.serve.v1.ActResponse
+	33, // [33:36] is the sub-list for method output_type
+	30, // [30:33] is the sub-list for method input_type
+	30, // [30:30] is the sub-list for extension type_name
+	30, // [30:30] is the sub-list for extension extendee
+	0,  // [0:30] is the sub-list for field type_name
 }
 
 func init() { file_gooey_serve_v1_serve_proto_init() }

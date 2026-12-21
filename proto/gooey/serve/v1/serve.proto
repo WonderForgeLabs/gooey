@@ -139,6 +139,10 @@ message Snapshot {
   Surface surface = 1;
   Node node = 2;
   int64 revision = 3;
+  // The capability requests the session still waits on, in the order
+  // they were made. A client that resyncs from a snapshot answers these
+  // as it would the requests of a diff.
+  repeated CapabilityRequest requests = 4;
 }
 
 // HintSet is a node's whole hint map, so an update can say "no hints"

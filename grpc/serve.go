@@ -226,8 +226,8 @@ func (s *ServeServer) Open(ctx context.Context, req *servev1.OpenRequest) (*serv
 	if req.GetSurfaceId() == "" || h == nil {
 		return nil, status.Error(codes.InvalidArgument, "an open request needs a surface_id and a hello")
 	}
-	if s.full(req.SurfaceId) {
-		return nil, errServeFull
+	if err := s.admits(req.SurfaceId); err != nil {
+		return nil, err
 	}
 	surf, cfg, err := s.resolve(ctx, req.SurfaceId)
 	if err != nil {
@@ -365,15 +365,23 @@ var (
 	errServeClosed = status.Error(codes.Unavailable, "the server is closed")
 )
 
-// full reports whether an Open of surfaceID would be refused for the
-// server's limit. It sweeps first.
-func (s *ServeServer) full(surfaceID string) bool {
+// admits reports why an Open of surfaceID would be refused now, before
+// it resolves the surface or builds a session: the server is closed, or
+// at its limit. It sweeps first. add checks both again, for an Open that
+// races a Close or another Open.
+func (s *ServeServer) admits(surfaceID string) error {
 	s.mu.Lock()
 	dropped := s.sweep(s.now())
-	full := len(s.live) >= s.max && s.surfaceLen(surfaceID) < s.perSurface
+	var err error
+	switch {
+	case s.shut:
+		err = errServeClosed
+	case len(s.live) >= s.max && s.surfaceLen(surfaceID) < s.perSurface:
+		err = errServeFull
+	}
 	s.mu.Unlock()
 	closeAll(dropped)
-	return full
+	return err
 }
 
 func (s *ServeServer) surfaceLen(surfaceID string) int {
@@ -487,8 +495,20 @@ func (s *ServeServer) closed(id string, e *serveEntry) error {
 	return status.Error(codes.FailedPrecondition, "the session is closed; call Open")
 }
 
+// snapshot answers with the tree n at rev and the requests the session
+// still waits on, so a client that resyncs from it can answer them.
 func (e *serveEntry) snapshot(n *serve.Node, rev int64) *servev1.Snapshot {
-	return &servev1.Snapshot{Surface: e.surface, Node: nodeToServeProto(n), Revision: rev}
+	return &servev1.Snapshot{Surface: e.surface, Node: nodeToServeProto(n), Revision: rev, Requests: requestsToServeProto(e.sess.Pending())}
+}
+
+func requestsToServeProto(rs []serve.CapabilityRequest) []*servev1.CapabilityRequest {
+	var out []*servev1.CapabilityRequest
+	for _, r := range rs {
+		out = append(out, &servev1.CapabilityRequest{
+			RequestId: r.RequestID, Capability: r.Capability, Fn: r.Fn, NodeId: r.NodeID, Args: r.Args,
+		})
+	}
+	return out
 }
 
 // record turns an act's Result into the Diff the act answers with, and
@@ -503,14 +523,15 @@ func (e *serveEntry) record(id string, res serve.Result) *servev1.Diff {
 	for _, o := range res.Ops {
 		d.Ops = append(d.Ops, opToServeProto(o))
 	}
-	for _, r := range res.Requests {
-		d.Requests = append(d.Requests, &servev1.CapabilityRequest{
-			RequestId: r.RequestID, Capability: r.Capability, Fn: r.Fn, NodeId: r.NodeID, Args: r.Args,
-		})
-	}
+	d.Requests = requestsToServeProto(res.Requests)
 	e.history = append(e.history, d)
 	if len(e.history) > maxServeHistory {
-		e.history = e.history[len(e.history)-maxServeHistory:]
+		// Copy into place and clear the tail: a resliced front would
+		// keep the dropped diffs, and the subtrees their inserts hold,
+		// in the backing array.
+		n := copy(e.history, e.history[len(e.history)-maxServeHistory:])
+		clear(e.history[n:])
+		e.history = e.history[:n]
 		e.pruneAnswered()
 	}
 	return d

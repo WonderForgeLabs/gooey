@@ -2,10 +2,12 @@ package serve
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 	"sync"
 
@@ -126,16 +128,18 @@ type Session struct {
 	once    sync.Once
 
 	// Owned by the session's goroutine.
-	root     gooey.Component
-	names    map[gooey.Component]string
-	handles  map[string]any
-	tree     *Node
+	root    gooey.Component
+	names   map[gooey.Component]string
+	handles map[string]any
+	tree    *Node
+	// targets are the action targets of tree, from the same build.
+	targets  map[string]actTarget
 	rev      int64
 	actNode  string
 	actErr   error
 	calls    []commandCall
 	requests []CapabilityRequest
-	pending  map[string]markup.Target
+	pending  map[string]pendingRequest
 	nextReq  int64
 }
 
@@ -164,7 +168,7 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 	ss := &Session{
 		id: s.ID, cfg: cfg, disp: gooey.NewDispatcher(),
 		quit: make(chan struct{}), stopped: make(chan struct{}),
-		rev: s.Revision, pending: map[string]markup.Target{},
+		rev: s.Revision, pending: map[string]pendingRequest{},
 	}
 	go ss.loop()
 	var err error
@@ -191,7 +195,7 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 		for n, c := range ctx.Named {
 			ss.names[c] = n
 		}
-		ss.tree = Tree(ss.root, ss.names)
+		ss.tree, ss.targets = treeAndTargets(ss.root, ss.names)
 	})
 	if rerr != nil {
 		err = rerr
@@ -297,6 +301,31 @@ func (s *Session) Snapshot() (*Node, int64) {
 	var rev int64
 	s.run(func() { n, rev = s.tree, s.rev })
 	return n, rev
+}
+
+// pendingRequest is one unanswered capability request: the request the
+// client was sent, the call's `into` target, and its order.
+type pendingRequest struct {
+	req    CapabilityRequest
+	target markup.Target
+	seq    int64
+}
+
+// Pending returns the capability requests that are not answered yet, in
+// the order they were made. Otherwise a request reaches the client only
+// in the diff of the act that made it, so a client that resyncs from a
+// snapshot would never see it. After Close it returns nil.
+func (s *Session) Pending() []CapabilityRequest {
+	var ps []pendingRequest
+	s.run(func() { ps = slices.Collect(maps.Values(s.pending)) })
+	slices.SortFunc(ps, func(a, b pendingRequest) int { return cmp.Compare(a.seq, b.seq) })
+	var out []CapabilityRequest
+	for _, p := range ps {
+		r := p.req
+		r.Args = slices.Clone(r.Args)
+		out = append(out, r)
+	}
+	return out
 }
 
 // Values returns a copy of the surface's current values, the ones a
