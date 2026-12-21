@@ -170,6 +170,17 @@ if the ref is missing. This lived only inside a failure message and a
 `ci.yml` comment until review of #497 pointed out that "a red suite is
 yours" then costs a contributor the attention that rule exists to buy.
 
+The Rust host (`hosts/rust`, [ADR-001](docs/ADR/001-wasm-core-and-rust-host.md))
+is a Cargo workspace, not a Go module, so neither `./...` nor the discovery
+below reaches it. Verify it on its own, as `ci.yml`'s `rust` job does:
+
+```sh
+cd hosts/rust
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
 `./...` stops at the module boundary, and every nested module it skips has
 to be run on its own. **Discover them — never enumerate them.** A written
 list of module names is stale the first time someone adds one, and the
