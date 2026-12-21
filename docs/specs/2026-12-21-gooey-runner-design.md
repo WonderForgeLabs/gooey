@@ -192,14 +192,61 @@ granted. One render of a bordered document with four pack calls took
 0.8 ms; an unknown function rendered as the pack's typed error, not a
 trap. Throwaway code; the design it proves is §4.3.
 
-**Still to measure:** componentize-go builds the component as a library
-(its generated `main` is empty), so Go runs only while the host is inside
-a call. That fits serve mode, where the host calls `open`, `get` and
-`act`. The console mode runs its own loop (input, timers, repaints) and
-needs either the `wasi:cli/run` export or a host-driven tick; the next
-spike runs `cmd/state` that way.
+**Measured 2026-12-21, a console loop as a component:** a Go program
+that runs Gooey's loop must be a library-style component (componentize-go)
+that **exports `wasi:cli/run`**; the host calls `run` and the whole app
+runs inside the call, goroutines, timers and stdin included. A plain
+`go build` module converted with the Preview 1 command adapter crashes
+before `main` (the adapter calls the module's `cabi_realloc` before Go's
+runtime exists). Gooey needs a larger wasm stack than wasmtime's default
+(the hosts set `max_wasm_stack` 8 MiB, `async_stack_size` 16 MiB).
 
-### 4.4 Renderers
+### 4.4 Every client is a mirror of one running app
+
+Owner, 2026-12-21, after the side-by-side demo (branch
+`spike/side-by-side`): "all events and bindings etc", "it's a mirror of
+state", "even the selected focus elements", and on colours that differed
+between two consoles, that they must not. Decided:
+
+- **One app, many views.** The app runs once, in the player. Every engine
+  and every remote client is a view of it: the console, the Web engine, a
+  console client on another machine (`gooey attach URL`, the demo's
+  `gooey-mirror`), later MAUI. No client holds any of the app's state.
+- **The tree carries everything a view needs to look the same:** each
+  element's role, value and states; **focus and hover**; a text box's
+  **caret and selection**; the **resolved style** the app draws the
+  element with (colours, bold, dim, underline, reverse), next to its
+  style token (#614); and its **bounds** in the app's layout.
+- **Input goes back as events, not only as acts.** Every key (in Gooey
+  gesture syntax) and every pointer event goes into the app's one input
+  stream, so typing lands at Gooey's caret, KeyBindings fire, Tab moves
+  Gooey's focus and a click hits what Gooey's hit testing finds. A client
+  maps a pointer event from its own layout to the app's: the same offset
+  into the same element, or the same fraction along a bar. The semantic
+  acts (`invoke`, `set`) stay for clients with no keyboard or pointer
+  (ScadBuddy notifications).
+- **A console client draws with Gooey's own components**, bound to the
+  tree's values, the app's resolved style bound on top, the app's focus
+  shown with `FocusState.SetFocused` and its caret with `SetCaret`; it
+  previews every key and pointer event (`PreviewKeyHandler`,
+  `PreviewMouseHandler`) and sends them on. Measured in the demo: at the
+  same width its screen matched the app's, text and colour escapes,
+  through focus moves, typing and colour-picker changes.
+- **Components without semantics are invisible to every view but the
+  app's own console.** The demo found `ColorPicker` had none; it now
+  reports a `color` role (value `#rrggbb`, channel, bar geometry), which
+  role set v1 lacks. Every component gets semantics, and the role set
+  grows to cover them, each with conformance fixtures (#616).
+- **This changes `gooey.serve.v1`:** the Node gains focus, hover, caret,
+  selection, resolved style and bounds; Act gains key and pointer
+  events. These land as one contract change on top of the served-UI
+  stack (#604–#616), after it merges.
+- **The runner carries one export for all of it**, `gooey:serve/session`
+  (§4.3), whose messages are the `gooey.serve.v1` protobufs. A remote
+  client reaches it through the runner with a per-run token, same-origin,
+  JSON or protobuf over HTTP (the demo's guard), off by default.
+
+### 4.5 Renderers
 
 The Web and MAUI engines draw the semantic tree, so they show the served
 role set only: no `Canvas`, no pixel graphics, no terminal-only
@@ -280,16 +327,24 @@ A document opened by double-click came from anywhere. Following ADR-001
 ## 9. Order of work
 
 1. **The runner, console engine:** `gooey app.gooey` in a shell, the
-   embedded player in console mode, one markup-only sample document.
-   Builds on `hosts/rust` (#647).
-2. **Double-click on Linux:** `gooey register`, the picker in a webview,
+   embedded player (a Go component exporting `wasi:cli/run`, §4.3) in
+   console mode, `gooey:host/process` in WIT replacing #647's hand-made
+   import, one markup-only sample document; standalone Linux and Windows
+   builds.
+2. **The mirror contract (§4.4):** the `gooey.serve.v1` additions (focus,
+   hover, caret, selection, resolved style, bounds; key and pointer acts),
+   semantics for every component that lacks them (`ColorPicker` first),
+   conformance fixtures; after the served-UI stack merges.
+3. **Views of the running app:** the player keeps drawing its console
+   while it serves its tree; `gooey attach URL`, the console client of
+   §4.4, as a runner subcommand; the remote endpoint with its token.
+4. **Double-click on Linux:** `gooey register`, the picker in a webview,
    the console engine launching the system terminal.
-3. **Serve mode and the Web engine:** the player's `gooey:serve` export,
-   the Tauri window, the TypeScript renderer (shared with the web
-   client). Needs the served-UI stack merged.
-4. **The MAUI desktop engine:** `gooey-maui` on Windows and macOS over
+5. **The Web engine:** the Tauri window and the TypeScript renderer
+   (#600, shared with the web client), a mirror per §4.4.
+6. **The MAUI desktop engine:** `gooey-maui` on Windows and macOS over
    the runner's local gRPC endpoint. Needs the MAUI renderer.
-5. **Windows and macOS registration and packaging.**
+7. **Windows and macOS registration and packaging.**
 
 ## 10. Left to the builder
 
