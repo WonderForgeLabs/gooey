@@ -233,7 +233,6 @@ func TestValidateRefusesUngrantedNamespaces(t *testing.T) {
 
 	ok := map[string]string{
 		"a granted namespace": `<Gooey xmlns:g="` + grantedURI + `"><Button Content="go" Click="{{g:Go}}"/></Gooey>`,
-		"the x namespace":     `<Gooey xmlns:x="` + markup.XNamespace + `"><Text>a</Text></Gooey>`,
 	}
 	for name, doc := range ok {
 		if err := Validate([]byte(doc), KindPage, ctx()); err != nil {
@@ -245,6 +244,7 @@ func TestValidateRefusesUngrantedNamespaces(t *testing.T) {
 		"a global handler namespace": {`<Gooey xmlns:sh="` + globalURI + `"><Button Content="go" Click="{{sh:Run}}"/></Gooey>`, `xmlns:sh="` + globalURI + `"`},
 		"a value namespace":          {`<Gooey xmlns:v="` + valueURI + `"><Text>{{v:Get}}</Text></Gooey>`, `xmlns:v="` + valueURI + `"`},
 		"an unused declaration":      {`<Gooey><VStack xmlns:sh="` + globalURI + `"><Text>a</Text></VStack></Gooey>`, `xmlns:sh=`},
+		"the x namespace":            {`<Gooey xmlns:x="` + markup.XNamespace + `"><Text>a</Text></Gooey>`, `xmlns:x="` + markup.XNamespace + `"`},
 		"an undeclared prefix":       {`<Gooey><Button Content="go" Click="{{sh:Run}}"/></Gooey>`, `the prefix "sh"`},
 		"a call in text":             {`<Gooey xmlns:g="` + grantedURI + `"><Text>{{g:Go}}</Text></Gooey>`, "value position"},
 		"a call in an attribute":     {`<Gooey xmlns:g="` + grantedURI + `"><Button Content="{{g:Go}}"/></Gooey>`, "value position"},
