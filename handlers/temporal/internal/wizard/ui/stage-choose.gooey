@@ -7,20 +7,20 @@
 
       <Text Grid.Row="3">size:     {{.Tier}}</Text>
       <HStack Grid.Row="4" Gap="1">
-        <Button Content="1 small"  Click="{{wf:Signal `choose` `tier` `small`  | into .Echo}}"/>
-        <Button Content="2 medium" Click="{{wf:Signal `choose` `tier` `medium` | into .Echo}}"/>
-        <Button Content="3 large"  Click="{{wf:Signal `choose` `tier` `large`  | into .Echo}}"/>
+        <Button Content="1 small"  Click="{{wf:Signal `choose` `tier` `small` .Screen  | into .Echo}}"/>
+        <Button Content="2 medium" Click="{{wf:Signal `choose` `tier` `medium` .Screen | into .Echo}}"/>
+        <Button Content="3 large"  Click="{{wf:Signal `choose` `tier` `large` .Screen  | into .Echo}}"/>
       </HStack>
 
       <Text Grid.Row="6">region:   {{.Region}}</Text>
       <HStack Grid.Row="7" Gap="1">
-        <Button Content="a us-east"  Click="{{wf:Signal `choose` `region` `us-east`  | into .Echo}}"/>
-        <Button Content="s eu-west"  Click="{{wf:Signal `choose` `region` `eu-west`  | into .Echo}}"/>
-        <Button Content="d ap-south" Click="{{wf:Signal `choose` `region` `ap-south` | into .Echo}}"/>
+        <Button Content="a us-east"  Click="{{wf:Signal `choose` `region` `us-east` .Screen  | into .Echo}}"/>
+        <Button Content="s eu-west"  Click="{{wf:Signal `choose` `region` `eu-west` .Screen  | into .Echo}}"/>
+        <Button Content="d ap-south" Click="{{wf:Signal `choose` `region` `ap-south` .Screen | into .Echo}}"/>
       </HStack>
 
       <HStack Grid.Row="9" Gap="1">
-        <Button Content="c continue →" Style="accent" Click="{{wf:Signal `continue` | into .Echo}}"/>
+        <Button Content="c continue →" Style="accent" Click="{{wf:Signal `continue` .Screen | into .Echo}}"/>
       </HStack>
 
       <Border Grid.Row="11" Title=" workflow says " Style="panel">
@@ -32,12 +32,12 @@
       </Border>
       <Text Grid.Row="15" Style="dim">tab move · enter press · every press is a signal · ctrl+c quit</Text>
     </Grid>
-    <KeyBinding Gesture="1" Command="{{wf:Signal `choose` `tier` `small`  | into .Echo}}"/>
-    <KeyBinding Gesture="2" Command="{{wf:Signal `choose` `tier` `medium` | into .Echo}}"/>
-    <KeyBinding Gesture="3" Command="{{wf:Signal `choose` `tier` `large`  | into .Echo}}"/>
-    <KeyBinding Gesture="a" Command="{{wf:Signal `choose` `region` `us-east`  | into .Echo}}"/>
-    <KeyBinding Gesture="s" Command="{{wf:Signal `choose` `region` `eu-west`  | into .Echo}}"/>
-    <KeyBinding Gesture="d" Command="{{wf:Signal `choose` `region` `ap-south` | into .Echo}}"/>
-    <KeyBinding Gesture="c" Command="{{wf:Signal `continue` | into .Echo}}"/>
+    <KeyBinding Gesture="1" Command="{{wf:Signal `choose` `tier` `small` .Screen  | into .Echo}}"/>
+    <KeyBinding Gesture="2" Command="{{wf:Signal `choose` `tier` `medium` .Screen | into .Echo}}"/>
+    <KeyBinding Gesture="3" Command="{{wf:Signal `choose` `tier` `large` .Screen  | into .Echo}}"/>
+    <KeyBinding Gesture="a" Command="{{wf:Signal `choose` `region` `us-east` .Screen  | into .Echo}}"/>
+    <KeyBinding Gesture="s" Command="{{wf:Signal `choose` `region` `eu-west` .Screen  | into .Echo}}"/>
+    <KeyBinding Gesture="d" Command="{{wf:Signal `choose` `region` `ap-south` .Screen | into .Echo}}"/>
+    <KeyBinding Gesture="c" Command="{{wf:Signal `continue` .Screen | into .Echo}}"/>
   </Border>
 </Gooey>

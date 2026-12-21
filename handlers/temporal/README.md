@@ -222,21 +222,25 @@ Three things stay client-side and never come from the workflow:
    quit key would not do: it fires only on what the tree *declines*,
    which is the right default everywhere except here.)
 3. **One reserved property, `Echo`.** Handler receipts land there
-   (``Click="{{wf:Signal `approve` | into .Echo}}"``), which keeps the
-   client's voice ("terminal sent: sent approve") out of the workflow's
-   ("workflow says: …"). Everything else in the values map is the
+   (``Click="{{wf:Signal `approve` .Screen | into .Echo}}"``), which keeps
+   the client's voice ("terminal sent: sent approve 2") out of the
+   workflow's ("workflow says: …"). The receipt names every argument the
+   key sent, so it ends with the screen token (see "Known rough edges"
+   below). Everything else in the values map is the
    workflow's, and the workflow gets the last word on it: a value the
    client wrote optimistically is reconciled by the next poll.
 
 ## Known rough edges
 
-* **Input during a swap belongs to the outgoing screen.** A key pressed
+* **Input during a swap is sent from the outgoing screen.** A key pressed
   in the window between the workflow advancing and the client rebuilding
-  is dispatched against the old tree, so it may send a signal the new
-  stage is not listening for (harmless — it sits in the channel). A fix
-  would be for the client to swallow input for a beat after a swap, or
-  for the workflow to drain stale signals on stage entry. The scripted
-  captures use generous pauses for this reason.
+  is dispatched against the old tree. Each signal carries the screen it
+  came from: the served markup passes `.Screen`, the markup version it
+  was built from, as the last argument of every `wf:Signal`, and the
+  workflow drops a signal whose screen is not the one it serves now
+  (`wizard.go` `receive`). So a stale key is discarded, never applied
+  when its stage listens again (#47). The key still does not reach the
+  new tree: press it again once the new screen shows.
 * **Focus resets on every swap.** A rebuilt tree focuses its first focus
   stop. Preserving focus across a swap would need the client to match
   components between trees, which it deliberately cannot do — it has no
