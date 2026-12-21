@@ -96,6 +96,17 @@ func (c Cell) Width() int {
 	if c.Cluster == "" && c.Rune >= 0x20 && c.Rune < 0x7f {
 		return 1
 	}
+	// BOX-DRAWING AND BLOCK FAST PATH, U+2500–U+259F. These are the
+	// runes of every border and of every half-block picture, so after
+	// ASCII they are the commonest cell, and the segmenter took about 100
+	// ns a write for each (three asks per Set, through healSeam). The
+	// segmenter says 1 for all 160 of them — but only while
+	// uniseg.EastAsianAmbiguousWidth is 1, because many of them are East
+	// Asian Ambiguous. A program that sets it to 2 gets the segmenter's
+	// answer, as before.
+	if c.Cluster == "" && c.Rune >= 0x2500 && c.Rune <= 0x259f && uniseg.EastAsianAmbiguousWidth == 1 {
+		return 1
+	}
 	return StringWidth(c.Text())
 }
 
