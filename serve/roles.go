@@ -11,19 +11,26 @@ import "github.com/WonderForgeLabs/gooey"
 // (docs/specs/2026-12-19-role-set-v1.md).
 const RoleSetVersion = 1
 
-// RoleSetV1 is every role of version 1.
-var RoleSetV1 = []gooey.Role{
-	gooey.RoleStack, gooey.RoleGrid, gooey.RoleGroup, gooey.RoleTabs,
-	gooey.RoleTab, gooey.RoleText, gooey.RoleButton, gooey.RoleCheck,
-	gooey.RoleChoice, gooey.RoleField, gooey.RoleImage, gooey.RoleProgress,
-	gooey.RoleList, gooey.RoleItem,
+// RoleSetV1 returns every role of version 1. The slice is a new copy on
+// each call, so a caller may change it.
+func RoleSetV1() []gooey.Role {
+	return []gooey.Role{
+		gooey.RoleStack, gooey.RoleGrid, gooey.RoleGroup, gooey.RoleTabs,
+		gooey.RoleTab, gooey.RoleText, gooey.RoleButton, gooey.RoleCheck,
+		gooey.RoleChoice, gooey.RoleField, gooey.RoleImage, gooey.RoleProgress,
+		gooey.RoleList, gooey.RoleItem,
+	}
 }
 
 // Kind is the kind of surface a served document is.
 type Kind string
 
 const (
-	KindPage         Kind = "page"
-	KindSheet        Kind = "sheet"
+	// KindPage is a full page.
+	KindPage Kind = "page"
+	// KindSheet is a page that a client shows over another.
+	KindSheet Kind = "sheet"
+	// KindNotification is a notification: a title, an optional body, and
+	// at most one image, one progress bar and three buttons (Validate).
 	KindNotification Kind = "notification"
 )

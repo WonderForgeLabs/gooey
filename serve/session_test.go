@@ -719,7 +719,7 @@ func TestClientFaultRefusalsAreErrRefused(t *testing.T) {
 	if _, err := Open(formSurface(), old, Config{}); !errors.Is(err, ErrRefused) {
 		t.Errorf("old role set: %v is not ErrRefused", err)
 	}
-	if _, err := Open(Surface{ID: "x", Markup: servedNFC(`<Text>a</Text>`)}, hello(), Config{}); !errors.Is(err, ErrRefused) {
+	if _, err := Open(Surface{ID: "x", Kind: KindPage, Markup: servedNFC(`<Text>a</Text>`)}, hello(), Config{}); !errors.Is(err, ErrRefused) {
 		t.Errorf("a capability the hello does not list: %v is not ErrRefused", err)
 	}
 	// What does not depend on the client is the host's fault: markup the
@@ -729,7 +729,7 @@ func TestClientFaultRefusalsAreErrRefused(t *testing.T) {
 		"namespace": `<Gooey xmlns:evil="example.com/x"><Text>a</Text></Gooey>`,
 		"default":   `<Gooey xmlns="example.com/x"><Text>a</Text></Gooey>`,
 	} {
-		if _, err := Open(Surface{ID: "x", Markup: []byte(src)}, hello(), Config{}); err == nil || errors.Is(err, ErrRefused) {
+		if _, err := Open(Surface{ID: "x", Kind: KindPage, Markup: []byte(src)}, hello(), Config{}); err == nil || errors.Is(err, ErrRefused) {
 			t.Errorf("%s: %v must be an error that is not ErrRefused", name, err)
 		}
 	}

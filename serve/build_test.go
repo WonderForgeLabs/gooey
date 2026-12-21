@@ -204,7 +204,7 @@ func TestTreeHasNoTerminalOnlyNodes(t *testing.T) {
 		if x.Role == gooey.RoleNone && len(x.Children) < 2 {
 			t.Errorf("node %s has no role and %d children: it is not a node a client draws", x.ID, len(x.Children))
 		}
-		if x.Role != gooey.RoleNone && !slices.Contains(RoleSetV1, x.Role) {
+		if x.Role != gooey.RoleNone && !slices.Contains(RoleSetV1(), x.Role) {
 			t.Errorf("node %s role %q is not in role set v1", x.ID, x.Role)
 		}
 	})

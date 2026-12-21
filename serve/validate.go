@@ -1,7 +1,10 @@
 package serve
 
 import (
+	"fmt"
 	"io/fs"
+	"maps"
+	"slices"
 	"strings"
 
 	"github.com/WonderForgeLabs/gooey/markup"
@@ -27,18 +30,56 @@ var metaElements = map[string]bool{
 // name. A slot not listed here is refused.
 var propertySlots = map[string]string{"Behaviors": "", "Resources": "", "ItemTemplate": "ItemsView"}
 
+// builtinElements are the names markup builds itself. Markup resolves a
+// built-in name before the Includes convention, so an Include file named
+// after one does not shadow it.
+var builtinElements = map[string]bool{}
+
+// eventAttrs are, by element, the attributes markup resolves as events
+// (markup.KindCommand in the catalog).
+var eventAttrs = map[string]map[string]bool{}
+
+func init() {
+	for _, e := range markup.BuiltinElements() {
+		builtinElements[e.Name] = true
+		for _, a := range e.Attrs {
+			if a.Kind == markup.KindCommand {
+				if eventAttrs[e.Name] == nil {
+					eventAttrs[e.Name] = map[string]bool{}
+				}
+				eventAttrs[e.Name][a.Name] = true
+			}
+		}
+	}
+}
+
 // Validate refuses markup a role-set client cannot draw. Served markup can
 // come from an untrusted author, so the rule is an allowlist: only the
 // role-set elements, their property elements, the Validate behaviour and
 // the resource block (Resources, Resource, Style, Setter) are accepted, and
 // every other element is refused by name for every kind. That includes
 // terminal-only elements (Canvas, KeyBinding, MenuBar, ...), Includes,
-// UserControls and host-registered elements. A registered element or
-// Include that shadows an allowed name is refused too, as is the Tooltip
-// attribute and a literal Image Src (a file path in the host's FS). A
-// Name given to two elements is refused: it identifies one node.
+// UserControls and host-registered elements. A registered element that
+// shadows an allowed name is refused too, as is the Tooltip attribute and
+// a literal Image Src (a file path in the host's FS). An Include named
+// after a built-in element shadows nothing, because markup resolves the
+// built-in first, so it is not refused. A Name given to two elements is
+// refused: it identifies one node.
 //
-// For KindNotification it also refuses a document that is not a
+// Served markup reaches only the capabilities ctx grants it:
+//
+//   - an xmlns:prefix declaration must name a handler namespace in
+//     ctx.Providers, or markup.XNamespace. The process-global registries
+//     (markup.RegisterHandlers, markup.RegisterValues) grant nothing here.
+//   - a {{prefix:Func …}} expression is allowed only as a whole event
+//     attribute, and its prefix must name a namespace in ctx.Providers. A
+//     value-namespace call in text or in any other attribute is refused.
+//   - an event attribute is a handler expression or a {{.Path}} binding.
+//     A bare name (Click="Save") would resolve against ctx.Handlers, the
+//     host's code-behind, and is refused.
+//
+// kind must be KindPage, KindSheet or KindNotification. For
+// KindNotification it also refuses a document that is not a
 // notification: one or two Text (title, then body), at most one Image, at
 // most one ProgressBar and at most three Button, inside optional VStack or
 // HStack wrappers. Meta elements are not counted.
@@ -47,11 +88,25 @@ var propertySlots = map[string]string{"Behaviors": "", "Resources": "", "ItemTem
 // hold is the markup package's own load error. A syntax error is
 // markup.Parse's error.
 func Validate(src []byte, kind Kind, ctx *markup.Context) error {
+	switch kind {
+	case KindPage, KindSheet, KindNotification:
+	default:
+		return refuse("serve: %q is not a surface kind; a kind is %q, %q or %q", kind, KindPage, KindSheet, KindNotification)
+	}
 	root, err := markup.Parse(src)
 	if err != nil {
 		return err
 	}
-	w := &walker{kind: kind, ctx: ctx, space: root.Space, counts: map[string]int{}, names: map[string]bool{}}
+	ns, err := markup.Namespaces(src)
+	if err != nil {
+		return err
+	}
+	for _, prefix := range slices.Sorted(maps.Keys(ns)) {
+		if uri := ns[prefix]; uri != markup.XNamespace && !granted(ctx, uri) {
+			return refuse("serve: xmlns:%s=%q is not a handler namespace the context grants; served markup may declare only the namespaces in Context.Providers", prefix, uri)
+		}
+	}
+	w := &walker{kind: kind, ctx: ctx, space: root.Space, ns: ns, counts: map[string]int{}, names: map[string]bool{}}
 	if err := w.walk(root, true); err != nil {
 		return err
 	}
@@ -72,10 +127,16 @@ func Validate(src []byte, kind Kind, ctx *markup.Context) error {
 	return err
 }
 
+// granted reports whether ctx grants the handler namespace uri.
+func granted(ctx *markup.Context, uri string) bool {
+	return ctx != nil && ctx.Providers[uri] != nil
+}
+
 type walker struct {
 	kind   Kind
 	ctx    *markup.Context
 	space  string
+	ns     map[string]string
 	counts map[string]int
 	names  map[string]bool
 }
@@ -85,6 +146,9 @@ func (w *walker) walk(e markup.Element, isRoot bool) error {
 		if err := w.check(e); err != nil {
 			return err
 		}
+	}
+	if err := w.expressions(e); err != nil {
+		return err
 	}
 	for _, c := range e.Children {
 		if err := w.walk(c, false); err != nil {
@@ -119,7 +183,7 @@ func (w *walker) check(e markup.Element) error {
 		return refuse("serve: the Tooltip attribute on <%s> has no role in role set v%d and cannot be served", e.Name, RoleSetVersion)
 	}
 	if e.Name == "Image" {
-		if src := strings.TrimSpace(e.Attrs["Src"]); src != "" && !strings.HasPrefix(src, "{{") {
+		if src := strings.TrimSpace(e.Attrs["Src"]); src != "" && !markup.IsBinding(src) {
 			return refuse("serve: <Image> Src %q is a file path; a served image names its blob with Ref", src)
 		}
 	}
@@ -132,6 +196,42 @@ func (w *walker) check(e markup.Element) error {
 	case "VStack", "HStack":
 	default:
 		return refuse("serve: <%s> is not allowed in a notification: only Text, Image, ProgressBar and Button, in VStack or HStack", e.Name)
+	}
+	return nil
+}
+
+// expressions refuses the namespace expressions and event values of e
+// that reach past what the context grants.
+func (w *walker) expressions(e markup.Element) error {
+	for _, attr := range slices.Sorted(maps.Keys(e.Attrs)) {
+		v := e.Attrs[attr]
+		if !eventAttrs[e.Name][attr] || e.Space == markup.XNamespace {
+			if err := w.noCalls(v, fmt.Sprintf("<%s %s>", e.Name, attr)); err != nil {
+				return err
+			}
+			continue
+		}
+		switch {
+		case strings.TrimSpace(v) == "":
+		case markup.IsHandlerExpr(v):
+			for _, p := range markup.ExpressionPrefixes(v) {
+				if uri, ok := w.ns[p]; !ok || !granted(w.ctx, uri) {
+					return refuse("serve: <%s %s=%q> calls the prefix %q, which names no handler namespace the context grants", e.Name, attr, v, p)
+				}
+			}
+		case markup.IsBinding(v):
+		default:
+			return refuse("serve: <%s %s=%q> names a code-behind handler; served markup binds an event through a granted namespace ({{ns:Func …}}) or a {{.Path}} value", e.Name, attr, v)
+		}
+	}
+	return w.noCalls(e.Text, fmt.Sprintf("the content of <%s>", e.Name))
+}
+
+// noCalls refuses a value-namespace call in s, which is at where. Served
+// markup reads values only through {{.Path}}.
+func (w *walker) noCalls(s, where string) error {
+	if p := markup.ExpressionPrefixes(s); len(p) > 0 {
+		return refuse("serve: %s calls the prefix %q in a value position; served markup reads values only through {{.Path}}", where, p[0])
 	}
 	return nil
 }
@@ -161,7 +261,7 @@ func (w *walker) hostKind(name string) string {
 	if _, ok := w.ctx.Components[name]; ok {
 		return "a host-registered element or UserControl"
 	}
-	if w.ctx.Includes != nil {
+	if w.ctx.Includes != nil && !builtinElements[name] {
 		if _, err := fs.Stat(w.ctx.Includes, strings.ToLower(name)+".gooey"); err == nil {
 			return "an Include"
 		}

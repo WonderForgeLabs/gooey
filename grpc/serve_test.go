@@ -408,7 +408,7 @@ func TestServeServerOpenRefusals(t *testing.T) {
 	}
 
 	bad := newServeHarness(t, func(context.Context, string) (serve.Surface, serve.Config, error) {
-		return serve.Surface{ID: "s1", Markup: []byte(`<Gooey><Canvas/></Gooey>`)}, serve.Config{}, nil
+		return serve.Surface{ID: "s1", Kind: serve.KindPage, Markup: []byte(`<Gooey><Canvas/></Gooey>`)}, serve.Config{}, nil
 	}, nil)
 	_, err := bad.client.Open(context.Background(), &servev1.OpenRequest{SurfaceId: "s1", Hello: serveHello()})
 	st = mustCode(t, err, codes.Internal)
@@ -425,14 +425,14 @@ func TestServeServerOpenHidesHostErrors(t *testing.T) {
 		// The stored markup binds a value the surface does not hold: a
 		// build failure of the host's own data.
 		"build": func(context.Context, string) (serve.Surface, serve.Config, error) {
-			return serve.Surface{ID: "s1", Markup: []byte(`<Text>{{.HostSecretColumn}}</Text>`)}, serve.Config{}, nil
+			return serve.Surface{ID: "s1", Kind: serve.KindPage, Markup: []byte(`<Text>{{.HostSecretColumn}}</Text>`)}, serve.Config{}, nil
 		},
 		// Markup the role set refuses is the host's fault, whatever it names.
 		"validate": func(context.Context, string) (serve.Surface, serve.Config, error) {
-			return serve.Surface{ID: "s1", Markup: []byte(`<Gooey><Image Name="vault" Src="/etc/secret.png"/></Gooey>`)}, serve.Config{}, nil
+			return serve.Surface{ID: "s1", Kind: serve.KindPage, Markup: []byte(`<Gooey><Image Name="vault" Src="/etc/secret.png"/></Gooey>`)}, serve.Config{}, nil
 		},
 		"other id": func(context.Context, string) (serve.Surface, serve.Config, error) {
-			return serve.Surface{ID: "internal-7", Markup: []byte(`<Text>a</Text>`)}, serve.Config{}, nil
+			return serve.Surface{ID: "internal-7", Kind: serve.KindPage, Markup: []byte(`<Text>a</Text>`)}, serve.Config{}, nil
 		},
 	}
 	for name, resolve := range cases {
@@ -500,7 +500,7 @@ func TestServeServerCommandFlowsToTheHost(t *testing.T) {
 
 func TestServeServerHidesHostCommandErrors(t *testing.T) {
 	h := newServeHarness(t, func(context.Context, string) (serve.Surface, serve.Config, error) {
-		return serve.Surface{ID: "s1", Markup: []byte(serveFormDoc), Values: serveValues()},
+		return serve.Surface{ID: "s1", Kind: serve.KindPage, Markup: []byte(serveFormDoc), Values: serveValues()},
 			serve.Config{OnCommand: func(string, string, []string) error {
 				return errors.New("host secret: db password rejected")
 			}}, nil
