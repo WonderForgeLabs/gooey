@@ -87,6 +87,17 @@ runner
 starts it and serves the app to it; the runner still owns the app, MAUI
 only draws.
 
+**Every binary is standalone** (owner, 2026-12-21: "all of the
+binaries should be stand alone"): the WASM components it runs are embedded
+in it (`include_bytes!`), and the C runtime is linked statically, so one
+file is the whole install. Measured 2026-12-21: the pack test's host,
+cross-built on linux/arm64 for `x86_64-pc-windows-gnu` with
+`cargo zigbuild` and `+crt-static` (Zig 0.17.1 as the linker), is one
+33 MB `.exe` that imports only Windows system DLLs (kernel32, ntdll, the
+Universal C Runtime of Windows 10 and later); not yet run on Windows.
+The Linux webview (WebKitGTK) is a system library and stays dynamic;
+that is what the `gui` feature is for.
+
 ## 4. How it runs
 
 ### 4.1 The player
