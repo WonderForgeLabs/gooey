@@ -102,10 +102,12 @@ type Session struct {
 	once    sync.Once
 
 	// Owned by the session's goroutine.
-	root     gooey.Component
-	names    map[gooey.Component]string
-	handles  map[string]any
-	tree     *Node
+	root    gooey.Component
+	names   map[gooey.Component]string
+	handles map[string]any
+	tree    *Node
+	// targets are the action targets of tree, from the same build.
+	targets  map[string]actTarget
 	rev      int64
 	actNode  string
 	actErr   error
@@ -164,7 +166,7 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 		for n, c := range ctx.Named {
 			ss.names[c] = n
 		}
-		ss.tree = Tree(ss.root, ss.names)
+		ss.tree, ss.targets = treeAndTargets(ss.root, ss.names)
 	})
 	if rerr != nil {
 		err = rerr

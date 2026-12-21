@@ -44,6 +44,7 @@ import (
 // input would be lost (Validate refuses such inputs in served markup).
 // A Grid child's node carries a "cell" hint, [row, col, rowSpan,
 // colSpan]. A field's hints include its Validate behaviour's FieldHints.
+// A Value or hint that the wire cannot carry (see encodable) is left out.
 func Tree(root gooey.Component, names map[gooey.Component]string) *Node {
 	n, _ := treeAndTargets(root, names)
 	return n

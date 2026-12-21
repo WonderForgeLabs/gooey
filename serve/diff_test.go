@@ -1,7 +1,9 @@
 package serve
 
 import (
+	"fmt"
 	"math"
+	"math/rand/v2"
 	"slices"
 	"testing"
 
@@ -297,5 +299,46 @@ func TestEncodableDropsWhatJSONCannotCarry(t *testing.T) {
 	}
 	if h := copyHints(map[string]any{"f": func() {}}); h != nil {
 		t.Errorf("copyHints kept %v, want nil", h)
+	}
+}
+
+// Diff tracks the child lists itself rather than applying each op to a
+// copy of the tree, so it is checked against Apply over many random
+// edits of a tree with nested lists: removes, inserts, reorders, moves
+// between lists and role changes. Review of #608 (the per-op tree walk).
+func TestDiffApplyRoundTripsRandomEdits(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	gen := func() *Node {
+		var lists []*Node
+		for l := range 3 {
+			var items []*Node
+			for i := range r.IntN(8) {
+				id := fmt.Sprintf("k:%d", r.IntN(30))
+				if slices.ContainsFunc(lists, func(x *Node) bool { return findNode(x, id) != nil }) ||
+					slices.ContainsFunc(items, func(x *Node) bool { return x.ID == id }) {
+					continue
+				}
+				n := item(id)
+				if i%3 == 0 {
+					n.Role = gooey.RoleGroup
+					n.Children = []*Node{nd(id+"/t", gooey.RoleText)}
+				}
+				items = append(items, n)
+			}
+			lists = append(lists, list(fmt.Sprintf("l%d", l), items...))
+		}
+		r.Shuffle(len(lists), func(i, j int) { lists[i], lists[j] = lists[j], lists[i] })
+		return stack(lists...)
+	}
+	for i := range 500 {
+		old, new := gen(), gen()
+		ops := Diff(old, new)
+		got, err := Apply(old, ops)
+		if err != nil {
+			t.Fatalf("case %d: Apply: %v\nops: %+v", i, err, ops)
+		}
+		if dump(t, got) != dump(t, new) {
+			t.Fatalf("case %d: round trip differs\n got %s\nwant %s\nops %+v", i, dump(t, got), dump(t, new), ops)
+		}
 	}
 }

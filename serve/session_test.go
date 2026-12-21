@@ -600,7 +600,7 @@ func sessionOver(t *testing.T, root gooey.Component) *Session {
 	s := &Session{id: "s", disp: gooey.NewDispatcher(), quit: make(chan struct{}), stopped: make(chan struct{}), pending: map[string]markup.Target{}}
 	go s.loop()
 	t.Cleanup(s.Close)
-	if err := s.run(func() { s.root, s.tree = root, Tree(root, nil) }); err != nil {
+	if err := s.run(func() { s.root = root; s.tree, s.targets = treeAndTargets(root, nil) }); err != nil {
 		t.Fatal(err)
 	}
 	return s

@@ -44,26 +44,21 @@ const (
 // removes; then moves and inserts, parent first and by index; then
 // updates. Either tree may be nil.
 //
+// Diff costs O(n) map work plus, per move or insert, the length of the
+// one child list it changes: it tracks the child lists as the ops would
+// leave them rather than applying each op to a copy of the tree.
+//
 // The nodes in the ops share their Value and Hints values with new (and
 // with each other); treat them as read-only. Diff does not change old or
 // new.
 func Diff(old, new *Node) []Op {
 	var ops []Op
-	work := cloneNode(old)
-	emit := func(o Op) {
-		ops = append(ops, o)
-		var err error
-		if work, err = applyOp(work, o); err != nil {
-			panic("serve.Diff: internal error: " + err.Error())
-		}
-	}
-
 	if old == nil || new == nil || old.ID != new.ID || old.Role != new.Role {
 		if old != nil {
-			emit(Op{Op: OpRemove, ID: old.ID})
+			ops = append(ops, Op{Op: OpRemove, ID: old.ID})
 		}
 		if new != nil {
-			emit(Op{Op: OpInsert, Node: cloneNode(new)})
+			ops = append(ops, Op{Op: OpInsert, Node: cloneNode(new)})
 		}
 		return ops
 	}
@@ -91,9 +86,44 @@ func Diff(old, new *Node) []Op {
 		}
 	}
 
+	// kids holds each kept node's child ids as the ops emitted so far
+	// leave them, and at, each kept node's parent there. Only kept
+	// nodes are ever a move's or an insert's parent, and a kept node
+	// only ever sits under a kept parent.
+	kids := map[string][]string{}
+	at := map[string]string{}
+	walk(old, func(n *Node) {
+		if !keep[n.ID] {
+			return
+		}
+		ids := make([]string, len(n.Children))
+		for i, c := range n.Children {
+			ids[i] = c.ID
+			at[c.ID] = n.ID
+		}
+		kids[n.ID] = ids
+	})
+	unlink := func(id string) {
+		p := at[id]
+		i := slices.Index(kids[p], id)
+		kids[p] = slices.Delete(kids[p], i, i+1)
+		delete(at, id)
+	}
+	link := func(id, p string, i int) {
+		kids[p] = slices.Insert(kids[p], i, id)
+		at[id] = p
+	}
+
 	walk(old, func(n *Node) {
 		if !keep[n.ID] && keep[oldParent[n.ID]] {
-			emit(Op{Op: OpRemove, ID: n.ID})
+			ops = append(ops, Op{Op: OpRemove, ID: n.ID})
+			unlink(n.ID)
+		}
+	})
+	newIndex := map[string]int{}
+	walk(new, func(n *Node) {
+		for i, c := range n.Children {
+			newIndex[c.ID] = i
 		}
 	})
 	walk(new, func(n *Node) {
@@ -101,23 +131,25 @@ func Diff(old, new *Node) []Op {
 		if n.ID == new.ID || !keep[p] {
 			return
 		}
-		at := slices.IndexFunc(newNodes[p].Children, func(c *Node) bool { return c == n })
+		i := newIndex[n.ID]
 		if !keep[n.ID] {
-			emit(Op{Op: OpInsert, Parent: p, Index: at, Node: cloneNode(n)})
+			ops = append(ops, Op{Op: OpInsert, Parent: p, Index: i, Node: cloneNode(n)})
+			link(n.ID, p, i)
 			return
 		}
-		_, cur, curAt := locate(work, n.ID)
-		if cur != nil && cur.ID == p && curAt == at {
+		if at[n.ID] == p && i < len(kids[p]) && kids[p][i] == n.ID {
 			return
 		}
-		emit(Op{Op: OpMove, ID: n.ID, Parent: p, Index: at})
+		ops = append(ops, Op{Op: OpMove, ID: n.ID, Parent: p, Index: i})
+		unlink(n.ID)
+		link(n.ID, p, i)
 	})
 	walk(new, func(n *Node) {
 		if !keep[n.ID] {
 			return
 		}
 		if f := changedFields(oldNodes[n.ID], n); len(f) > 0 {
-			emit(Op{Op: OpUpdate, ID: n.ID, Fields: f})
+			ops = append(ops, Op{Op: OpUpdate, ID: n.ID, Fields: f})
 		}
 	})
 	return ops
