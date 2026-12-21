@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Gooey: the web side</title>
+<style>
+  :root { --ink:#1d1b26; --muted:#6b6880; --line:#d9d5e8; --accent:#6c4ce0; --paper:#faf9fd; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:15px/1.45 system-ui, sans-serif; color:var(--ink); background:var(--paper); }
+  header { padding:14px 22px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:baseline; }
+  header b { font-size:16px; } header span { color:var(--muted); font-size:13px; }
+  main { padding:22px; max-width:560px; }
+  .stack { display:flex; flex-direction:column; gap:12px; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  .group { border:1px solid var(--line); border-radius:10px; padding:14px 16px 16px; background:#fff; }
+  .group > .title { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin-bottom:10px; }
+  .text { white-space:pre-wrap; }
+  button { font:inherit; padding:7px 14px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
+  button.secondary { background:#fff; color:var(--accent); }
+  .choice { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .choice button { border:0; border-radius:0; background:#fff; color:var(--ink); }
+  .choice button.on { background:var(--accent); color:#fff; }
+  input[type=text] { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:8px; width:100%; }
+  progress { width:100%; height:10px; accent-color:var(--accent); }
+  .status { color:var(--muted); font-size:13px; }
+  .err { color:#b3261e; font-size:13px; min-height:1.2em; }
+  .unknown { color:#b3261e; font-size:12px; }
+</style>
+</head>
+<body>
+<header><b>Gooey</b><span>the same document as the terminal, drawn from its semantic tree</span></header>
+<main><div id="root"></div><p class="err" id="err"></p></main>
+<script>
+// The whole renderer: each role of the served role set becomes one
+// element. No markup parser; the page only knows the tree.
+const root = document.getElementById('root'), errBox = document.getElementById('err');
+let last = '', focusedName = null;
+
+async function act(node, body) {
+  const r = await fetch('/act', { method:'POST', headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ node: node.ID, name: node.Name, ...body }) });
+  errBox.textContent = r.ok ? '' : await r.text();
+  poll();
+}
+const has = (n, kind, name) => (n.Actions || []).some(a => a.Kind === kind && (!name || a.Name === name));
+
+function draw(n) {
+  const kids = () => (n.Children || []).map(draw);
+  switch (n.Role) {
+    case 'stack': {
+      const d = document.createElement('div');
+      d.className = n.Hints && n.Hints.axis === 'horizontal' ? 'row' : 'stack';
+      d.append(...kids()); return d;
+    }
+    case 'group': {
+      const d = document.createElement('section'); d.className = 'group';
+      if (n.Name) { const t = document.createElement('div'); t.className = 'title'; t.textContent = n.Name; d.append(t); }
+      const inner = document.createElement('div'); inner.className = 'stack'; inner.append(...kids()); d.append(inner);
+      return d;
+    }
+    case 'text': {
+      const p = document.createElement('div'); p.className = 'text';
+      p.textContent = n.Value ?? n.Name ?? '';
+      if (n.ID.endsWith('status')) p.classList.add('status');
+      return p;
+    }
+    case 'button': {
+      const b = document.createElement('button'); b.textContent = n.Name;
+      if (/reset/i.test(n.Name)) b.className = 'secondary';
+      b.disabled = n.States && n.States.Disabled;
+      b.onclick = () => act(n, { invoke: 'Click' });
+      return b;
+    }
+    case 'check': {
+      const l = document.createElement('label'), c = document.createElement('input');
+      c.type = 'checkbox'; c.checked = !!(n.States && n.States.Checked);
+      c.onchange = () => act(n, { value: String(c.checked) });
+      l.append(c, ' ', n.Name); return l;
+    }
+    case 'choice': {
+      const d = document.createElement('div'); d.className = 'choice';
+      const opts = (n.Hints && n.Hints.options) || [];
+      opts.forEach((o, i) => {
+        const b = document.createElement('button'); b.textContent = o;
+        if (i === n.Value) b.className = 'on';
+        b.onclick = () => act(n, { value: String(i) });
+        d.append(b);
+      });
+      return d;
+    }
+    case 'field': {
+      const i = document.createElement('input'); i.type = 'text'; i.value = n.Value ?? '';
+      i.dataset.name = n.ID;
+      i.onchange = () => act(n, { value: i.value });
+      return i;
+    }
+    case 'progress': {
+      const p = document.createElement('progress'); p.max = 100; p.value = Number(n.Value) || 0; return p;
+    }
+    default: {
+      const d = document.createElement('div');
+      if (n.Children) { d.append(...kids()); return d; }
+      d.className = 'unknown'; d.textContent = `(role "${n.Role}" not drawn)`; return d;
+    }
+  }
+}
+
+async function poll() {
+  try {
+    const r = await fetch('/tree'); const j = await r.json();
+    const s = JSON.stringify(j.tree);
+    if (s === last) return;
+    last = s;
+    const a = document.activeElement; focusedName = a && a.dataset ? a.dataset.name : null;
+    root.replaceChildren(draw(j.tree));
+    if (focusedName) { const el = root.querySelector(`[data-name="${focusedName}"]`); if (el) el.focus(); }
+  } catch (e) { errBox.textContent = 'lost the terminal app: ' + e; }
+}
+poll(); setInterval(poll, 300);
+</script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack Gap="1">
+    <Text Name="title">{{.Title}}</Text>
+    <Border Name="order" Title="Order">
+      <VStack Gap="1">
+        <Checkbox Name="rush" Label="Rush delivery" Checked="{{.Rush}}"/>
+        <Segmented Name="size" Options="Small|Medium|Large" Selected="{{.Size}}"/>
+        <TextBox Name="who" Text="{{.Who}}"/>
+        <ProgressBar Name="load" Value="{{.Load}}"/>
+      </VStack>
+    </Border>
+    <HStack Gap="2">
+      <Button Name="add" Content="Add 10%" Click="{{serve:Command `add`}}"/>
+      <Button Name="reset" Content="Reset" Click="{{serve:Command `reset`}}"/>
+    </HStack>
+    <Text Name="status">{{.Status}}</Text>
+  </VStack>
+</Gooey>
