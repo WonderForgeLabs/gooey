@@ -856,6 +856,52 @@ jobs:
           npm ci
           npx tsc -p tsconfig.json
 
+  # The Rust host (hosts/rust, #634): one Cargo workspace, outside the Go
+  # module discovery above. The same steps as eh-homelab/ScadBuddy's `rust`
+  # job: the toolchain comes from rust-toolchain.toml, then fmt, clippy and
+  # the tests, --locked against the committed Cargo.lock.
+  rust:
+    # Compiles wasmtime and cranelift: the 4Gi default tier, as the module
+    # legs use, not small's 2Gi.
+    runs-on: forge-runners-default-vsphere
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: hosts/rust
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      # One pin, rust-toolchain.toml's; the action takes it as an input.
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" | tee -a "$GITHUB_OUTPUT"
+
+      # The action has no release tags, and Dependabot may not move this SHA:
+      # rust-toolchain-pin.yml compares it with master weekly.
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-10
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: hosts/rust
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
+
   image:
     # `modules`, not `test`: an empty matrix leaves `test` SKIPPED, and a
     # skipped dependency would let the image publish on a run that

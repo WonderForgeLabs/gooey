@@ -170,6 +170,17 @@ if the ref is missing. This lived only inside a failure message and a
 `ci.yml` comment until review of #497 pointed out that "a red suite is
 yours" then costs a contributor the attention that rule exists to buy.
 
+The Rust host (`hosts/rust`, [ADR-001](docs/ADR/001-wasm-core-and-rust-host.md))
+is a Cargo workspace, not a Go module, so neither `./...` nor the discovery
+below reaches it. Verify it on its own, as `ci.yml`'s `rust` job does:
+
+```sh
+cd hosts/rust
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+cargo test --workspace --locked
+```
+
 `./...` stops at the module boundary, and every nested module it skips has
 to be run on its own. **Discover them — never enumerate them.** A written
 list of module names is stale the first time someone adds one, and the
@@ -549,7 +560,7 @@ on click. The `fs.FS` seam is what makes `os.DirFS` + watcher (dev) and
 
 **One ordered `input.Event` stream.** Keys and SGR mouse reports arrive
 interleaved on one wire and stay on one ordered stream — ONE channel,
-`evs` (`term/term.go:61`), fed by a single decoder — because two channels
+`evs` (`term/term.go:69`), fed by a single decoder — because two channels
 could reorder them. `FocusManager.Dispatch`
 (`input.go:787`) routes a key in phases, and it **tunnels before it
 bubbles**: every `PreviewKeyHandler` from the root *down* to the focused
@@ -580,7 +591,7 @@ posts a closure (`Dispatcher.Post`, safe anywhere) and the loop runs it
 in the framework will catch a violation.
 
 **No `Screen` teardown may leave a goroutine reading the terminal.**
-`Screen.Restore` (`term/term.go:272`) restores modes, closes the tty, then
+`Screen.Restore` (`term/term.go:286`) restores modes, closes the input (on WASI it stops the read loop and leaves stdin open, `term/term_wasip1.go`), then
 **joins** the decoder while draining its channel, bounded by
 `term.DecoderTimeout`, with `Screen.DecoderLeaked` as the tripwire.
 
@@ -865,7 +876,7 @@ case, joining a subprocess `Wait()` rather than a ticker.
 **Never call `Fd()` on the tty.** `os.File.Fd()` puts the file in blocking
 mode and removes it from Go's netpoller; after that a pending `Read` is an
 uninterruptible syscall that `Close` cannot cancel, and `SetReadDeadline`
-fails with `ErrNoDeadline`. `Screen.control` (`term/term.go:104`) routes
+fails with `ErrNoDeadline`. `Screen.control` (`term/term.go:124`) routes
 every ioctl through `SyscallConn().Control` for exactly this reason. The
 bug record, including the A/B evidence and the ordering subtlety that made
 it look intermittent, is `docs/specs/2026-08-10-tty-read-lifecycle.md`.
