@@ -1,0 +1,19 @@
+package gooey:mirror@0.1.0;
+
+// What a mirror client may ask of the host that runs it: the running app's
+// semantic tree, and the way back for every key and click. The host is the
+// only part that reaches the network.
+interface remote {
+  // The app's live tree as JSON (sidebyside's /tree shape).
+  tree: func() -> result<string, string>;
+  // Key events in Gooey gesture syntax ("a", "tab", "shift+tab", "ctrl+n").
+  keys: func(gestures: list<string>) -> result<_, string>;
+  // A press and a release at a cell of the app's own layout.
+  click: func(x: s32, y: s32) -> result<_, string>;
+}
+
+world console-client {
+  import remote;
+  // The host runs the client by calling run; Gooey's loop runs inside it.
+  export wasi:cli/run@0.2.12;
+}
