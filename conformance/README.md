@@ -143,8 +143,9 @@ present with no case set clears the value. The reference is
 
 `want.acts.json` has the act for each tap, in order. A client sends
 `node_id` and its action, and sets `revision_seen` to the revision it
-holds; the suite does not compare that field. The Go test sends every act
-to a fresh server and checks that it accepts it.
+holds; the suite does not compare that field. The Go test sends every act,
+in order, to one fresh session and checks that the server accepts it: it
+answers with a diff, not an error and not a `stale_snapshot`.
 
 `refuse-unknown-role` is a client case that is not made by the server: a
 `snapshot.json` that has a role outside the role set, and

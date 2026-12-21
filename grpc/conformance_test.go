@@ -3,8 +3,8 @@ package grpc
 // The served-UI conformance suite. Its fixtures are in ../conformance
 // (see its README.md): the server cases run through ServeServer and
 // compare with golden wire messages, and the client cases are data a
-// React or MAUI client replays. `go test ./grpc -run Conformance -update`
-// rewrites every golden.
+// React or MAUI client replays.
+// `go test ./grpc -run 'Conformance|ClientFixtures' -update` rewrites every golden.
 
 import (
 	"bytes"
@@ -724,8 +724,16 @@ func checkTaps(t *testing.T, dir string) {
 		default:
 			t.Errorf("tap %d: unknown gesture %q", i, tp.Gesture)
 		}
-		if _, err := srv.Act(context.Background(), &servev1.ActRequest{SessionId: resp.SessionId, Act: a}); err != nil {
+		// A stale_snapshot comes back with no error, so accepted means a
+		// diff. A tap that only runs a host command moves no revision.
+		ar, err := srv.Act(context.Background(), &servev1.ActRequest{SessionId: resp.SessionId, Act: a})
+		switch {
+		case err != nil:
 			t.Errorf("tap %d: the server refused its act %v: %v", i, a, err)
+		case ar.GetStaleSnapshot() != nil:
+			t.Errorf("tap %d: the server answered its act %v with a stale snapshot and applied nothing", i, a)
+		case ar.GetDiff() == nil:
+			t.Errorf("tap %d: the server answered its act %v with no diff: %v", i, a, ar)
 		}
 	}
 }
