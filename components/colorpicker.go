@@ -143,6 +143,24 @@ func (p *ColorPicker) Adjust(delta int) {
 
 func (p *ColorPicker) selectChannel(ch int) { p.chanProp().Set(clamp(ch, 0, 2)) }
 
+// Semantics reports the picker as a "color" node (beyond role set v1;
+// side-by-side spike): its value as #rrggbb, the selected channel, each
+// channel's value, and where its bars sit, so a client can draw it and
+// send a click to the right cell.
+func (p *ColorPicker) Semantics() gooey.Semantics {
+	c := p.Color()
+	return gooey.Semantics{
+		Role:  "color",
+		Value: p.Hex(),
+		Hints: map[string]any{
+			"channel": p.Channel(),
+			"r":       int(c.R), "g": int(c.G), "b": int(c.B),
+			"labelW": pickerLabelW,
+			"barW":   p.barWidth(),
+		},
+	}
+}
+
 func (p *ColorPicker) Measure(avail gooey.Size) gooey.Size {
 	return gooey.Size{W: min(pickerPrefW, avail.W), H: min(pickerRows, avail.H)}
 }

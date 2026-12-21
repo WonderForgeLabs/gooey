@@ -32,6 +32,14 @@
   .caret { display:inline-block; width:2px; height:1.1em; background:var(--ink); vertical-align:text-bottom; margin:0 -1px; animation:blink 1s steps(1) infinite; }
   .sel { background:#d6ccff; }
   @keyframes blink { 50% { opacity:0; } }
+  .picker { display:flex; flex-direction:column; gap:6px; padding:4px; }
+  .prow { display:flex; align-items:center; gap:10px; }
+  .plabel { width:14px; color:var(--muted); } .psel .plabel { color:var(--ink); font-weight:700; }
+  .pbar { position:relative; flex:1; height:14px; border-radius:7px; cursor:pointer; }
+  .psel .pbar { box-shadow:0 0 0 2px var(--accent); }
+  .pmark { position:absolute; top:-3px; width:4px; height:20px; margin-left:-2px; background:#fff; border:1px solid #1d1b26; border-radius:2px; }
+  .pval { width:64px; text-align:right; font-variant-numeric:tabular-nums; color:var(--muted); }
+  .pswatch { flex:1; height:22px; border-radius:6px; border:1px solid var(--line); }
   .err { color:#b3261e; font-size:13px; min-height:1.2em; }
 </style>
 </head>
@@ -53,7 +61,19 @@ const clickAt = (x, y) => post('/click', { x, y });
 const clickNode = n => n.bounds && clickAt(n.bounds.X + Math.floor(n.bounds.W / 2), n.bounds.Y + Math.floor(n.bounds.H / 2));
 
 const caret = () => { const c = document.createElement('span'); c.className = 'caret'; return c; };
+// The app's own resolved style for this element: its colours, bold, dim.
+function applyStyle(el, n) {
+  const st = n.style; if (!st) return;
+  let fg = st.fg, bg = st.bg;
+  if (st.reverse) [fg, bg] = [bg || '#1d1b26', fg || '#faf9fd'];
+  if (fg) el.style.color = fg;
+  if (bg) el.style.background = bg;
+  if (st.bold) el.style.fontWeight = '700';
+  if (st.dim) el.style.opacity = '.65';
+  if (st.underline) el.style.textDecoration = 'underline';
+}
 function mark(el, n) {
+  applyStyle(el, n);
   if (n.focused) el.classList.add('focused');
   if (n.hovered) el.classList.add('hovered');
   return el;
@@ -106,6 +126,26 @@ function draw(n) {
       });
       if (n.focused && !sel && at >= v.length) f.append(caret());
       f.onclick = () => clickNode(n); return mark(f, n);
+    }
+    case 'color': {
+      // The app's picker: three bars, each a gradient of one channel with the
+      // others held, a marker at its value; the selected channel is bold. A
+      // click lands on the same fraction of the app's own bar.
+      const h = n.hints || {}, rgb = [h.r, h.g, h.b], d = div('picker');
+      ['R', 'G', 'B'].forEach((name, ch) => {
+        const row = div('prow' + (ch === h.channel ? ' psel' : ''));
+        const lo = rgb.slice(), hi = rgb.slice(); lo[ch] = 0; hi[ch] = 255;
+        const bar = div('pbar'); bar.style.background = `linear-gradient(90deg, rgb(${lo}), rgb(${hi}))`;
+        const m = div('pmark'); m.style.left = (rgb[ch] / 255 * 100) + '%'; bar.append(m);
+        bar.onclick = e => {
+          const r = bar.getBoundingClientRect(), f = Math.min(1, Math.max(0, (e.clientX - r.left) / r.width));
+          if (n.bounds) clickAt(n.bounds.X + h.labelW + Math.round(f * Math.max(0, h.barW - 1)), n.bounds.Y + ch);
+        };
+        row.append(div('plabel', name), bar, div('pval', String(rgb[ch])));
+        d.append(row);
+      });
+      const sw = div('pswatch'); sw.style.background = n.value; d.append(div('prow', sw, div('pval', n.value)));
+      return mark(d, n);
     }
     case 'progress': {
       const pct = Math.max(0, Math.min(100, Number(n.value) || 0));

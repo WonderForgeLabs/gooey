@@ -59,15 +59,59 @@ type node struct {
 	Bounds  *gooey.Rect    `json:"bounds,omitempty"`
 	// Caret and Selection are a TextBox's edit state, in runes, so the
 	// browser draws them where Gooey has them.
-	Caret     *int    `json:"caret,omitempty"`
+	Caret *int `json:"caret,omitempty"`
+	// Style is the style the app draws this element with, resolved.
+	Style     *style  `json:"style,omitempty"`
 	Selection *[2]int `json:"selection,omitempty"`
 	Children  []*node `json:"children,omitempty"`
+}
+
+// style is a resolved render.Style; a colour is "#rrggbb", or empty for
+// the terminal's default.
+type style struct {
+	Fg        string `json:"fg,omitempty"`
+	Bg        string `json:"bg,omitempty"`
+	Bold      bool   `json:"bold,omitempty"`
+	Dim       bool   `json:"dim,omitempty"`
+	Underline bool   `json:"underline,omitempty"`
+	Reverse   bool   `json:"reverse,omitempty"`
+}
+
+func hexOf(c render.Color) string {
+	if !c.Set {
+		return ""
+	}
+	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
+}
+
+// styleOf is the resolved style of the components that carry one.
+func styleOf(c gooey.Component) *style {
+	var p *prop.Property[render.Style]
+	switch x := c.(type) {
+	case *components.Text:
+		p = x.Style
+	case *components.Button:
+		p = x.Style
+	case *components.Checkbox:
+		p = x.Style
+	case *components.Border:
+		p = x.Style
+	}
+	if p == nil {
+		return nil
+	}
+	st := p.Get()
+	if st == (render.Style{}) {
+		return nil
+	}
+	return &style{Fg: hexOf(st.Fg), Bg: hexOf(st.Bg), Bold: st.Bold, Dim: st.Dim, Underline: st.Underline, Reverse: st.Reverse}
 }
 
 // mirror walks the live tree. UI goroutine only.
 func mirror(c gooey.Component, names map[gooey.Component]string, fm *gooey.FocusManager) *node {
 	s := gooey.SemanticsOf(c)
 	n := &node{Name: names[c], Role: string(s.Role), Label: s.Name, Value: s.Value, States: s.States, Hints: s.Hints}
+	n.Style = styleOf(c)
 	n.Focused = fm.Focused() == c
 	n.Hovered = fm.Hovered() == c
 	if b, ok := c.(gooey.Bounded); ok {
@@ -100,6 +144,7 @@ func main() {
 	rush := prop.NewSource(false)
 	size := prop.NewSource(1)
 	load := prop.NewSource(30)
+	accent := prop.NewSource(render.RGB(240, 160, 32))
 	var app *gooey.App
 	ctx := &markup.Context{
 		Values: map[string]any{
@@ -111,10 +156,16 @@ func main() {
 				}
 				return ""
 			}),
-			"Add":   gooey.Command(func() { load.Set(min(100, load.Get()+10)) }),
-			"Reset": gooey.Command(func() { load.Set(0) }),
+			"Accent":     accent,
+			"AccentHex":  prop.NewComputed(func() string { return hexOf(accent.Get()) }),
+			"TitleStyle": prop.NewComputed(func() render.Style { return render.Style{Fg: accent.Get(), Bold: true} }),
+			"Add":        gooey.Command(func() { load.Set(min(100, load.Get()+10)) }),
+			"Reset":      gooey.Command(func() { load.Set(0) }),
 		},
-		Styles: map[string]render.Style{},
+		Styles: map[string]render.Style{
+			"dim":  {Fg: render.RGB(140, 136, 160)},
+			"good": {Fg: render.RGB(90, 200, 140)},
+		},
 	}
 	// The web side's address, with a token made for this run. Every request
 	// must carry the token; the console shows the URL.

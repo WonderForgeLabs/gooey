@@ -42,18 +42,55 @@ type node struct {
 	Focused   bool           `json:"focused"`
 	Bounds    *rect          `json:"bounds"`
 	Caret     *int           `json:"caret"`
+	Style     *nodeStyle     `json:"style"`
 	Selection *[2]int        `json:"selection"`
 	Children  []*node        `json:"children"`
 }
 
-// target is where a click on a drawn element lands in the app's layout.
-type target struct{ x, y int }
+// nodeStyle is the app's resolved style for an element.
+type nodeStyle struct {
+	Fg, Bg                        string
+	Bold, Dim, Underline, Reverse bool
+}
+
+// target is where a click on a drawn element lands in the app's layout. A
+// bar target maps the click's fraction across this client's bar onto the
+// app's bar (x0, w) on row y.
+type target struct {
+	x, y int
+	bar  bool
+	x0   int
+	w    int
+	barW int // this client's bar width, in cells
+}
+
+func parseHex(h string) render.Color {
+	var r, g, b uint8
+	if _, err := fmt.Sscanf(h, "#%02x%02x%02x", &r, &g, &b); err != nil {
+		return render.Color{}
+	}
+	return render.RGB(r, g, b)
+}
+
+// own registers the app's style for n under a fresh name and returns it,
+// or base when the app gives n no style.
+func (v *view) own(n *node, base string) string {
+	if n.Focused || n.Style == nil {
+		return style(n, base)
+	}
+	v.n++
+	k := fmt.Sprintf("s%d", v.n)
+	st := n.Style
+	v.styles[k] = render.Style{Fg: parseHex(st.Fg), Bg: parseHex(st.Bg), Bold: st.Bold, Dim: st.Dim, Underline: st.Underline, Reverse: st.Reverse}
+	return k
+}
 
 // view is one built screen: the markup, its values, and the click target
 // of each named element.
 type view struct {
 	src     strings.Builder
 	values  map[string]any
+	styles  map[string]render.Style
 	targets map[string]target
 	n       int
 }
@@ -78,7 +115,7 @@ func center(b *rect) *target {
 	if b == nil {
 		return nil
 	}
-	return &target{b.X + b.W/2, b.Y + b.H/2}
+	return &target{x: b.X + b.W/2, y: b.Y + b.H/2}
 }
 
 func style(n *node, base string) string {
@@ -122,13 +159,51 @@ func (v *view) draw(n *node) {
 		if n.Name == "hint" || n.Name == "url" {
 			st = "dim"
 		}
-		fmt.Fprintf(w, `<Text Name="%s" Style="%s">%s</Text>`, v.name(center(n.Bounds)), style(n, st), v.text(s))
+		fmt.Fprintf(w, `<Text Name="%s" Style="%s">%s</Text>`, v.name(center(n.Bounds)), v.own(n, st), v.text(s))
+	case "color":
+		// The app's picker: a row per channel, a bar of this client's own
+		// width, the selected channel marked; then a swatch of the colour.
+		const barW = 24
+		ch, _ := n.Hints["channel"].(float64)
+		labelW, _ := n.Hints["labelW"].(float64)
+		appBarW, _ := n.Hints["barW"].(float64)
+		w.WriteString(`<VStack Gap="0">`)
+		for i, name := range []string{"r", "g", "b"} {
+			val, _ := n.Hints[name].(float64)
+			fill := int(val) * barW / 255
+			bar := strings.Repeat("█", fill) + strings.Repeat("░", barW-fill)
+			c := [3]uint8{}
+			c[i] = uint8(val)
+			v.n++
+			k := fmt.Sprintf("s%d", v.n)
+			v.styles[k] = render.Style{Fg: render.RGB(max(c[0], 40), max(c[1], 40), max(c[2], 40))}
+			label := strings.ToUpper(name) + " "
+			lst := "dim"
+			if int(ch) == i {
+				lst = "plain-focus"
+				if !n.Focused {
+					lst = "plain"
+				}
+			}
+			var t *target
+			if n.Bounds != nil {
+				t = &target{bar: true, x0: n.Bounds.X + int(labelW), w: int(appBarW), y: n.Bounds.Y + i, barW: barW}
+			}
+			fmt.Fprintf(w, `<HStack Gap="0"><Text Style="%s">%s</Text><Text Name="%s" Style="%s">%s</Text><Text Style="dim">%s</Text></HStack>`,
+				lst, v.text(label), v.name(t), k, v.text(bar), v.text(fmt.Sprintf(" %3d", int(val))))
+		}
+		hex, _ := n.Value.(string)
+		v.n++
+		sw := fmt.Sprintf("s%d", v.n)
+		v.styles[sw] = render.Style{Bg: parseHex(hex)}
+		fmt.Fprintf(w, `<HStack Gap="1"><Text Style="%s">%s</Text><Text Style="dim">%s</Text></HStack>`, sw, v.text(strings.Repeat(" ", 12)), v.text(hex))
+		w.WriteString(`</VStack>`)
 	case "check":
 		box := "[ ]"
 		if n.States["Checked"] == true {
 			box = "[x]"
 		}
-		fmt.Fprintf(w, `<Text Name="%s" Style="%s">%s</Text>`, v.name(center(n.Bounds)), style(n, "plain"), v.text(box+" "+n.Label))
+		fmt.Fprintf(w, `<Text Name="%s" Style="%s">%s</Text>`, v.name(center(n.Bounds)), v.own(n, "plain"), v.text(box+" "+n.Label))
 	case "choice":
 		w.WriteString(`<HStack Gap="0">`)
 		opts, _ := n.Hints["options"].([]any)
@@ -152,7 +227,7 @@ func (v *view) draw(n *node) {
 			// The app draws " A │ B │ C": the middle of option i's cells.
 			var t *target
 			if n.Bounds != nil {
-				t = &target{x + 1 + len(label)/2, n.Bounds.Y}
+				t = &target{x: x + 1 + len(label)/2, y: n.Bounds.Y}
 			}
 			fmt.Fprintf(w, `<Text Name="%s" Style="%s">%s</Text>`, v.name(t), st, v.text(" "+label+" "))
 			if i < len(opts)-1 {
@@ -263,7 +338,13 @@ func (r *root) HandleMouse(ev input.MouseEvent) bool {
 		}
 	}
 	if t, ok := r.targets[best]; ok {
-		if res := gooey_mirror_remote.Click(int32(t.x), int32(t.y)); res.IsErr() {
+		x, y := t.x, t.y
+		if t.bar {
+			rc := r.named[best].(gooey.Bounded).Bounds()
+			f := float64(ev.X-rc.X) / float64(max(1, t.barW-1))
+			x, y = t.x0+int(f*float64(max(0, t.w-1))+0.5), t.y
+		}
+		if res := gooey_mirror_remote.Click(int32(x), int32(y)); res.IsErr() {
 			status = res.Err()
 		}
 		r.nudge()
@@ -281,7 +362,10 @@ func (r *root) nudge() {
 var status string
 
 func build(t *node, poke chan struct{}) (*root, error) {
-	v := &view{values: map[string]any{}, targets: map[string]target{}}
+	v := &view{values: map[string]any{}, styles: map[string]render.Style{}, targets: map[string]target{}}
+	for k, st := range styles {
+		v.styles[k] = st
+	}
 	v.src.WriteString(`<Gooey><VStack Gap="1">`)
 	v.draw(t)
 	note := "mirror client (WASM in a Rust host): every key and click goes to the app · ctrl+c quits"
@@ -290,7 +374,7 @@ func build(t *node, poke chan struct{}) (*root, error) {
 	}
 	fmt.Fprintf(&v.src, `<Text Style="dim">%s</Text>`, v.text(note))
 	v.src.WriteString(`</VStack></Gooey>`)
-	ctx := &markup.Context{Values: v.values, Styles: styles}
+	ctx := &markup.Context{Values: v.values, Styles: v.styles}
 	c, err := markup.Build([]byte(v.src.String()), ctx)
 	if err != nil {
 		return nil, err
