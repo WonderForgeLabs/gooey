@@ -1,0 +1,118 @@
+//! Runs the player component (`hosts/player`): Gooey's core built by
+//! componentize-go, exporting `wasi:cli/run` and importing
+//! `gooey:host/process` (the world `player` in `hosts/wit`).
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
+use wasmtime::error::Context;
+use wasmtime::{Config, Engine, Result, Store};
+use wasmtime_wasi::cli::AsyncStdinStream;
+use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
+
+use crate::process::{Handoff, ProcessHost};
+
+wasmtime::component::bindgen!({ path: "../../wit", world: "player" });
+
+/// The most stack wasm code may use. Gooey overflows wasmtime's default
+/// (measured; `docs/plans/2026-12-21-gooey-runner-m1.md`, Global
+/// Constraints).
+const MAX_WASM_STACK: usize = 8 << 20;
+/// Wasmtime refuses a `MAX_WASM_STACK` above this.
+const ASYNC_STACK: usize = 16 << 20;
+/// The thread the component runs on. In a sync store wasm runs on the
+/// calling thread's stack, and exhausting that stack aborts the process
+/// rather than trapping, so no `Drop` runs and the terminal stays raw.
+/// This is room for `MAX_WASM_STACK` and the host calls below it.
+const THREAD_STACK: usize = 16 << 20;
+
+/// What the host gives the player. It sees these arguments and variables
+/// and no others, and `dir` read-only as `/`.
+pub struct PlayerOptions {
+    /// The player's argv: `[player, "/<file>"]` runs a document,
+    /// `[player, "--check", "/<file>"]` only loads it.
+    pub args: Vec<String>,
+    pub env: Vec<(String, String)>,
+    /// Mapped to the player's `/`.
+    pub dir: PathBuf,
+    /// `Some` grants `gooey:host/process` ([`ProcessHost::processes`]).
+    pub processes: Option<Arc<dyn Handoff>>,
+    /// The player's stdin. `None` inherits this process's.
+    pub stdin: Option<AsyncStdinStream>,
+}
+
+/// The store's data: WASI's state and the `gooey:host` imports'.
+struct PlayerState {
+    ctx: WasiCtx,
+    table: ResourceTable,
+    process: ProcessHost,
+}
+
+impl WasiView for PlayerState {
+    fn ctx(&mut self) -> WasiCtxView<'_> {
+        WasiCtxView {
+            ctx: &mut self.ctx,
+            table: &mut self.table,
+        }
+    }
+}
+
+/// Runs `component` (the player, binary) with stdout and stderr inherited
+/// from this process, on a thread of its own, and returns its exit code:
+/// the code it passed to `exit`, 0 when `run` returned `ok`, 1 when it
+/// returned `err`. A trap is an `Err`.
+pub fn run_player(component: &[u8], opts: PlayerOptions) -> Result<i32> {
+    std::thread::scope(|s| {
+        let player = std::thread::Builder::new()
+            .name("gooey-player".into())
+            .stack_size(THREAD_STACK)
+            .spawn_scoped(s, move || run_here(component, opts))
+            .context("starting the player's thread")?;
+        player
+            .join()
+            .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    })
+}
+
+fn run_here(component: &[u8], opts: PlayerOptions) -> Result<i32> {
+    let mut config = Config::new();
+    config.async_stack_size(ASYNC_STACK);
+    config.max_wasm_stack(MAX_WASM_STACK);
+    let engine = Engine::new(&config)?;
+    let component = Component::new(&engine, component).context("loading the player component")?;
+
+    let mut linker: Linker<PlayerState> = Linker::new(&engine);
+    wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
+    Player::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| &mut s.process)?;
+
+    let mut wasi = WasiCtxBuilder::new();
+    wasi.inherit_stdout().inherit_stderr().args(&opts.args);
+    match opts.stdin {
+        Some(s) => wasi.stdin(s),
+        None => wasi.inherit_stdin(),
+    };
+    for (k, v) in &opts.env {
+        wasi.env(k, v);
+    }
+    crate::preopen(&mut wasi, &opts.dir)?;
+    let state = PlayerState {
+        ctx: wasi.build(),
+        table: ResourceTable::new(),
+        process: ProcessHost {
+            root: opts.dir,
+            processes: opts.processes,
+        },
+    };
+    let mut store = Store::new(&engine, state);
+
+    let player = Player::instantiate(&mut store, &component, &linker)?;
+    match player.wasi_cli_run().call_run(&mut store) {
+        Ok(Ok(())) => Ok(0),
+        Ok(Err(())) => Ok(1),
+        Err(e) => match e.downcast_ref::<I32Exit>() {
+            Some(exit) => Ok(exit.0),
+            None => Err(e),
+        },
+    }
+}

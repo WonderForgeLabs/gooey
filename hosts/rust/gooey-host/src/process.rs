@@ -1,20 +1,12 @@
-//! `gooey_host.process_run`: a module runs a program on the host, attached
-//! to the host's terminal, and waits for it. Go's side is the `host`
-//! package (`host/run_wasip1.go`), which keeps the answer codes below in
-//! step.
+//! `gooey:host/process` (`hosts/wit/world.wit`): the player runs a program
+//! on the host, attached to the host's terminal, and waits for it. Go's
+//! side is the `host` package's runner (`host.SetRunner`).
 
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 
-use wasmtime::error::Context;
-use wasmtime::{Caller, Linker, Result};
-
-use crate::HostState;
-
-pub const OK: u32 = 0;
-pub const REFUSED: u32 = 1;
-pub const NOT_STARTED: u32 = 2;
-pub const BAD_REQUEST: u32 = 3;
+use crate::player::gooey::host::process::{Host, RunError};
 
 /// Gives the terminal to a child process and takes it back.
 pub trait Handoff: Send + Sync {
@@ -24,68 +16,40 @@ pub trait Handoff: Send + Sync {
     fn after(&self);
 }
 
-pub(crate) fn add_to_linker(linker: &mut Linker<HostState>) -> Result<()> {
-    linker.func_wrap("gooey_host", "process_run", process_run)?;
-    Ok(())
+/// The state `process.run` needs.
+pub struct ProcessHost {
+    /// The host directory that is the guest's `/`.
+    pub root: PathBuf,
+    /// `Some` grants process launching (a whole-capability grant,
+    /// ADR-001's v0): the guest may run any program on the host, in `root`
+    /// or below it. The handoff gives the terminal to each child and takes
+    /// it back. `None` refuses every call.
+    pub processes: Option<Arc<dyn Handoff>>,
 }
 
-/// `process_run(req, req_len, exit_ptr) -> answer`. The request is the
-/// directory, the program and its arguments, each ended by a NUL byte.
-fn process_run(
-    mut caller: Caller<'_, HostState>,
-    req: u32,
-    req_len: u32,
-    exit_ptr: u32,
-) -> Result<u32> {
-    let Some(handoff) = caller.data().processes.clone() else {
-        return Ok(REFUSED);
-    };
-    let memory = caller
-        .get_export("memory")
-        .and_then(|e| e.into_memory())
-        .context("the module exports no memory")?;
-    let mut buf = vec![0u8; req_len as usize];
-    memory.read(&caller, req as usize, &mut buf)?;
+impl Host for ProcessHost {
+    fn run(&mut self, dir: String, argv: Vec<String>) -> Result<i32, RunError> {
+        let Some(handoff) = self.processes.clone() else {
+            return Err(RunError::Refused);
+        };
+        let Some(host) = host_dir(&self.root, &dir) else {
+            return Err(RunError::BadRequest(format!(
+                "{dir:?} is not an absolute path inside the module's root"
+            )));
+        };
+        let Some((program, args)) = argv.split_first().filter(|(p, _)| !p.is_empty()) else {
+            return Err(RunError::BadRequest("argv names no program".into()));
+        };
 
-    let Some((dir, argv)) = parse_request(&buf) else {
-        return Ok(BAD_REQUEST);
-    };
-    let Some(dir) = caller
-        .data()
-        .root
-        .as_deref()
-        .and_then(|root| host_dir(root, &dir))
-    else {
-        return Ok(BAD_REQUEST);
-    };
+        handoff.before();
+        let status = Command::new(program).args(args).current_dir(&host).status();
+        handoff.after();
 
-    handoff.before();
-    let status = Command::new(&argv[0])
-        .args(&argv[1..])
-        .current_dir(&dir)
-        .status();
-    handoff.after();
-
-    let Ok(status) = status else {
-        return Ok(NOT_STARTED);
-    };
-    let code = exit_code(status);
-    memory.write(&mut caller, exit_ptr as usize, &code.to_le_bytes())?;
-    Ok(OK)
-}
-
-/// Splits a request into its directory and a non-empty argv.
-pub fn parse_request(buf: &[u8]) -> Option<(String, Vec<String>)> {
-    let body = buf.strip_suffix(&[0])?;
-    let mut parts = body
-        .split(|b| *b == 0)
-        .map(|p| String::from_utf8(p.to_vec()).ok());
-    let dir = parts.next()??;
-    let argv: Vec<String> = parts.collect::<Option<_>>()?;
-    if argv.is_empty() || argv[0].is_empty() {
-        return None;
+        match status {
+            Ok(status) => Ok(exit_code(status)),
+            Err(e) => Err(RunError::NotStarted(format!("{program}: {e}"))),
+        }
     }
-    Some((dir, argv))
 }
 
 /// Maps an absolute path in the module's file system (where `/` is
