@@ -17,8 +17,9 @@ import (
 
 // actionToast is the Go-side template every test here uses: the toast's
 // Text, an Undo button bound to the toast's "Undo" value and a close
-// button bound to its built-in dismiss command. seen records the values
-// each toast was built against.
+// button bound to its built-in dismiss command, with esc bound to its
+// built-in _unfocus command the way a template opts into esc. seen
+// records the values each toast was built against.
 type actionToast struct {
 	seen []map[string]any
 	undo []*Button
@@ -30,15 +31,21 @@ func (a *actionToast) build(values map[string]any, _ func(gooey.Action) gooey.Ac
 	undo, _ := values["Undo"].(gooey.Action)
 	u := &Button{Content: Str("Undo"), Click: undo}
 	a.undo = append(a.undo, u)
-	return &HStack{Gap: 1, Children: []gooey.Component{
+	box := &HStack{Gap: 1, Children: []gooey.Component{
 		&Text{Content: Str(text)},
 		u,
 		&Button{Content: Str("x"), Click: values[ToastDismissKey].(gooey.Action)},
-	}}, nil
+	}}
+	box.Attach(&gooey.KeyBinding{Gesture: input.Named(input.KeyEsc), Command: values[ToastUnfocusKey].(gooey.Action)})
+	return box, nil
 }
 
+// altN is the key the tests bind FocusCommand to. The host claims none.
+var altN = input.KeyEvent{Key: input.KeyRune, Rune: 'n', Mods: input.ModAlt}
+
 // actionPage is a page whose first row is page content, with one page
-// button (the focus stop focus starts on) and a host with the template.
+// button (the focus stop focus starts on), a host with the template, and
+// the page's own binding of alt+n to the host's FocusCommand.
 func actionPage(w, h int, hostFirst bool) (*ToastHost, *actionToast, *Button, *Text, *Canvas) {
 	tmpl := &actionToast{}
 	host := &ToastHost{Template: tmpl.build}
@@ -49,7 +56,9 @@ func actionPage(w, h int, hostFirst bool) (*ToastHost, *actionToast, *Button, *T
 	if hostFirst {
 		kids = []gooey.Component{host, content, edit}
 	}
-	return host, tmpl, edit, content, &Canvas{Children: kids}
+	page := &Canvas{Children: kids}
+	page.Attach(&gooey.KeyBinding{Gesture: altN, Command: host.FocusCommand()})
+	return host, tmpl, edit, content, page
 }
 
 // A template builds each toast against ITS OWN values: the ones ShowWith
@@ -303,11 +312,12 @@ func TestAPausedToastOutlivesItsOriginalDeadline(t *testing.T) {
 	}
 }
 
-// The keyboard, jump in first: a toast never takes focus on its own; the
-// FocusGesture moves focus into the newest toast; focus inside pauses the
-// timer; esc gives focus back and resumes it; and running the toast's
-// action from the keyboard dismisses it and gives focus back too.
-func TestTheFocusGestureJumpsInAndEscGivesFocusBack(t *testing.T) {
+// The keyboard, jump in first: a toast never takes focus on its own; a
+// page key bound to FocusCommand moves focus into the newest toast; focus
+// inside pauses the timer; esc, bound by the template to _unfocus, gives
+// focus back and resumes it; and running the toast's action from the
+// keyboard dismisses it and gives focus back too.
+func TestFocusCommandJumpsInAndUnfocusGivesFocusBack(t *testing.T) {
 	host, tmpl, edit, _, page := actionPage(40, 5, false)
 	c := gooey.NewComposer(page, 40, 5)
 	c.Frame()
@@ -315,8 +325,8 @@ func TestTheFocusGestureJumpsInAndEscGivesFocusBack(t *testing.T) {
 	if m.Focused() != gooey.Component(edit) {
 		t.Fatalf("focus starts on %T, want the page's Edit button", m.Focused())
 	}
-	if c.HandleKey(DefaultToastFocusGesture) {
-		t.Fatal("the focus gesture was consumed with no toast up; it must fall through")
+	if c.HandleKey(altN) {
+		t.Fatal("alt+n was consumed with no toast up; FocusCommand's condition must let it through")
 	}
 
 	undone := 0
@@ -329,11 +339,11 @@ func TestTheFocusGestureJumpsInAndEscGivesFocusBack(t *testing.T) {
 		t.Fatal("the toast is paused before anything pointed at it or focused it")
 	}
 
-	if !c.HandleKey(DefaultToastFocusGesture) {
+	if !c.HandleKey(altN) {
 		t.Fatal("alt+n with a toast up was not consumed")
 	}
 	if m.Focused() != gooey.Component(tmpl.undo[0]) {
-		t.Fatalf("the focus gesture focused %T, want the toast's first focus stop", m.Focused())
+		t.Fatalf("FocusCommand focused %T, want the toast's first focus stop", m.Focused())
 	}
 	if !toast.paused {
 		t.Fatal("focus inside the toast did not pause its timer")
@@ -358,7 +368,7 @@ func TestTheFocusGestureJumpsInAndEscGivesFocusBack(t *testing.T) {
 	}
 	c.HandleKey(input.Named(input.KeyEsc))
 
-	c.HandleKey(DefaultToastFocusGesture)
+	c.HandleKey(altN)
 	c.HandleKey(input.Named(input.KeyEnter))
 	if undone != 1 || len(host.toasts) != 0 {
 		t.Fatalf("enter on Undo ran it %d times and left %d toasts", undone, len(host.toasts))
@@ -368,20 +378,43 @@ func TestTheFocusGestureJumpsInAndEscGivesFocusBack(t *testing.T) {
 	}
 }
 
-// A custom gesture replaces the default; the default then falls through.
-func TestFocusGestureIsTheHosts(t *testing.T) {
-	host, tmpl, _, _, page := actionPage(40, 5, false)
-	host.FocusGesture = input.KeyEvent{Key: input.KeyRune, Rune: 't', Mods: input.ModAlt}
+// The host claims no key of its own: with no binding on the page, alt+n
+// does nothing even with a toast up. And FocusCommand's condition is "a
+// toast with a focus stop is up": a plain bar has none, so it stays
+// false, and it follows shows and dismissals.
+func TestTheHostClaimsNoKeyAndItsCommandsFollowTheToasts(t *testing.T) {
+	tmpl := &actionToast{}
+	host := &ToastHost{Template: tmpl.build}
+	edit := &Button{Content: Str("Edit")}
+	page := &Canvas{Children: []gooey.Component{edit, host}}
 	c := gooey.NewComposer(page, 40, 5)
 	c.Frame()
 	host.ShowWith(nil)
 	c.Frame()
-	if c.HandleKey(DefaultToastFocusGesture) {
-		t.Fatal("the default gesture still jumped in after the host set its own")
+	if c.HandleKey(altN) {
+		t.Fatal("alt+n was consumed with no binding on the page; the host must claim no key")
 	}
-	c.HandleKey(host.FocusGesture)
-	if c.Focus().Focused() != gooey.Component(tmpl.undo[0]) {
-		t.Fatalf("the host's gesture focused %T, want the toast", c.Focus().Focused())
+
+	plain := &ToastHost{}
+	focus, all := plain.FocusCommand(), plain.DismissAllCommand()
+	if focus.CanExecute() || all.CanExecute() {
+		t.Fatal("a host with no toasts offers its commands")
+	}
+	plain.Show("hello")
+	if focus.CanExecute() {
+		t.Fatal("FocusCommand is enabled for a plain bar, which has no focus stop")
+	}
+	if !all.CanExecute() {
+		t.Fatal("DismissAllCommand is disabled with a toast up")
+	}
+	plain.Template = tmpl.build
+	plain.ShowWith(nil)
+	if !focus.CanExecute() {
+		t.Fatal("FocusCommand is disabled with a toast that has buttons")
+	}
+	all.Run()
+	if len(plain.toasts) != 0 || focus.CanExecute() || all.CanExecute() {
+		t.Fatalf("DismissAll left %d toasts or left a command enabled", len(plain.toasts))
 	}
 }
 
@@ -398,7 +431,7 @@ func TestGivingFocusBackFallsBackWhenItsOwnerIsGone(t *testing.T) {
 	c.Focus().SetFocus(edit)
 	host.ShowWith(nil)
 	c.Frame()
-	c.HandleKey(DefaultToastFocusGesture)
+	c.HandleKey(altN)
 
 	page.Children = []gooey.Component{other, host} // Edit leaves the tree
 	c.InvalidateStructure()

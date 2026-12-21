@@ -725,7 +725,6 @@ While open the bar holds the pointer capture: clicks on items activate, motion t
 |---|---|
 | `Corner` | The corner the toasts stack in: `TopRight`, `TopLeft`, `BottomRight` or `BottomLeft`. Absent means `TopRight`. |
 | `Duration` | Default lifetime for `Show` and `ShowWith`. Any `time.ParseDuration` string; absent means 3s. Empty or unparseable is a load error, like every other duration. **The one duration attribute where a negative value is meaningful** — it means sticky — so it is exempt from the must-be-positive rule alone: it reads through the same shared helper (`readDuration`, which owns empty-is-a-typo and unparseable-is-an-error) by way of `signedDuration`, which simply does not add positivity. One question asked one way; one rule that does not apply here. |
-| `FocusGesture` | The gesture that moves focus into the newest toast with a focus stop. Absent means `alt+n`. Not bindable. |
 | `Inset` | The gap between the stack and the host's edges, in `Margin`'s thickness syntax (`"1"`, `"2,1"`, `"l,t,r,b"`). Absent means 0. It is not `Margin`: `Margin` places the host, `Inset` places the toasts inside it. |
 | `MaxVisible` | How many toasts may be up at once. Showing one more dismisses the oldest. Absent or 0 means no cap; negative is a load error. |
 | `Stack` | `Down` puts each new toast below the ones already up; `Up` puts it above them. Absent means `Down`. |
@@ -746,15 +745,26 @@ toasts.ShowWithFor(values, 10*time.Second)
 
 **The template.** `<ToastHost.ToastTemplate>` takes exactly one child; anything else is a load error. It is captured at load and built once per toast, by the same factory `<ItemsView.ItemTemplate>` uses for a row, so the same partition applies: dot is **that toast's values**, and the page's values are out of reach. A binding that names a value the toast does not carry fails that toast, not the load (the values arrive with `ShowWith`); the toast then shows the error as a plain bar and `Toast.Err` returns it. `Show(msg)` and `ShowFor` still work on a templated host: they show the template with `Text` set to `msg`. A host with no template paints today's one-row bar, unchanged.
 
-**Every toast's values carry `_dismiss`**, a command that dismisses that toast. A value the caller passes under that key is replaced.
+**Every toast's values carry `_dismiss`**, a command that dismisses that toast, **and `_unfocus`**, a command that gives focus back and leaves the toast up (see the keyboard, below). A value the caller passes under either key is replaced.
 
-**Running any command from inside a toast dismisses the toast after the command runs** — a command passed in the values, a code-behind handler named in `Click`, a handler-namespace call, and a command inside a control or a nested list in the template. A command that refuses (`CanExecute` false) neither runs nor dismisses. There is no opt-out.
+**Running any command from inside a toast dismisses the toast after the command runs** — a command passed in the values, a code-behind handler named in `Click`, a handler-namespace call, and a command inside a control or a nested list in the template. A command that refuses (`CanExecute` false) neither runs nor dismisses. There is no opt-out; `_unfocus` is the one built-in command that does not dismiss.
 
 **The pointer.** A toast is `gooey.PointerSparse`: a press or a hover on its empty area — its text, its padding, the whole of a plain bar — reaches whatever the toast covers. Only the components inside it that take the pointer (a `Button`, a focus stop) take it. This resolves [#481](https://github.com/WonderForgeLabs/gooey/issues/481): until 2026-12-21 a toast took every press and every hover on what it covered for its whole lifetime, and a three-second toast over a button made that button unclickable for three seconds.
 
 **The timer pauses** while the pointer is over a toast or focus is inside it, and resumes with the time that toast had left, not a fresh duration.
 
-**The keyboard, jump in first.** A toast never takes focus on its own: showing one leaves focus where it is, and focus the framework places (a new page's first stop, or the fallback when the focused component leaves the tree) skips the toasts. `FocusGesture` moves focus to the first focus stop of the newest toast that has one; with no such toast the gesture is not consumed. `esc` inside a toast gives focus back to the component that had it, or to the first focus stop outside the toasts if that component is gone; `esc` does not dismiss. Dismissing a toast that holds focus gives focus back the same way. `tab` still reaches a toast's buttons in tree order. A `Button` mnemonic inside a toast is page-wide, like every `Button` mnemonic.
+**The keyboard, jump in first.** A toast never takes focus on its own: showing one leaves focus where it is, and focus the framework places (a new page's first stop, or the fallback when the focused component leaves the tree) skips the toasts. **The host claims no key.** It exposes commands, and the page binds them with `<KeyBinding>` like any other command:
+
+```go
+ctx.Values["FocusToasts"] = toasts.FocusCommand()     // enabled while a toast with a focus stop is up
+ctx.Values["ClearToasts"] = toasts.DismissAllCommand() // enabled while any toast is up
+```
+
+```xml
+<KeyBinding Gesture="alt+n" Command="{{.FocusToasts}}"/>
+```
+
+`FocusCommand` moves focus to the first focus stop of the newest toast that has one. While no such toast is up its condition is false, so the binding does not match and the key goes on to whatever else wants it. `esc` is the template's to bind, scoped to the toast: `<KeyBinding Gesture="esc" Command="{{._unfocus}}"/>` inside the template gives focus back to the component that had it, or to the first focus stop outside the toasts if that component is gone, and leaves the toast up; bound to `{{._dismiss}}` it closes the toast instead. Dismissing a toast that holds focus gives focus back the same way. `tab` still reaches a toast's buttons in tree order. A `Button` mnemonic inside a toast is page-wide, like every `Button` mnemonic.
 
 Place it **anywhere in the tree**, spanning the page (in a `Grid`, `Grid.RowSpan` across every row). Position no longer decides the stacking: the host is a ranked overlay at `gooey.OverlayRankToast`, which is above the page and above any open popup, so a toast raised while a menu is open is still readable. "Declare it last" is what this used to say, and it was both unnecessary and — once popups moved to their own layer — insufficient; see [#439](https://github.com/WonderForgeLabs/gooey/issues/439). Hit-testing asks the same overlay layer and ranks since [#465](https://github.com/WonderForgeLabs/gooey/issues/465), so a toast's buttons take the press wherever the host is declared.
 

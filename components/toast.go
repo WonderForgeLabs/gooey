@@ -4,7 +4,6 @@ import (
 	"time"
 
 	"github.com/WonderForgeLabs/gooey"
-	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/prop"
 	"github.com/WonderForgeLabs/gooey/render"
 )
@@ -24,22 +23,15 @@ const (
 	// under this key is replaced — so a template's close button can bind
 	// Click="{{._dismiss}}" and trust what it gets.
 	ToastDismissKey = "_dismiss"
+	// ToastUnfocusKey is the built-in command that gives focus back to
+	// whatever had it before focus entered the toasts, and leaves the
+	// toast up. Reserved like ToastDismissKey. It is not bound to any key:
+	// a template that wants esc to leave the toast says so with a scoped
+	// binding, <KeyBinding Gesture="esc" Command="{{._unfocus}}"/>, which
+	// fires only while focus is inside that toast. Binding esc to
+	// {{._dismiss}} instead closes the toast; the choice is the template's.
+	ToastUnfocusKey = "_unfocus"
 )
-
-// DefaultToastFocusGesture is the host gesture that moves focus into the
-// newest toast when ToastHost.FocusGesture is left zero: alt+n.
-//
-// Not f6, which is what the design conversation proposed: the input
-// layer decodes no function keys at all (input.ParseGesture refuses
-// "f6"), so a default spelled that way would be a gesture no terminal
-// can deliver. alt+n is producible everywhere, and n is for
-// notification. It is an alt+letter, which is also what a MenuBar
-// mnemonic is; the host is offered it through the same MnemonicHandler
-// seam and claims it only while a toast with a focus stop is up, so a
-// menu whose accelerator is n loses it only while such a toast is
-// showing, and only when the host is earlier in tree order. A page with
-// that conflict sets FocusGesture.
-var DefaultToastFocusGesture = input.KeyEvent{Key: input.KeyRune, Rune: 'n', Mods: input.ModAlt}
 
 // ToastCorner is the corner of the host's rectangle the toasts stack in.
 // The zero value is the top-right corner, which is where toasts went
@@ -173,10 +165,6 @@ type ToastHost struct {
 	// MaxVisible caps how many toasts are up at once: showing one more
 	// dismisses the oldest first. Zero means no cap.
 	MaxVisible int
-	// FocusGesture moves focus into the newest toast that has a focus
-	// stop. Zero means DefaultToastFocusGesture. esc inside a toast gives
-	// focus back to whatever had it before.
-	FocusGesture input.KeyEvent
 
 	toasts    []*Toast
 	structure func()
@@ -196,6 +184,12 @@ type ToastHost struct {
 	inside   bool
 	last     gooey.Component
 	jumping  bool
+
+	// The conditions FocusCommand and DismissAllCommand are gated on,
+	// kept current by refresh on every show and dismissal. Created on
+	// first use, so a host nobody asks for a command pays nothing.
+	canFocus *prop.Property[bool]
+	anyUp    *prop.Property[bool]
 
 	now func() time.Time // nil means time.Now; a seam for tests
 }
@@ -279,8 +273,8 @@ func (h *ToastHost) ShowWith(values map[string]any) *Toast {
 // failure — nothing else would ever say so.
 //
 // Showing one more toast than MaxVisible allows dismisses the oldest.
-// A toast never takes focus on its own; FocusGesture is how a user
-// reaches one from the keyboard.
+// A toast never takes focus on its own; FocusCommand, bound to a key by
+// the app, is how a user reaches one from the keyboard.
 func (h *ToastHost) ShowWithFor(values map[string]any, d time.Duration) *Toast {
 	t := &Toast{Style: h.Style, host: h, remaining: d}
 	vals := make(map[string]any, len(values)+1)
@@ -295,6 +289,7 @@ func (h *ToastHost) ShowWithFor(values map[string]any, d time.Duration) *Toast {
 		}
 	}
 	vals[ToastDismissKey] = gooey.Command(func() { h.Dismiss(t) })
+	vals[ToastUnfocusKey] = keepOpen{gooey.Command(func() { h.ReturnFocus() })}
 	if s, ok := values[ToastTextKey].(string); ok {
 		t.Text = s
 	}
@@ -313,6 +308,7 @@ func (h *ToastHost) ShowWithFor(values map[string]any, d time.Duration) *Toast {
 	for h.MaxVisible > 0 && len(h.toasts) > h.MaxVisible {
 		h.Dismiss(h.toasts[0])
 	}
+	h.refresh()
 	if h.structure != nil {
 		h.structure()
 	}
@@ -344,6 +340,7 @@ func (h *ToastHost) Dismiss(t *Toast) {
 			// guard could not see. Raised in review of #456.
 			clear(h.toasts[len(h.toasts):cap(h.toasts)])
 			t.gen++ // a pending expiry for it is now stale
+			h.refresh()
 			if focused {
 				h.giveFocusBack()
 			}
@@ -425,7 +422,7 @@ func (h *ToastHost) focusIn(t *Toast) bool {
 // moved there.
 //
 // The last is what keeps "a toast never takes focus on its own" true.
-// Focus enters a toast legitimately three ways — the FocusGesture, a
+// Focus enters a toast legitimately three ways — FocusNewest, a
 // press on the toast, or a move from the component that held focus (tab,
 // an arrow, an app's SetFocus) — and the third is recognisable because
 // the FocusManager's previous focus is the component this host last saw
@@ -491,18 +488,12 @@ func (h *ToastHost) focusOutside() bool {
 	return false
 }
 
-// HandleMnemonic is the FocusGesture: it moves focus into the newest
-// toast that has a focus stop, and declines the key when none does, so
-// the gesture keeps whatever other meaning it has while no such toast is
-// up. Through the mnemonic seam because the host sits beside the page,
-// not above the focused component, and page-scoped dispatch is what that
-// seam is for.
-func (h *ToastHost) HandleMnemonic(ev input.KeyEvent) bool {
-	g := h.FocusGesture
-	if g == (input.KeyEvent{}) {
-		g = DefaultToastFocusGesture
-	}
-	if ev != g || h.mgr == nil {
+// FocusNewest moves focus to the first focus stop of the newest toast
+// that has one, and reports whether it did. It is the action behind
+// FocusCommand. A toast shown since the last frame is not in the input
+// tree yet, so it is found from the next frame on.
+func (h *ToastHost) FocusNewest() bool {
+	if h.mgr == nil {
 		return false
 	}
 	order := h.mgr.Order()
@@ -520,14 +511,97 @@ func (h *ToastHost) HandleMnemonic(ev input.KeyEvent) bool {
 	return false
 }
 
-// HandleKey takes esc while focus is inside a toast — the host is an
-// ancestor of every toast, so a key reaches it only from there — and
-// gives focus back. The toast stays up.
-func (h *ToastHost) HandleKey(ev input.KeyEvent) bool {
-	if ev != input.Named(input.KeyEsc) {
+// FocusCommand is FocusNewest as a conditional command, for an app to
+// bind to whatever key it likes:
+//
+//	ctx.Values["FocusToasts"] = toasts.FocusCommand()
+//	<KeyBinding Gesture="alt+n" Command="{{.FocusToasts}}"/>
+//
+// The host claims no key of its own: a toast is a component like any
+// other, and keys are the page's to assign. The condition is "a toast
+// with a focus stop is up", so while none is the binding does not match,
+// the key is not consumed and it keeps whatever other meaning it has; a
+// Button bound to the same command greys out on its own.
+func (h *ToastHost) FocusCommand() gooey.Action {
+	return gooey.NewCommand(func() { h.FocusNewest() }).When(h.focusable())
+}
+
+// DismissAll takes every toast down, giving focus back if one held it.
+func (h *ToastHost) DismissAll() {
+	for len(h.toasts) > 0 {
+		h.Dismiss(h.toasts[len(h.toasts)-1])
+	}
+}
+
+// DismissAllCommand is DismissAll as a command, enabled while any toast
+// is up.
+func (h *ToastHost) DismissAllCommand() gooey.Action {
+	return gooey.NewCommand(h.DismissAll).When(h.up())
+}
+
+// ReturnFocus gives focus back to whatever had it before focus entered
+// the toasts, or to the first focus stop outside them when that is gone,
+// and leaves every toast up. It does nothing while focus is outside the
+// toasts. Every toast's values carry it as ToastUnfocusKey.
+func (h *ToastHost) ReturnFocus() bool {
+	if h.mgr == nil {
+		return false
+	}
+	if f := h.mgr.Focused(); f == nil || !h.mgr.Within(h, f) {
 		return false
 	}
 	return h.giveFocusBack()
+}
+
+func (h *ToastHost) focusable() *prop.Property[bool] {
+	if h.canFocus == nil {
+		h.canFocus = prop.NewSource(h.anyFocusStop())
+	}
+	return h.canFocus
+}
+
+func (h *ToastHost) up() *prop.Property[bool] {
+	if h.anyUp == nil {
+		h.anyUp = prop.NewSource(len(h.toasts) > 0)
+	}
+	return h.anyUp
+}
+
+// refresh brings the two command conditions up to date. Only conditions
+// somebody asked for exist, so this is free for a host nobody binds.
+func (h *ToastHost) refresh() {
+	if h.canFocus != nil {
+		h.canFocus.Set(h.anyFocusStop())
+	}
+	if h.anyUp != nil {
+		h.anyUp.Set(len(h.toasts) > 0)
+	}
+}
+
+// anyFocusStop reports whether some toast's content holds a component
+// that accepts focus. It walks the toasts' own subtrees rather than the
+// input tree, which lags a show by one frame.
+func (h *ToastHost) anyFocusStop() bool {
+	for _, t := range h.toasts {
+		if hasFocusStop(t.surface()) {
+			return true
+		}
+	}
+	return false
+}
+
+func hasFocusStop(w gooey.Component) bool {
+	if f, ok := w.(gooey.Focusable); ok && f.AcceptsFocus() {
+		return true
+	}
+	if c, ok := w.(gooey.Container); ok {
+		for _, k := range c.ChildComponents() {
+			if hasFocusStop(k) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // Measure fills its slot — the host is a positioning surface over the
@@ -682,6 +756,9 @@ func (t *Toast) wrap(a gooey.Action) gooey.Action {
 	if w, ok := a.(*toastAction); ok && w.t == t {
 		return a
 	}
+	if _, ok := a.(keepOpen); ok {
+		return a // _unfocus: running it must leave the toast up
+	}
 	return &toastAction{a: a, t: t}
 }
 
@@ -753,3 +830,8 @@ func (v *toastView) Arrange(b gooey.Rect) {
 }
 
 func (v *toastView) Render(*gooey.Frame) {}
+
+// keepOpen marks a toast command that must not dismiss its toast when it
+// runs, which every other command in a toast does. Only ToastUnfocusKey
+// carries it.
+type keepOpen struct{ gooey.Action }

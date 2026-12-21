@@ -110,7 +110,7 @@ non-goal. An adornment can declare the same marker; none does yet, and
 The timer pauses while the pointer is on a toast. A `PointerSparse`
 toast is not the hover target over its own text, so hover state cannot
 say "the pointer is on this toast". Focus can also enter a toast by
-`tab`, by a click, by the gesture or by an app's `SetFocus`. So the
+`tab`, by a click, by `FocusNewest` or by an app's `SetFocus`. So the
 host needs one notice for "focus moved or the pointer reached a new
 cell", and a way to ask whether a component is under a toast. The core
 gets both. `InputStateWatcher` is called at the end of `focusIndex` (the
@@ -132,29 +132,49 @@ tests can replace
 
 ### Focus: jump in first, never taken
 
-- **The gesture is `alt+n`, not `f6`.** The issue suggested `f6` unless
-  gooey had a convention. gooey's input layer decodes no function keys,
-  so `f6` cannot be parsed or received. `alt+letter` is the convention
-  (`MenuBar` and `Button` mnemonics). The cost: a `Button` with
-  `Content="_New"` on the same page also wants `alt+n`. The gesture is
-  offered through `gooey.MnemonicHandler`, so it is page-scoped, a
-  `KeyBinding` on the same gesture wins, and with no toast to jump into
-  the key is not consumed and goes to the next handler. `FocusGesture`
-  changes it.
-- **The gesture targets the newest toast that has a focus stop**, not
-  merely the newest toast. A plain bar has none.
-- **`esc` gives focus back and does not dismiss.** It returns focus to
-  the component that had it before it entered the toast, or to the first
-  focus stop outside the toasts if that component has left the tree.
-  Dismissing a focused toast gives focus back the same way
-  (`components.TestTheFocusGestureJumpsInAndEscGivesFocusBack`,
-  `components.TestGivingFocusBackFallsBackWhenItsOwnerIsGone`).
+- **The host claims no key.** A toast is a component like any other,
+  and keys are the page's to assign. An earlier revision of this PR gave
+  `ToastHost` a `FocusGesture` attribute that defaulted to `alt+n` and was
+  offered through `gooey.MnemonicHandler`. That made the toast a special
+  component with a key of its own, which is what review rejected. The
+  host now exposes actions, and the page binds them with the
+  `KeyBinding` pattern every other command uses:
+  - `FocusNewest()` moves focus to the first focus stop of the newest
+    toast that has one. A plain bar has none.
+  - `FocusCommand()` is that action as a conditional command. Its
+    condition is "a toast with a focus stop is up". A `KeyBinding`
+    whose command's condition is false does not match, so with no such
+    toast up the key is not consumed and keeps any other meaning it has.
+    The page binds it to any key:
+    `<KeyBinding Gesture="alt+n" Command="{{.FocusToasts}}"/>`.
+  - `DismissAll()` and `DismissAllCommand()` (enabled while any toast is
+    up) take every toast down.
+  - `ReturnFocus()` gives focus back.
+  There is no default key and no `f6` question: gooey's input layer
+  decodes no function keys, so that choice is the page's, within what
+  `input.ParseGesture` accepts
+  (`components.TestFocusCommandJumpsInAndUnfocusGivesFocusBack`,
+  `components.TestTheHostClaimsNoKeyAndItsCommandsFollowTheToasts`).
+- **`esc` follows the same pattern.** The host does not handle `esc`.
+  Every toast's values carry `_unfocus`, a command that gives focus back
+  and leaves the toast up. A template that wants `esc` to leave the toast
+  binds it with a scoped binding,
+  `<KeyBinding Gesture="esc" Command="{{._unfocus}}"/>`, which fires
+  only while focus is inside that toast. Binding `esc` to
+  `{{._dismiss}}` closes the toast instead; the choice is the
+  template's. `_unfocus` is the one toast command that does not dismiss
+  its toast when it runs
+  (`markup.TestEscBoundToUnfocusInATemplateGivesFocusBackAndKeepsTheToast`).
+  Focus goes back to the component that had it before it entered the
+  toasts, or to the first focus stop outside them if that component has
+  left the tree. Dismissing a focused toast gives focus back the same
+  way (`components.TestGivingFocusBackFallsBackWhenItsOwnerIsGone`).
 - **A toast never takes focus on its own.** Showing a toast does not
   move focus. Focus order is tree order, so a host declared before the
   page has its toasts' buttons first, and the framework's own placement
   (a new input tree's first stop, or the fallback when the focused
   component vanishes) would put focus in a toast. The host treats focus
-  entering the layer as a user's move only when the gesture made it,
+  entering the layer as a user's move only when `FocusNewest` made it,
   the pointer is on a toast (a click), or it came from the component
   that last had focus (`tab`, an arrow, an app's `SetFocus`). Anything
   else is moved to the first stop outside the layer

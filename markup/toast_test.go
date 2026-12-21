@@ -16,7 +16,7 @@ import (
 const toastMarkupPage = `<Gooey>
   <Canvas>
     <Text>{{.Banner}}</Text>
-    <ToastHost Name="toasts" Corner="BottomLeft" Inset="1,0,0,1" Stack="Up" MaxVisible="2" FocusGesture="alt+t">
+    <ToastHost Name="toasts" Corner="BottomLeft" Inset="1,0,0,1" Stack="Up" MaxVisible="2">
       <ToastHost.ToastTemplate>
         <HStack Gap="1">
           <Text>{{.Text}}</Text>
@@ -98,8 +98,7 @@ func TestAToastTemplateButtonRunsItsCommandAndDismissesTheToast(t *testing.T) {
 	}
 }
 
-// The attributes reach the host, and the gesture is the one the page
-// declared.
+// The attributes reach the host.
 func TestToastHostAttributesReachTheHost(t *testing.T) {
 	kept := 0
 	ctx := toastMarkupCtx(&kept)
@@ -110,10 +109,6 @@ func TestToastHostAttributesReachTheHost(t *testing.T) {
 	if host.Corner != components.ToastBottomLeft || host.Stack != components.ToastStackUp ||
 		host.MaxVisible != 2 || host.Inset != (gooey.Thickness{L: 1, T: 0, R: 0, B: 1}) {
 		t.Fatalf("host = corner %v stack %v max %d inset %+v", host.Corner, host.Stack, host.MaxVisible, host.Inset)
-	}
-	want, _ := input.ParseGesture("alt+t")
-	if host.FocusGesture != want {
-		t.Fatalf("FocusGesture = %v, want alt+t", host.FocusGesture)
 	}
 	if host.Template == nil {
 		t.Fatal("a <ToastHost.ToastTemplate> did not set the host's Template")
@@ -148,7 +143,6 @@ func TestToastHostRefusesMalformedMarkup(t *testing.T) {
 		{"an unknown corner", `<Gooey><ToastHost Corner="Middle"/></Gooey>`, "unknown corner"},
 		{"an unknown stack", `<Gooey><ToastHost Stack="Sideways"/></Gooey>`, "unknown stack order"},
 		{"a negative cap", `<Gooey><ToastHost MaxVisible="-1"/></Gooey>`, "cannot be negative"},
-		{"a bad gesture", `<Gooey><ToastHost FocusGesture="f6"/></Gooey>`, "FocusGesture"},
 		{"a visual child", `<Gooey><ToastHost><Text>a</Text></ToastHost></Gooey>`, "takes no children"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -157,5 +151,53 @@ func TestToastHostRefusesMalformedMarkup(t *testing.T) {
 				t.Fatalf("err = %v, want one containing %q", err, tc.want)
 			}
 		})
+	}
+}
+
+// esc follows the KeyBinding pattern: the host claims no key, and a
+// template opts in with a binding scoped to the toast. Bound to
+// {{._unfocus}}, esc gives focus back and leaves the toast up. Through
+// markup, every command in a toast is wrapped to dismiss it after it
+// runs; _unfocus is the one that must not be.
+func TestEscBoundToUnfocusInATemplateGivesFocusBackAndKeepsTheToast(t *testing.T) {
+	page := `<Gooey><Canvas>
+	  <Button Name="edit" Content="Edit"/>
+	  <ToastHost Name="toasts">
+	    <ToastHost.ToastTemplate>
+	      <HStack Gap="1">
+	        <KeyBinding Gesture="esc" Command="{{._unfocus}}"/>
+	        <Text>{{.Text}}</Text>
+	        <Button Content="x" Click="{{._dismiss}}"/>
+	      </HStack>
+	    </ToastHost.ToastTemplate>
+	  </ToastHost>
+	</Canvas></Gooey>`
+	ctx := &Context{}
+	w, err := Build([]byte(page), ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, _ := Find[*components.ToastHost](ctx, "toasts")
+	edit, _ := Find[*components.Button](ctx, "edit")
+	c := gooey.NewComposer(w, 40, 5)
+	c.Frame()
+	c.Focus().SetFocus(edit)
+	host.Show("saved")
+	c.Frame()
+	if !host.FocusNewest() {
+		t.Fatal("FocusNewest found no focus stop in the toast")
+	}
+	if c.Focus().Focused() == gooey.Component(edit) {
+		t.Fatal("FocusNewest left focus on Edit")
+	}
+	if !c.HandleKey(input.Named(input.KeyEsc)) {
+		t.Fatal("esc inside the toast was not consumed by the template's binding")
+	}
+	c.Frame()
+	if c.Focus().Focused() != gooey.Component(edit) {
+		t.Fatalf("esc gave focus to %T, want the Edit button it came from", c.Focus().Focused())
+	}
+	if !strings.Contains(cellRow(c.Cells(), 0), "saved") {
+		t.Fatalf("row 0 = %q; esc bound to _unfocus dismissed the toast", cellRow(c.Cells(), 0))
 	}
 }

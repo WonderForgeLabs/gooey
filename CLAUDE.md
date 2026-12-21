@@ -849,7 +849,7 @@ Spinner, and ProgressBar all delegate to it (`components/timer.go:55`,
 writing their own
 `done`/`stopped` channels. `gooey.Delays` (`startable.go:80`) owns the same
 contract for a group of one-shot delays that stop together — Tooltip and
-ToastHost embed it (`components/tooltip.go:65`, `components/toast.go:188`) for
+ToastHost embed it (`components/tooltip.go:65`, `components/toast.go:176`) for
 per-hover shows and per-toast dismissals, where the count in flight is
 unbounded and a single ticker doesn't fit. It was written out by hand in
 seven controls until

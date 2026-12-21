@@ -1462,8 +1462,6 @@ var defToastHost = &ElementDef{
 		{Name: "Corner", Kind: KindEnum, Binds: BindsLiteral, Enum: components.ToastCornerNames, Origin: OriginBuiltin,
 			Doc: "The corner of the host the toasts stack in. Absent means TopRight."},
 		{Name: "Duration", Kind: KindDuration, Binds: BindsLiteral, Origin: OriginBuiltin},
-		{Name: "FocusGesture", Kind: KindGesture, Binds: BindsLiteral, Origin: OriginBuiltin,
-			Doc: "Moves focus into the newest toast that has a focus stop; esc inside a toast gives it back. Absent means alt+n. A toast never takes focus on its own."},
 		{Name: "Inset", Kind: KindString, Binds: BindsLiteral, Origin: OriginBuiltin,
 			Doc: "The gap between the stack and the host's edges, in Margin's thickness syntax. Not Margin, which places the host itself. Absent means 0."},
 		{Name: "MaxVisible", Kind: KindInt, Binds: BindsLiteral, Origin: OriginBuiltin,
@@ -1530,11 +1528,6 @@ var defToastHost = &ElementDef{
 		}
 		if h.MaxVisible < 0 {
 			return nil, fmt.Errorf("markup: <ToastHost MaxVisible=%q>: a cap cannot be negative; 0 means no cap", e.Attrs["MaxVisible"])
-		}
-		if raw, ok := e.Attrs["FocusGesture"]; ok {
-			if h.FocusGesture, err = input.ParseGesture(raw); err != nil {
-				return nil, fmt.Errorf("markup: <ToastHost FocusGesture=%q>: %w", raw, err)
-			}
 		}
 		if tmpl, ok := e.Props["ToastTemplate"]; ok {
 			if len(tmpl.Children) != 1 {
