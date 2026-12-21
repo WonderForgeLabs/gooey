@@ -158,13 +158,22 @@ built because the Go core is a plain WASI preview 1 module and a plain
 module cannot use WIT. It is interim: it is replaced by
 `gooey:host/process` when the player builds as a component.
 
-**Open, measured next:** componentize-go's README asks for Go 1.27.1 or
-later and shows a custom WIT export; whether a Go component can also
-import a custom host interface is not shown in its docs. A spike builds a
-tiny Go component with one custom import and one custom export and runs
-it from Rust. If imports do not work yet, the player stays a preview 1
-module behind a thin adapter that follows the same WIT world, so the
-contract does not change.
+**Measured 2026-12-21 on linux/arm64:** componentize-go v0.5.4 with
+standard Go 1.27.5 (a patched Go is needed only for the component model's
+async features, which this world does not use) builds a Go component
+for a world with one custom import and one custom export. A Rust host on
+wasmtime 52 with `bindgen!` and `wasmtime_wasi::p2` calls the export, the
+Go side calls the host's import inside it, and typed results come back
+both ways (`result<s32, string>`: exit codes 0 and 1, and a host error
+for a missing program). So the WIT world works end to end with standard
+Go; Gooey moves to Go 1.27 for it (owner: "we can upgrade go").
+
+**Still to measure:** componentize-go builds the component as a library
+(its generated `main` is empty), so Go runs only while the host is inside
+a call. That fits serve mode, where the host calls `open`, `get` and
+`act`. The console mode runs its own loop (input, timers, repaints) and
+needs either the `wasi:cli/run` export or a host-driven tick; the next
+spike runs `cmd/state` that way.
 
 ### 4.4 Renderers
 
