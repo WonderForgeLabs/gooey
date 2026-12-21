@@ -94,7 +94,7 @@ file is the whole install. Measured 2026-12-21: the pack test's host,
 cross-built on linux/arm64 for `x86_64-pc-windows-gnu` with
 `cargo zigbuild` and `+crt-static` (Zig 0.17.1 as the linker), is one
 33 MB `.exe` that imports only Windows system DLLs (kernel32, ntdll, the
-Universal C Runtime of Windows 10 and later); not yet run on Windows.
+Universal C Runtime of Windows 10 and later). The owner ran it on Windows the same day: it works.
 The Linux webview (WebKitGTK) is a system library and stays dynamic;
 that is what the `gui` feature is for.
 
