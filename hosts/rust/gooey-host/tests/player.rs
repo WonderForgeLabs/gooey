@@ -82,7 +82,8 @@ impl tokio::io::AsyncRead for Keys {
 
 /// A document's fs:Read result reaches the screen. In the component the
 /// read waits in Go's network poller, so this fails if anything keeps
-/// the poller from running (the os/signal loop did, on wasip1).
+/// the poller from running. A goroutine that is always runnable does
+/// that: the scheduler never idles into the poller.
 #[cfg(unix)] // Keys needs tokio, a unix-only dependency
 #[test]
 fn a_click_that_reads_a_file_shows_the_file() {

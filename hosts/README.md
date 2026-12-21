@@ -1,3 +1,42 @@
+# Running a Gooey app under a WASI host
+
+`gooey FILE.gooey` runs a markup-only document in the terminal it is
+started from. Below that, a Go program builds for WASI and runs under any
+WASI runtime. Both are here.
+
+## `gooey`: run a document
+
+```sh
+hosts/player/build.sh                 # the player component, target/player.wasm
+(cd hosts/rust && cargo build --release -p gooey)
+hosts/rust/target/release/gooey hosts/player/samples/hello.gooey
+```
+
+`gooey` is one standalone binary. It embeds the player, a Go component
+(`hosts/player`) that exports `wasi:cli/run`, and runs it on the
+`wasmtime` crate. The host protocol is the WIT world `gooey:host` in
+`hosts/wit` (world `player`: it imports `process`). The WASI WIT it
+depends on is wasmtime-wasi's, in `hosts/wit/deps`.
+
+- `gooey [--allow-process] FILE` runs the document. `--allow-process`
+  grants the `process` import to `host.Run`. It is off by default.
+- `gooey --check FILE` loads the document and prints its load errors, with
+  no terminal needed. `gooey --version` prints the version.
+- The document's directory is preopened read-only as `/`, so the document
+  reads files beside it and nothing outside. A symlinked document resolves
+  to its target's directory (`hosts/rust/gooey/src/args.rs` `document`).
+  The page's `<x:Property>` declarations are its state
+  (`hosts/player/load` `Document`). The `str`, `sets`, `env` and `fs`
+  namespaces are granted.
+- Exit codes: the app's own code on a normal run; 1 when the document
+  fails to load (the error prints after the terminal is restored); 2 for a
+  usage error, a missing file, or no terminal on stdin or stdout.
+
+`hosts/player/build.sh` needs Go 1.27.1 or later (the player is its own
+module; the root module's `go` directive does not change) and
+componentize-go on `PATH`. CI builds Linux (musl) and Windows (gnu)
+binaries of `gooey` (`.github/workflows/ci.yml`, job `gooey-binaries`).
+
 # Running a Gooey app as a WASI module
 
 A Gooey terminal app builds for WASI with the standard Go toolchain and
@@ -32,20 +71,16 @@ every goroutine until a key arrived.
 
 ## The hosts here
 
-- `rust/` (`gooey-host`): the reference host, on the `wasmtime` crate.
-  `gooey-host [--allow-process] APP.wasm [DIR]` does the steps above
+- `rust/` (`gooey-host`, the library and the Preview 1 CLI; `gooey`, the
+  standalone runner): the reference host, on the `wasmtime` crate.
+  `gooey-host APP.wasm [DIR]` does the steps above
   itself: raw mode and the size through `crossterm`, the reset on every
   exit (a panic included), DIR read-only as `/`, and only `COLUMNS`,
   `LINES` and `TERM` in the module's environment.
-  - `--allow-process` grants the `gooey_host.process_run` import (Go: the
-    `host` package, `host.Run`): the module may run any program on this
-    machine, in DIR or below it. Off by default. Each child gets the
-    terminal: the host stops reading it (its stdin reader polls and can be
-    paused, where wasmtime's own would keep a read pending and take the
-    child's keys), leaves raw mode, waits, and takes the terminal back.
-  - A module that uses `host.Run` imports `gooey_host`, so only
-    `gooey-host` can run it; the Wasmtime CLI and the .NET demo refuse it
-    at start (an unknown import). `cargo fmt --all --check`, `cargo clippy
+  - `gooey-host` takes no `--allow-process`: a Preview 1 module has no
+    process import. `host.Run` on `wasip1` calls the runner registered
+    with `host.SetRunner`, and the player component registers one that
+    uses the `gooey:host` `process` import (see `gooey` above). `cargo fmt --all --check`, `cargo clippy
   --workspace --all-targets -- -D warnings` and `cargo test --workspace`
   in `hosts/rust` are what CI's `rust` job runs.
 - `wasmtime/run.sh`: the Wasmtime CLI with the steps above.
@@ -65,13 +100,9 @@ pixels, probe, props, reader, state, sysmon, toolkit, typeahead, and
 `apps/` intro, introdeck, introtarget, scene, soundboard, store, synth,
 wysiwyg. `cmd/browser` and `cmd/markuplog` look for files from the repo
 root, so DIR is the root for them. `cmd/browser` launches each demo with
-`go run` through `host.Run`, so it needs `--allow-process`, and the demo
-it launches runs natively on the host, not as WASM:
-
-```sh
-GOOS=wasip1 GOARCH=wasm go build -o /tmp/browser.wasm ./cmd/browser
-hosts/rust/target/release/gooey-host --allow-process /tmp/browser.wasm .
-```
+`go run` through `host.Run`. Under `gooey-host` that call has no runner,
+so the browser lists the demos but cannot launch one until it builds as a
+component (#652).
 
 The rest stop at start on something a WASI module does not have:
 

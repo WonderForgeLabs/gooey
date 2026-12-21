@@ -62,10 +62,12 @@ impl WasiView for PlayerState {
     }
 }
 
-/// Runs `component` (the player, binary) with
-/// process and stdin, stdout and stderr as `opts` gives them, on a thread of its
-/// own, and returns its exit code: the code it passed to `exit`, 0 when `run` returned `ok`, 1 when it
-/// returned `err`. A trap is an `Err`.
+/// Runs `component` (the player's bytes) on a thread of its own and
+/// returns its exit code. `opts` gives it the process grant, if any, and
+/// its stdin, stdout and stderr.
+///
+/// The code is the one the player passed to `exit`, 0 when `run` returned
+/// `ok`, and 1 when it returned `err`. A trap is an `Err`.
 pub fn run_player(component: &[u8], opts: PlayerOptions) -> Result<i32> {
     std::thread::scope(|s| {
         let player = std::thread::Builder::new()

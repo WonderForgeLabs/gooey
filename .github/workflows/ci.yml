@@ -885,7 +885,10 @@ jobs:
 
       # A tool the image lacks fails here, by name, not in a later step.
       - name: Check the tools this job uses
-        run: command -v curl tar sha256sum go
+        run: |
+          for t in curl tar sha256sum go; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 1; }
+          done
 
       # The tarball holds one file, the componentize-go binary.
       - name: Install componentize-go v0.5.4
@@ -970,7 +973,10 @@ jobs:
 
       # A tool the image lacks fails here, by name, not in a later step.
       - name: Check the tools this job uses
-        run: command -v curl file xz tar sha256sum
+        run: |
+          for t in curl file xz tar sha256sum; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 1; }
+          done
 
       - uses: actions/download-artifact@v4
         with:

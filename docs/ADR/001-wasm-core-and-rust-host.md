@@ -48,8 +48,10 @@ decides what it may do?
    every exit), gives the module only what it is granted (a read-only
    directory, named variables), and will provide Gooey's imports: files,
    processes, network, secrets, terminal resize.
-4. **The host is the bridge.** The Go core runs as a Preview 1 module;
-   packs are components. A `{{pack:Fn …}}` call from the core is a host
+4. **The host is the bridge.** The Go core runs as a Preview 1 module, or
+   as a component (the player, built by componentize-go, exporting
+   `wasi:cli/run`) where it needs Gooey's own imports; packs are
+   components. A `{{pack:Fn …}}` call from the core is a host
    import; the host calls the pack's export through Wasmtime's component
    API and converts values both ways. Every capability a pack imports comes
    back to the host.
@@ -102,17 +104,25 @@ graph TD
   host.
 - **Cons:** TinyGo is a second Go; componentize-go adds a build step the
   bridge does not need yet.
-- **Decision:** Deferred. The bridge works with the standard Go module;
-  making the core a component later changes no pack.
+- **Decision:** Deferred for packs (2026-12-21). The bridge works with the
+  standard Go module; making the core a component changes no pack. The
+  player is built by componentize-go, with standard Go 1.27 and no TinyGo.
 
 ## Consequences
 
 - `hosts/rust` is a Cargo workspace with its own CI job (`rust` in
   `ci.yml`), copied from eh-homelab/ScadBuddy's.
-- The first host import exists: `gooey_host.process_run` (Go: `host.Run`),
-  granted whole with `--allow-process`, off by default. It hands the
-  terminal to the child and takes it back; `cmd/browser` launches demos
-  through it.
+- The first host import exists: `process` in the WIT world `gooey:host`
+  (`hosts/wit`; Go: `host.Run`), granted whole with `gooey --allow-process`,
+  off by default. It hands the terminal to the child and takes it back.
+  The hand-made `gooey_host.process_run` import is gone. `cmd/browser`
+  cannot launch demos under WASM until it builds as a component
+  (#652).
+- The core runs as a component for `gooey`: the player (`hosts/player`),
+  built by componentize-go and exporting `wasi:cli/run`. The player module
+  is on Go 1.27 (componentize-go needs 1.27.1 or later); the root module's
+  `go` directive does not change. The Preview 1 path still serves every
+  other demo under `gooey-host`.
 - A demo that needs the network, `$HOME` or a captured process waits for
   the matching host import.
 - Design: `docs/specs/2026-12-21-packages-and-wasm-functions.md`

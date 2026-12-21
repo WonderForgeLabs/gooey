@@ -68,7 +68,9 @@ pub fn parse(argv: &[String]) -> Result<Cmd, Usage> {
 }
 
 /// Resolves `path` to the directory the player gets as `/` and the
-/// document's path inside it (`"/name"`).
+/// document's path inside it (`"/name"`). A symlinked document resolves
+/// to its target's directory, so it reads files beside its target, not
+/// beside the link.
 pub fn document(path: &Path) -> Result<(PathBuf, String), Usage> {
     let full = path
         .canonicalize()

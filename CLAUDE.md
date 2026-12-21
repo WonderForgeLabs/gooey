@@ -181,6 +181,17 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 ```
 
+`gooey` and the host's tests embed the Go player component
+(`hosts/player`), so build it first; `GOOEY_PLAYER_WASM` names the file.
+`hosts/player` is a nested Go module on Go 1.27.1 or later (the root's
+`go` directive does not change), and `build.sh` needs componentize-go on
+`PATH`:
+
+```sh
+(cd hosts/player && OUT=$PWD/target ./build.sh)
+cd hosts/rust && GOOEY_PLAYER_WASM=$PWD/../player/target/player.wasm cargo test --workspace --locked
+```
+
 `./...` stops at the module boundary, and every nested module it skips has
 to be run on its own. **Discover them — never enumerate them.** A written
 list of module names is stale the first time someone adds one, and the
