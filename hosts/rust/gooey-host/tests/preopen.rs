@@ -12,7 +12,8 @@ use std::process::Command;
 use gooey_host::{Options, run};
 
 /// Builds fsprobe for wasip1, or returns `None` (with a note) when `go`
-/// is not on PATH.
+/// is not on PATH. Under CI (`CI` set) a missing `go` fails instead, so
+/// the boundary is never left unchecked there.
 fn fsprobe(out: &Path) -> Option<Vec<u8>> {
     let player = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../player");
     let wasm = out.join("fsprobe.wasm");
@@ -26,6 +27,10 @@ fn fsprobe(out: &Path) -> Option<Vec<u8>> {
         .status();
     match built {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "go is not on PATH, and CI must build fsprobe"
+            );
             eprintln!("skipped: go is not on PATH, so fsprobe cannot be built");
             None
         }

@@ -6,7 +6,10 @@ publish.workspace = true
 
 [dependencies]
 crossterm.workspace = true
-libc.workspace = true
-tokio.workspace = true
 wasmtime.workspace = true
 wasmtime-wasi.workspace = true
+
+# The pausable stdin reader (src/tty.rs) is unix-only.
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+tokio.workspace = true

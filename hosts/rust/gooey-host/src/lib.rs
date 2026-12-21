@@ -9,6 +9,7 @@
 pub mod player;
 pub mod process;
 pub mod terminal;
+#[cfg(unix)]
 pub mod tty;
 
 use std::path::{Path, PathBuf};

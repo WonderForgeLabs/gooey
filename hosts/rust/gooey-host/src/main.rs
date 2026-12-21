@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use gooey_host::terminal::{self, RawTerminal};
-use gooey_host::{Options, run, tty};
+use gooey_host::{Options, run};
 use wasmtime::error::Context;
 use wasmtime::{Result, bail};
 
@@ -40,12 +40,16 @@ fn real_main() -> Result<i32> {
         env.push(("TERM".to_string(), t));
     }
 
-    let (_input, stdin) = tty::start();
+    // Off unix the module reads wasmtime's inherited stdin.
+    #[cfg(unix)]
+    let stdin = Some(gooey_host::tty::start().1);
+    #[cfg(not(unix))]
+    let stdin = None;
     let opts = Options {
         args: vec![path],
         env,
         dir: Some(dir),
-        stdin: Some(stdin),
+        stdin,
     };
     let _raw = RawTerminal::enter()?;
     run(&wasm, opts)

@@ -53,8 +53,10 @@ impl Host for ProcessHost {
 }
 
 /// Maps an absolute path in the module's file system (where `/` is
-/// `root`) to the host's. A path that is relative or climbs out of `/`
-/// maps to nothing.
+/// `root`) to the host's. A path that is relative, climbs out of `/`, or
+/// names a part that is not a plain name on this host (on Windows, a
+/// drive such as `C:`, which `PathBuf::push` would put in place of
+/// `root`) maps to nothing.
 pub fn host_dir(root: &Path, guest: &str) -> Option<PathBuf> {
     let mut comps = Path::new(guest).components();
     if comps.next() != Some(Component::RootDir) {
@@ -63,7 +65,16 @@ pub fn host_dir(root: &Path, guest: &str) -> Option<PathBuf> {
     let mut out = root.to_path_buf();
     for c in comps {
         match c {
-            Component::Normal(n) => out.push(n),
+            Component::Normal(n) => {
+                let mut parts = Path::new(n).components();
+                if !matches!(
+                    (parts.next(), parts.next()),
+                    (Some(Component::Normal(_)), None)
+                ) {
+                    return None;
+                }
+                out.push(n)
+            }
             Component::CurDir => {}
             _ => return None,
         }

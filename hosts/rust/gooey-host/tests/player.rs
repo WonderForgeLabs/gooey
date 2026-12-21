@@ -82,6 +82,7 @@ fn process_run_is_refused_without_a_grant() {
     assert!(matches!(got, Err(RunError::Refused)), "{got:?}");
 }
 
+#[cfg(unix)] // runs `true` and `false`
 #[test]
 fn process_run_returns_the_childs_exit_code_and_hands_the_terminal_back() {
     let h = Arc::new(Counting(AtomicUsize::new(0), AtomicUsize::new(0)));

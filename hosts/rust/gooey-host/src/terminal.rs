@@ -2,13 +2,14 @@
 //! way out, and the handoff to a child process.
 
 use std::io::Write;
+use std::sync::Arc;
 
 use crossterm::terminal;
 use wasmtime::Result;
 use wasmtime::error::Context;
+use wasmtime_wasi::cli::AsyncStdinStream;
 
 use crate::process::Handoff;
-use crate::tty;
 
 /// Turns off what a Gooey app may have turned on: mouse tracking,
 /// bracketed paste, the alternate screen, a hidden cursor, attributes.
@@ -17,15 +18,25 @@ use crate::tty;
 const RESET: &[u8] = b"\x1b[?1000l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1049l\x1b[?25h\x1b[0m";
 
 /// Raw mode for as long as it lives; the reset and cooked mode when it
-/// drops, on every way out of its scope, a panic included.
-pub struct RawTerminal;
+/// drops, on every way out of its scope, a panic included. On Windows it
+/// also turns on virtual-terminal input and output, and the drop puts
+/// both console modes back as they were before `enter`.
+pub struct RawTerminal {
+    #[cfg(windows)]
+    modes: windows_vt::Modes,
+}
 
 impl RawTerminal {
     pub fn enter() -> Result<Self> {
+        #[cfg(windows)]
+        let modes = windows_vt::Modes::save();
         terminal::enable_raw_mode().context("raw mode")?;
         #[cfg(windows)]
-        windows_vt::enable();
-        Ok(RawTerminal)
+        modes.enable_vt();
+        Ok(RawTerminal {
+            #[cfg(windows)]
+            modes,
+        })
     }
 }
 
@@ -35,6 +46,9 @@ impl Drop for RawTerminal {
         let _ = out.write_all(RESET);
         let _ = out.flush();
         let _ = terminal::disable_raw_mode();
+        // crossterm's disable_raw_mode sets back only the raw-mode bits.
+        #[cfg(windows)]
+        self.modes.restore();
     }
 }
 
@@ -44,12 +58,55 @@ pub fn size() -> Result<(u16, u16)> {
     terminal::size().context("terminal size")
 }
 
-/// Gives the terminal to a child: stop reading it and leave raw mode; then
-/// take it back.
-pub struct TerminalHandoff {
-    pub input: tty::Input,
+/// What a process grant needs: the handoff for
+/// [`PlayerOptions::processes`](crate::PlayerOptions) and the stdin it
+/// pauses, for [`PlayerOptions::stdin`](crate::PlayerOptions).
+pub struct ProcessGrant {
+    pub processes: Arc<dyn Handoff>,
+    pub stdin: AsyncStdinStream,
 }
 
+/// Why [`process_grant`] refuses on this platform.
+#[derive(Debug)]
+pub struct HandoffUnsupported;
+
+impl std::fmt::Display for HandoffUnsupported {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(
+            "running programs is not supported on Windows: the terminal cannot be \
+             handed to a child there (no pausable stdin reader)",
+        )
+    }
+}
+
+impl std::error::Error for HandoffUnsupported {}
+
+/// Starts the pausable stdin reader and the handoff that pauses it. On
+/// Windows there is no such reader, so a grant is refused there.
+#[cfg(unix)]
+pub fn process_grant() -> Result<ProcessGrant, HandoffUnsupported> {
+    let (input, stdin) = crate::tty::start();
+    Ok(ProcessGrant {
+        processes: Arc::new(TerminalHandoff { input }),
+        stdin,
+    })
+}
+
+/// Starts the pausable stdin reader and the handoff that pauses it. On
+/// Windows there is no such reader, so a grant is refused there.
+#[cfg(not(unix))]
+pub fn process_grant() -> Result<ProcessGrant, HandoffUnsupported> {
+    Err(HandoffUnsupported)
+}
+
+/// Gives the terminal to a child: stop reading it and leave raw mode; then
+/// take it back.
+#[cfg(unix)]
+struct TerminalHandoff {
+    input: crate::tty::Input,
+}
+
+#[cfg(unix)]
 impl Handoff for TerminalHandoff {
     fn before(&self) {
         self.input.pause();
@@ -79,17 +136,46 @@ mod windows_vt {
         fn SetConsoleMode(h: *mut core::ffi::c_void, mode: u32) -> i32;
     }
 
-    pub fn enable() {
-        for (std, flag) in [
-            (STD_INPUT_HANDLE, ENABLE_VIRTUAL_TERMINAL_INPUT),
-            (STD_OUTPUT_HANDLE, ENABLE_VIRTUAL_TERMINAL_PROCESSING),
-        ] {
-            // SAFETY: plain console calls on this process's standard handles.
-            unsafe {
-                let h = GetStdHandle(std);
-                let mut mode = 0u32;
-                if GetConsoleMode(h, &mut mode) != 0 {
-                    SetConsoleMode(h, mode | flag);
+    /// Each standard handle's console mode, or `None` when it is not a
+    /// console.
+    pub struct Modes([(u32, Option<u32>); 2]);
+
+    fn get(std: u32) -> Option<u32> {
+        let mut mode = 0u32;
+        // SAFETY: a plain console call on this process's standard handle.
+        (unsafe { GetConsoleMode(GetStdHandle(std), &mut mode) } != 0).then_some(mode)
+    }
+
+    fn set(std: u32, mode: u32) {
+        // SAFETY: a plain console call on this process's standard handle.
+        unsafe {
+            SetConsoleMode(GetStdHandle(std), mode);
+        }
+    }
+
+    impl Modes {
+        pub fn save() -> Self {
+            Modes([STD_INPUT_HANDLE, STD_OUTPUT_HANDLE].map(|std| (std, get(std))))
+        }
+
+        /// Turns virtual-terminal input and processing on, over whatever
+        /// mode the console has now.
+        pub fn enable_vt(&self) {
+            for (std, flag) in [
+                (STD_INPUT_HANDLE, ENABLE_VIRTUAL_TERMINAL_INPUT),
+                (STD_OUTPUT_HANDLE, ENABLE_VIRTUAL_TERMINAL_PROCESSING),
+            ] {
+                if let Some(mode) = get(std) {
+                    set(std, mode | flag);
+                }
+            }
+        }
+
+        /// Sets each console's mode back to the saved one.
+        pub fn restore(&self) {
+            for (std, mode) in self.0 {
+                if let Some(mode) = mode {
+                    set(std, mode);
                 }
             }
         }

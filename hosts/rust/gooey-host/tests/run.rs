@@ -47,3 +47,24 @@ fn host_dir_maps_into_the_root_and_never_out_of_it() {
     assert_eq!(process::host_dir(root, "/a/../../etc"), None);
     assert_eq!(process::host_dir(root, "relative"), None);
 }
+
+#[test]
+fn host_dir_never_leaves_the_root_for_a_drive_or_share_name() {
+    let root = std::env::temp_dir().join("app");
+    for guest in [
+        "/C:",
+        "/C:/x",
+        "/a/C:",
+        "/C:x",
+        "//server/share",
+        "/\\\\server\\share",
+    ] {
+        if let Some(p) = process::host_dir(&root, guest) {
+            assert!(p.starts_with(&root), "{guest:?} -> {}", p.display());
+        }
+    }
+    #[cfg(windows)]
+    for guest in ["/C:", "/C:/x", "/a/C:", "/C:x"] {
+        assert_eq!(process::host_dir(&root, guest), None, "{guest:?}");
+    }
+}
