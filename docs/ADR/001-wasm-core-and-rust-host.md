@@ -46,8 +46,8 @@ decides what it may do?
 3. **The host is Rust, on the `wasmtime` crate** (`hosts/rust`,
    `gooey-host`, #647). It owns the terminal (raw mode, size, the reset at
    every exit), gives the module only what it is granted (a read-only
-   directory, named variables), and will provide Gooey's imports: files,
-   processes, network, secrets, terminal resize.
+   directory, named variables). It provides `process` and will provide
+   the rest of Gooey's imports: files, network, secrets, terminal resize.
 4. **The host is the bridge.** The Go core runs as a Preview 1 module, or
    as a component (the player, built by componentize-go, exporting
    `wasi:cli/run`) where it needs Gooey's own imports; packs are

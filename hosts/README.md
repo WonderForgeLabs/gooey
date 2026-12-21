@@ -7,10 +7,14 @@ WASI runtime. Both are here.
 ## `gooey`: run a document
 
 ```sh
-hosts/player/build.sh                 # the player component, target/player.wasm
+(cd hosts/player && OUT=$PWD/target ./build.sh)   # the player component
+export GOOEY_PLAYER_WASM=$PWD/hosts/player/target/player.wasm
 (cd hosts/rust && cargo build --release -p gooey)
 hosts/rust/target/release/gooey hosts/player/samples/hello.gooey
 ```
+
+The `gooey` build embeds the player and fails unless `GOOEY_PLAYER_WASM`
+is the absolute path of its `player.wasm`.
 
 `gooey` is one standalone binary. It embeds the player, a Go component
 (`hosts/player`) that exports `wasi:cli/run`, and runs it on the
@@ -29,7 +33,8 @@ depends on is wasmtime-wasi's, in `hosts/wit/deps`.
   (`hosts/player/load` `Document`). The `str`, `sets`, `env` and `fs`
   namespaces are granted.
 - Exit codes: the app's own code on a normal run; 1 when the document
-  fails to load (the error prints after the terminal is restored); 2 for a
+  fails to load or the terminal cannot enter raw mode (the error prints
+  after the terminal is restored); 2 for a
   usage error, a missing file, or no terminal on stdin or stdout.
 
 `hosts/player/build.sh` needs Go 1.27.1 or later (the player is its own
@@ -80,9 +85,10 @@ every goroutine until a key arrived.
   - `gooey-host` takes no `--allow-process`: a Preview 1 module has no
     process import. `host.Run` on `wasip1` calls the runner registered
     with `host.SetRunner`, and the player component registers one that
-    uses the `gooey:host` `process` import (see `gooey` above). `cargo fmt --all --check`, `cargo clippy
-  --workspace --all-targets -- -D warnings` and `cargo test --workspace`
-  in `hosts/rust` are what CI's `rust` job runs.
+    uses the `gooey:host` `process` import (see `gooey` above).
+  - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --
+    -D warnings` and `cargo test --workspace` in `hosts/rust` are what
+    CI's `rust` job runs.
 - `wasmtime/run.sh`: the Wasmtime CLI with the steps above.
 - `dotnet/WasmHost`: a demo host in .NET on the Wasmtime NuGet package.
   It does the same steps from C#. .NET's console writes its own
