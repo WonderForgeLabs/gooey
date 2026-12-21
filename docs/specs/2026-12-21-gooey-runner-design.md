@@ -330,7 +330,8 @@ A document opened by double-click came from anywhere. Following ADR-001
    embedded player (a Go component exporting `wasi:cli/run`, §4.3) in
    console mode, `gooey:host/process` in WIT replacing #647's hand-made
    import, one markup-only sample document; standalone Linux and Windows
-   builds.
+   builds. Built in #659 (plan
+   `docs/plans/2026-12-21-gooey-runner-m1.md`).
 2. **The mirror contract (§4.4):** the `gooey.serve.v1` additions (focus,
    hover, caret, selection, resolved style, bounds; key and pointer acts),
    semantics for every component that lacks them (`ColorPicker` first),
