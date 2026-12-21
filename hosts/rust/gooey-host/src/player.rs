@@ -42,6 +42,8 @@ pub struct PlayerOptions {
     pub stdin: Option<AsyncStdinStream>,
     /// The player's stdout. `None` inherits this process's.
     pub stdout: Option<Box<dyn StdoutStream + Sync>>,
+    /// The player's stderr. `None` inherits this process's.
+    pub stderr: Option<Box<dyn StdoutStream + Sync>>,
 }
 
 /// The store's data: WASI's state and the `gooey:host` imports'.
@@ -60,8 +62,8 @@ impl WasiView for PlayerState {
     }
 }
 
-/// Runs `component` (the player, binary) with stderr inherited from this
-/// process and stdin and stdout as `opts` gives them, on a thread of its
+/// Runs `component` (the player, binary) with
+/// process and stdin, stdout and stderr as `opts` gives them, on a thread of its
 /// own, and returns its exit code: the code it passed to `exit`, 0 when `run` returned `ok`, 1 when it
 /// returned `err`. A trap is an `Err`.
 pub fn run_player(component: &[u8], opts: PlayerOptions) -> Result<i32> {
@@ -89,7 +91,11 @@ fn run_here(component: &[u8], opts: PlayerOptions) -> Result<i32> {
     Player::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| &mut s.process)?;
 
     let mut wasi = WasiCtxBuilder::new();
-    wasi.inherit_stderr().args(&opts.args);
+    wasi.args(&opts.args);
+    match opts.stderr {
+        Some(s) => wasi.stderr(s),
+        None => wasi.inherit_stderr(),
+    };
     match opts.stdin {
         Some(s) => wasi.stdin(s),
         None => wasi.inherit_stdin(),

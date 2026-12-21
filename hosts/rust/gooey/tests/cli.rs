@@ -31,6 +31,7 @@ fn check_reports_a_load_error_as_1() {
     let bad = dir.join("bad doc.gooey");
     std::fs::write(&bad, "<Gooey").unwrap();
     let out = gooey(&["--check", bad.to_str().unwrap()]);
+    std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(out.status.code(), Some(1));
     assert!(!out.stderr.is_empty());
 }
@@ -51,8 +52,10 @@ fn a_missing_file_is_a_usage_error_naming_the_path() {
 
 #[test]
 fn a_directory_is_a_usage_error() {
-    let out = gooey(&["."]);
+    let out = gooey(&["src"]);
     assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("directory") && err.contains("src"), "{err}");
 }
 
 #[test]

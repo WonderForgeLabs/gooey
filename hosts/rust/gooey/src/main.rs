@@ -3,12 +3,12 @@
 
 mod args;
 
-use std::io::IsTerminal;
+use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 
 use args::{Cmd, USAGE, Usage};
 use gooey_host::terminal::{self, RawTerminal};
-use gooey_host::{PlayerOptions, run_player};
+use gooey_host::{MemoryOutputPipe, PlayerOptions, run_player};
 
 /// The player component, built by `hosts/player/build.sh`.
 static PLAYER: &[u8] = include_bytes!(env!("GOOEY_PLAYER_WASM"));
@@ -55,13 +55,7 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
                 None
             };
             let (cols, rows) = terminal::size().map_err(|e| Usage(format!("{e:#}")))?;
-            // A document that does not load is reported here, on the
-            // terminal as the shell left it: in raw mode a newline does
-            // not return the cursor.
-            let loaded = play(check_options(dir.clone(), guest.clone()));
-            if loaded != 0 {
-                return Ok(loaded);
-            }
+            let err = MemoryOutputPipe::new(1 << 20);
             let (processes, stdin) = match grant {
                 Some(g) => (Some(g.processes), Some(g.stdin)),
                 None => (None, None),
@@ -80,11 +74,22 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
                 processes,
                 stdin,
                 stdout: None,
+                stderr: Some(Box::new(err.clone())),
             };
-            let raw = RawTerminal::enter().map_err(|e| Usage(format!("{e:#}")))?;
-            let code = play(opts);
+            let raw = match RawTerminal::enter() {
+                Ok(raw) => raw,
+                Err(e) => {
+                    eprintln!("gooey: {e:#}");
+                    return Ok(1);
+                }
+            };
+            let result = run_player(PLAYER, opts);
+            // The player's errors go out only now: raw mode includes the
+            // alternate screen, which would hide them, and a newline does
+            // not return the cursor there.
             drop(raw);
-            Ok(code)
+            let _ = std::io::stderr().write_all(&err.contents());
+            Ok(report(result))
         }
     }
 }
@@ -97,12 +102,19 @@ fn check_options(dir: std::path::PathBuf, guest: String) -> PlayerOptions {
         processes: None,
         stdin: None,
         stdout: None,
+        stderr: None,
     }
 }
 
 fn play(opts: PlayerOptions) -> u8 {
-    match run_player(PLAYER, opts) {
-        Ok(code) => code.clamp(0, 255) as u8,
+    report(run_player(PLAYER, opts))
+}
+
+/// The player's exit code; an error is printed and is 1. A code outside
+/// 0..=255 is 1, not a wrap to 0.
+fn report<E: std::fmt::Display>(result: Result<i32, E>) -> u8 {
+    match result {
+        Ok(code) => u8::try_from(code).unwrap_or(1),
         Err(e) => {
             eprintln!("gooey: {e:#}");
             1

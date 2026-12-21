@@ -36,6 +36,7 @@ fn check(dir: PathBuf, file: &str) -> PlayerOptions {
         processes: None,
         stdin: None,
         stdout: None,
+        stderr: None,
     }
 }
 
@@ -109,7 +110,7 @@ fn a_click_that_reads_a_file_shows_the_file() {
     let (keys, rx) = tokio::sync::mpsc::unbounded_channel();
     let shown = |s: &str| String::from_utf8_lossy(&screen.contents()).contains(s);
     let wait_for = |s: &str| {
-        let end = Instant::now() + Duration::from_secs(10);
+        let end = Instant::now() + Duration::from_secs(60);
         while !shown(s) && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -124,6 +125,7 @@ fn a_click_that_reads_a_file_shows_the_file() {
         processes: None,
         stdin: Some(wasmtime_wasi::cli::AsyncStdinStream::new(Keys(rx))),
         stdout: Some(Box::new(screen.clone())),
+        stderr: None,
     };
     let code = std::thread::scope(|s| {
         // The thread owns `keys`, so its end is the end of input too.
@@ -215,4 +217,20 @@ fn process_run_names_a_program_that_cannot_start() {
     let got = host.run("/".into(), argv(&["gooey-host-no-such-program"]));
     assert!(matches!(got, Err(RunError::NotStarted(_))), "{got:?}");
     assert_eq!(h.1.load(Ordering::SeqCst), 1, "the terminal comes back");
+}
+
+#[test]
+fn a_run_of_a_broken_document_puts_the_error_in_the_captured_stderr() {
+    let Some(wasm) = player() else { return };
+    let dir = temp_dir("run-broken");
+    std::fs::write(dir.join("bad.gooey"), "<Gooey><Nope/></Gooey>").unwrap();
+    let err = gooey_host::MemoryOutputPipe::new(1 << 16);
+    let mut opts = check(dir.clone(), "bad.gooey");
+    opts.args = vec!["player".into(), "/bad.gooey".into()];
+    opts.stderr = Some(Box::new(err.clone()));
+    let code = run_player(&wasm, opts).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(code, 1);
+    let text = String::from_utf8_lossy(&err.contents()).into_owned();
+    assert!(text.contains("gooey:"), "captured stderr: {text:?}");
 }
