@@ -60,9 +60,22 @@ becomes its library crate). It holds:
   grants (ADR-001; OPA later);
 - the console engine (in-place in a shell; launches the system terminal
   with itself when double-clicked);
-- the Web engine: a Tauri / `wry` webview window in the same process,
-  with the TypeScript renderer bundled into the executable as web assets;
+- the Web engine: a webview window in the same process, with the
+  TypeScript renderer bundled into the executable as web assets;
 - the picker, drawn in that same webview (call: no second UI toolkit).
+
+**Tauri, concretely (call):** the runner uses Tauri's own webview and
+window libraries, `wry` and `tao`, not the full Tauri app framework. The
+runner already owns its event loop, its configuration and its packaging;
+the framework's builder, config file and bundler would duplicate them.
+The webview is the same one Tauri uses (WebKitGTK, WebView2, WKWebView).
+
+**A machine with no desktop (call):** on Linux the webview links
+WebKitGTK and GTK, and a binary that links them cannot start where they
+are missing, console mode included. So the GUI parts sit behind a cargo
+feature, `gui`, on by default: the desktop build is the one executable
+described here; a `--no-default-features` build is a console-only `gooey`
+for servers and SSH sessions, without the picker and the Web engine.
 
 **The MAUI engine is not in it.** .NET MAUI cannot live in a Rust
 process, so it is a separate .NET executable (`gooey-maui`, call), built
@@ -75,11 +88,27 @@ only draws.
 ### 4.1 The player
 
 The core embedded in the runner is a generic **player**: a Go program
-(`cmd/player`, call) built with `GOOS=wasip1`, compiled once into the
-runner (`include_bytes!`). It loads the document named in its arguments
-through the markup loader, with Gooey's built-in handler and value
-namespaces (`net`, `fs`, `env`, `str`, `sets`), and later resolves the
-document's `<Gooey.Packages>` (epic #633). No code is compiled per app.
+(`cmd/player`, call; new, part of step 1) built with `GOOS=wasip1`,
+compiled once into the runner (`include_bytes!`). It reads the document
+named in its arguments and builds it with `markup.Build` and a
+`markup.Context` that registers Gooey's built-in handler and value
+namespaces (`net`, `fs`, `env`, `str`, `sets`) and no Go view model:
+state comes from the document's own `<x:Property>` declarations. Later it
+resolves the document's `<Gooey.Packages>` (epic #633). No code is
+compiled per app.
+
+- `net` under WASI: Go's HTTP client cannot dial there, so a `net` call
+  fails at call time with the namespace's ordinary error result; the
+  document still loads (call). The network becomes a host import later
+  (ADR-001).
+- `gooey-host` gains module arguments (today it passes only the program
+  name), so the runner can hand the player the document path.
+
+**Building it into the runner (call):** `build.rs` does not run Go. The
+`rust` CI job builds `cmd/player` with Go first (the self-hosted runner
+image has Go, as `ci.yml`'s `test` job relies on) and points the Rust
+build at the result with `GOOEY_PLAYER_WASM`; a script in `hosts/rust`
+does both for local builds. The wasm is not committed.
 
 Consequence, stated plainly: today every `.gooey` in the repo pairs with
 a `main.go` that supplies its view model and commands. Until
@@ -107,6 +136,14 @@ requests to the module's stdin and reads responses from its stdout.
 
 - No new host import and no custom ABI: the bridge is the contract the
   served-UI stack already defines, carried on stdio.
+- It fits because every `ServeService` call is unary
+  (`proto/gooey/serve/v1/serve.proto` on #611): `Open` returns the first
+  snapshot, `Get` returns a diff (or a snapshot) since a revision the
+  client holds, `Act` applies one act. So the stream is strictly one
+  request, then its response; no stream ids, no unsolicited frames, and
+  the one-threaded module answers each in turn. A renderer learns of
+  changes by calling `Get`; the runner calls `Get` after each `Act` and
+  on a short timer, and pushes what comes back to the engine (call).
 - The Web engine talks to the runner over Tauri's in-process IPC; the
   runner forwards to the module.
 - The MAUI engine talks to the runner over a local `gooey.serve.v1` gRPC
@@ -124,7 +161,18 @@ elements. They are the same renderers as the served-UI clients
 (ScadBuddy's web and phone clients); the runner is one more host for
 them, and the conformance suite (#616) is how both prove they draw the
 same thing. Neither renderer exists yet; the runner's Web and MAUI
-engines wait for them.
+engines wait for them. Where they live is already decided by the
+served-UI design (ScadBuddy `docs/superpowers/specs/2026-12-19-gooey-served-ui-design.md`
+§5.5): `clients/web/gooey-react` (npm package, React 19) and
+`clients/dotnet/Gooey.Maui` (NuGet package), both in Gooey, shipped as
+GitHub Release assets. They are not built by this plan.
+
+**Transport (call):** each renderer takes its transport as an interface
+of the three calls (`open`, `get`, `act` with the `gooey.serve.v1`
+message types). ScadBuddy's clients supply a network transport; the
+runner's Web engine supplies one over Tauri IPC; `gooey-maui` supplies a
+gRPC one to the runner's local endpoint. This is a requirement the runner
+places on the renderers' work.
 
 ## 5. Grants: a double-clicked document is untrusted
 
