@@ -23,24 +23,43 @@ is the absolute path of its `player.wasm`.
 depends on is wasmtime-wasi's, in `hosts/wit/deps`.
 
 - `gooey [--allow-process] FILE` runs the document. `--allow-process`
-  grants the `process` import to `host.Run`. It is off by default.
+  grants the `process` import to `host.Run`. It is off by default, and
+  Windows refuses it with a usage error: the terminal cannot be handed
+  to a child there, because the host has no stdin reader it can pause
+  (`hosts/rust/gooey-host/src/terminal.rs` `process_grant`). No markup
+  document in milestone 1 can call `host.Run`, so the flag grants nothing
+  a document can use yet (#656).
 - `gooey --check FILE` loads the document and prints its load errors, with
   no terminal needed. `gooey --version` prints the version.
 - The document's directory is preopened read-only as `/`, so the document
   reads files beside it and nothing outside. A symlinked document resolves
   to its target's directory (`hosts/rust/gooey/src/args.rs` `document`).
   The page's `<x:Property>` declarations are its state
-  (`hosts/player/load` `Document`). The `str`, `sets`, `env` and `fs`
-  namespaces are granted.
-- Exit codes: the app's own code on a normal run; 1 when the document
-  fails to load or the terminal cannot enter raw mode (the error prints
-  after the terminal is restored); 2 for a
-  usage error, a missing file, or no terminal on stdin or stdout.
+  (`hosts/player/load` `Document`). The `str`, `sets`, `env`, `fs` and
+  `net` namespaces are granted. The player has no network, so a `net`
+  call fails when it runs, with the namespace's `ERROR: …` result; the
+  document still loads.
+- The player's environment is `COLUMNS`, `LINES` and `TERM`. When `TERM`
+  is unset, `gooey` passes `TERM=xterm-256color`, so the app still picks
+  256 colours (`term/color.go`): Windows consoles set no `TERM`.
+  `gooey-host` passes `TERM` only when it is set.
+- Exit codes: 0 on a normal run; 1 when the document fails to load, the
+  player exits non-zero for any reason, or the terminal cannot enter raw
+  mode (the error prints after the terminal is restored); 2 for a usage
+  error, a missing file, or no terminal on stdin or stdout; 128 plus the
+  signal's number when SIGTERM, SIGHUP or SIGINT ends it on unix (the
+  terminal is restored first). The player's own non-zero code does not
+  reach `gooey`. The component imports `wasi:cli/exit`'s `exit`, which
+  carries only success or failure, and not `exit-with-code` (measured
+  2026-12-21 with componentize-go v0.5.4: the names in the built
+  `player.wasm`, and a player that called `os.Exit(3)`, and one that
+  panicked, both made `gooey --check` exit 1).
 
-`hosts/player/build.sh` needs Go 1.27.1 or later (the player is its own
-module; the root module's `go` directive does not change) and
-componentize-go on `PATH`. CI builds Linux (musl) and Windows (gnu)
-binaries of `gooey` (`.github/workflows/ci.yml`, job `gooey-binaries`).
+`hosts/player/build.sh` needs componentize-go on `PATH` and Go 1.27.1 or
+later, which every build in this Go workspace needs
+([ADR-001](../docs/ADR/001-wasm-core-and-rust-host.md), Consequences).
+CI builds Linux (musl) and Windows (gnu) binaries of `gooey`
+(`.github/workflows/ci.yml`, job `gooey-binaries`).
 
 # Running a Gooey app as a WASI module
 
@@ -49,7 +68,7 @@ runs under any WASI runtime:
 
 ```sh
 GOOS=wasip1 GOARCH=wasm go build -o /tmp/state.wasm ./cmd/state
-(cd hosts/rust && cargo build --release)
+(cd hosts/rust && cargo build --release -p gooey-host)
 hosts/rust/target/release/gooey-host /tmp/state.wasm cmd/state
 ```
 
@@ -65,7 +84,9 @@ the program that launches the module does that part:
   resize notice, so a resize while the app runs is not seen yet.
 - **Cleanup.** On any exit the host turns off mouse tracking, bracketed
   paste, the alternate screen and the hidden cursor, then restores the
-  terminal. An app that is killed never runs its own cleanup.
+  terminal. An app that is killed never runs its own cleanup. On unix,
+  `gooey` and `gooey-host` also do this when SIGTERM, SIGHUP or SIGINT
+  ends them.
 - **Files.** The app's own files (for `cmd/state`, `state.gooey`) come
   from a preopened directory mapped to the module's `/`.
 
@@ -80,22 +101,23 @@ every goroutine until a key arrived.
   standalone runner): the reference host, on the `wasmtime` crate.
   `gooey-host APP.wasm [DIR]` does the steps above
   itself: raw mode and the size through `crossterm`, the reset on every
-  exit (a panic included), DIR read-only as `/`, and only `COLUMNS`,
-  `LINES` and `TERM` in the module's environment.
+  exit (a panic and the signals under Cleanup included), DIR read-only as `/`,
+  and only `COLUMNS`, `LINES` and `TERM` (when it is set) in the module's
+  environment.
   - `gooey-host` takes no `--allow-process`: a Preview 1 module has no
     process import. `host.Run` on `wasip1` calls the runner registered
     with `host.SetRunner`, and the player component registers one that
     uses the `gooey:host` `process` import (see `gooey` above).
-  - `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --
-    -D warnings` and `cargo test --workspace` in `hosts/rust` are what
-    CI's `rust` job runs.
+  - The commands CI's `rust` job runs are in the root `CLAUDE.md`,
+    Verify.
 - `wasmtime/run.sh`: the Wasmtime CLI with the steps above.
 - `dotnet/WasmHost`: a demo host in .NET on the Wasmtime NuGet package.
   It does the same steps from C#. .NET's console writes its own
   keypad-mode sequences at start and exit; they are harmless to Gooey.
 
-The Rust host is where the Component Model, Gooey's own imports (packs,
-processes, the network) and terminal resize land (#634).
+The Rust host is where the rest of Gooey's own imports (packs, the
+network, `$HOME`, a process whose output is captured) and terminal resize
+land (#634).
 
 ## Which demos run
 

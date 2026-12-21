@@ -6,7 +6,7 @@
 
 **Architecture:** The Gooey core runs as a Go WebAssembly component, the *player* (`hosts/player`), built by componentize-go and exporting `wasi:cli/run`. The Rust runner (`hosts/rust/gooey`) embeds it, owns the terminal, preopens the document's directory read-only as `/`, and provides the `gooey:host` imports. The player builds the document with Gooey's built-in namespaces and supplies the page's own `<x:Property>` declarations as its state.
 
-**Tech Stack:** Go 1.27 (player module only), componentize-go v0.5.4, Rust 1.100.1, wasmtime 52 and wasmtime-wasi 52 (WASI 0.2), crossterm, cargo-zigbuild with Zig for cross builds.
+**Tech Stack:** Go 1.27.1 or later for the whole workspace, componentize-go v0.5.4, Rust 1.100.1, wasmtime 52 and wasmtime-wasi 52 (WASI 0.2), crossterm, cargo-zigbuild with Zig for cross builds.
 
 **Spec:** `docs/specs/2026-12-21-gooey-runner-design.md` (PR #651), §4.1–4.4 and §9 step 1; `docs/ADR/001-wasm-core-and-rust-host.md`.
 
@@ -14,7 +14,7 @@
 
 - The host protocol is a WIT world, never a hand-made ABI (owner: "i thought we were using WIT and WASI"). WIT package `gooey:host@0.1.0`; the WASI WIT it depends on is wasmtime-wasi 52's (`wasi:cli@0.2.12`), copied into `hosts/wit/deps`.
 - Every binary is standalone (owner: "all of the binaries should be stand alone"): the player is embedded with `include_bytes!`, the C runtime is linked statically, and a built binary imports only OS libraries.
-- Standard Go, never a patched one: the WIT world uses no async features, so componentize-go needs no `install-go`. Go 1.27 (componentize-go needs 1.27.1 or later) for the player module only; the root module's `go` directive does not change.
+- Standard Go, never a patched one: the WIT world uses no async features, so componentize-go needs no `install-go`. componentize-go needs Go 1.27.1 or later, and the workspace moved with the player (owner: "we can upgrade go"): `go.work` says `go 1.27.1` and the Dockerfile builds on `golang:1.27-bookworm`, so every workspace build needs that Go. The root module's own `go` directive does not change. `docs/ADR/001-wasm-core-and-rust-host.md`, Consequences, is where this is stated for readers.
 - A Go component that runs Gooey's loop exports `wasi:cli/run` and is built by componentize-go (design §4.3, measured: a plain `go build` plus the command adapter crashes before `main`).
 - The Rust host configures wasmtime with `max_wasm_stack` 8 MiB and `async_stack_size` 16 MiB (design §4.3, measured: Gooey overflows the default).
 - Grants (design §5): the document's directory read-only as `/`; only `COLUMNS`, `LINES` and `TERM` in the environment; no process launching without `--allow-process`; no network.
@@ -111,7 +111,7 @@ hosts/README.md, CLAUDE.md, docs/ADR/001-…, docs/specs/2026-12-21-gooey-runner
 - [ ] **Step 1: Write the failing tests** `load/load_test.go` (native):
   - `TestPageDeclarationsAreItsState`: a page with `<x:Property Name="Who" Type="string" Default="ann"/>` and `<Text>hi {{str:Upper .Who}}</Text>` builds, and `gooey.Compose` at 30×4 renders `hi ANN`.
   - `TestTwoWayBindingWritesDeclaredState`: with `<TextBox Name="who" Text="{{.Who}}"/>`, setting the TextBox's `Text` property to `"zed"` makes the Text render `hi ZED`.
-  - `TestUndeclaredNamespaceIsALoadError`: a page using `{{net:Get …}}` fails `Check` with an error containing `net`.
+  - `TestUndeclaredNamespaceIsALoadError`: a page using a namespace the player does not grant (`{{exec:Run …}}`) fails `Check` with an error naming it. The player grants `net` (spec §4.1), so `TestNetIsGranted` checks that a page declaring it loads.
   - `TestFsReadRefusesAPathOutsideTheRoot`: over `os.DirFS` of a temp directory with a secret file beside it, the page's `fs:Read` of `notes.txt` delivers its content, and of `../secret.txt` and of the secret's absolute path delivers the fs namespace's error result. A symlink out of the root is followed natively (`os.DirFS` follows it); the WASI preopen is the boundary for that, tested in Task 3.
   - `TestSampleLoads`: `Check(os.DirFS("../samples"), "hello.gooey")` is nil.
   Run: `cd hosts/player && go test ./load`. Expected: FAIL (package missing).

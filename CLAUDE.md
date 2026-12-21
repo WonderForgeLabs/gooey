@@ -172,25 +172,31 @@ yours" then costs a contributor the attention that rule exists to buy.
 
 The Rust host (`hosts/rust`, [ADR-001](docs/ADR/001-wasm-core-and-rust-host.md))
 is a Cargo workspace, not a Go module, so neither `./...` nor the discovery
-below reaches it. Verify it on its own, as `ci.yml`'s `rust` job does:
-
-```sh
-cd hosts/rust
-cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-cargo test --workspace --locked
-```
-
-`gooey` and the host's tests embed the Go player component
-(`hosts/player`), so build it first; `GOOEY_PLAYER_WASM` names the file.
-`hosts/player` is a nested Go module on Go 1.27.1 or later (the root's
-`go` directive does not change), and `build.sh` needs componentize-go on
-`PATH`:
+below reaches it. `gooey` and the host's tests embed the Go player
+component (`hosts/player`), so build that first: `GOOEY_PLAYER_WASM` names
+the file, and the `gooey` crate does not build without it. `build.sh`
+needs componentize-go on `PATH` and Go 1.27.1 or later, which the whole
+workspace needs (ADR-001, Consequences). Verify it on its own, as
+`ci.yml`'s `rust` job does, from the repo root:
 
 ```sh
 (cd hosts/player && OUT=$PWD/target ./build.sh)
-cd hosts/rust && GOOEY_PLAYER_WASM=$PWD/../player/target/player.wasm cargo test --workspace --locked
+git diff --exit-code hosts/player/wit   # build.sh regenerates the committed bindings
+export GOOEY_PLAYER_WASM=$PWD/hosts/player/target/player.wasm
+(export GOOS=wasip1 GOARCH=wasm && go build ./... &&
+  go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/))
+cd hosts/rust
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+CI=true cargo test --workspace --locked
 ```
+
+The wasip1-only Go code is invisible to the native `go vet` and `go test`
+above. The `GOOS=wasip1` subshell compiles and vets it (vet skips the
+generated imports, whose `unsafe.Pointer` use trips its `unsafeptr`
+check), and `gooey-host/tests/go_wasip1.rs` runs the `host` package's
+wasip1 tests under `gooey-host`'s Preview 1 host. `CI=true` makes a test
+that builds Go fail, not skip, when `go` is missing.
 
 `./...` stops at the module boundary, and every nested module it skips has
 to be run on its own. **Discover them — never enumerate them.** A written

@@ -1,8 +1,9 @@
-// The player is a SEPARATE MODULE because it alone needs Go 1.27:
-// componentize-go, which builds it into a WebAssembly component, needs
-// Go 1.27.1 or later, and the root module's go directive does not move
-// for it. build.sh builds the component; load/ is the part that tests
-// natively.
+// The player is a SEPARATE MODULE so that the root module's go directive
+// does not move: componentize-go, which builds the player into a
+// WebAssembly component, needs Go 1.27.1 or later. The workspace (go.work)
+// moved with it; docs/ADR/001-wasm-core-and-rust-host.md, Consequences,
+// says what that costs. build.sh builds the component; load/ is the part
+// that tests natively.
 module github.com/WonderForgeLabs/gooey/hosts/player
 
 go 1.27.1
