@@ -168,6 +168,19 @@ both ways (`result<s32, string>`: exit codes 0 and 1, and a host error
 for a missing program). So the WIT world works end to end with standard
 Go; Gooey moves to Go 1.27 for it (owner: "we can upgrade go").
 
+**Measured 2026-12-21, a pack in Rust:** a pack component written in
+Rust (`wit-bindgen`, target `wasm32-wasip2`, 100 KB) exports
+`functions.call` and imports a host `env` capability. A Go player
+component (componentize-go, 6.7 MB, Gooey's real markup loader and cell
+renderer inside) imports `functions` and registers it as a markup value
+namespace, so `{{rust:Greet}}`, ``{{rust:Shout `…`}}`` and
+`{{rust:WordCount .Sentence}}` resolve to computed properties. The Rust
+host links both, each in its own store: the player's import is served by
+calling the pack, and the pack's `env.get` sees only the names the host
+granted. One render of a bordered document with four pack calls took
+0.8 ms; an unknown function rendered as the pack's typed error, not a
+trap. Throwaway code; the design it proves is §4.3.
+
 **Still to measure:** componentize-go builds the component as a library
 (its generated `main` is empty), so Go runs only while the host is inside
 a call. That fits serve mode, where the host calls `open`, `get` and
