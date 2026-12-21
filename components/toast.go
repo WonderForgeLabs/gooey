@@ -244,21 +244,45 @@ func (h *ToastHost) clock() time.Time {
 	return time.Now()
 }
 
+// ToastOption adjusts one toast at Show time. Near is the one there is.
+type ToastOption func(*Toast)
+
+// Near pins the toast to target instead of stacking it in the host's
+// corner (#642). It goes below target, left-aligned with it, or above
+// when there is no room below (PlacePopup), and follows target as it
+// moves. Toasts pinned to one target do not overlap: each goes beyond
+// the ones already there.
+//
+// Only placement differs. A pinned toast has the same template, timer,
+// pause, focus and pointer rules as any other, and counts toward
+// MaxVisible.
+//
+// While target cannot be pinned to — it left the tree, it or an
+// ancestor is Hidden or Collapsed, or it is arranged to nothing — the
+// toast is in the corner stack, and it pins again when target is back.
+// Asked every Arrange, like an adornment's anchor. Near(nil) is the
+// corner, so a caller with an optional target needs no branch.
+func Near(target gooey.Component) ToastOption {
+	return func(t *Toast) { t.near = target }
+}
+
 // Show puts msg up for the host's default duration and returns the
 // toast, which Dismiss takes down early.
-func (h *ToastHost) Show(msg string) *Toast { return h.ShowFor(msg, h.defaultDuration()) }
+func (h *ToastHost) Show(msg string, opts ...ToastOption) *Toast {
+	return h.ShowFor(msg, h.defaultDuration(), opts...)
+}
 
 // ShowFor puts msg up for d. A non-positive d makes the toast sticky.
 // With a Template, msg is the toast's ToastTextKey value.
 // UI goroutine only, like everything that reaches the tree.
-func (h *ToastHost) ShowFor(msg string, d time.Duration) *Toast {
-	return h.ShowWithFor(map[string]any{ToastTextKey: msg}, d)
+func (h *ToastHost) ShowFor(msg string, d time.Duration, opts ...ToastOption) *Toast {
+	return h.ShowWithFor(map[string]any{ToastTextKey: msg}, d, opts...)
 }
 
 // ShowWith puts a toast up for the host's default duration, built from
 // values — see ShowWithFor.
-func (h *ToastHost) ShowWith(values map[string]any) *Toast {
-	return h.ShowWithFor(values, h.defaultDuration())
+func (h *ToastHost) ShowWith(values map[string]any, opts ...ToastOption) *Toast {
+	return h.ShowWithFor(values, h.defaultDuration(), opts...)
 }
 
 // ShowWithFor puts a toast up for d (non-positive: sticky) with its own
@@ -280,8 +304,11 @@ func (h *ToastHost) ShowWith(values map[string]any) *Toast {
 // Showing one more toast than MaxVisible allows dismisses the oldest.
 // A toast never takes focus on its own; FocusCommand, bound to a key by
 // the app, is how a user reaches one from the keyboard.
-func (h *ToastHost) ShowWithFor(values map[string]any, d time.Duration) *Toast {
+func (h *ToastHost) ShowWithFor(values map[string]any, d time.Duration, opts ...ToastOption) *Toast {
 	t := &Toast{Style: h.Style, host: h, remaining: d}
+	for _, o := range opts {
+		o(t)
+	}
 	vals := make(map[string]any, len(values)+2)
 	for k, v := range values {
 		vals[k] = v
@@ -643,27 +670,31 @@ func (h *ToastHost) Measure(avail gooey.Size) gooey.Size {
 	return avail
 }
 
-// Arrange stacks the toasts in Corner, Inset from the host's edges, in
-// Stack order. The stack is anchored to the corner's edge, so at a
-// bottom corner it is laid out upward from there.
+// Arrange places each pinned toast against its target (see Near) and
+// stacks the rest in Corner, Inset from the host's edges, in Stack
+// order. The stack is anchored to the corner's edge, so at a bottom
+// corner it is laid out upward from there.
 //
-// When the stack is taller than the host, the newest toasts that fit are
-// placed and the older ones are clipped: collapsed, so they paint nothing
-// and tab skips them, and skipped by FocusNewest and FocusCommand's
-// condition. A toast placed outside the host could not be clicked, since
-// the hit walk prunes on the host's bounds, yet it would still hold the
-// keyboard and pause its timer. A toast that holds focus when newer ones
-// push it out gives it back, for the same reason. A clipped toast keeps
-// its timer and comes back once there is room again.
+// When the corner stack is taller than the host, the newest toasts that
+// fit are placed and the older ones are clipped: collapsed, so they paint
+// nothing and tab skips them, and skipped by FocusNewest and
+// FocusCommand's condition. A toast placed outside the host could not be
+// clicked, since the hit walk prunes on the host's bounds, yet it would
+// still hold the keyboard and pause its timer. A toast that holds focus
+// when newer ones push it out gives it back, for the same reason. A
+// clipped toast keeps its timer and comes back once there is room again.
+// A pinned toast is never clipped: PlacePopup already keeps it inside the
+// host.
 func (h *ToastHost) Arrange(b gooey.Rect) {
 	h.Base.Arrange(b)
 	area := gooey.Rect{
 		X: b.X + h.Inset.L, Y: b.Y + h.Inset.T,
 		W: max(0, b.W-h.Inset.L-h.Inset.R), H: max(0, b.H-h.Inset.T-h.Inset.B),
 	}
-	total, clipped, changed := 0, false, false
-	for i := len(h.toasts) - 1; i >= 0; i-- {
-		t := h.toasts[i]
+	stack, changed := h.placePinned(b)
+	total, clipped := 0, false
+	for i := len(stack) - 1; i >= 0; i-- {
+		t := stack[i]
 		was := t.clipped
 		t.clipped = clipped || total+t.height() > area.H
 		clipped = t.clipped
@@ -685,11 +716,11 @@ func (h *ToastHost) Arrange(b gooey.Rect) {
 	if h.Corner.bottom() {
 		y = area.Y + area.H - total
 	}
-	n := len(h.toasts)
+	n := len(stack)
 	for i := range n {
-		t := h.toasts[i]
+		t := stack[i]
 		if h.Stack == ToastStackUp {
-			t = h.toasts[n-1-i]
+			t = stack[n-1-i]
 		}
 		if t.clipped {
 			continue
@@ -706,6 +737,72 @@ func (h *ToastHost) Arrange(b gooey.Rect) {
 	// A toast that moved under a parked pointer is under the pointer, so
 	// the pauses are re-asked once the stack has its rectangles.
 	h.syncPauses()
+}
+
+// placePinned arranges every toast whose Near target can be pinned to,
+// oldest first, and returns the rest for the corner stack in their
+// order. Each target's anchor grows by every toast placed against it,
+// so the next one goes beyond them instead of on top. The returned
+// slice is fresh only when something is pinned. unclipped reports that it
+// pinned a toast the corner stack had clipped, which changes what
+// FocusCommand's condition reads.
+func (h *ToastHost) placePinned(b gooey.Rect) (stack []*Toast, unclipped bool) {
+	var root gooey.Component
+	if h.mgr != nil {
+		root = h.mgr.Root()
+	}
+	var anchors map[gooey.Component]gooey.Rect
+	for i, t := range h.toasts {
+		ab, ok := h.pinnable(t.near, root)
+		if !ok {
+			if stack != nil {
+				stack = append(stack, t)
+			}
+			continue
+		}
+		if stack == nil {
+			stack = append(make([]*Toast, 0, len(h.toasts)), h.toasts[:i]...)
+			anchors = map[gooey.Component]gooey.Rect{}
+		}
+		if grown, seen := anchors[t.near]; seen {
+			ab = grown
+		}
+		r := PlacePopup(ab, gooey.Size{W: t.wantWidth(), H: t.height()}, b, PopupBelow)
+		gooey.ArrangeChild(t.surface(), r)
+		anchors[t.near] = spanRows(ab, r)
+		// A toast clipped in the corner whose target came back: a pinned
+		// toast is never clipped, since PlacePopup keeps it in bounds.
+		if t.clipped {
+			t.clipped, unclipped = false, true
+		}
+	}
+	if stack == nil {
+		return h.toasts, unclipped
+	}
+	return stack, unclipped
+}
+
+// spanRows is a's columns over the rows a and r cover together: the
+// anchor for the next toast pinned to the same target. The columns stay
+// the target's, so that toast is still left-aligned with it.
+func spanRows(a, r gooey.Rect) gooey.Rect {
+	top := min(a.Y, r.Y)
+	bottom := max(a.Y+a.H, r.Y+r.H)
+	return gooey.Rect{X: a.X, Y: top, W: a.W, H: bottom - top}
+}
+
+// pinnable is the target's arranged rect and whether a toast can be
+// pinned to it now: the adornment layer's rule (see AdornmentLayer.Arrange).
+// Without an input tree there is no root to ask, so bounds alone decide.
+func (h *ToastHost) pinnable(target, root gooey.Component) (gooey.Rect, bool) {
+	if target == nil {
+		return gooey.Rect{}, false
+	}
+	ab, ok := anchorBounds(target)
+	if !ok || (root != nil && !visiblyReachable(root, target)) {
+		return gooey.Rect{}, false
+	}
+	return ab, true
 }
 
 // Render paints nothing: the host is a chrome-less container, and the
@@ -750,7 +847,8 @@ type Toast struct {
 	Style render.Style
 
 	host *ToastHost
-	view *toastView // nil for the plain bar
+	view *toastView      // nil for the plain bar
+	near gooey.Component // Near's target; nil stacks in the corner
 	err  error
 	want gooey.Size
 	// clipped is set by Arrange when the stack is taller than the host
