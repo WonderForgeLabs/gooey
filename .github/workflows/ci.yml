@@ -859,6 +859,15 @@ jobs:
   # module discovery above. The same steps as eh-homelab/ScadBuddy's `rust`
   # job: the toolchain comes from rust-toolchain.toml, then fmt, clippy and
   # the tests, --locked against the committed Cargo.lock.
+  #
+  # The player comes first: the `gooey` crate embeds hosts/player's
+  # player.wasm (GOOEY_PLAYER_WASM), and its build.rs fails without it, so
+  # even clippy needs it. The same variable switches on the gooey-host tests
+  # that run a document in the player. The player builds with the runner
+  # image's own Go (go1.27.5 in the `test` job's `image toolchain` line,
+  # 2026-12-20; hosts/player needs 1.27.1 or later) and with componentize-go,
+  # which is downloaded as a release asset pinned by sha256: `go install`
+  # would fetch its binary unpinned at run time.
   rust:
     # Compiles wasmtime and cranelift: the 4Gi default tier, as the module
     # legs use, not small's 2Gi.
@@ -871,6 +880,37 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: true
+
+      # The tarball holds one file, the componentize-go binary.
+      - name: Install componentize-go v0.5.4
+        working-directory: .
+        env:
+          COMPONENTIZE_GO_SHA256: 51083f38c1a4b50887e6e53b94aa14fe3b55c3f18faaee0c47c7f136f7417486
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/componentize-go"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/componentize-go.tar.gz" \
+            https://github.com/bytecodealliance/componentize-go/releases/download/v0.5.4/componentize-go-linux-amd64.tar.gz
+          echo "$COMPONENTIZE_GO_SHA256  $dir/componentize-go.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/componentize-go.tar.gz" -C "$dir" componentize-go
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Build the player
+        working-directory: .
+        run: |
+          set -euo pipefail
+          go version
+          componentize-go --version
+          OUT="$RUNNER_TEMP/player" hosts/player/build.sh
+          echo "GOOEY_PLAYER_WASM=$RUNNER_TEMP/player/player.wasm" >> "$GITHUB_ENV"
+
+      # gooey-binaries embeds this very file, so it is built once.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: player-wasm
+          path: ${{ runner.temp }}/player/player.wasm
+          if-no-files-found: error
 
       # One pin, rust-toolchain.toml's; the action takes it as an input.
       - name: Read the pinned toolchain
@@ -900,6 +940,115 @@ jobs:
 
       - name: Test
         run: cargo test --workspace --locked
+
+  # The standalone `gooey` binaries (hosts/rust/gooey): the host with the
+  # player embedded, one static executable per platform, cross-built on the
+  # Linux runner with Zig as the linker (cargo-zigbuild). Zig and
+  # cargo-zigbuild are pinned; Zig's tarball by sha256.
+  gooey-binaries:
+    needs: rust
+    # The same tier as `rust`: it compiles the same wasmtime.
+    runs-on: forge-runners-default-vsphere
+    timeout-minutes: 45
+    env:
+      ZIG_VERSION: 0.17.1
+      ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+      CARGO_ZIGBUILD_VERSION: 0.25.1
+      RUSTFLAGS: -C target-feature=+crt-static
+    defaults:
+      run:
+        working-directory: hosts/rust
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: player-wasm
+          path: ${{ runner.temp }}/player
+
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" | tee -a "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-10
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+
+      # In hosts/rust, so rustup adds them to the toolchain rust-toolchain.toml
+      # names. llvm-tools holds llvm-objdump.
+      - name: Add the targets and llvm-tools
+        run: |
+          set -euo pipefail
+          rustup target add x86_64-unknown-linux-musl x86_64-pc-windows-gnu
+          rustup component add llvm-tools
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: hosts/rust
+
+      - name: Install Zig
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/zig"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/zig.tar.xz" \
+            "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          echo "$ZIG_SHA256  $dir/zig.tar.xz" | sha256sum -c -
+          tar -xJf "$dir/zig.tar.xz" -C "$dir"
+          echo "$dir/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
+
+      - name: Install cargo-zigbuild
+        run: cargo install --locked cargo-zigbuild --version "$CARGO_ZIGBUILD_VERSION"
+
+      - name: Build for Linux and Windows
+        run: |
+          set -euo pipefail
+          zig version
+          export GOOEY_PLAYER_WASM="$RUNNER_TEMP/player/player.wasm"
+          cargo zigbuild --release --locked -p gooey --target x86_64-unknown-linux-musl
+          cargo zigbuild --release --locked -p gooey --target x86_64-pc-windows-gnu
+
+      - name: Check the Linux binary is static
+        run: |
+          set -euo pipefail
+          out=$(file target/x86_64-unknown-linux-musl/release/gooey)
+          echo "$out"
+          case "$out" in
+            *"statically linked"*|*"static-pie linked"*) ;;
+            *) echo "::error::the Linux gooey is not statically linked"; exit 1 ;;
+          esac
+
+      - name: Check the Windows binary imports only system DLLs
+        run: |
+          set -euo pipefail
+          sysroot=$(rustc --print sysroot)
+          objdump=$(find "$sysroot" -name llvm-objdump -type f | head -n 1)
+          test -n "$objdump"
+          "$objdump" -p target/x86_64-pc-windows-gnu/release/gooey.exe |
+            grep 'DLL Name' | tee "$RUNNER_TEMP/imports.txt"
+          test -s "$RUNNER_TEMP/imports.txt"
+          if grep -Ei 'libgcc|libwinpthread|libstdc\+\+' "$RUNNER_TEMP/imports.txt"; then
+            echo "::error::the Windows gooey imports a GCC runtime DLL"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gooey-linux-x64
+          path: hosts/rust/target/x86_64-unknown-linux-musl/release/gooey
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gooey-windows-x64
+          path: hosts/rust/target/x86_64-pc-windows-gnu/release/gooey.exe
+          if-no-files-found: error
 
   image:
     # `modules`, not `test`: an empty matrix leaves `test` SKIPPED, and a
