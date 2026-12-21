@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"math"
 	"slices"
 	"testing"
 
@@ -256,5 +257,45 @@ func TestDiffApplyRoundTripsRealItemsViewTrees(t *testing.T) {
 				t.Fatalf("diff of the result: %+v", ops)
 			}
 		})
+	}
+}
+
+// A NaN or ±Inf value, which JSON cannot encode, equals itself: an
+// unchanged node holding one gets no update, so the revision does not
+// move on an act that changed nothing. Review of #608.
+func TestDiffOfAnUnencodableFloatIsEmpty(t *testing.T) {
+	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		tree := func() *Node {
+			n := nd("g", gooey.RoleProgress)
+			n.Value = v
+			n.Hints = map[string]any{"max": v, "label": "x"}
+			return stack(n)
+		}
+		if ops := Diff(tree(), tree()); len(ops) != 0 {
+			t.Errorf("value %v: Diff of equal trees = %+v, want no ops", v, ops)
+		}
+	}
+	a, b := stack(nd("g", gooey.RoleProgress)), stack(nd("g", gooey.RoleProgress))
+	a.Children[0].Value, b.Children[0].Value = math.NaN(), 1.0
+	if ops := Diff(a, b); len(ops) != 1 || ops[0].Op != OpUpdate {
+		t.Errorf("NaN to 1: ops = %+v, want one update", ops)
+	}
+}
+
+// Tree leaves out a value or hint the wire cannot carry, the same values
+// the gRPC binding drops, so Diff never compares one.
+func TestEncodableDropsWhatJSONCannotCarry(t *testing.T) {
+	for _, v := range []any{map[string]any{"v": math.NaN()}, func() {}, make(chan int)} {
+		if got := encodable(v); got != nil {
+			t.Errorf("encodable(%T) = %v, want nil", v, got)
+		}
+	}
+	for _, v := range []any{"s", 1, int64(2), true, math.NaN(), []string{"Auto"}, map[string]any{"name": "a.png"}} {
+		if got := encodable(v); got == nil {
+			t.Errorf("encodable(%#v) = nil, want the value", v)
+		}
+	}
+	if h := copyHints(map[string]any{"f": func() {}}); h != nil {
+		t.Errorf("copyHints kept %v, want nil", h)
 	}
 }

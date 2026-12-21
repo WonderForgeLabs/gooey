@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 
 	"github.com/WonderForgeLabs/gooey"
@@ -299,7 +300,7 @@ func changedFields(o, n *Node) map[string]any {
 	if o.States != n.States {
 		f["states"] = n.States
 	}
-	if !sameJSON(o.Hints, n.Hints) {
+	if !sameHints(o.Hints, n.Hints) {
 		f["hints"] = cloneHints(n.Hints)
 	}
 	if !sameJSON(o.Actions, n.Actions) {
@@ -312,11 +313,34 @@ func changedFields(o, n *Node) map[string]any {
 }
 
 // sameJSON compares two values by their canonical JSON; encoding/json
-// sorts map keys. A value that does not marshal is never equal.
+// sorts map keys. A float64 is compared as a number, so a NaN or ±Inf
+// value, which JSON cannot encode, equals itself. Any other value that
+// does not marshal is never equal; Tree leaves none in a node
+// (encodable).
 func sameJSON(a, b any) bool {
+	if x, ok := a.(float64); ok {
+		y, ok := b.(float64)
+		return ok && (x == y || math.IsNaN(x) && math.IsNaN(y))
+	}
 	x, err1 := json.Marshal(a)
 	y, err2 := json.Marshal(b)
 	return err1 == nil && err2 == nil && string(x) == string(y)
+}
+
+// sameHints compares two hint maps key by key with sameJSON, so one
+// float64 hint that JSON cannot encode does not make the whole map
+// differ.
+func sameHints(a, b map[string]any) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k, x := range a {
+		y, ok := b[k]
+		if !ok || !sameJSON(x, y) {
+			return false
+		}
+	}
+	return true
 }
 
 func walk(n *Node, f func(*Node)) {
