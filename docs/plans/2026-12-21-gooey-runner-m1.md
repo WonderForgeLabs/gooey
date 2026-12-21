@@ -23,7 +23,7 @@
 
 ## Review Focus
 
-1. A document path that does not exist, is a directory, or contains spaces: a clear error and exit code 2 **before** the terminal is put in raw mode (Task 4).
+1. A document path that does not exist or is a directory: a clear error and exit code 2 **before** the terminal is put in raw mode; a path with spaces works (Task 4).
 2. A document that fails to load (bad markup, an undeclared namespace): the error is printed on a restored terminal and `gooey` exits 1, never a stuck alternate screen (Tasks 2, 4).
 3. The player trapping or panicking mid-run: the terminal is reset (mouse, paste and alternate screen off, cursor on, cooked mode) and `gooey` exits non-zero (Task 3).
 4. stdin or stdout not a terminal (piped, CI): `gooey FILE` refuses with a message that names `--check`; `gooey --check FILE` works without a terminal (Task 4).
