@@ -600,7 +600,7 @@ func sessionOver(t *testing.T, root gooey.Component) *Session {
 	s := &Session{id: "s", disp: gooey.NewDispatcher(), quit: make(chan struct{}), stopped: make(chan struct{}), pending: map[string]markup.Target{}}
 	go s.loop()
 	t.Cleanup(s.Close)
-	if err := s.run(func() { s.root, s.tree = root, Tree(root, nil) }); err != nil {
+	if err := s.run(func() { s.root = root; s.tree, s.targets = treeAndTargets(root, nil) }); err != nil {
 		t.Fatal(err)
 	}
 	return s
@@ -740,4 +740,31 @@ func TestClientFaultRefusalsAreErrRefused(t *testing.T) {
 	if _, err := Open(sf, hello(), Config{}); err == nil || errors.Is(err, ErrRefused) {
 		t.Errorf("a missing value is the host's: %v", err)
 	}
+}
+
+// Ruling 33: a row's input carries no set action, so an act that sets it
+// is refused and writes nothing, rather than reporting success for a
+// value the next Tree would lose.
+func TestSetOnARowInputIsRefused(t *testing.T) {
+	var boxes []*components.TextBox
+	v := &components.ItemsView{
+		Items: components.RecordsSource(prop.NewSource([]map[string]any{{"ID": "a"}})), Key: "ID",
+		Template: func(map[string]any) (gooey.Component, error) {
+			b := &components.TextBox{Text: prop.NewSource("x")}
+			boxes = append(boxes, b)
+			return b, nil
+		},
+	}
+	s := sessionOver(t, v)
+	_, err := s.Apply(Act{SurfaceID: "s", NodeID: "r/k:a/0", SetValue: strp("y")})
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "has no action") {
+		t.Fatalf("set on a row input gave %v, want a refusal", err)
+	}
+	s.run(func() {
+		for _, b := range boxes {
+			if b.Text.Get() != "x" {
+				t.Errorf("a refused set wrote %q into a row", b.Text.Get())
+			}
+		}
+	})
 }

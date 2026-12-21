@@ -1,6 +1,9 @@
 package serve
 
 import (
+	"fmt"
+	"math"
+	"math/rand/v2"
 	"slices"
 	"testing"
 
@@ -256,5 +259,86 @@ func TestDiffApplyRoundTripsRealItemsViewTrees(t *testing.T) {
 				t.Fatalf("diff of the result: %+v", ops)
 			}
 		})
+	}
+}
+
+// A NaN or ±Inf value, which JSON cannot encode, equals itself: an
+// unchanged node holding one gets no update, so the revision does not
+// move on an act that changed nothing. Review of #608.
+func TestDiffOfAnUnencodableFloatIsEmpty(t *testing.T) {
+	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		tree := func() *Node {
+			n := nd("g", gooey.RoleProgress)
+			n.Value = v
+			n.Hints = map[string]any{"max": v, "label": "x"}
+			return stack(n)
+		}
+		if ops := Diff(tree(), tree()); len(ops) != 0 {
+			t.Errorf("value %v: Diff of equal trees = %+v, want no ops", v, ops)
+		}
+	}
+	a, b := stack(nd("g", gooey.RoleProgress)), stack(nd("g", gooey.RoleProgress))
+	a.Children[0].Value, b.Children[0].Value = math.NaN(), 1.0
+	if ops := Diff(a, b); len(ops) != 1 || ops[0].Op != OpUpdate {
+		t.Errorf("NaN to 1: ops = %+v, want one update", ops)
+	}
+}
+
+// Tree leaves out a value or hint the wire cannot carry, the same values
+// the gRPC binding drops, so Diff never compares one.
+func TestEncodableDropsWhatJSONCannotCarry(t *testing.T) {
+	for _, v := range []any{map[string]any{"v": math.NaN()}, func() {}, make(chan int)} {
+		if got := encodable(v); got != nil {
+			t.Errorf("encodable(%T) = %v, want nil", v, got)
+		}
+	}
+	for _, v := range []any{"s", 1, int64(2), true, math.NaN(), []string{"Auto"}, map[string]any{"name": "a.png"}} {
+		if got := encodable(v); got == nil {
+			t.Errorf("encodable(%#v) = nil, want the value", v)
+		}
+	}
+	if h := copyHints(map[string]any{"f": func() {}}); h != nil {
+		t.Errorf("copyHints kept %v, want nil", h)
+	}
+}
+
+// Diff tracks the child lists itself rather than applying each op to a
+// copy of the tree, so it is checked against Apply over many random
+// edits of a tree with nested lists: removes, inserts, reorders, moves
+// between lists and role changes. Review of #608 (the per-op tree walk).
+func TestDiffApplyRoundTripsRandomEdits(t *testing.T) {
+	r := rand.New(rand.NewPCG(1, 2))
+	gen := func() *Node {
+		var lists []*Node
+		for l := range 3 {
+			var items []*Node
+			for i := range r.IntN(8) {
+				id := fmt.Sprintf("k:%d", r.IntN(30))
+				if slices.ContainsFunc(lists, func(x *Node) bool { return findNode(x, id) != nil }) ||
+					slices.ContainsFunc(items, func(x *Node) bool { return x.ID == id }) {
+					continue
+				}
+				n := item(id)
+				if i%3 == 0 {
+					n.Role = gooey.RoleGroup
+					n.Children = []*Node{nd(id+"/t", gooey.RoleText)}
+				}
+				items = append(items, n)
+			}
+			lists = append(lists, list(fmt.Sprintf("l%d", l), items...))
+		}
+		r.Shuffle(len(lists), func(i, j int) { lists[i], lists[j] = lists[j], lists[i] })
+		return stack(lists...)
+	}
+	for i := range 500 {
+		old, new := gen(), gen()
+		ops := Diff(old, new)
+		got, err := Apply(old, ops)
+		if err != nil {
+			t.Fatalf("case %d: Apply: %v\nops: %+v", i, err, ops)
+		}
+		if dump(t, got) != dump(t, new) {
+			t.Fatalf("case %d: round trip differs\n got %s\nwant %s\nops %+v", i, dump(t, got), dump(t, new), ops)
+		}
 	}
 }

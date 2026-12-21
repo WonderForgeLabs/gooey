@@ -114,11 +114,13 @@ func (s *Session) apply(a Act) (Result, error) {
 		return s.commit(), nil
 	}
 
-	now, targets := treeAndTargets(s.root, s.names)
-	if findNode(s.tree, a.NodeID) == nil || findNode(now, a.NodeID) == nil {
-		return s.stale(now)
+	// The act names a node of the tree last sent, and s.targets are that
+	// tree's: every act and capability result commits, so it is the tree
+	// as it is now, and the act builds the tree once, in commit.
+	if findNode(s.tree, a.NodeID) == nil {
+		return s.stale()
 	}
-	t, ok := targets[a.NodeID]
+	t, ok := s.targets[a.NodeID]
 	if !ok {
 		return Result{Revision: s.rev}, refuse("serve: node %q has no action", a.NodeID)
 	}
@@ -146,12 +148,13 @@ func (s *Session) apply(a Act) (Result, error) {
 	return s.commit(), nil
 }
 
-// stale refuses an act on a node that is gone, from the tree last sent
-// or from now, the tree as it is now. now becomes the current tree, at a
-// new revision when it differs from the one last sent.
-func (s *Session) stale(now *Node) (Result, error) {
+// stale refuses an act on a node that is not in the tree last sent. The
+// tree as it is now becomes the current tree, at a new revision when it
+// differs from the one last sent.
+func (s *Session) stale() (Result, error) {
+	now, targets := treeAndTargets(s.root, s.names)
 	if len(Diff(s.tree, now)) > 0 {
-		s.tree = now
+		s.tree, s.targets = now, targets
 		s.rev++
 	}
 	return Result{Revision: s.rev, Snapshot: s.tree}, ErrStale
@@ -160,14 +163,14 @@ func (s *Session) stale(now *Node) (Result, error) {
 // commit reads the tree after an act, moves the revision on when the
 // tree changed or the act made requests, and returns the diff.
 func (s *Session) commit() Result {
-	now := Tree(s.root, s.names)
+	now, targets := treeAndTargets(s.root, s.names)
 	ops := Diff(s.tree, now)
 	reqs := s.requests
 	s.requests = nil
 	if len(ops) > 0 || len(reqs) > 0 {
 		s.rev++
 	}
-	s.tree = now
+	s.tree, s.targets = now, targets
 	return Result{Revision: s.rev, Ops: ops, Requests: reqs}
 }
 

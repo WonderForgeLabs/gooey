@@ -487,3 +487,38 @@ func TestServedRowKnowsItIsSelected(t *testing.T) {
 		}
 	}
 }
+
+// Ruling 33: each Tree builds the rows afresh, so a value set on an input
+// inside a row would be lost; the nodes under an item carry no "set"
+// action. The item keeps its Activate, and a row's button keeps Click.
+func TestRowInputsCarryNoSetAction(t *testing.T) {
+	ctx := testContext()
+	run := gooey.Command(func() {})
+	ctx.Values["Go"] = run
+	ctx.Values["Items"] = components.Items(prop.NewSource([]string{"a", "b"}), func(s string) map[string]any {
+		return map[string]any{"Label": s, "Go": run}
+	})
+	n, _ := buildTree(t, `<ItemsView Items="{{.Items}}" Activate="{{.Go}}"><ItemsView.ItemTemplate>`+
+		`<HStack><TextBox Text="{{.Label}}"/><Checkbox Checked="{{._selected}}" Label="{{.Label}}"/><Button Content="x" Click="{{.Go}}"/></HStack>`+
+		`</ItemsView.ItemTemplate></ItemsView>`, ctx)
+	for _, it := range n.Children {
+		if !hasAction(it, ActionInvoke, "Activate") {
+			t.Errorf("item %s lost its Activate: %v", it.ID, it.Actions)
+		}
+		var clicks int
+		walkAll(it, func(x *Node) {
+			if x == it {
+				return
+			}
+			if setName(x) != "" {
+				t.Errorf("node %s inside a row has a set action: %v", x.ID, x.Actions)
+			}
+			if hasAction(x, ActionInvoke, "Click") {
+				clicks++
+			}
+		})
+		if clicks != 1 {
+			t.Errorf("item %s has %d buttons with Click, want 1", it.ID, clicks)
+		}
+	}
+}
