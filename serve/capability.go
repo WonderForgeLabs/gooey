@@ -69,7 +69,8 @@ func (n capabilityNamespace) NewCommand(c *markup.Call) (gooey.Command, error) {
 		}
 		s.nextReq++
 		id := strconv.FormatInt(s.nextReq, 10)
-		s.pending[id] = target
-		s.requests = append(s.requests, CapabilityRequest{RequestID: id, Capability: name, Fn: fn, NodeID: s.actNode, Args: vals})
+		r := CapabilityRequest{RequestID: id, Capability: name, Fn: fn, NodeID: s.actNode, Args: vals}
+		s.pending[id] = pendingRequest{req: r, target: target, seq: s.nextReq}
+		s.requests = append(s.requests, r)
 	}, nil
 }

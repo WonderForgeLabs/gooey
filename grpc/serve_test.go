@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"net"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"weak"
 
 	grpcgo "google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -792,8 +794,14 @@ func TestServeServerOpenAfterCloseIsUnavailable(t *testing.T) {
 	h := newServeHarness(t, nil, nil)
 	o := h.open(t)
 	h.srv.Close()
+	opens := h.opens
 	_, err := h.client.Open(context.Background(), &servev1.OpenRequest{SurfaceId: "s1", Hello: serveHello("nfc")})
 	mustCode(t, err, codes.Unavailable)
+	// A closed server refuses before it resolves the surface or builds a
+	// session. Review of #611.
+	if h.opens != opens {
+		t.Errorf("an Open after Close ran resolve %d time(s)", h.opens-opens)
+	}
 	if n := h.srv.liveCount(); n != 0 {
 		t.Errorf("%d sessions are held by a closed server", n)
 	}
@@ -852,5 +860,87 @@ func TestServeNodeToProto(t *testing.T) {
 	}
 	if p.Children[1].Value != nil {
 		t.Errorf("a value that does not marshal crossed the wire: %v", p.Children[1].Value)
+	}
+}
+
+// A client that resyncs from a snapshot finds the requests the session
+// still waits on there: a Get without since_revision, a since_revision
+// past the history, and a stale_snapshot. An answered request is gone.
+// Review of #611.
+func TestServeServerSnapshotCarriesUnansweredRequests(t *testing.T) {
+	h := newServeHarness(t, nil, nil)
+	o := h.open(t)
+	if n := len(o.snap.GetRequests()); n != 0 {
+		t.Fatalf("a fresh session's snapshot lists %d request(s)", n)
+	}
+	btn := buttonNamed(o.snap.Node, "scan")
+	resp, err := o.act(h, invokeAct(o.snap.Revision, btn.Id))
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := resp.GetDiff().GetRequests()
+	if len(want) != 1 {
+		t.Fatalf("requests = %v", want)
+	}
+	check := func(name string, snap *servev1.Snapshot) {
+		t.Helper()
+		got := snap.GetRequests()
+		if len(got) != 1 || !proto.Equal(got[0], want[0]) {
+			t.Errorf("%s: snapshot requests = %v, want %v", name, got, want)
+		}
+	}
+
+	got, err := o.get(h, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("Get{}", got.GetSnapshot())
+	got, err = o.get(h, proto.Int64(-5))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("Get past the history", got.GetSnapshot())
+	stale, err := o.act(h, invokeAct(o.snap.Revision, "r/n:gone"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	check("stale_snapshot", stale.GetStaleSnapshot())
+
+	answer := &servev1.Act{Action: &servev1.Act_CapabilityResult{CapabilityResult: &servev1.CapabilityResult{RequestId: want[0].RequestId, Value: "04:AB"}}}
+	if _, err := o.act(h, answer); err != nil {
+		t.Fatal(err)
+	}
+	got, err = o.get(h, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := len(got.GetSnapshot().GetRequests()); n != 0 {
+		t.Errorf("a snapshot after the answer lists %d request(s)", n)
+	}
+}
+
+// The history keeps maxServeHistory diffs, and the ones it trims become
+// garbage at once: a resliced front would keep them, and the subtrees
+// their inserts hold, in the backing array until a later append moved
+// it. Checked at several points, since that array moves now and then.
+// Review of #611.
+func TestServeHistoryTrimDropsWhatItTrims(t *testing.T) {
+	e := &serveEntry{surfaceID: "s1", answered: map[string]bool{}}
+	var refs []weak.Pointer[servev1.Diff]
+	for i := range 3 * maxServeHistory {
+		d := e.record("s1", serve.Result{Revision: int64(i + 1), Ops: []serve.Op{{Op: serve.OpRemove, ID: "x"}}})
+		refs = append(refs, weak.Make(d))
+		if len(refs) <= maxServeHistory || len(refs)%5 != 0 {
+			continue
+		}
+		if len(e.history) != maxServeHistory {
+			t.Fatalf("after %d acts the history holds %d diffs, want %d", len(refs), len(e.history), maxServeHistory)
+		}
+		runtime.GC()
+		for j, r := range refs[:len(refs)-maxServeHistory] {
+			if r.Value() != nil {
+				t.Fatalf("after %d acts the trimmed diff of revision %d is still reachable", len(refs), j+1)
+			}
+		}
 	}
 }

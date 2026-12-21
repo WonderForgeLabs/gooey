@@ -104,12 +104,12 @@ func (s *Session) apply(a Act) (Result, error) {
 		return Result{Revision: s.rev}, nil
 	}
 	if a.CapabilityResult != nil {
-		t, ok := s.pending[a.CapabilityResult.RequestID]
+		p, ok := s.pending[a.CapabilityResult.RequestID]
 		if !ok {
 			return Result{Revision: s.rev}, fmt.Errorf("%w: %q", ErrUnknownRequest, a.CapabilityResult.RequestID)
 		}
 		delete(s.pending, a.CapabilityResult.RequestID)
-		t.Deliver(a.CapabilityResult.Value)
+		p.target.Deliver(a.CapabilityResult.Value)
 		s.settle()
 		return s.commit(), nil
 	}

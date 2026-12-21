@@ -237,6 +237,14 @@ export interface Snapshot {
      * @generated from protobuf field: int64 revision = 3
      */
     revision: bigint;
+    /**
+     * The capability requests the session still waits on, in the order
+     * they were made. A client that resyncs from a snapshot answers these
+     * as it would the requests of a diff.
+     *
+     * @generated from protobuf field: repeated gooey.serve.v1.CapabilityRequest requests = 4
+     */
+    requests: CapabilityRequest[];
 }
 /**
  * HintSet is a node's whole hint map, so an update can say "no hints"
@@ -1095,12 +1103,14 @@ class Snapshot$Type extends MessageType<Snapshot> {
         super("gooey.serve.v1.Snapshot", [
             { no: 1, name: "surface", kind: "message", T: () => Surface },
             { no: 2, name: "node", kind: "message", T: () => Node },
-            { no: 3, name: "revision", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ }
+            { no: 3, name: "revision", kind: "scalar", T: 3 /*ScalarType.INT64*/, L: 0 /*LongType.BIGINT*/ },
+            { no: 4, name: "requests", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => CapabilityRequest }
         ]);
     }
     create(value?: PartialMessage<Snapshot>): Snapshot {
         const message = globalThis.Object.create((this.messagePrototype!));
         message.revision = 0n;
+        message.requests = [];
         if (value !== undefined)
             reflectionMergePartial<Snapshot>(this, message, value);
         return message;
@@ -1118,6 +1128,9 @@ class Snapshot$Type extends MessageType<Snapshot> {
                     break;
                 case /* int64 revision */ 3:
                     message.revision = reader.int64().toBigInt();
+                    break;
+                case /* repeated gooey.serve.v1.CapabilityRequest requests */ 4:
+                    message.requests.push(CapabilityRequest.internalBinaryRead(reader, reader.uint32(), options));
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1140,6 +1153,9 @@ class Snapshot$Type extends MessageType<Snapshot> {
         /* int64 revision = 3; */
         if (message.revision !== 0n)
             writer.tag(3, WireType.Varint).int64(message.revision);
+        /* repeated gooey.serve.v1.CapabilityRequest requests = 4; */
+        for (let i = 0; i < message.requests.length; i++)
+            CapabilityRequest.internalBinaryWrite(message.requests[i], writer.tag(4, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
