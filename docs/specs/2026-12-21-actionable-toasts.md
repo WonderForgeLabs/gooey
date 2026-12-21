@@ -1,0 +1,207 @@
+# Toasts that take a template and carry actions
+
+**Issue:** [#624](https://github.com/WonderForgeLabs/gooey/issues/624) — "components: toasts that take a template and carry actions"
+**Also resolves:** [#481](https://github.com/WonderForgeLabs/gooey/issues/481) — a toast swallowed the press and the hover on whatever it covered
+**Date:** 2026-12-21
+
+## Intent
+
+A toast was a one-row string. An app that wanted "3 rows deleted —
+Undo" had to build its own overlay, its own timer and its own focus
+rules. This change lets a `ToastHost` take a template, so a toast is a
+small piece of markup with its own values, and makes the commands in it
+behave the way a notification's actions are expected to: run once, then
+take the toast down.
+
+## Goals
+
+- `<ToastHost.ToastTemplate>`, with exactly one child, built once per
+  toast against that toast's values.
+- `ShowWith(values)` and `ShowWithFor(values, d)` in Go. `Show` and
+  `ShowFor` keep working. A host with no template paints the same
+  one-row bar as before.
+- A built-in `_dismiss` command in every toast's values.
+- Any command run from inside a toast dismisses that toast after it
+  runs.
+- Placement: corner, inset, stacking direction, and a cap on how many
+  are up.
+- A toast's empty area is transparent to the pointer; its buttons are
+  not.
+- The timer pauses while the pointer is on a toast or focus is in it.
+- Keyboard access that never steals focus: a gesture jumps in, `esc`
+  jumps back.
+
+## Non-goals
+
+- **`Near(target)` anchoring.** A toast placed against a component
+  rather than a corner is deferred. Nothing here blocks it: placement is
+  one function (`ToastHost.Arrange`), and an anchored toast would be a
+  second placement rule beside the corner one, not a change to it.
+- **An opt-out from dismiss-after-run.** The issue asks for none. A
+  toast whose action should leave it up is a toast that should be a
+  panel.
+- **Dismiss on any press** (#481's third option). A press on a toast's
+  empty area goes to what is beneath; it does not dismiss the toast.
+
+## Decisions and why
+
+### The template reuses the ItemsView row factory
+
+`buildItemsView`'s factory closure is now `templateFactory` in
+`markup/itemsview.go`, and `<ToastHost.ToastTemplate>` calls it. A
+toast is built per `Show` the way a row is built per realization, and
+the row seam already decides, field by field, what crosses from the
+page into the instance (`rowPartition` in
+`markup/boundaryfields_test.go`). A second factory would have needed a
+second partition, and the two would drift. So dot is the toast's values,
+and the page's values are out of reach
+(`markup.TestAToastTemplateCannotReachThePagesValues`).
+
+One difference from a row: an `ItemsView` validates its template at
+load by building a throwaway row. A toast's values arrive with
+`ShowWith`, so there is nothing to build at load. A binding that names a
+value the toast lacks fails that toast. The toast then shows the error
+as a plain bar and `Toast.Err` returns it, rather than vanishing
+(`components.TestAFailingTemplateShowsItsErrorAsABar`).
+
+### Dismiss-after-run is one seam in `Context.Command`
+
+`Context` has a new unexported field, `wrapCommand`. `Context.Command`
+is the one resolver for every command attribute: a bound value, a
+code-behind handler, a handler-namespace call. It applies the wrapper
+after it resolves, so a fourth way to name a command cannot skip it.
+The toast template's instance sets the field to its toast's wrapper.
+It crosses the control boundary and the row seam, because a control or
+a nested list inside a toast is still inside the toast. Both
+partition tables carry the field with that reason, and both behavioural
+tests read it.
+
+In Go, `ShowWith` wraps each `gooey.Action` and each `func()` in the
+values the same way, so a Go template gets the same rule. The wrapper
+asks `CanExecute` first: a refused action neither runs nor dismisses.
+Wrapping is idempotent per toast, and `Dismiss` of a toast that is
+already gone does nothing, so an action wrapped twice (a value passed
+in and then bound through markup) dismisses once.
+
+`_dismiss` is set after the caller's values are copied, so a caller
+cannot replace it.
+
+### `gooey.PointerSparse`, not a transparent toast
+
+#481 listed three options: keep the cost, make `Toast` hit-test
+transparent, or dismiss on press and forward. A transparent toast is
+wrong once a toast has a button. `PointerSparse` is the second option
+applied per component: inside a `PointerSparse` subtree, the hit walk
+returns only a component that takes the pointer (a `MouseHandler`, or a
+`Focusable` that accepts focus). Everything else passes the press and
+the hover to what is beneath. It is a marker interface in `mouse.go`,
+next to `HitTestTransparent`, and the hit walk carries one more bool. A
+plain bar has nothing that takes the pointer, so it is transparent
+end to end (`components.TestAPlainToastPassesThePointerToWhatItCovers`).
+
+**#481 is resolved for toasts.** Its cost was "a toast nobody means to
+click swallows the press and the hover on what it covers". That no
+longer happens. The third option is not built and is listed as a
+non-goal. An adornment can declare the same marker; none does yet, and
+`components/adorn.go` says so.
+
+### `gooey.InputStateWatcher` and `FocusManager.Within`
+
+The timer pauses while the pointer is on a toast. A `PointerSparse`
+toast is not the hover target over its own text, so hover state cannot
+say "the pointer is on this toast". Focus can also enter a toast by
+`tab`, by a click, by the gesture or by an app's `SetFocus`. So the
+host needs one notice for "focus moved or the pointer reached a new
+cell", and a way to ask whether a component is under a toast. The core
+gets both. `InputStateWatcher` is called at the end of `focusIndex` (the
+one place focus moves) and in `notePointer` (when the pointer cell
+changes). It is registered by the Resync walk, like `FocusHost`.
+`Within` exports the containment test the manager already had.
+
+### The timer pause uses the Tooltip generation pattern
+
+`gooey.Delays` has no cancel for one delay. A pause bumps the toast's
+generation and keeps the time that was left; a resume arms a new delay
+for that time. The old delay's goroutine still sleeps to its deadline
+(or exits at `Composer.Close`, which stops and joins) and posts a
+dismissal that finds a stale generation and does nothing. No goroutine
+touches the property graph. The time left is measured with a clock the
+tests can replace
+(`components.TestThePointerPausesTheTimerAndLeavingResumesTheRemainder`,
+`components.TestAPausedToastOutlivesItsOriginalDeadline`).
+
+### Focus: jump in first, never taken
+
+- **The gesture is `alt+n`, not `f6`.** The issue suggested `f6` unless
+  gooey had a convention. gooey's input layer decodes no function keys,
+  so `f6` cannot be parsed or received. `alt+letter` is the convention
+  (`MenuBar` and `Button` mnemonics). The cost: a `Button` with
+  `Content="_New"` on the same page also wants `alt+n`. The gesture is
+  offered through `gooey.MnemonicHandler`, so it is page-scoped, a
+  `KeyBinding` on the same gesture wins, and with no toast to jump into
+  the key is not consumed and goes to the next handler. `FocusGesture`
+  changes it.
+- **The gesture targets the newest toast that has a focus stop**, not
+  merely the newest toast. A plain bar has none.
+- **`esc` gives focus back and does not dismiss.** It returns focus to
+  the component that had it before it entered the toast, or to the first
+  focus stop outside the toasts if that component has left the tree.
+  Dismissing a focused toast gives focus back the same way
+  (`components.TestTheFocusGestureJumpsInAndEscGivesFocusBack`,
+  `components.TestGivingFocusBackFallsBackWhenItsOwnerIsGone`).
+- **A toast never takes focus on its own.** Showing a toast does not
+  move focus. Focus order is tree order, so a host declared before the
+  page has its toasts' buttons first, and the framework's own placement
+  (a new input tree's first stop, or the fallback when the focused
+  component vanishes) would put focus in a toast. The host treats focus
+  entering the layer as a user's move only when the gesture made it,
+  the pointer is on a toast (a click), or it came from the component
+  that last had focus (`tab`, an arrow, an app's `SetFocus`). Anything
+  else is moved to the first stop outside the layer
+  (`components.TestAToastNeverTakesFocusOnItsOwn`).
+- **`tab` still reaches a toast's buttons.** It is a user's move.
+- **A `Button` mnemonic inside a toast is page-wide**, like every
+  `Button` mnemonic. Nothing here scopes it.
+
+### Placement vocabulary
+
+`Corner` takes `TopRight`, `TopLeft`, `BottomRight`, `BottomLeft`
+(absent: `TopRight`, today's placement). `Stack` takes `Down` or `Up`
+(absent: `Down`, today's order). `Inset` uses `Margin`'s thickness
+syntax and parser, because it is the same kind of value, but it is a
+separate attribute: `Margin` places the host in its parent, and
+overloading it would move the host. `MaxVisible` dismisses the oldest
+when one more is shown; 0 (absent) means no cap. None of the new
+attributes declares a `Default` in the vocabulary, because a corner,
+stack, inset or cap has no static render effect with no toast up, and
+`TestDeclaredDefaultsAreDiscriminating` refuses a default it cannot
+discriminate. The reference states each absent value in prose instead.
+
+### Smaller calls
+
+- A templated toast's frame fills its rectangle with the page
+  background, so the page does not show through gaps in the template.
+- The host's `Style` styles the plain bars only. A template styles its
+  own content.
+
+## How the claims here are checked
+
+| Claim | Test |
+|---|---|
+| A template is built from the toast's own values; `Show` fills `Text` | `components.TestATemplatedToastIsBuiltFromItsOwnValues` |
+| `_dismiss` takes its own toast down and is reserved | `components.TestTheDismissValueTakesItsToastDown` |
+| An action dismisses after it runs; a refused one does neither | `components.TestRunningAToastActionDismissesItsToast` |
+| Markup: a template button bound to a `ShowWith` command, clicked through `DispatchMouse`, runs it and dismisses the toast; so do a code-behind handler and `{{._dismiss}}` | `markup.TestAToastTemplateButtonRunsItsCommandAndDismissesTheToast` |
+| The wrapper crosses the control boundary and the row seam | `markup.TestEveryInheritedRegistrationReachesAControl`, `markup.TestEveryInheritedRegistrationReachesATemplateRow` |
+| Corner, inset and stack | `components.TestToastPlacement` |
+| The cap dismisses the oldest | `components.TestMaxVisibleDismissesTheOldest` |
+| Empty area passes the pointer; buttons take it | `components.TestATemplatedToastPassesItsEmptyAreaAndKeepsItsButtons`, `components.TestAPlainToastPassesThePointerToWhatItCovers`, `TestAPointerSparseSubtreeIsHitOnlyWhereSomethingTakesThePointer` |
+| The watcher is told of focus moves and new pointer cells | `TestAnInputStateWatcherIsToldOfFocusAndPointerMoves` |
+| Markup attributes reach the host; malformed markup is refused | `markup.TestToastHostAttributesReachTheHost`, `markup.TestToastHostRefusesMalformedMarkup` |
+
+## Deferred
+
+- `Near(target)` anchoring (above).
+- `PointerSparse` on adornments. The marker is general; no adornment
+  declares it yet.
+- Scoping a `Button` mnemonic to the toast it sits in.

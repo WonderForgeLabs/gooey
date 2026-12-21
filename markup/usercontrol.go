@@ -479,6 +479,12 @@ func control(fsys fs.FS, name string, setup func(e Element, parent *Context) (*C
 		// would count one seam and then reset — which is a stack
 		// overflow at load, not a refusal. See MaxTemplateDepth.
 		child.rowDepth = parent.rowDepth
+		// AND THE TOAST'S COMMAND WRAPPER: a control instantiated inside
+		// a <ToastHost.ToastTemplate> is still inside the toast, so its
+		// buttons dismiss it like the template's own. Unconditional for
+		// the reason arms is: a control cannot opt out of the toast it
+		// was placed in.
+		child.wrapCommand = parent.wrapCommand
 		w, err := doc.build(child)
 		if err != nil {
 			// ATTRIBUTED TO THE CONTROL, the way the setup-error path
@@ -594,6 +600,17 @@ func layoutAttr(k string) bool {
 // func changes nothing in the document, and the Button on the other end
 // starts painting itself disabled.
 func (ctx *Context) Command(attr string) (gooey.Action, error) {
+	a, err := ctx.command(attr)
+	// Inside a toast, every command dismisses the toast after it runs —
+	// see Context.wrapCommand. One seam here rather than one per branch,
+	// so a fourth way to name a command cannot be added without it.
+	if a != nil && err == nil && ctx.wrapCommand != nil {
+		a = ctx.wrapCommand(a)
+	}
+	return a, err
+}
+
+func (ctx *Context) command(attr string) (gooey.Action, error) {
 	if strings.TrimSpace(attr) == "" {
 		return nil, nil
 	}

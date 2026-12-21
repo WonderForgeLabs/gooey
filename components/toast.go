@@ -4,6 +4,8 @@ import (
 	"time"
 
 	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/input"
+	"github.com/WonderForgeLabs/gooey/prop"
 	"github.com/WonderForgeLabs/gooey/render"
 )
 
@@ -11,11 +13,110 @@ import (
 // host nor the Show call says otherwise.
 const DefaultToastDuration = 3 * time.Second
 
+const (
+	// ToastTextKey is the value Show and ShowFor fill with their message,
+	// so one template serves both entry points: a template that binds
+	// {{.Text}} shows a Show(msg) toast the same way it shows a ShowWith
+	// toast that supplied Text.
+	ToastTextKey = "Text"
+	// ToastDismissKey is the built-in command every toast's values carry:
+	// running it takes that toast down. It is reserved — a value supplied
+	// under this key is replaced — so a template's close button can bind
+	// Click="{{._dismiss}}" and trust what it gets.
+	ToastDismissKey = "_dismiss"
+)
+
+// DefaultToastFocusGesture is the host gesture that moves focus into the
+// newest toast when ToastHost.FocusGesture is left zero: alt+n.
+//
+// Not f6, which is what the design conversation proposed: the input
+// layer decodes no function keys at all (input.ParseGesture refuses
+// "f6"), so a default spelled that way would be a gesture no terminal
+// can deliver. alt+n is producible everywhere, and n is for
+// notification. It is an alt+letter, which is also what a MenuBar
+// mnemonic is; the host is offered it through the same MnemonicHandler
+// seam and claims it only while a toast with a focus stop is up, so a
+// menu whose accelerator is n loses it only while such a toast is
+// showing, and only when the host is earlier in tree order. A page with
+// that conflict sets FocusGesture.
+var DefaultToastFocusGesture = input.KeyEvent{Key: input.KeyRune, Rune: 'n', Mods: input.ModAlt}
+
+// ToastCorner is the corner of the host's rectangle the toasts stack in.
+// The zero value is the top-right corner, which is where toasts went
+// before the host could be told otherwise.
+type ToastCorner uint8
+
+const (
+	ToastTopRight ToastCorner = iota
+	ToastTopLeft
+	ToastBottomRight
+	ToastBottomLeft
+)
+
+// ToastCornerNames are the markup spellings of the corners, in constant
+// order.
+var ToastCornerNames = []string{"TopRight", "TopLeft", "BottomRight", "BottomLeft"}
+
+// ParseToastCorner reads a markup corner name.
+func ParseToastCorner(s string) (ToastCorner, bool) {
+	for i, n := range ToastCornerNames {
+		if n == s {
+			return ToastCorner(i), true
+		}
+	}
+	return 0, false
+}
+
+func (c ToastCorner) bottom() bool { return c == ToastBottomRight || c == ToastBottomLeft }
+func (c ToastCorner) left() bool   { return c == ToastTopLeft || c == ToastBottomLeft }
+
+// ToastStack is the order of the toasts within their stack. The stack
+// itself is always anchored to the corner's edge; this says which end of
+// it the newest toast is at.
+type ToastStack uint8
+
+const (
+	// ToastStackDown puts each new toast BELOW the ones already up — the
+	// oldest at the top. At a top corner the stack grows away from the
+	// edge, which is what the host always did; at a bottom corner the
+	// newest sits on the bottom edge and pushes the older ones up.
+	ToastStackDown ToastStack = iota
+	// ToastStackUp puts each new toast ABOVE the ones already up.
+	ToastStackUp
+)
+
+// ToastStackNames are the markup spellings of the stack orders.
+var ToastStackNames = []string{"Down", "Up"}
+
+// ParseToastStack reads a markup stack order.
+func ParseToastStack(s string) (ToastStack, bool) {
+	for i, n := range ToastStackNames {
+		if n == s {
+			return ToastStack(i), true
+		}
+	}
+	return 0, false
+}
+
+// ToastFactory builds one toast's content from that toast's own values.
+// It is the toast's counterpart of ItemFactory, and a markup
+// <ToastHost.ToastTemplate> becomes one through the same row machinery an
+// <ItemsView.ItemTemplate> does.
+//
+// The values are already the toast's: every gooey.Action and func() in
+// them is wrapped to dismiss the toast after it runs, and ToastDismissKey
+// is present. wrap is that same wrapper, for an action the factory finds
+// somewhere else — a markup template naming a code-behind handler — so
+// that running ANY command from inside a toast dismisses it. Wrapping an
+// action twice wraps it once.
+type ToastFactory func(values map[string]any, wrap func(gooey.Action) gooey.Action) (gooey.Component, error)
+
 // ToastHost is the notification layer: a transparent overlay that paints
 // above the page and above any open popup, wherever it is declared. Show
-// stacks a transient message in the top-right corner; an auto-dismiss
-// timer takes it down again, and the Composer's restore pass repaints
-// whatever the toast was covering.
+// stacks a transient message in a corner of the host (the top-right one
+// unless Corner says otherwise); an auto-dismiss timer takes it down
+// again, and the Composer's restore pass repaints whatever the toast was
+// covering.
 //
 // "PLACE IT AS THE LAST CHILD OF THE ROOT" is what this used to say, and
 // it stopped being either necessary or sufficient. #437 lifted overlays
@@ -28,31 +129,75 @@ const DefaultToastDuration = 3 * time.Second
 //
 // The host paints nothing and declares no background, so a page that
 // never shows a toast pays nothing for hosting the layer. Each toast is
-// an ordinary leaf child, realized through the same Dynamic re-sync a
-// list uses: showing one paints one, dismissing one repaints exactly
-// the components its rectangle was covering.
+// an ordinary child, realized through the same Dynamic re-sync a list
+// uses: showing one paints it, dismissing one repaints exactly the
+// components its rectangle was covering.
+//
+// A TOAST CAN BE SHAPED. Without a Template a toast is the one-row
+// reverse-video bar it always was. With one — <ToastHost.ToastTemplate>
+// in markup — each toast is the template built against that toast's own
+// values (ShowWith), and those values carry the toast's commands: the
+// built-in ToastDismissKey, plus whatever actions the caller passed, each
+// of which takes the toast down after it runs. The decision record is
+// docs/specs/2026-12-21-actionable-toasts.md.
 //
 // Auto-dismiss is the Timer discipline. The host is a Startable; its
 // goroutines never touch the property graph — they post the dismissal
 // to the UI loop and exit — and the stop func closes AND joins them, so
 // after Composer.Close no post can ever arrive. A host that was never
 // started (no dispatcher) still shows toasts; they simply do not expire
-// on their own.
+// on their own. A toast's timer PAUSES while the pointer is on it or
+// focus is inside it, and resumes with the time it had left.
 type ToastHost struct {
 	gooey.Base
-	// Duration is the default lifetime Show uses. Zero means
+	// Duration is the default lifetime Show and ShowWith use. Zero means
 	// DefaultToastDuration; negative means sticky — toasts stay until
 	// Dismiss.
 	Duration time.Duration
-	// Style is applied to toasts shown through this host. The zero value
-	// paints reverse-video, which reads as a toast at any color depth.
+	// Style is applied to the plain bar toasts this host shows. The zero
+	// value paints reverse-video, which reads as a toast at any color
+	// depth. A templated toast draws its own chrome and ignores it.
 	Style render.Style
+	// Template, when set, builds every toast's content from its values.
+	// Nil keeps the plain bar.
+	Template ToastFactory
+	// Corner is where the stack sits; the zero value is the top-right.
+	Corner ToastCorner
+	// Inset is the gap between the stack and the host's edges, in cells.
+	// The two edges that meet at Corner move the stack; the other two
+	// narrow the room a toast may take.
+	Inset gooey.Thickness
+	// Stack orders the toasts within the stack; the zero value puts the
+	// newest below the rest.
+	Stack ToastStack
+	// MaxVisible caps how many toasts are up at once: showing one more
+	// dismisses the oldest first. Zero means no cap.
+	MaxVisible int
+	// FocusGesture moves focus into the newest toast that has a focus
+	// stop. Zero means DefaultToastFocusGesture. esc inside a toast gives
+	// focus back to whatever had it before.
+	FocusGesture input.KeyEvent
 
 	toasts    []*Toast
 	structure func()
-	// One dismissal per toast, all cancelled together — gooey.Delays owns
-	// the close-and-join contract this used to spell out by hand.
+	// One dismissal per running stretch of each toast, all cancelled
+	// together — gooey.Delays owns the close-and-join contract this used
+	// to spell out by hand. A pause cannot cancel one delay, so it bumps
+	// the toast's generation instead and the stale delay posts a no-op:
+	// Tooltip's shape for the same problem.
 	delays gooey.Delays
+
+	mgr *gooey.FocusManager
+	// returnTo is what held focus before it entered the layer; inside is
+	// whether focus was in the layer at the last notification, and last
+	// is what held it then. last is how a focus MOVE is told apart from
+	// focus that LANDED — see InputStateChanged.
+	returnTo gooey.Component
+	inside   bool
+	last     gooey.Component
+	jumping  bool
+
+	now func() time.Time // nil means time.Now; a seam for tests
 }
 
 // OverlaysPage and OverlayRank put the host above the page and above any
@@ -69,7 +214,7 @@ func (h *ToastHost) OverlayRank() int { return gooey.OverlayRankToast }
 func (h *ToastHost) ChildComponents() []gooey.Component {
 	kids := make([]gooey.Component, len(h.toasts))
 	for i, t := range h.toasts {
-		kids[i] = t
+		kids[i] = t.surface()
 	}
 	return kids
 }
@@ -79,42 +224,116 @@ func (h *ToastHost) ChildComponents() []gooey.Component {
 // virtualized list uses (see gooey.Dynamic).
 func (h *ToastHost) SetStructureHook(fn func()) { h.structure = fn }
 
+// SetFocusManager receives the input tree the host is in: jumping into a
+// toast and giving focus back are both SetFocus calls on it.
+func (h *ToastHost) SetFocusManager(m *gooey.FocusManager) { h.mgr = m }
+
 // Start arms auto-dismissal: post is the only path back to the UI loop,
 // and the returned stop closes the gate and joins every timer goroutine
 // still in flight — once stop returns, no further dismissals arrive.
 func (h *ToastHost) Start(post func(func())) func() { return h.delays.Start(post) }
 
-// Show puts msg up for the host's default duration and returns the
-// toast, which Dismiss takes down early.
-func (h *ToastHost) Show(msg string) *Toast {
-	d := h.Duration
-	if d == 0 {
-		d = DefaultToastDuration
+func (h *ToastHost) defaultDuration() time.Duration {
+	if h.Duration == 0 {
+		return DefaultToastDuration
 	}
-	return h.ShowFor(msg, d)
+	return h.Duration
 }
 
+func (h *ToastHost) clock() time.Time {
+	if h.now != nil {
+		return h.now()
+	}
+	return time.Now()
+}
+
+// Show puts msg up for the host's default duration and returns the
+// toast, which Dismiss takes down early.
+func (h *ToastHost) Show(msg string) *Toast { return h.ShowFor(msg, h.defaultDuration()) }
+
 // ShowFor puts msg up for d. A non-positive d makes the toast sticky.
+// With a Template, msg is the toast's ToastTextKey value.
 // UI goroutine only, like everything that reaches the tree.
 func (h *ToastHost) ShowFor(msg string, d time.Duration) *Toast {
-	t := &Toast{Text: msg, Style: h.Style}
+	return h.ShowWithFor(map[string]any{ToastTextKey: msg}, d)
+}
+
+// ShowWith puts a toast up for the host's default duration, built from
+// values — see ShowWithFor.
+func (h *ToastHost) ShowWith(values map[string]any) *Toast {
+	return h.ShowWithFor(values, h.defaultDuration())
+}
+
+// ShowWithFor puts a toast up for d (non-positive: sticky) with its own
+// values. With a Template the toast is the template built against them;
+// without one it is the plain bar, showing values[ToastTextKey] when that
+// is a string.
+//
+// The toast's values are a copy of values in which every gooey.Action
+// and func() is wrapped to dismiss the toast after it runs, plus
+// ToastDismissKey. The caller's map is not modified.
+//
+// A template that fails to build does not fail the call: the toast falls
+// back to the plain bar and shows the error, which Toast.Err also
+// returns. A toast that silently did not appear would be the worse
+// failure — nothing else would ever say so.
+//
+// Showing one more toast than MaxVisible allows dismisses the oldest.
+// A toast never takes focus on its own; FocusGesture is how a user
+// reaches one from the keyboard.
+func (h *ToastHost) ShowWithFor(values map[string]any, d time.Duration) *Toast {
+	t := &Toast{Style: h.Style, host: h, remaining: d}
+	vals := make(map[string]any, len(values)+1)
+	for k, v := range values {
+		switch a := v.(type) {
+		case gooey.Action:
+			vals[k] = t.wrap(a)
+		case func():
+			vals[k] = func() { a(); h.Dismiss(t) }
+		default:
+			vals[k] = v
+		}
+	}
+	vals[ToastDismissKey] = gooey.Command(func() { h.Dismiss(t) })
+	if s, ok := values[ToastTextKey].(string); ok {
+		t.Text = s
+	}
+	if h.Template != nil {
+		content, err := h.Template(vals, t.wrap)
+		switch {
+		case err != nil:
+			t.err = err
+			t.Text = "toast: " + err.Error()
+		case content != nil:
+			t.view = &toastView{content: content, kids: []gooey.Component{content},
+				bg: prop.NewSource(render.Color{})}
+		}
+	}
 	h.toasts = append(h.toasts, t)
+	for h.MaxVisible > 0 && len(h.toasts) > h.MaxVisible {
+		h.Dismiss(h.toasts[0])
+	}
 	if h.structure != nil {
 		h.structure()
 	}
-	// Unconditional: Delays.After declines a non-positive d and an
-	// unstarted group on its own, which is exactly the sticky toast and
-	// the no-dispatcher case this used to guard by hand.
-	h.delays.After(d, func() { h.Dismiss(t) })
+	h.run(t)
 	return t
 }
 
 // Dismiss takes a toast down. It is idempotent — the auto-dismiss timer
 // and a manual dismissal may race onto the UI loop, and the second one
 // must find nothing to do.
+//
+// A toast that held focus gives it back on the way out, to whatever had
+// it before focus entered the layer — or, when that is gone, to the
+// first focus stop outside the layer.
 func (h *ToastHost) Dismiss(t *Toast) {
 	for i, x := range h.toasts {
 		if x == t {
+			// Asked BEFORE the splice: the input tree keeps the toast's
+			// subtree until the next re-sync, and focus inside it is
+			// exactly what has to move.
+			focused := h.focusIn(t)
 			h.toasts = append(h.toasts[:i], h.toasts[i+1:]...)
 			// The delete-splice shortens len and leaves the old last
 			// element in the vacated slot, so a host that peaked at N
@@ -124,6 +343,10 @@ func (h *ToastHost) Dismiss(t *Toast) {
 			// clear-to-cap invariant forbids, in the one spelling the
 			// guard could not see. Raised in review of #456.
 			clear(h.toasts[len(h.toasts):cap(h.toasts)])
+			t.gen++ // a pending expiry for it is now stale
+			if focused {
+				h.giveFocusBack()
+			}
 			if h.structure != nil {
 				h.structure()
 			}
@@ -132,24 +355,228 @@ func (h *ToastHost) Dismiss(t *Toast) {
 	}
 }
 
+// run starts a running stretch of t's timer: it expires remaining from
+// now unless a pause or the dismissal bumps the generation first.
+// Delays.After declines a non-positive d and an unstarted group on its
+// own, which is the sticky toast and the no-dispatcher case.
+func (h *ToastHost) run(t *Toast) {
+	t.gen++
+	t.since = h.clock()
+	gen := t.gen
+	h.delays.After(t.remaining, func() {
+		if t.gen == gen {
+			h.Dismiss(t)
+		}
+	})
+}
+
+// pause stops t's timer and keeps what was left of it.
+func (h *ToastHost) pause(t *Toast) {
+	t.paused = true
+	t.gen++
+	if t.remaining > 0 {
+		// At least a nanosecond: a stretch that ran out while its expiry
+		// was still on its way to the UI loop has just had that expiry
+		// made stale, so it must still be timed when it resumes — and a
+		// non-positive remaining would read as sticky.
+		t.remaining = max(t.remaining-h.clock().Sub(t.since), time.Nanosecond)
+	}
+}
+
+// syncPauses pauses every toast the pointer is on or focus is inside, and
+// resumes every other paused one.
+func (h *ToastHost) syncPauses() {
+	for _, t := range h.toasts {
+		hold := h.pointerOn(t) || h.focusIn(t)
+		switch {
+		case hold && !t.paused:
+			h.pause(t)
+		case !hold && t.paused:
+			t.paused = false
+			h.run(t)
+		}
+	}
+}
+
+func (h *ToastHost) pointerOn(t *Toast) bool {
+	if h.mgr == nil {
+		return false
+	}
+	p, seen := h.mgr.Pointer()
+	if !seen {
+		return false
+	}
+	b := t.surfaceBounds()
+	return p.X >= b.X && p.Y >= b.Y && p.X < b.X+b.W && p.Y < b.Y+b.H
+}
+
+func (h *ToastHost) focusIn(t *Toast) bool {
+	if h.mgr == nil {
+		return false
+	}
+	f := h.mgr.Focused()
+	return f != nil && h.mgr.Within(t.surface(), f)
+}
+
+// InputStateChanged is the FocusManager's notification that focus moved
+// or the pointer reached a new cell (gooey.InputStateWatcher). It does
+// three things: pauses and resumes timers, remembers what to give focus
+// back to, and refuses focus that LANDED in the layer rather than being
+// moved there.
+//
+// The last is what keeps "a toast never takes focus on its own" true.
+// Focus enters a toast legitimately three ways — the FocusGesture, a
+// press on the toast, or a move from the component that held focus (tab,
+// an arrow, an app's SetFocus) — and the third is recognisable because
+// the FocusManager's previous focus is the component this host last saw
+// focused. What is left is the framework PLACING focus: the first focus
+// stop of a new input tree, or of a re-sync whose focused component
+// vanished. Focus order is tree order, so a host declared before the page
+// has its toasts' buttons first, and either of those would hand a
+// notification the keyboard. Such focus is moved to the first stop
+// outside the layer.
+func (h *ToastHost) InputStateChanged() {
+	if h.mgr == nil {
+		return
+	}
+	f := h.mgr.Focused()
+	in := f != nil && h.mgr.Within(h, f)
+	if in && !h.inside {
+		prev := h.mgr.PreviouslyFocused()
+		moved := h.jumping || h.pointerOnAny() || (h.last != nil && prev == h.last)
+		if !moved && h.focusOutside() {
+			return // the move re-entered this method, which settled the state
+		}
+		if prev != nil && !h.mgr.Within(h, prev) {
+			h.returnTo = prev
+		}
+	}
+	if !in {
+		h.returnTo = nil
+	}
+	h.inside, h.last = in, f
+	h.syncPauses()
+}
+
+func (h *ToastHost) pointerOnAny() bool {
+	for _, t := range h.toasts {
+		if h.pointerOn(t) {
+			return true
+		}
+	}
+	return false
+}
+
+// giveFocusBack is esc's answer and a focused dismissal's: the component
+// that held focus before it entered the layer, or the first stop outside
+// the layer when that one is gone.
+func (h *ToastHost) giveFocusBack() bool {
+	if h.mgr == nil {
+		return false
+	}
+	if h.returnTo != nil && h.mgr.SetFocus(h.returnTo) {
+		return true
+	}
+	return h.focusOutside()
+}
+
+// focusOutside focuses the first focus stop that is not in the layer —
+// the default a fresh input tree would pick, minus the toasts.
+func (h *ToastHost) focusOutside() bool {
+	for _, o := range h.mgr.Order() {
+		if !h.mgr.Within(h, o) {
+			return h.mgr.SetFocus(o)
+		}
+	}
+	return false
+}
+
+// HandleMnemonic is the FocusGesture: it moves focus into the newest
+// toast that has a focus stop, and declines the key when none does, so
+// the gesture keeps whatever other meaning it has while no such toast is
+// up. Through the mnemonic seam because the host sits beside the page,
+// not above the focused component, and page-scoped dispatch is what that
+// seam is for.
+func (h *ToastHost) HandleMnemonic(ev input.KeyEvent) bool {
+	g := h.FocusGesture
+	if g == (input.KeyEvent{}) {
+		g = DefaultToastFocusGesture
+	}
+	if ev != g || h.mgr == nil {
+		return false
+	}
+	order := h.mgr.Order()
+	for i := len(h.toasts) - 1; i >= 0; i-- {
+		s := h.toasts[i].surface()
+		for _, o := range order {
+			if h.mgr.Within(s, o) {
+				h.jumping = true
+				ok := h.mgr.SetFocus(o)
+				h.jumping = false
+				return ok
+			}
+		}
+	}
+	return false
+}
+
+// HandleKey takes esc while focus is inside a toast — the host is an
+// ancestor of every toast, so a key reaches it only from there — and
+// gives focus back. The toast stays up.
+func (h *ToastHost) HandleKey(ev input.KeyEvent) bool {
+	if ev != input.Named(input.KeyEsc) {
+		return false
+	}
+	return h.giveFocusBack()
+}
+
 // Measure fills its slot — the host is a positioning surface over the
 // whole page, like Canvas.
 func (h *ToastHost) Measure(avail gooey.Size) gooey.Size {
+	room := gooey.Size{
+		W: max(0, avail.W-h.Inset.L-h.Inset.R),
+		H: max(0, avail.H-h.Inset.T-h.Inset.B),
+	}
 	for _, t := range h.toasts {
-		gooey.MeasureChild(t, avail)
+		t.want = gooey.MeasureChild(t.surface(), room)
 	}
 	return avail
 }
 
-// Arrange stacks the toasts down the top-right corner, oldest first.
+// Arrange stacks the toasts in Corner, Inset from the host's edges, in
+// Stack order. The stack is anchored to the corner's edge, so at a
+// bottom corner it is laid out upward from there.
 func (h *ToastHost) Arrange(b gooey.Rect) {
 	h.Base.Arrange(b)
-	y := b.Y
-	for _, t := range h.toasts {
-		w := min(t.width(), b.W)
-		gooey.ArrangeChild(t, gooey.Rect{X: b.X + b.W - w, Y: y, W: w, H: 1})
-		y++
+	area := gooey.Rect{
+		X: b.X + h.Inset.L, Y: b.Y + h.Inset.T,
+		W: max(0, b.W-h.Inset.L-h.Inset.R), H: max(0, b.H-h.Inset.T-h.Inset.B),
 	}
+	y := area.Y
+	if h.Corner.bottom() {
+		total := 0
+		for _, t := range h.toasts {
+			total += t.height()
+		}
+		y = area.Y + area.H - total
+	}
+	n := len(h.toasts)
+	for i := range n {
+		t := h.toasts[i]
+		if h.Stack == ToastStackUp {
+			t = h.toasts[n-1-i]
+		}
+		w := min(t.wantWidth(), area.W)
+		x := area.X + area.W - w
+		if h.Corner.left() {
+			x = area.X
+		}
+		gooey.ArrangeChild(t.surface(), gooey.Rect{X: x, Y: y, W: w, H: t.height()})
+		y += t.height()
+	}
+	// A toast that moved under a parked pointer is under the pointer, so
+	// the pauses are re-asked once the stack has its rectangles.
+	h.syncPauses()
 }
 
 // Render paints nothing: the host is a chrome-less container, and the
@@ -163,57 +590,99 @@ func (h *ToastHost) PassesCellsThrough() {}
 // HitTestTransparent: the host spans the whole page invisibly (the same
 // hosting shape as AdornmentLayer), so the pointer must pass through it
 // — a page with a toast layer would otherwise never receive a click.
-// The toasts themselves stay hittable; they own visible cells.
 //
-// THE HOST'S POSITION IS FREE, FULL STOP — and this paragraph used to
-// carry the caveat that it was free for PAINT only. It said hit-testing
-// was a separate walk that took later siblings first and knew nothing
-// about ranks, so a host declared FIRST painted its toasts over a button
-// and left the click to the button. #465 closed that: FocusManager.HitTest
-// asks overlayOf, the same membership-and-rank rule the paint order is
-// derived from, so a toast that paints over a button now takes the press
-// as well. A clickable toast needs no declaration discipline, because
-// there is nothing left for position to decide.
+// THE TOASTS PASS IT THROUGH TOO, EXCEPT WHERE THEY HOLD A CONTROL. Each
+// is gooey.PointerSparse: a press on a toast's empty area — its text,
+// its padding, the whole of a plain bar — reaches whatever the toast is
+// covering, and only the components inside it that take the pointer (a
+// Button, a focus stop) take it. Hover follows, because DispatchMouse
+// derives both from one walk.
 //
-// AND THE COST, WHICH IS THE SAME SENTENCE READ THE OTHER WAY. Toast is
-// an ordinary leaf and is NOT HitTestTransparent — only this host is —
-// so a toast NOBODY WANTS TO CLICK also takes the press on whatever it
-// covers, for its whole lifetime, and the button underneath does not get
-// it. That was true before #465 only when the host happened to be
-// declared last; it is true from everywhere now. A three-second toast
-// over a button is three seconds of that button being unclickable.
-//
-// AND UNHOVERABLE, which this paragraph said nothing about until review
-// of #458. DispatchMouse walks the tree ONCE and derives both answers
-// from it — `hit` for AllowPointer, `hov` for AllowHover, off the same
-// `under` — so a component that takes the press takes the hover with
-// it. The covered button does not light up, its tooltip never shows, and
-// unlike the swallowed click there is no gesture for a user to repeat
-// and notice. Press is the loud half of one fact, not the whole of it.
-//
-// This is deliberate and consistent with paint — a component that owns
-// the cells owns the clicks in them, which is the rule everywhere else
-// in the framework — so the transparency is not being widened here.
-// Making Toast itself HitTestTransparent is the alternative, and it is
-// the intended follow-up if the swallowing is reported: it would let a
-// press fall through to whatever the toast is covering while the toast
-// is still visible, which is a different semantic and wants its own
-// damage-count evidence and its own answer for a toast that IS meant to
-// be clicked. Named in review of #478, where the consequence was stated
-// nowhere and the upside was stated twice, and filed as #481 in the next
-// round — every other deferred decision in this file carries a number,
-// and a promise in prose with none is what CLAUDE.md's "A red suite is
-// yours" section calls a claim that outlives the thing it describes.
+// What this replaced is worth stating once. Since #465 the hit walk has
+// asked overlayOf, so a toast that paints over a button was hit where it
+// painted — and since a Toast was an ordinary leaf, a toast NOBODY
+// WANTED TO CLICK took every press and every hover on what it covered
+// for its whole lifetime. #481 recorded that as a cost with three
+// candidate fixes: leave it, make the toast transparent (wrong for a
+// toast with a button in it), or dismiss-and-forward. PointerSparse is
+// the second one applied per component rather than per toast, which is
+// what removes its objection.
 func (h *ToastHost) HitTestTransparent() bool { return true }
 
-// Toast is one transient message — an ordinary leaf, so its paint node
-// pre-clears and covers its rectangle, which is exactly what makes it
-// an overlay under the z-ordered pass. Its content is fixed at Show
-// time: a toast never updates, it is replaced.
+// Toast is one transient message, and the handle ShowWith returns for
+// Dismiss. Without a template it is itself the plain bar — an ordinary
+// leaf, so its paint node pre-clears and covers its rectangle, which is
+// exactly what makes it an overlay under the z-ordered pass. With one,
+// its content is the template's, built once at Show time. Either way a
+// toast never updates; it is replaced.
 type Toast struct {
 	gooey.Base
 	Text  string
 	Style render.Style
+
+	host *ToastHost
+	view *toastView // nil for the plain bar
+	err  error
+	want gooey.Size
+
+	// The timer. remaining is what is left of the lifetime as of since,
+	// the start of the current running stretch; non-positive is sticky.
+	// gen stales a pending expiry: every pause, every new stretch and
+	// the dismissal bump it.
+	remaining time.Duration
+	since     time.Time
+	paused    bool
+	gen       int
+}
+
+// Err is the error the host's Template returned for this toast, or nil.
+// A toast whose template failed is the plain bar showing that error.
+func (t *Toast) Err() error { return t.err }
+
+// PointerSparse: a plain bar takes no press, so the pointer passes
+// through it to whatever it covers. See ToastHost.HitTestTransparent.
+func (t *Toast) PointerSparse() {}
+
+// surface is the component the host actually places: the toast itself
+// for the plain bar, the template's frame otherwise.
+func (t *Toast) surface() gooey.Component {
+	if t.view != nil {
+		return t.view
+	}
+	return t
+}
+
+func (t *Toast) surfaceBounds() gooey.Rect {
+	if t.view != nil {
+		return t.view.Bounds()
+	}
+	return t.Bounds()
+}
+
+func (t *Toast) height() int {
+	if t.view != nil {
+		return t.want.H
+	}
+	return 1
+}
+
+func (t *Toast) wantWidth() int {
+	if t.view != nil {
+		return t.want.W
+	}
+	return t.width()
+}
+
+// wrap makes a dismiss t after it runs. Idempotent: an action already
+// wrapped for t comes back as it is.
+func (t *Toast) wrap(a gooey.Action) gooey.Action {
+	if a == nil {
+		return nil
+	}
+	if w, ok := a.(*toastAction); ok && w.t == t {
+		return a
+	}
+	return &toastAction{a: a, t: t}
 }
 
 func (t *Toast) width() int { return render.StringWidth(t.Text) + 2 }
@@ -233,3 +702,54 @@ func (t *Toast) Render(f *gooey.Frame) {
 	// overlays looking like one thing.
 	paintBanner(f, b, t.Text, t.Style, render.Style{Reverse: true, Bold: true})
 }
+
+// toastAction runs an action and then dismisses its toast. Not when the
+// action declines: Action.Run must be a no-op while CanExecute is false,
+// and a toast that vanished on a refused click would have lost its
+// action without running it.
+type toastAction struct {
+	a gooey.Action
+	t *Toast
+}
+
+func (x *toastAction) CanExecute() bool { return x.a.CanExecute() }
+
+func (x *toastAction) Run() {
+	if !x.a.CanExecute() {
+		return
+	}
+	x.a.Run()
+	x.t.host.Dismiss(x.t)
+}
+
+// toastView is a templated toast's frame: the container the host places,
+// holding the template's content.
+//
+// It FILLS its rectangle — a declared background, left unset, so the
+// fill is the page's own background — because a template's gaps would
+// otherwise show the page through the toast. Opaque to paint and sparse
+// to the pointer: the toast covers what is beneath it and still lets a
+// press on its empty area through.
+type toastView struct {
+	gooey.Base
+	content gooey.Component
+	// kids is built once: ChildComponents runs on every uncaptured motion
+	// event (#513), and a toast's child set never changes.
+	kids []gooey.Component
+	bg   *prop.Property[render.Color]
+}
+
+func (v *toastView) ChildComponents() []gooey.Component               { return v.kids }
+func (v *toastView) PointerSparse()                                   {}
+func (v *toastView) BackgroundProperty() *prop.Property[render.Color] { return v.bg }
+
+func (v *toastView) Measure(avail gooey.Size) gooey.Size {
+	return gooey.MeasureChild(v.content, avail)
+}
+
+func (v *toastView) Arrange(b gooey.Rect) {
+	v.Base.Arrange(b)
+	gooey.ArrangeChild(v.content, b)
+}
+
+func (v *toastView) Render(*gooey.Frame) {}

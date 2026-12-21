@@ -707,30 +707,60 @@ While open the bar holds the pointer capture: clicks on items activate, motion t
 
 ### ToastHost
 
-`components.ToastHost` — the notification layer: transient messages stacked in the top-right corner, auto-dismissed by a timer, painted above everything.
+`components.ToastHost` — the notification layer: transient messages stacked in a corner, auto-dismissed by a timer, painted above everything. A toast is a one-row bar by default; with a `<ToastHost.ToastTemplate>` each toast is a small piece of markup that can carry actions ([#624](https://github.com/WonderForgeLabs/gooey/issues/624), [spec](specs/2026-12-21-actionable-toasts.md)).
 
 ```xml
-<ToastHost Name="Toasts" Grid.Row="0" Grid.RowSpan="12" Duration="2500ms"/>
+<ToastHost Name="Toasts" Grid.Row="0" Grid.RowSpan="12" Duration="5s" Corner="BottomRight" Inset="1" MaxVisible="3">
+  <ToastHost.ToastTemplate>
+    <HStack Gap="1">
+      <Text>{{.Text}}</Text>
+      <Button Content="Undo" Click="{{.Undo}}"/>
+      <Button Content="x" Click="{{._dismiss}}"/>
+    </HStack>
+  </ToastHost.ToastTemplate>
+</ToastHost>
 ```
 
 | Attribute | Meaning |
 |---|---|
-| `Duration` | Default lifetime for `Show`. Any `time.ParseDuration` string; absent means 3s. Empty or unparseable is a load error, like every other duration. **The one duration attribute where a negative value is meaningful** — it means sticky — so it is exempt from the must-be-positive rule alone: it reads through the same shared helper (`readDuration`, which owns empty-is-a-typo and unparseable-is-an-error) by way of `signedDuration`, which simply does not add positivity. One question asked one way; one rule that does not apply here. |
-| `Style` | Named style applied to the toasts; absent paints reverse-video. |
+| `Corner` | The corner the toasts stack in: `TopRight`, `TopLeft`, `BottomRight` or `BottomLeft`. Absent means `TopRight`. |
+| `Duration` | Default lifetime for `Show` and `ShowWith`. Any `time.ParseDuration` string; absent means 3s. Empty or unparseable is a load error, like every other duration. **The one duration attribute where a negative value is meaningful** — it means sticky — so it is exempt from the must-be-positive rule alone: it reads through the same shared helper (`readDuration`, which owns empty-is-a-typo and unparseable-is-an-error) by way of `signedDuration`, which simply does not add positivity. One question asked one way; one rule that does not apply here. |
+| `FocusGesture` | The gesture that moves focus into the newest toast with a focus stop. Absent means `alt+n`. Not bindable. |
+| `Inset` | The gap between the stack and the host's edges, in `Margin`'s thickness syntax (`"1"`, `"2,1"`, `"l,t,r,b"`). Absent means 0. It is not `Margin`: `Margin` places the host, `Inset` places the toasts inside it. |
+| `MaxVisible` | How many toasts may be up at once. Showing one more dismisses the oldest. Absent or 0 means no cap; negative is a load error. |
+| `Stack` | `Down` puts each new toast below the ones already up; `Up` puts it above them. Absent means `Down`. |
+| `Style` | Named style for the **plain** bars; absent paints reverse-video. A template styles its own content. |
 
-The host takes no children — toasts are shown from code, through the named element:
+The host takes no visual children. Toasts are shown from code, through the named element:
 
 ```go
 toasts, _ := markup.Find[*components.ToastHost](ctx, "Toasts")
 toasts.Show("job deployed")          // up for the host's Duration
 toasts.ShowFor("stuck?", -1)         // sticky until Dismiss
+toasts.ShowWith(map[string]any{      // a templated toast with an action
+    "Text": "3 rows deleted",
+    "Undo": gooey.Command(restore),
+})
+toasts.ShowWithFor(values, 10*time.Second)
 ```
 
-Place it **anywhere in the tree**, spanning the page (in a `Grid`, `Grid.RowSpan` across every row). Position no longer decides the stacking: the host is a ranked overlay at `gooey.OverlayRankToast`, which is above the page and above any open popup, so a toast raised while a menu is open is still readable. "Declare it last" is what this used to say, and it was both unnecessary and — once popups moved to their own layer — insufficient; see [#439](https://github.com/WonderForgeLabs/gooey/issues/439).
+**The template.** `<ToastHost.ToastTemplate>` takes exactly one child; anything else is a load error. It is captured at load and built once per toast, by the same factory `<ItemsView.ItemTemplate>` uses for a row, so the same partition applies: dot is **that toast's values**, and the page's values are out of reach. A binding that names a value the toast does not carry fails that toast, not the load (the values arrive with `ShowWith`); the toast then shows the error as a plain bar and `Toast.Err` returns it. `Show(msg)` and `ShowFor` still work on a templated host: they show the template with `Text` set to `msg`. A host with no template paints today's one-row bar, unchanged.
 
-**The freedom covers the click too.** It did not until [#465](https://github.com/WonderForgeLabs/gooey/issues/465): hit-testing was a separate walk that preferred later siblings and knew nothing about ranks, so a host declared **first** painted its toasts above a button and left the press to the button. Both walks now derive their answer from one function, so a toast that paints over something interactive also takes the press, wherever the host is declared. **Read that the other way too:** `Toast` is an ordinary leaf and is not hit-test-transparent — only the host is — so a toast you never meant anyone to click still swallows presses on whatever it covers, for as long as it is up. **And hovers**, which is the quieter half: `DispatchMouse` walks the tree once and derives both the press target and the hover target from that one answer, so the covered button also loses its highlight and its tooltip for the toast's lifetime — and unlike a swallowed click there is no gesture the user repeats and notices. A three-second toast over a button is three seconds of that button being unclickable and unhoverable. That is consistent with paint (whoever owns the cells owns the clicks in them) and it was already true before #465 whenever the host happened to be declared last; making `Toast` itself transparent is the alternative, and it is a behaviour change with its own semantics for toasts that *are* meant to be clicked — tracked as [#481](https://github.com/WonderForgeLabs/gooey/issues/481), which carries the three options and what each costs. The host itself paints nothing and costs nothing while no toast is up; each toast is an ordinary leaf realized through the same structural re-sync a list uses, so showing one paints one component and dismissing one repaints exactly what it was covering.
+**Every toast's values carry `_dismiss`**, a command that dismisses that toast. A value the caller passes under that key is replaced.
 
-Auto-dismiss follows the Timer discipline: the goroutine posts the dismissal to the `Dispatcher` and the UI loop runs it, and `Composer.Close` stops-and-joins so no dismissal can arrive after teardown. A host composed without a dispatcher still shows toasts; they just do not expire on their own.
+**Running any command from inside a toast dismisses the toast after the command runs** — a command passed in the values, a code-behind handler named in `Click`, a handler-namespace call, and a command inside a control or a nested list in the template. A command that refuses (`CanExecute` false) neither runs nor dismisses. There is no opt-out.
+
+**The pointer.** A toast is `gooey.PointerSparse`: a press or a hover on its empty area — its text, its padding, the whole of a plain bar — reaches whatever the toast covers. Only the components inside it that take the pointer (a `Button`, a focus stop) take it. This resolves [#481](https://github.com/WonderForgeLabs/gooey/issues/481): until 2026-12-21 a toast took every press and every hover on what it covered for its whole lifetime, and a three-second toast over a button made that button unclickable for three seconds.
+
+**The timer pauses** while the pointer is over a toast or focus is inside it, and resumes with the time that toast had left, not a fresh duration.
+
+**The keyboard, jump in first.** A toast never takes focus on its own: showing one leaves focus where it is, and focus the framework places (a new page's first stop, or the fallback when the focused component leaves the tree) skips the toasts. `FocusGesture` moves focus to the first focus stop of the newest toast that has one; with no such toast the gesture is not consumed. `esc` inside a toast gives focus back to the component that had it, or to the first focus stop outside the toasts if that component is gone; `esc` does not dismiss. Dismissing a toast that holds focus gives focus back the same way. `tab` still reaches a toast's buttons in tree order. A `Button` mnemonic inside a toast is page-wide, like every `Button` mnemonic.
+
+Place it **anywhere in the tree**, spanning the page (in a `Grid`, `Grid.RowSpan` across every row). Position no longer decides the stacking: the host is a ranked overlay at `gooey.OverlayRankToast`, which is above the page and above any open popup, so a toast raised while a menu is open is still readable. "Declare it last" is what this used to say, and it was both unnecessary and — once popups moved to their own layer — insufficient; see [#439](https://github.com/WonderForgeLabs/gooey/issues/439). Hit-testing asks the same overlay layer and ranks since [#465](https://github.com/WonderForgeLabs/gooey/issues/465), so a toast's buttons take the press wherever the host is declared.
+
+The host itself paints nothing and costs nothing while no toast is up; each toast is realized through the same structural re-sync a list uses, so showing one paints that toast and dismissing one repaints exactly what it was covering. A templated toast's frame fills its rectangle with the page background, so the page does not show through its gaps.
+
+Auto-dismiss follows the Timer discipline: the goroutine posts the dismissal to the `Dispatcher` and the UI loop runs it, and `Composer.Close` stops-and-joins so no dismissal can arrive after teardown. A pause does not stop that goroutine; the expiry it posts is stale when it arrives and does nothing. A host composed without a dispatcher still shows toasts; they just do not expire on their own.
 
 ### AdornmentLayer
 
@@ -748,7 +778,7 @@ This is where the hosting rule differs from `ToastHost`'s, and the difference is
 
 **The layer's transparency stops at the layer.** It is the host that is `HitTestTransparent`, not what it holds — and since [#465](https://github.com/WonderForgeLabs/gooey/issues/465) an adornment that paints over something interactive also takes the press **and the hover** over it, because `DispatchMouse` derives both targets from one walk. Everything shipped declares `HitTestTransparent` and `TestEveryAdornmentIsHitTestTransparent` calls the method on each, so the exposure is the adorner somebody else writes: `Add` is exported and `Adornment` is an interface, so one that simply omits the method is opaque, at `OverlayRankAdornment` — the **top** rank — with no load error, no vet and no test to say so.
 
-The duration is the half that is worse here than for a toast. A toast's swallowing is three seconds of an unclickable button; a `PersistentAdornment` is up for exactly as long as its anchor is invalid, so an opaque validation marker sits on the very field the user is trying to fix, and there is no timer to wait out. `components/adorn.go` carries the full argument and the remedy.
+The duration is what made this worse than the toast case. A toast's swallowing lasted three seconds of an unclickable button, and toasts no longer swallow at all (they are `gooey.PointerSparse`, [#481](https://github.com/WonderForgeLabs/gooey/issues/481)); a `PersistentAdornment` is up for exactly as long as its anchor is invalid, so an opaque validation marker sits on the very field the user is trying to fix, and there is no timer to wait out. `components/adorn.go` carries the full argument and the remedy.
 
 **Free adornments are the exception to that last clause.** An adornment implementing `gooey.PointerFollower` is positioned against the **pointer** rather than a component: it has no anchor, so nothing can take it down but its owner, and its `Place` receives the pointer's 1x1 cell. That is what makes drag ghosts, drop indicators, marquee rectangles and crosshairs expressible ([#177](https://github.com/WonderForgeLabs/gooey/issues/177), [spec](specs/2026-08-23-free-adornments.md)). There is no markup element for one — a free adornment is raised and dismissed inside a gesture, from code — and `components.DragGhost` is the shipped example. Pointer motion costs nothing while nothing is following; see [concepts/overlays.md](learn/concepts/overlays.md).
 

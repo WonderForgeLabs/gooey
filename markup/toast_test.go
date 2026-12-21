@@ -1,0 +1,161 @@
+package markup
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/components"
+	"github.com/WonderForgeLabs/gooey/input"
+)
+
+// The markup side of actionable toasts (#624): a <ToastHost.ToastTemplate>
+// built once per toast against that toast's values, its commands
+// dismissing the toast, and the placement attributes.
+
+const toastMarkupPage = `<Gooey>
+  <Canvas>
+    <Text>{{.Banner}}</Text>
+    <ToastHost Name="toasts" Corner="BottomLeft" Inset="1,0,0,1" Stack="Up" MaxVisible="2" FocusGesture="alt+t">
+      <ToastHost.ToastTemplate>
+        <HStack Gap="1">
+          <Text>{{.Text}}</Text>
+          <Button Name="undo" Content="Undo" Click="{{.Undo}}"/>
+          <Button Content="Keep" Click="OnKeep"/>
+          <Button Content="x" Click="{{._dismiss}}"/>
+        </HStack>
+      </ToastHost.ToastTemplate>
+    </ToastHost>
+  </Canvas>
+</Gooey>`
+
+func toastMarkupCtx(kept *int) *Context {
+	return &Context{
+		Values:   map[string]any{"Banner": "page"},
+		Handlers: map[string]gooey.Action{"OnKeep": gooey.Command(func() { *kept++ })},
+	}
+}
+
+// The acceptance test the issue names: a page with a ToastTemplate whose
+// Button is bound to a command passed through ShowWith; show a toast,
+// click the button through DispatchMouse, see the command run and the
+// toast dismissed.
+func TestAToastTemplateButtonRunsItsCommandAndDismissesTheToast(t *testing.T) {
+	kept := 0
+	ctx := toastMarkupCtx(&kept)
+	w, err := Build([]byte(toastMarkupPage), ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, err := Find[*components.ToastHost](ctx, "toasts")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := gooey.NewComposer(w, 40, 6)
+	c.Frame()
+
+	undone := 0
+	host.ShowWith(map[string]any{"Text": "deleted", "Undo": gooey.Command(func() { undone++ })})
+	c.Frame()
+	// BottomLeft, inset one column from the left and one row from the
+	// bottom: the toast sits on row 4 starting at column 1.
+	if got := cellRow(c.Cells(), 4); !strings.HasPrefix(got, " deleted [ Undo ] [ Keep ] [ x ]") {
+		t.Fatalf("row 4 = %q, want the templated toast inset at the bottom-left", got)
+	}
+
+	x := strings.Index(cellRow(c.Cells(), 4), "Undo")
+	c.HandleMouse(input.MouseEvent{Kind: input.MousePress, X: x, Y: 4})
+	c.HandleMouse(input.MouseEvent{Kind: input.MouseRelease, X: x, Y: 4})
+	c.Frame()
+	if undone != 1 {
+		t.Fatalf("clicking Undo ran its command %d times, want 1", undone)
+	}
+	if got := cellRow(c.Cells(), 4); strings.Contains(got, "deleted") {
+		t.Fatalf("row 4 = %q after the click; the toast should be gone", got)
+	}
+
+	// A code-behind handler is a command inside the toast too, and the
+	// toast's own dismiss value works from markup. Every toast supplies
+	// Undo: a template binding a value the toast lacks fails the toast,
+	// the way a row binding a missing item key fails the row.
+	host.ShowWith(map[string]any{"Text": "one", "Undo": gooey.Command(func() {})})
+	c.Frame()
+	x = strings.Index(cellRow(c.Cells(), 4), "Keep")
+	c.HandleMouse(input.MouseEvent{Kind: input.MousePress, X: x, Y: 4})
+	c.HandleMouse(input.MouseEvent{Kind: input.MouseRelease, X: x, Y: 4})
+	c.Frame()
+	if kept != 1 || strings.Contains(cellRow(c.Cells(), 4), "one") {
+		t.Fatalf("the code-behind handler ran %d times and row 4 = %q; want once and the toast gone", kept, cellRow(c.Cells(), 4))
+	}
+	host.ShowWith(map[string]any{"Text": "two", "Undo": gooey.Command(func() {})})
+	c.Frame()
+	x = strings.Index(cellRow(c.Cells(), 4), "[ x ]") + 2
+	c.HandleMouse(input.MouseEvent{Kind: input.MousePress, X: x, Y: 4})
+	c.HandleMouse(input.MouseEvent{Kind: input.MouseRelease, X: x, Y: 4})
+	c.Frame()
+	if strings.Contains(cellRow(c.Cells(), 4), "two") {
+		t.Fatalf("{{._dismiss}} left the toast up: row 4 = %q", cellRow(c.Cells(), 4))
+	}
+}
+
+// The attributes reach the host, and the gesture is the one the page
+// declared.
+func TestToastHostAttributesReachTheHost(t *testing.T) {
+	kept := 0
+	ctx := toastMarkupCtx(&kept)
+	if _, err := Build([]byte(toastMarkupPage), ctx); err != nil {
+		t.Fatal(err)
+	}
+	host, _ := Find[*components.ToastHost](ctx, "toasts")
+	if host.Corner != components.ToastBottomLeft || host.Stack != components.ToastStackUp ||
+		host.MaxVisible != 2 || host.Inset != (gooey.Thickness{L: 1, T: 0, R: 0, B: 1}) {
+		t.Fatalf("host = corner %v stack %v max %d inset %+v", host.Corner, host.Stack, host.MaxVisible, host.Inset)
+	}
+	want, _ := input.ParseGesture("alt+t")
+	if host.FocusGesture != want {
+		t.Fatalf("FocusGesture = %v, want alt+t", host.FocusGesture)
+	}
+	if host.Template == nil {
+		t.Fatal("a <ToastHost.ToastTemplate> did not set the host's Template")
+	}
+}
+
+// Dot is the toast's values. The page's values are out of reach, so a
+// template naming one fails at Show, as the toast's Err, not by quietly
+// reading the page.
+func TestAToastTemplateCannotReachThePagesValues(t *testing.T) {
+	page := `<Gooey><ToastHost Name="toasts">
+	  <ToastHost.ToastTemplate><Text>{{.Banner}}</Text></ToastHost.ToastTemplate>
+	</ToastHost></Gooey>`
+	kept := 0
+	ctx := toastMarkupCtx(&kept)
+	if _, err := Build([]byte(page), ctx); err != nil {
+		t.Fatal(err)
+	}
+	host, _ := Find[*components.ToastHost](ctx, "toasts")
+	toast := host.Show("x")
+	if toast.Err() == nil || !strings.Contains(toast.Err().Error(), "Banner") {
+		t.Fatalf("Err() = %v, want a failure naming the page value the template cannot see", toast.Err())
+	}
+}
+
+func TestToastHostRefusesMalformedMarkup(t *testing.T) {
+	for _, tc := range []struct{ name, page, want string }{
+		{"two template children", `<Gooey><ToastHost><ToastHost.ToastTemplate><Text>a</Text><Text>b</Text></ToastHost.ToastTemplate></ToastHost></Gooey>`,
+			"exactly one child"},
+		{"an empty template", `<Gooey><ToastHost><ToastHost.ToastTemplate></ToastHost.ToastTemplate></ToastHost></Gooey>`,
+			"exactly one child"},
+		{"an unknown corner", `<Gooey><ToastHost Corner="Middle"/></Gooey>`, "unknown corner"},
+		{"an unknown stack", `<Gooey><ToastHost Stack="Sideways"/></Gooey>`, "unknown stack order"},
+		{"a negative cap", `<Gooey><ToastHost MaxVisible="-1"/></Gooey>`, "cannot be negative"},
+		{"a bad gesture", `<Gooey><ToastHost FocusGesture="f6"/></Gooey>`, "FocusGesture"},
+		{"a visual child", `<Gooey><ToastHost><Text>a</Text></ToastHost></Gooey>`, "takes no children"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Build([]byte(tc.page), &Context{})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("err = %v, want one containing %q", err, tc.want)
+			}
+		})
+	}
+}

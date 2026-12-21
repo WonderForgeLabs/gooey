@@ -298,6 +298,15 @@ type Context struct {
 	// recursive template, because `controls` cannot: see
 	// MaxTemplateDepth.
 	rowDepth int
+	// wrapCommand, when set, wraps every command Command resolves. A
+	// <ToastHost.ToastTemplate> instance sets it to its toast's wrapper,
+	// so that running ANY command from inside a toast — one bound to the
+	// toast's values, one naming a code-behind handler, one calling a
+	// handler namespace — dismisses that toast after it runs. Nil
+	// everywhere else. It reaches everything built inside the toast,
+	// rows and controls included, because a command inside them is
+	// still inside the toast.
+	wrapCommand func(gooey.Action) gooey.Action
 }
 
 // MaxTemplateDepth is how many <ItemsView.ItemTemplate> seams one load
@@ -1224,6 +1233,7 @@ func attachProp(parent, e *Element) error {
 // child that silently disappeared.
 var propElements = map[string]map[string]bool{
 	"ItemsView": {"ItemTemplate": true},
+	"ToastHost": {"ToastTemplate": true},
 	"StatusBar": {"Left": true, "Center": true, "Right": true},
 	"Companion": {"Args": true, "Env": true},
 }

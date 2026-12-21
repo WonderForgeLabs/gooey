@@ -149,18 +149,40 @@ func TestEmptyToastHostDoesNotShadowThePointer(t *testing.T) {
 	}
 }
 
-// A toast that IS up still catches the pointer over its own rectangle:
-// the transparency is the host's, not its children's.
-func TestAShownToastStillCatchesThePointer(t *testing.T) {
-	host, page, _ := toastPage(30, 4)
+// A toast that IS up no longer catches the pointer over its own
+// rectangle: a plain bar takes no press, so the press, the click and the
+// hover all reach the button it covers (#481). This test pinned the
+// opposite until the toast became gooey.PointerSparse — "a three-second
+// toast over a button is three seconds of that button being unclickable
+// and unhoverable" was the documented cost, and this is that button.
+func TestAPlainToastPassesThePointerToWhatItCovers(t *testing.T) {
+	clicked := 0
+	b := &Button{Content: Str("Save"), Click: gooey.Command(func() { clicked++ })}
+	gooey.LayoutOf(b).Left = 24 // under the top-right corner of a 30-wide page
+	host := &ToastHost{}
+	page := &Canvas{Children: []gooey.Component{b, host}}
 	c := gooey.NewComposer(page, 30, 4)
 	c.Frame()
 	toast := host.Show("saved")
 	c.Frame()
 
 	r := toast.Bounds()
-	if hit := c.Focus().HitTest(r.X, r.Y); hit != gooey.Component(toast) {
-		t.Fatalf("hit test over the toast found %T, want the toast", hit)
+	br := b.Bounds()
+	if r.X > br.X || r.Y != br.Y {
+		t.Fatalf("toast at %+v does not cover the button at %+v, so nothing below "+
+			"tests the press going THROUGH it", r, br)
+	}
+	if hit := c.Focus().HitTest(br.X, br.Y); hit != gooey.Component(b) {
+		t.Fatalf("hit test under the toast found %T, want the button it covers", hit)
+	}
+	c.HandleMouse(input.MouseEvent{Kind: input.MouseMove, X: br.X, Y: br.Y})
+	if !b.IsHovered() {
+		t.Fatal("the covered button did not get the hover through the toast")
+	}
+	c.HandleMouse(input.MouseEvent{Kind: input.MousePress, X: br.X, Y: br.Y})
+	c.HandleMouse(input.MouseEvent{Kind: input.MouseRelease, X: br.X, Y: br.Y})
+	if clicked != 1 {
+		t.Fatalf("clicking through the toast ran the command %d times, want 1", clicked)
 	}
 }
 
