@@ -62,6 +62,18 @@ func TestADocumentHasExactlyOneRootAndItsSyntaxErrorsSayWhere(t *testing.T) {
 			want: []string{"line 2:", `"\u00a0"`},
 		},
 		{
+			// A byte-order mark is forgiven only at byte 0. Anywhere
+			// else it is content, whatever text comes before it.
+			name: "a byte-order mark after a trailing comment",
+			src:  "<Gooey><Text>a</Text></Gooey>\n<!-- tail -->\ufeff\n",
+			want: []string{"line 2:", "text outside the root"},
+		},
+		{
+			name: "a byte-order mark after a leading comment",
+			src:  "<!-- head -->\ufeff\n<Gooey><Text>a</Text></Gooey>",
+			want: []string{"line 1:", "text outside the root"},
+		},
+		{
 			name: "text before the root",
 			src:  "oops\n<Gooey><Text>a</Text></Gooey>",
 			want: []string{"line 1:", "text outside the root", "oops"},

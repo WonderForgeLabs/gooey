@@ -1066,6 +1066,7 @@ func parse(src []byte) (Element, map[string]string, error) {
 		// Token, it is where the token ends, which for a start tag with
 		// a multi-line attribute list is the line of its closing '>'.
 		line, _ := dec.InputPos()
+		off := dec.InputOffset()
 		tok, err := dec.Token()
 		if err == io.EOF {
 			break
@@ -1137,12 +1138,16 @@ func parse(src []byte) (Element, map[string]string, error) {
 			// encoding/xml does not check text outside the root: it is
 			// an ordinary CharData token with no error, so a stray word
 			// after </Gooey> loaded until this check (#590 review). A
-			// byte-order mark is not content. Whitespace here is XML's
+			// byte-order mark is not content at byte 0 only; anywhere
+			// else it is text like any other. Whitespace here is XML's
 			// own set (XML 1.0 section 2.3), not unicode.IsSpace: a
 			// no-break space is content. One cutset for both the check
 			// and the line count keeps the line on the text it names.
 			const xmlSpace = " \t\r\n"
-			text := strings.TrimPrefix(string(t), "\ufeff")
+			text := string(t)
+			if off == 0 {
+				text = strings.TrimPrefix(text, "\ufeff")
+			}
 			if body := strings.TrimLeft(text, xmlSpace); body != "" {
 				at := line + strings.Count(text[:len(text)-len(body)], "\n")
 				first, _, _ := strings.Cut(body, "\n")
