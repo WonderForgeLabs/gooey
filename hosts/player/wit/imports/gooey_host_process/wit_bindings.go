@@ -21,13 +21,15 @@ import (
 )
 
 const (
+	// The host did not grant process launching.
 	RunError_Refused uint8 = 0
-	// the host did not grant process launching
+	// A directory outside the module's root, or an empty argv.
 	RunError_BadRequest uint8 = 1
-	// a directory outside the module's root, an empty argv
+	// The program could not be started.
 	RunError_NotStarted uint8 = 2
 )
 
+// Why `run` started no program.
 type RunError struct {
 	tag   uint8
 	value any
