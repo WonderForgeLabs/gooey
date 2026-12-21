@@ -242,8 +242,9 @@ func TestHideIsNotCollapse(t *testing.T) {
 // Hidden is one node's property: the sweep erases a hidden container's
 // old rect, but its Visible children still paint. So hiding the pane
 // alone would erase the header and leave every child painting where it
-// was — the pane would "vanish" with its contents still on screen. The content is Collapsed as well, which takes it out of layout
-// and out of paint while leaving the component itself in the tree.
+// was — the pane would "vanish" with its contents still on screen. The
+// content is Collapsed as well, which takes it out of layout and out of
+// paint while leaving the component itself in the tree.
 func TestHidingAPaneBlanksItsContentAndKeepsItsSubtree(t *testing.T) {
 	ed, c := dockFixture(t)
 	props := pane(t, ed, "properties")

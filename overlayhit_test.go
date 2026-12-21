@@ -286,10 +286,21 @@ func boxKid() *stripe {
 	return k
 }
 
+// bgBox is chromeBox with a declared background, so it takes
+// Composer.build's HasBackground arm: when Visible, it fills its whole
+// rect before its chrome and its child paint.
+type bgBox struct {
+	chromeBox
+	bg *prop.Property[render.Color]
+}
+
+func (b *bgBox) BackgroundProperty() *prop.Property[render.Color] { return b.bg }
+
 // TestAHiddenContainerLeavesTheSiblingBeneathItOnScreen is #591: the
 // three-visibility fixture of the hidden-leaf test above, with the later
 // sibling a CONTAINER that has a visible child. It reads the cells on
-// both paint paths.
+// both paint paths, for both container arms of the pre-clear: a
+// chrome-only container and one that declares a background.
 //
 // A hidden container renders no chrome and writes no cells of its own.
 // Its visible child still paints. Before the fix, both paths filled the
@@ -299,36 +310,56 @@ func boxKid() *stripe {
 //	later sibling Hidden    → row0 "KKKK        "   ← the defect
 //	later sibling Collapsed → row0 "UUUUUUUUUUUU"
 func TestAHiddenContainerLeavesTheSiblingBeneathItOnScreen(t *testing.T) {
-	build := func(vis Visibility) Component {
-		under := &stripe{ch: 'U'}
-		box := &chromeBox{twoKids: twoKids{kids: []Component{boxKid()}}}
-		box.LayoutProps().Visibility = vis
-		return &twoKids{kids: []Component{under, box}}
+	type layoutComponent interface {
+		Component
+		HasLayout
 	}
-	for _, tc := range []struct {
+	for _, kind := range []struct {
 		name string
-		vis  Visibility
-		want string
+		box  func() layoutComponent
 	}{
-		{"Visible", Visible, "KKKKCCCCCCCC"},
-		{"Hidden", Hidden, "KKKKUUUUUUUU"},
-		{"Collapsed", Collapsed, "UUUUUUUUUUUU"},
+		{"chrome-only", func() layoutComponent {
+			return &chromeBox{twoKids: twoKids{kids: []Component{boxKid()}}}
+		}},
+		{"with a background", func() layoutComponent {
+			return &bgBox{
+				chromeBox: chromeBox{twoKids: twoKids{kids: []Component{boxKid()}}},
+				bg:        prop.NewSource(render.RGB(1, 2, 3)),
+			}
+		}},
 	} {
-		c := NewComposer(build(tc.vis), 12, 3)
-		f, _ := c.Frame()
-		retained := render.RowText(f.Cells, 0)
-		c.Close()
-		one := render.RowText(Compose(build(tc.vis), term.Caps{Cols: 12, Rows: 3}, nil).Cells, 0)
-
-		if retained != tc.want {
-			t.Errorf("Composer.Frame, %s later container: row 0 is %q, want %q. "+
-				"A hidden container must not fill its bounds over the visible "+
-				"sibling beneath it (#591)", tc.name, retained, tc.want)
+		build := func(vis Visibility) Component {
+			under := &stripe{ch: 'U'}
+			box := kind.box()
+			box.LayoutProps().Visibility = vis
+			return &twoKids{kids: []Component{under, box}}
 		}
-		if one != tc.want {
-			t.Errorf("gooey.Compose, %s later container: row 0 is %q, want %q. "+
-				"paintOne must skip a hidden container's fill the way "+
-				"Composer.build does, or the two paint paths disagree", tc.name, one, tc.want)
+		for _, tc := range []struct {
+			name string
+			vis  Visibility
+			want string
+		}{
+			{"Visible", Visible, "KKKKCCCCCCCC"},
+			{"Hidden", Hidden, "KKKKUUUUUUUU"},
+			{"Collapsed", Collapsed, "UUUUUUUUUUUU"},
+		} {
+			c := NewComposer(build(tc.vis), 12, 3)
+			f, _ := c.Frame()
+			retained := render.RowText(f.Cells, 0)
+			c.Close()
+			one := render.RowText(Compose(build(tc.vis), term.Caps{Cols: 12, Rows: 3}, nil).Cells, 0)
+
+			if retained != tc.want {
+				t.Errorf("Composer.Frame, %s later container %s: row 0 is %q, want %q. "+
+					"A hidden container must not fill its bounds over the visible "+
+					"sibling beneath it (#591)", tc.name, kind.name, retained, tc.want)
+			}
+			if one != tc.want {
+				t.Errorf("gooey.Compose, %s later container %s: row 0 is %q, want %q. "+
+					"paintOne must skip a hidden container's fill the way "+
+					"Composer.build does, or the two paint paths disagree",
+					tc.name, kind.name, one, tc.want)
+			}
 		}
 	}
 }

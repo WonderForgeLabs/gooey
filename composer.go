@@ -1249,8 +1249,9 @@ func (c *Composer) Frame() (*Frame, int) {
 					// A chrome-only container's paint never touches its
 					// descendants' cells — that contract is why it may
 					// skip pre-clearing — so it does not force them.
-					// Covered painters (leaves, filled or hidden
-					// containers) force everything above them.
+					// Covered painters (leaves and containers with a
+					// declared background) force everything above them.
+					// A hidden node is never covered.
 					if !p.covered && isAncestorOf(p, n) {
 						continue
 					}
