@@ -46,7 +46,8 @@
 const root = document.getElementById('root'), errBox = document.getElementById('err');
 let last = '';
 
-const post = (path, body) => fetch(path, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) })
+const token = new URLSearchParams(location.search).get('t') || '';
+const post = (path, body) => fetch(path, { method:'POST', headers:{'Content-Type':'application/json', 'X-Token': token}, body: JSON.stringify(body) })
   .then(async r => { errBox.textContent = r.ok ? '' : await r.text(); poll(); });
 const clickAt = (x, y) => post('/click', { x, y });
 const clickNode = n => n.bounds && clickAt(n.bounds.X + Math.floor(n.bounds.W / 2), n.bounds.Y + Math.floor(n.bounds.H / 2));
@@ -68,7 +69,7 @@ function draw(n) {
     }
     case 'text': {
       const t = div('text', n.value ?? n.label ?? '');
-      if (n.name === 'hint') t.classList.add('muted');
+      if (n.name === 'hint' || n.name === 'url') t.classList.add('muted');
       return mark(t, n);
     }
     case 'button': {
@@ -119,7 +120,7 @@ function draw(n) {
 
 async function poll() {
   try {
-    const r = await fetch('/tree'); const t = await r.json(); const s = JSON.stringify(t);
+    const r = await fetch('/tree', { headers: { 'X-Token': token } }); const t = await r.json(); const s = JSON.stringify(t);
     if (s === last) return; last = s;
     root.replaceChildren(draw(t) || '');
   } catch (e) { errBox.textContent = 'lost the app: ' + e; }

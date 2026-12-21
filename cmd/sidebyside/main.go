@@ -17,13 +17,17 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"crypto/subtle"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"net"
 	"net/http"
 	"os"
+	"strings"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
@@ -88,7 +92,7 @@ func mirror(c gooey.Component, names map[gooey.Component]string, fm *gooey.Focus
 }
 
 func main() {
-	addr := flag.String("addr", ":8765", "where the web side listens")
+	addr := flag.String("addr", "127.0.0.1:8765", "where the web side listens (0.0.0.0:8765 for the LAN)")
 	flag.Parse()
 
 	title := prop.NewSource("Order 1042: walnut shelf")
@@ -112,39 +116,77 @@ func main() {
 		},
 		Styles: map[string]render.Style{},
 	}
+	// The web side's address, with a token made for this run. Every request
+	// must carry the token; the console shows the URL.
+	var tok [16]byte
+	if _, err := rand.Read(tok[:]); err != nil {
+		fmt.Fprintln(os.Stderr, "sidebyside:", err)
+		os.Exit(1)
+	}
+	token := hex.EncodeToString(tok[:])
+	webURL := prop.NewSource("")
+	ctx.Values["WebURL"] = webURL
+
 	app = gooey.NewApp(markup.Page(pageFS, "page.gooey", ctx))
 	svc := control.NewService(app, ctx)
-
-	onUI := func(fn func()) {
-		done := make(chan struct{})
-		app.Post(func() { fn(); close(done) })
-		<-done
-	}
+	// Every control-plane call and every tree read runs on the UI
+	// goroutine through the bridge, which also turns a panic into an error.
+	bridge := control.NewBridge(app.Post, 0)
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+	// guard refuses a request without this run's token, and a POST that is
+	// not JSON from this page's own origin.
+	guard := func(h http.HandlerFunc) http.HandlerFunc {
+		return func(w http.ResponseWriter, r *http.Request) {
+			t := r.URL.Query().Get("t")
+			if t == "" {
+				t = r.Header.Get("X-Token")
+			}
+			if subtle.ConstantTimeCompare([]byte(t), []byte(token)) != 1 {
+				http.Error(w, "missing or wrong token: open the URL the console shows", http.StatusForbidden)
+				return
+			}
+			if r.Method == http.MethodPost {
+				if !strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+					http.Error(w, "JSON only", http.StatusUnsupportedMediaType)
+					return
+				}
+				if o := r.Header.Get("Origin"); o != "" && o != "http://"+r.Host {
+					http.Error(w, "cross-origin request refused", http.StatusForbidden)
+					return
+				}
+			}
+			h(w, r)
+		}
+	}
+	mux.HandleFunc("GET /{$}", guard(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Write(webPage)
-	})
-	mux.HandleFunc("GET /tree", func(w http.ResponseWriter, _ *http.Request) {
+	}))
+	mux.HandleFunc("GET /tree", guard(func(w http.ResponseWriter, _ *http.Request) {
 		var tree *node
-		onUI(func() {
+		err := bridge.Do(func() error {
 			c := app.Composer()
 			if c == nil || c.Root() == nil {
-				return
+				return nil
 			}
 			names := map[gooey.Component]string{}
 			for k, v := range ctx.Named {
 				names[v] = k
 			}
 			tree = mirror(c.Root(), names, c.Focus())
+			return nil
 		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusServiceUnavailable)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(tree)
-	})
+	}))
 	// POST /keys {"text": "ab", "gestures": ["tab"]}: into the app's input
 	// stream, through the control plane, as if typed in the terminal.
-	mux.HandleFunc("POST /keys", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /keys", guard(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Text     string   `json:"text"`
 			Gestures []string `json:"gestures"`
@@ -153,28 +195,38 @@ func main() {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		if _, err := svc.SendKeys(req.Text, req.Gestures); err != nil {
+		err := bridge.Do(func() error {
+			_, err := svc.SendKeys(req.Text, req.Gestures)
+			return err
+		})
+		if err != nil {
 			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
-	})
+	}))
 	// POST /click {"x": 3, "y": 4}: a press and a release at that cell,
 	// through Gooey's own hit testing.
-	mux.HandleFunc("POST /click", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /click", guard(func(w http.ResponseWriter, r *http.Request) {
 		var p struct{ X, Y int }
 		if err := json.NewDecoder(r.Body).Decode(&p); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		for _, k := range []control.PointerKind{control.PointerPress, control.PointerRelease} {
-			if _, err := svc.SendPointer(control.Pointer{Kind: k, X: p.X, Y: p.Y, Button: input.ButtonLeft}); err != nil {
-				http.Error(w, err.Error(), http.StatusUnprocessableEntity)
-				return
+		err := bridge.Do(func() error {
+			for _, k := range []control.PointerKind{control.PointerPress, control.PointerRelease} {
+				if _, err := svc.SendPointer(control.Pointer{Kind: k, X: p.X, Y: p.Y, Button: input.ButtonLeft}); err != nil {
+					return err
+				}
 			}
+			return nil
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
 		}
 		w.WriteHeader(http.StatusNoContent)
-	})
+	}))
 
 	ln, err := net.Listen("tcp", *addr)
 	if err != nil {
@@ -182,6 +234,13 @@ func main() {
 		os.Exit(1)
 	}
 	go http.Serve(ln, mux)
+	host := ln.Addr().String()
+	if strings.HasPrefix(host, "0.0.0.0:") || strings.HasPrefix(host, "[::]:") {
+		if h, err := os.Hostname(); err == nil {
+			host = h + host[strings.LastIndex(host, ":"):]
+		}
+	}
+	webURL.Set("web side: http://" + host + "/?t=" + token)
 
 	if err := app.Run(context.Background()); err != nil {
 		gooey.Exit(err)

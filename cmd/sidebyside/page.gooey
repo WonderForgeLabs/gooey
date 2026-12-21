@@ -14,6 +14,7 @@
       <Button Name="reset" Content="Reset" Click="{{.Reset}}"/>
     </HStack>
     <Text Name="echo">Customer: {{.Who}} · {{.SizeName}}{{.RushNote}}</Text>
+    <Text Name="url">{{.WebURL}}</Text>
     <Text Name="hint">tab / shift+tab focus · space or enter press · ctrl+n adds 10% · ctrl+r resets</Text>
     <KeyBinding Gesture="ctrl+n" Command="{{.Add}}"/>
     <KeyBinding Gesture="ctrl+r" Command="{{.Reset}}"/>
