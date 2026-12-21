@@ -36,3 +36,5 @@ func (s *Screen) restoreRaw(st *term.State) {
 // hostSize is the size a host declares when the terminal cannot answer.
 // A native process has no such declaration.
 func hostSize() (cols, rows int, ok bool) { return 0, 0, false }
+
+func readFile(f *os.File, p []byte) (int, error) { return f.Read(p) }

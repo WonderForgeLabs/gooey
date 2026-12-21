@@ -90,6 +90,11 @@ func FromFiles(in, out *os.File) *Screen { return &Screen{tty: in, out: out} }
 // half when the input arrives on another file (FromFiles).
 func (s *Screen) File() *os.File { return s.writer() }
 
+// readInput reads the terminal's input. A WASI module waits for input
+// without blocking its only thread (term_wasip1.go); everywhere else this
+// is a plain read of the tty.
+func (s *Screen) readInput(p []byte) (int, error) { return readFile(s.tty, p) }
+
 func (s *Screen) writer() *os.File {
 	if s.out != nil {
 		return s.out
@@ -425,7 +430,7 @@ func (s *Screen) readUntilDA1(timeout time.Duration) string {
 	var sb strings.Builder
 	buf := make([]byte, 256)
 	for time.Now().Before(deadline) {
-		n, err := s.tty.Read(buf)
+		n, err := s.readInput(buf)
 		if n > 0 {
 			sb.Write(buf[:n])
 			// DA1 response ends with 'c' following CSI ?.
@@ -446,7 +451,7 @@ func (s *Screen) readUntilDA1(timeout time.Duration) string {
 // DA1 unconditionally, so in practice this returns.
 func (s *Screen) readOnceBounded() string {
 	buf := make([]byte, 256)
-	n, err := s.tty.Read(buf)
+	n, err := s.readInput(buf)
 	if n <= 0 || err != nil {
 		return ""
 	}
