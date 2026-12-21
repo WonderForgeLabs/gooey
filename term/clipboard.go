@@ -103,7 +103,7 @@ func (s *Screen) SetClipboard(text string) error {
 	if err != nil {
 		return err
 	}
-	_, err = s.tty.WriteString(seq)
+	_, err = s.writer().WriteString(seq)
 	return err
 }
 
