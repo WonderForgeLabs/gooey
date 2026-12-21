@@ -1,4 +1,4 @@
-<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+<Gooey>
   <VStack Gap="1">
     <Text Name="title">{{.Title}}</Text>
     <Border Name="order" Title="Order">
@@ -10,9 +10,12 @@
       </VStack>
     </Border>
     <HStack Gap="2">
-      <Button Name="add" Content="Add 10%" Click="{{serve:Command `add`}}"/>
-      <Button Name="reset" Content="Reset" Click="{{serve:Command `reset`}}"/>
+      <Button Name="add" Content="Add 10%" Click="{{.Add}}"/>
+      <Button Name="reset" Content="Reset" Click="{{.Reset}}"/>
     </HStack>
-    <Text Name="status">{{.Status}}</Text>
+    <Text Name="echo">Customer: {{.Who}} · {{.SizeName}}{{.RushNote}}</Text>
+    <Text Name="hint">tab / shift+tab focus · space or enter press · ctrl+n adds 10% · ctrl+r resets</Text>
+    <KeyBinding Gesture="ctrl+n" Command="{{.Add}}"/>
+    <KeyBinding Gesture="ctrl+r" Command="{{.Reset}}"/>
   </VStack>
 </Gooey>

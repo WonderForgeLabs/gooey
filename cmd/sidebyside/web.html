@@ -3,149 +3,145 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gooey: the web side</title>
+<title>Gooey: a mirror of the running app</title>
 <style>
-  :root { --ink:#1d1b26; --muted:#6b6880; --line:#d9d5e8; --accent:#6c4ce0; --paper:#faf9fd; }
+  :root { --ink:#1d1b26; --muted:#6b6880; --line:#d9d5e8; --accent:#6c4ce0; --paper:#faf9fd; --focus:#f0a020; }
   * { box-sizing: border-box; }
   body { margin:0; font:15px/1.45 system-ui, sans-serif; color:var(--ink); background:var(--paper); }
   header { padding:14px 22px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:baseline; }
   header b { font-size:16px; } header span { color:var(--muted); font-size:13px; }
-  main { padding:22px; max-width:560px; }
+  main { padding:22px; max-width:600px; outline:none; }
   .stack { display:flex; flex-direction:column; gap:12px; }
-  .row { display:flex; gap:10px; flex-wrap:wrap; }
+  .row { display:flex; gap:10px; flex-wrap:wrap; align-items:center; }
   .group { border:1px solid var(--line); border-radius:10px; padding:14px 16px 16px; background:#fff; }
   .group > .title { font-size:12px; text-transform:uppercase; letter-spacing:.06em; color:var(--muted); margin-bottom:10px; }
   .text { white-space:pre-wrap; }
-  button { font:inherit; padding:7px 14px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; }
-  button.secondary { background:#fff; color:var(--accent); }
+  .btn { padding:7px 14px; border-radius:8px; border:1px solid var(--accent); background:var(--accent); color:#fff; cursor:pointer; user-select:none; }
+  .btn.secondary { background:#fff; color:var(--accent); }
+  .check { cursor:pointer; user-select:none; display:inline-flex; gap:8px; align-items:center; }
+  .box { width:16px; height:16px; border:1.5px solid var(--accent); border-radius:4px; display:inline-grid; place-items:center; font-size:12px; color:#fff; }
+  .box.on { background:var(--accent); }
   .choice { display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
-  .choice button { border:0; border-radius:0; background:#fff; color:var(--ink); }
-  .choice button.on { background:var(--accent); color:#fff; }
-  input[type=text] { font:inherit; padding:7px 10px; border:1px solid var(--line); border-radius:8px; width:100%; }
-  progress { width:100%; height:10px; accent-color:var(--accent); }
-  .status { color:var(--muted); font-size:13px; }
+  .choice span { padding:7px 14px; cursor:pointer; user-select:none; background:#fff; }
+  .choice span.on { background:var(--accent); color:#fff; }
+  .field { padding:7px 10px; border:1px solid var(--line); border-radius:8px; background:#fff; min-height:36px; cursor:text; }
+  .bar { height:10px; border-radius:5px; background:#e6e2f2; overflow:hidden; } .bar > div { height:100%; background:var(--accent); }
+  .muted { color:var(--muted); font-size:13px; }
+  .focused { outline:2.5px solid var(--focus); outline-offset:3px; border-radius:8px; }
+  .hovered { filter:brightness(1.06); }
+  .caret { display:inline-block; width:2px; height:1.1em; background:var(--ink); vertical-align:text-bottom; margin:0 -1px; animation:blink 1s steps(1) infinite; }
+  .sel { background:#d6ccff; }
+  @keyframes blink { 50% { opacity:0; } }
   .err { color:#b3261e; font-size:13px; min-height:1.2em; }
-  .unknown { color:#b3261e; font-size:12px; }
 </style>
 </head>
 <body>
-<header><b>Gooey</b><span>the same document as the terminal, drawn from its semantic tree</span></header>
-<main><div id="root"></div><p class="err" id="err"></p></main>
+<header><b>Gooey</b><span>a mirror of the running app: its tree, its focus, its input</span></header>
+<main tabindex="0" id="main"><div id="root"></div><p class="err" id="err"></p>
+<p class="muted">Keys and clicks here go into the app's own input stream, as if typed in its terminal. Focus is Gooey's: the amber ring.</p></main>
 <script>
-// The whole renderer: each role of the served role set becomes one
-// element. No markup parser; the page only knows the tree.
+// This page draws what the running app's tree says and nothing else. It
+// keeps no state of its own: no editing, no focus, no selection. Every key
+// and click is sent to the app; the next tree shows what Gooey did.
 const root = document.getElementById('root'), errBox = document.getElementById('err');
-let last = '', focusedName = null;
+let last = '';
 
-async function act(node, body) {
-  const r = await fetch('/act', { method:'POST', headers:{'Content-Type':'application/json'},
-    body: JSON.stringify({ node: node.ID, name: node.Name, ...body }) });
-  errBox.textContent = r.ok ? '' : await r.text();
-  poll();
+const post = (path, body) => fetch(path, { method:'POST', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) })
+  .then(async r => { errBox.textContent = r.ok ? '' : await r.text(); poll(); });
+const clickAt = (x, y) => post('/click', { x, y });
+const clickNode = n => n.bounds && clickAt(n.bounds.X + Math.floor(n.bounds.W / 2), n.bounds.Y + Math.floor(n.bounds.H / 2));
+
+const caret = () => { const c = document.createElement('span'); c.className = 'caret'; return c; };
+function mark(el, n) {
+  if (n.focused) el.classList.add('focused');
+  if (n.hovered) el.classList.add('hovered');
+  return el;
 }
-// Edits go out one at a time and in order; while one is in flight the
-// newest value waits and replaces any older waiting one.
-let inFlight = false, waiting = null;
-async function send(n, value) {
-  if (inFlight) { waiting = { n, value }; return; }
-  inFlight = true;
-  try { await act(n, { value }); } finally { inFlight = false; }
-  if (waiting) { const w = waiting; waiting = null; send(w.n, w.value); }
-}
-const has = (n, kind, name) => (n.Actions || []).some(a => a.Kind === kind && (!name || a.Name === name));
 
 function draw(n) {
-  const kids = () => (n.Children || []).map(draw);
-  switch (n.Role) {
-    case 'stack': {
-      const d = document.createElement('div');
-      d.className = n.Hints && n.Hints.axis === 'horizontal' ? 'row' : 'stack';
-      d.append(...kids()); return d;
-    }
+  const kids = () => (n.children || []).map(draw).filter(Boolean);
+  const div = (cls, ...c) => { const d = document.createElement('div'); if (cls) d.className = cls; d.append(...c); return d; };
+  switch (n.role) {
+    case 'stack': return div(n.hints && n.hints.axis === 'horizontal' ? 'row' : 'stack', ...kids());
     case 'group': {
-      const d = document.createElement('section'); d.className = 'group';
-      if (n.Name) { const t = document.createElement('div'); t.className = 'title'; t.textContent = n.Name; d.append(t); }
-      const inner = document.createElement('div'); inner.className = 'stack'; inner.append(...kids()); d.append(inner);
-      return d;
+      const g = div('group'); if (n.label) g.append(div('title', n.label)); g.append(div('stack', ...kids())); return g;
     }
     case 'text': {
-      const p = document.createElement('div'); p.className = 'text';
-      p.textContent = n.Value ?? n.Name ?? '';
-      if (n.ID.endsWith('status')) p.classList.add('status');
-      return p;
+      const t = div('text', n.value ?? n.label ?? '');
+      if (n.name === 'hint') t.classList.add('muted');
+      return mark(t, n);
     }
     case 'button': {
-      const b = document.createElement('button'); b.textContent = n.Name;
-      if (/reset/i.test(n.Name)) b.className = 'secondary';
-      b.disabled = n.States && n.States.Disabled;
-      b.onclick = () => act(n, { invoke: 'Click' });
-      return b;
+      const b = div('btn' + (/reset/i.test(n.label) ? ' secondary' : ''), n.label);
+      b.onclick = () => clickNode(n); return mark(b, n);
     }
     case 'check': {
-      const l = document.createElement('label'), c = document.createElement('input');
-      c.type = 'checkbox'; c.checked = !!(n.States && n.States.Checked);
-      c.onchange = () => act(n, { value: String(c.checked) });
-      l.append(c, ' ', n.Name); return l;
+      const box = div('box' + (n.states.Checked ? ' on' : ''), n.states.Checked ? '✓' : '');
+      const c = document.createElement('span'); c.className = 'check'; c.append(box, n.label);
+      c.onclick = () => clickNode(n); return mark(c, n);
     }
     case 'choice': {
       const d = document.createElement('div'); d.className = 'choice';
-      const opts = (n.Hints && n.Hints.options) || [];
+      const opts = (n.hints && n.hints.options) || [];
+      // The terminal draws " A │ B │ C"; click the middle of option i's cells.
+      let x = n.bounds ? n.bounds.X : 0;
       opts.forEach((o, i) => {
-        const b = document.createElement('button'); b.textContent = o;
-        if (i === n.Value) b.className = 'on';
-        b.onclick = () => act(n, { value: String(i) });
-        d.append(b);
+        const s = document.createElement('span'); s.textContent = o; if (i === n.value) s.className = 'on';
+        const cx = x + 1 + Math.floor(o.length / 2), cy = n.bounds ? n.bounds.Y : 0;
+        s.onclick = () => clickAt(cx, cy);
+        d.append(s); x += o.length + 3;
       });
-      return d;
+      return mark(d, n);
     }
     case 'field': {
-      const i = document.createElement('input'); i.type = 'text'; i.value = n.Value ?? '';
-      i.dataset.name = n.ID;
-      // Gooey's TextBox writes its bound value on every edit, so the web
-      // field does the same: each keystroke is a set act, in order.
-      i.oninput = (e) => send(n, e.target.value);
-      return i;
+      // Gooey's own caret and selection, drawn where Gooey has them.
+      const v = [...(n.value ?? '')], f = div('field');
+      const sel = n.selection, at = n.caret ?? v.length;
+      v.forEach((ch, i) => {
+        if (n.focused && !sel && i === at) f.append(caret());
+        const c = document.createElement('span'); c.textContent = ch;
+        if (sel && i >= sel[0] && i < sel[1]) c.className = 'sel';
+        f.append(c);
+      });
+      if (n.focused && !sel && at >= v.length) f.append(caret());
+      f.onclick = () => clickNode(n); return mark(f, n);
     }
     case 'progress': {
-      const p = document.createElement('progress'); p.max = 100; p.value = Number(n.Value) || 0; return p;
+      const pct = Math.max(0, Math.min(100, Number(n.value) || 0));
+      const b = div('bar'); const fill = div(''); fill.style.width = pct + '%'; b.append(fill); return mark(b, n);
     }
     default: {
-      const d = document.createElement('div');
-      if (n.Children) { d.append(...kids()); return d; }
-      d.className = 'unknown'; d.textContent = `(role "${n.Role}" not drawn)`; return d;
+      const k = kids(); if (!k.length) return null;
+      return k.length === 1 ? k[0] : div('stack', ...k);
     }
   }
 }
 
 async function poll() {
   try {
-    const r = await fetch('/tree'); const j = await r.json();
-    const s = JSON.stringify(j.tree);
-    if (s === last) return;
-    last = s;
-    // Keep the field being typed in: move the live input into the new tree,
-    // so the caret stays where it is; take the console's value only when it
-    // differs and no edit of ours is still on its way.
-    const a = document.activeElement;
-    const live = a && a.tagName === 'INPUT' && a.dataset.name ? a : null;
-    const next = draw(j.tree);
-    if (live) {
-      const fresh = next.querySelector(`[data-name="${live.dataset.name}"]`);
-      if (fresh) {
-        if (fresh.value !== live.value && !inFlight && !waiting) {
-          const at = live.selectionStart, moved = fresh.value.length - live.value.length;
-          live.value = fresh.value;
-          live.setSelectionRange(Math.max(0, at + Math.max(0, moved)), Math.max(0, at + Math.max(0, moved)));
-        }
-        live.oninput = fresh.oninput;
-        fresh.replaceWith(live);
-      }
-    }
-    root.replaceChildren(next);
-    if (live) live.focus();
-  } catch (e) { errBox.textContent = 'lost the terminal app: ' + e; }
+    const r = await fetch('/tree'); const t = await r.json(); const s = JSON.stringify(t);
+    if (s === last) return; last = s;
+    root.replaceChildren(draw(t) || '');
+  } catch (e) { errBox.textContent = 'lost the app: ' + e; }
 }
-poll(); setInterval(poll, 300);
+
+// Every key goes to the app. Printable characters are text; named keys are
+// Gooey gestures ("tab", "shift+tab", "enter", "ctrl+r").
+const named = { Tab:'tab', Enter:'enter', Escape:'esc', Backspace:'backspace', Delete:'delete',
+  ArrowUp:'up', ArrowDown:'down', ArrowLeft:'left', ArrowRight:'right', Home:'home', End:'end', PageUp:'pageup', PageDown:'pagedown' };
+document.addEventListener('keydown', e => {
+  if (e.key === 'F5' || e.key === 'F12' || (e.ctrlKey && e.shiftKey)) return; // leave reload and devtools to the browser
+  const mods = (e.ctrlKey ? 'ctrl+' : '') + (e.altKey ? 'alt+' : '') + (e.shiftKey && named[e.key] ? 'shift+' : '');
+  if (named[e.key]) { e.preventDefault(); post('/keys', { gestures: [mods + named[e.key]] }); return; }
+  if (e.key === ' ' && !e.ctrlKey && !e.altKey) { e.preventDefault(); post('/keys', { text: ' ' }); return; }
+  if (e.key.length === 1) {
+    e.preventDefault();
+    if (e.ctrlKey || e.altKey) post('/keys', { gestures: [mods + e.key.toLowerCase()] });
+    else post('/keys', { text: e.key });
+  }
+});
+document.getElementById('main').focus();
+poll(); setInterval(poll, 150);
 </script>
 </body>
 </html>
