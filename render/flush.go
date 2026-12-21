@@ -214,7 +214,7 @@ func (e *emitter) run(dst []byte, b *Buffer, x0, x1, y int, depth ColorDepth) []
 			continue
 		}
 		if !e.styleSet || c.Style != e.cur {
-			dst = append(dst, sgr(c.Style, depth)...)
+			dst = appendSGR(dst, c.Style, depth)
 			e.cur, e.styleSet = c.Style, true
 		}
 		dst = append(dst, c.Text()...)
