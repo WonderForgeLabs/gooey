@@ -76,20 +76,33 @@ func TestTwoWayBindingWritesDeclaredState(t *testing.T) {
 
 func TestUndeclaredNamespaceIsALoadError(t *testing.T) {
 	body := `  <x:Property Name="Out" Type="string"/>
-  <Button Content="get" Click="{{net:Get ` + "`http://example.com`" + ` | into .Out}}"/>`
+  <Button Content="run" Click="{{exec:Run ` + "`ls`" + ` | into .Out}}"/>`
 	cases := map[string]fstest.MapFS{
 		// The prefix has no xmlns declaration at all.
 		"undeclared prefix": page(body),
-		// The prefix is declared, but the player grants no net namespace.
-		"ungranted uri": {"page.gooey": {Data: []byte(strings.Replace(head, "<Gooey ", `<Gooey xmlns:net="gooey.dev/handlers/net" `, 1) + body + "\n</Gooey>")}},
+		// The prefix is declared, but the player grants no exec namespace.
+		"ungranted uri": {"page.gooey": {Data: []byte(strings.Replace(head, "<Gooey ", `<Gooey xmlns:exec="gooey.dev/handlers/exec" `, 1) + body + "\n</Gooey>")}},
 	}
 	for name, fsys := range cases {
 		t.Run(name, func(t *testing.T) {
 			err := load.Check(fsys, "page.gooey")
-			if err == nil || !strings.Contains(err.Error(), "net") {
-				t.Fatalf("Check = %v, want a load error naming net", err)
+			if err == nil || !strings.Contains(err.Error(), "exec") {
+				t.Fatalf("Check = %v, want a load error naming exec", err)
 			}
 		})
+	}
+}
+
+// The player grants net, so a page that calls it loads. The call itself
+// fails when it runs, in the component, where Go cannot dial:
+// hosts/rust/gooey-host/tests/player.rs
+// a_click_that_fetches_shows_the_net_error runs it there.
+func TestNetIsGranted(t *testing.T) {
+	fsys := fstest.MapFS{"page.gooey": {Data: []byte(strings.Replace(head, "<Gooey ", `<Gooey xmlns:net="gooey.dev/handlers/net" `, 1) +
+		`  <x:Property Name="Out" Type="string"/>
+  <Button Content="get" Click="{{net:Get ` + "`http://127.0.0.1:1/`" + ` | into .Out}}"/>` + "\n</Gooey>")}}
+	if err := load.Check(fsys, "page.gooey"); err != nil {
+		t.Fatalf("Check = %v, want a page that declares net to load", err)
 	}
 }
 

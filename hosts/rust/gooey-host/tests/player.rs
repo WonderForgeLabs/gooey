@@ -147,6 +147,75 @@ fn a_click_that_reads_a_file_shows_the_file() {
     );
 }
 
+/// A document that declares `net` loads, and a `net:Get` fails when it is
+/// called: the player has no network, so the namespace's error result
+/// reaches the screen (`docs/specs/2026-12-21-gooey-runner-design.md`
+/// §4.1).
+#[cfg(unix)] // Keys needs tokio, a unix-only dependency
+#[test]
+fn a_click_that_fetches_shows_the_net_error() {
+    use std::time::{Duration, Instant};
+    use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
+
+    let Some(wasm) = player() else { return };
+    let dir = temp_dir("netget");
+    std::fs::write(
+        dir.join("fetch.gooey"),
+        r#"<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x"
+       xmlns:net="gooey.dev/handlers/net">
+  <x:Property Name="Body" Type="string" Default="unfetched"/>
+  <VStack>
+    <Button Content="fetch" Click="{{net:Get `http://127.0.0.1:1/` | into .Body}}"/>
+    <Text>{{.Body}}</Text>
+  </VStack>
+</Gooey>"#,
+    )
+    .unwrap();
+
+    let screen = MemoryOutputPipe::new(1 << 20);
+    let err = MemoryOutputPipe::new(1 << 16);
+    let (keys, rx) = tokio::sync::mpsc::unbounded_channel();
+    let shown = |s: &str| String::from_utf8_lossy(&screen.contents()).contains(s);
+    let wait_for = |s: &str| {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !shown(s) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let opts = PlayerOptions {
+        args: vec!["player".into(), "/fetch.gooey".into()],
+        env: vec![
+            ("COLUMNS".into(), "120".into()),
+            ("LINES".into(), "5".into()),
+        ],
+        dir: dir.clone(),
+        processes: None,
+        stdin: Some(wasmtime_wasi::cli::AsyncStdinStream::new(Keys(rx))),
+        stdout: Some(Box::new(screen.clone())),
+        stderr: Some(Box::new(err.clone())),
+    };
+    let code = std::thread::scope(|s| {
+        // The thread owns `keys`, so its end is the end of input too: a
+        // document that fails to load still ends the test.
+        s.spawn(move || {
+            wait_for("unfetched");
+            let _ = keys.send(b" ".to_vec()); // the player may be gone
+            wait_for("ERROR:");
+            let _ = keys.send(b"\x03".to_vec());
+        });
+        run_player(&wasm, opts).unwrap()
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+    let stderr = String::from_utf8_lossy(&err.contents()).into_owned();
+    assert_eq!(code, 0, "stderr: {stderr}");
+    assert!(
+        shown("ERROR:"),
+        "the net error never reached the screen:\n{}",
+        String::from_utf8_lossy(&screen.contents())
+    );
+}
+
 struct Counting(AtomicUsize, AtomicUsize);
 
 impl Handoff for Counting {

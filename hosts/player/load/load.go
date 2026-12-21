@@ -10,6 +10,7 @@ import (
 	"github.com/WonderForgeLabs/gooey"
 	envhandlers "github.com/WonderForgeLabs/gooey/handlers/env"
 	fshandlers "github.com/WonderForgeLabs/gooey/handlers/fs"
+	nethandlers "github.com/WonderForgeLabs/gooey/handlers/net"
 	sethandlers "github.com/WonderForgeLabs/gooey/handlers/sets"
 	strhandlers "github.com/WonderForgeLabs/gooey/handlers/str"
 	"github.com/WonderForgeLabs/gooey/markup"
@@ -26,9 +27,13 @@ import (
 // {{.Who}} shows.
 //
 // The grants are the str, sets and env value namespaces (env with no
-// names granted) and the fs handler namespace rooted at fsys, which is
-// the read-only boundary for every path the page names. All four
-// registrations are process-wide, and the player's process runs one
+// names granted), the fs handler namespace rooted at fsys, which is the
+// read-only boundary for every path the page names, and the net handler
+// namespace. The player has no network (no host import gives it one), so
+// a net call fails when it runs, with net's own "ERROR: …" result, and a
+// page that declares net still loads
+// (docs/specs/2026-12-21-gooey-runner-design.md §4.1). Every
+// registration is process-wide, and the player's process runs one
 // document, so they are its grants alone.
 //
 // disp is the Dispatcher handler results come back through; a document
@@ -61,6 +66,7 @@ func Document(fsys fs.FS, name string, disp *gooey.Dispatcher) (gooey.Content, *
 	markup.RegisterValues(sethandlers.URI, sethandlers.New())
 	markup.RegisterValues(envhandlers.URI, envhandlers.New())
 	markup.RegisterHandlers(fshandlers.URI, fshandlers.New(fsys))
+	markup.RegisterHandlers(nethandlers.URI, nethandlers.New())
 
 	ctx := &markup.Context{Values: values, Dispatcher: disp}
 	return markup.Page(fsys, name, ctx), ctx, nil
