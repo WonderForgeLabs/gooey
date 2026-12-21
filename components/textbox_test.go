@@ -2091,8 +2091,10 @@ func TestWordMotionAndDoubleClickLandOnClusterBoundaries(t *testing.T) {
 // 8.1x and 4.5x on loaded CI runners with nothing broken, after a
 // min-of-5 (#563) and interleaved samples (#571). It now counts the
 // runes one repaint hands to the segmenter, through the segmentedRunes
-// seam. Segmenting is where the unbounded walk spent its time, and no
-// runner can move a count.
+// seam, and no runner can move a count. The cost is scope: the seam sees
+// only walks through eachClusterFrom, so an O(n) walk that does not
+// segment (a per-rune width sum, the regional-indicator runStart scan)
+// passes this test. segmentedRunes' doc names what it cannot see.
 //
 // TWO CARETS, BECAUSE THE TWO BOUNDS GUARD OPPOSITE DIRECTIONS. With
 // the caret at the END the window is already at the tail, and with the
@@ -2170,10 +2172,9 @@ func TestARepaintDoesNotWalkAZeroWidthRun(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		caret func(n int) int
-		bound string
 	}{
-		{"caret at the end", func(n int) int { return n }, "windowFloor's left expansion"},
-		{"caret at the start", func(int) int { return 0 }, "spanForCols' doubling"},
+		{"caret at the end", func(n int) int { return n }},
+		{"caret at the start", func(int) int { return 0 }},
 	} {
 		// A COUNT, NOT A CLOCK (#620). Past the cap, a bounded walk
 		// reads the same runes at the caret's end of the value whatever
@@ -2190,8 +2191,9 @@ func TestARepaintDoesNotWalkAZeroWidthRun(t *testing.T) {
 				"segments the same number for both. A window bound that sums "+
 				"rune WIDTHS does not terminate on a run of zero-width runes, so "+
 				"the walk is O(len(value)) on the paint path, per keystroke, on "+
-				"the UI goroutine; this arm is the one %s bounds",
-				tc.name, long, short, tc.bound)
+				"the UI goroutine. Removing either bound reddens both arms, so "+
+				"check both: windowFloor's floor and spanForCols' cap",
+				tc.name, long, short)
 		}
 		if short == 0 {
 			t.Errorf("with the %s, a repaint segmented nothing, so segmentedRunes "+
