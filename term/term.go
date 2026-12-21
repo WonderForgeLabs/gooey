@@ -357,6 +357,7 @@ func (s *Screen) Detect() (Caps, error) {
 	fmt.Fprint(s.tty, "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\")
 	fmt.Fprint(s.tty, "\x1b[16t")
 	fmt.Fprint(s.tty, xtgettcapQuery)
+	fmt.Fprint(s.tty, xtversionQuery)
 	fmt.Fprint(s.tty, "\x1b[c")
 
 	resp := s.readUntilDA1(500 * time.Millisecond)
@@ -376,21 +377,45 @@ func (s *Screen) Detect() (Caps, error) {
 			caps.CellH, caps.CellW = ch, cw
 		}
 	}
-	// DA1 reply: CSI ? attr ; attr ... c — attribute 4 means sixel.
-	if i := strings.Index(resp, "\x1b[?"); i >= 0 {
-		body := resp[i+3:]
-		if j := strings.IndexByte(body, 'c'); j >= 0 {
-			for _, a := range strings.Split(body[:j], ";") {
-				if a == "4" {
-					caps.Sixel = true
-				}
-			}
-		}
-	}
+	caps.Sixel = sixelFrom(resp)
 	if caps.CellW == 0 {
 		caps.CellW, caps.CellH = DefaultCellW, DefaultCellH
 	}
 	return caps, nil
+}
+
+// xtversionQuery asks the terminal's name and version (XTVERSION). The
+// reply is DCS > | text ST; terminals that do not know it ignore it, and
+// DA1 still ends the probe.
+const xtversionQuery = "\x1b[>q"
+
+// sixelFrom reads the sixel answer out of the probe's replies: attribute
+// 4 in the DA1 reply (CSI ? attr ; attr ... c), unless the terminal is
+// tmux. tmux reports 4 when it was built with sixel, whatever the
+// terminal it is attached to can show, and draws a "SIXEL IMAGE (WxH)"
+// placeholder of '+' for each image a client without its sixel feature
+// cannot show (measured on tmux 3.4, 2026-12-21: DA1 `?1;2;4c` with no
+// client listing sixel in client_termfeatures). No query reaches the
+// client's features, so inside tmux the answer is no.
+func sixelFrom(resp string) bool {
+	if strings.Contains(resp, "\x1bP>|tmux") {
+		return false
+	}
+	i := strings.Index(resp, "\x1b[?")
+	if i < 0 {
+		return false
+	}
+	body := resp[i+3:]
+	j := strings.IndexByte(body, 'c')
+	if j < 0 {
+		return false
+	}
+	for _, a := range strings.Split(body[:j], ";") {
+		if a == "4" {
+			return true
+		}
+	}
+	return false
 }
 
 // readUntilDA1 collects responses until the DA1 reply or timeout.
