@@ -35,6 +35,7 @@ fn check(dir: PathBuf, file: &str) -> PlayerOptions {
         dir,
         processes: None,
         stdin: None,
+        stdout: None,
     }
 }
 
@@ -55,6 +56,92 @@ fn check_of_a_broken_document_exits_one() {
     let code = run_player(&wasm, check(dir.clone(), "bad.gooey")).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(code, 1);
+}
+
+/// Keys the test sends to the player, as a stdin stream; the end of the
+/// channel is the end of input.
+#[cfg(unix)]
+struct Keys(tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>);
+
+#[cfg(unix)]
+impl tokio::io::AsyncRead for Keys {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        out: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        self.0.poll_recv(cx).map(|key| {
+            if let Some(key) = key {
+                out.put_slice(&key); // each key is a few bytes
+            }
+            Ok(())
+        })
+    }
+}
+
+/// A document's fs:Read result reaches the screen. In the component the
+/// read waits in Go's network poller, so this fails if anything keeps
+/// the poller from running (the os/signal loop did, on wasip1).
+#[cfg(unix)] // Keys needs tokio, a unix-only dependency
+#[test]
+fn a_click_that_reads_a_file_shows_the_file() {
+    use std::time::{Duration, Instant};
+    use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
+
+    let Some(wasm) = player() else { return };
+    let dir = temp_dir("fsread");
+    std::fs::write(
+        dir.join("read.gooey"),
+        r#"<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x"
+       xmlns:fs="gooey.dev/handlers/fs">
+  <x:Property Name="Notes" Type="string" Default="unread"/>
+  <VStack>
+    <Button Content="read" Click="{{fs:Read `notes.txt` | into .Notes}}"/>
+    <Text>{{.Notes}}</Text>
+  </VStack>
+</Gooey>"#,
+    )
+    .unwrap();
+    std::fs::write(dir.join("notes.txt"), "notes-were-read").unwrap();
+
+    let screen = MemoryOutputPipe::new(1 << 20);
+    let (keys, rx) = tokio::sync::mpsc::unbounded_channel();
+    let shown = |s: &str| String::from_utf8_lossy(&screen.contents()).contains(s);
+    let wait_for = |s: &str| {
+        let end = Instant::now() + Duration::from_secs(10);
+        while !shown(s) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let opts = PlayerOptions {
+        args: vec!["player".into(), "/read.gooey".into()],
+        env: vec![
+            ("COLUMNS".into(), "40".into()),
+            ("LINES".into(), "5".into()),
+        ],
+        dir: dir.clone(),
+        processes: None,
+        stdin: Some(wasmtime_wasi::cli::AsyncStdinStream::new(Keys(rx))),
+        stdout: Some(Box::new(screen.clone())),
+    };
+    let code = std::thread::scope(|s| {
+        // The thread owns `keys`, so its end is the end of input too.
+        s.spawn(move || {
+            wait_for("unread"); // the first frame: the button has focus
+            keys.send(b" ".to_vec()).unwrap();
+            wait_for("notes-were-read");
+            keys.send(b"\x03".to_vec()).unwrap(); // ctrl+c quits
+        });
+        run_player(&wasm, opts).unwrap()
+    });
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert_eq!(code, 0);
+    assert!(
+        shown("notes-were-read"),
+        "the read never reached the screen:\n{}",
+        String::from_utf8_lossy(&screen.contents())
+    );
 }
 
 struct Counting(AtomicUsize, AtomicUsize);

@@ -8,7 +8,7 @@ use std::sync::Arc;
 use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
 use wasmtime::error::Context;
 use wasmtime::{Config, Engine, Result, Store};
-use wasmtime_wasi::cli::AsyncStdinStream;
+use wasmtime_wasi::cli::{AsyncStdinStream, StdoutStream};
 use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use crate::process::{Handoff, ProcessHost};
@@ -40,6 +40,8 @@ pub struct PlayerOptions {
     pub processes: Option<Arc<dyn Handoff>>,
     /// The player's stdin. `None` inherits this process's.
     pub stdin: Option<AsyncStdinStream>,
+    /// The player's stdout. `None` inherits this process's.
+    pub stdout: Option<Box<dyn StdoutStream + Sync>>,
 }
 
 /// The store's data: WASI's state and the `gooey:host` imports'.
@@ -58,9 +60,9 @@ impl WasiView for PlayerState {
     }
 }
 
-/// Runs `component` (the player, binary) with stdout and stderr inherited
-/// from this process, on a thread of its own, and returns its exit code:
-/// the code it passed to `exit`, 0 when `run` returned `ok`, 1 when it
+/// Runs `component` (the player, binary) with stderr inherited from this
+/// process and stdin and stdout as `opts` gives them, on a thread of its
+/// own, and returns its exit code: the code it passed to `exit`, 0 when `run` returned `ok`, 1 when it
 /// returned `err`. A trap is an `Err`.
 pub fn run_player(component: &[u8], opts: PlayerOptions) -> Result<i32> {
     std::thread::scope(|s| {
@@ -87,10 +89,14 @@ fn run_here(component: &[u8], opts: PlayerOptions) -> Result<i32> {
     Player::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| &mut s.process)?;
 
     let mut wasi = WasiCtxBuilder::new();
-    wasi.inherit_stdout().inherit_stderr().args(&opts.args);
+    wasi.inherit_stderr().args(&opts.args);
     match opts.stdin {
         Some(s) => wasi.stdin(s),
         None => wasi.inherit_stdin(),
+    };
+    match opts.stdout {
+        Some(s) => wasi.stdout(s),
+        None => wasi.inherit_stdout(),
     };
     for (k, v) in &opts.env {
         wasi.env(k, v);

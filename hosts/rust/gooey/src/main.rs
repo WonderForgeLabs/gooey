@@ -79,6 +79,7 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
                 dir,
                 processes,
                 stdin,
+                stdout: None,
             };
             let raw = RawTerminal::enter().map_err(|e| Usage(format!("{e:#}")))?;
             let code = play(opts);
@@ -95,6 +96,7 @@ fn check_options(dir: std::path::PathBuf, guest: String) -> PlayerOptions {
         dir,
         processes: None,
         stdin: None,
+        stdout: None,
     }
 }
 
