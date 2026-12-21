@@ -43,6 +43,15 @@ async function act(node, body) {
   errBox.textContent = r.ok ? '' : await r.text();
   poll();
 }
+// Edits go out one at a time and in order; while one is in flight the
+// newest value waits and replaces any older waiting one.
+let inFlight = false, waiting = null;
+async function send(n, value) {
+  if (inFlight) { waiting = { n, value }; return; }
+  inFlight = true;
+  try { await act(n, { value }); } finally { inFlight = false; }
+  if (waiting) { const w = waiting; waiting = null; send(w.n, w.value); }
+}
 const has = (n, kind, name) => (n.Actions || []).some(a => a.Kind === kind && (!name || a.Name === name));
 
 function draw(n) {
@@ -92,7 +101,9 @@ function draw(n) {
     case 'field': {
       const i = document.createElement('input'); i.type = 'text'; i.value = n.Value ?? '';
       i.dataset.name = n.ID;
-      i.onchange = () => act(n, { value: i.value });
+      // Gooey's TextBox writes its bound value on every edit, so the web
+      // field does the same: each keystroke is a set act, in order.
+      i.oninput = (e) => send(n, e.target.value);
       return i;
     }
     case 'progress': {
@@ -112,9 +123,26 @@ async function poll() {
     const s = JSON.stringify(j.tree);
     if (s === last) return;
     last = s;
-    const a = document.activeElement; focusedName = a && a.dataset ? a.dataset.name : null;
-    root.replaceChildren(draw(j.tree));
-    if (focusedName) { const el = root.querySelector(`[data-name="${focusedName}"]`); if (el) el.focus(); }
+    // Keep the field being typed in: move the live input into the new tree,
+    // so the caret stays where it is; take the console's value only when it
+    // differs and no edit of ours is still on its way.
+    const a = document.activeElement;
+    const live = a && a.tagName === 'INPUT' && a.dataset.name ? a : null;
+    const next = draw(j.tree);
+    if (live) {
+      const fresh = next.querySelector(`[data-name="${live.dataset.name}"]`);
+      if (fresh) {
+        if (fresh.value !== live.value && !inFlight && !waiting) {
+          const at = live.selectionStart, moved = fresh.value.length - live.value.length;
+          live.value = fresh.value;
+          live.setSelectionRange(Math.max(0, at + Math.max(0, moved)), Math.max(0, at + Math.max(0, moved)));
+        }
+        live.oninput = fresh.oninput;
+        fresh.replaceWith(live);
+      }
+    }
+    root.replaceChildren(next);
+    if (live) live.focus();
   } catch (e) { errBox.textContent = 'lost the terminal app: ' + e; }
 }
 poll(); setInterval(poll, 300);
