@@ -6,40 +6,21 @@
 
 #![cfg(unix)]
 
+mod go;
+
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use gooey_host::{Options, run};
 
-/// Builds fsprobe for wasip1, or returns `None` (with a note) when `go`
-/// is not on PATH. Under CI (`CI` set) a missing `go` fails instead, so
-/// the boundary is never left unchecked there.
+/// Builds fsprobe for wasip1 ([`go::wasip1`]).
 fn fsprobe(out: &Path) -> Option<Vec<u8>> {
     let player = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../player");
-    let wasm = out.join("fsprobe.wasm");
-    let built = Command::new("go")
-        .args(["build", "-o"])
-        .arg(&wasm)
-        .arg("./internal/fsprobe")
-        .current_dir(&player)
-        .env("GOOS", "wasip1")
-        .env("GOARCH", "wasm")
-        .status();
-    match built {
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            assert!(
-                std::env::var_os("CI").is_none(),
-                "go is not on PATH, and CI must build fsprobe"
-            );
-            eprintln!("skipped: go is not on PATH, so fsprobe cannot be built");
-            None
-        }
-        Err(e) => panic!("running go build: {e}"),
-        Ok(s) => {
-            assert!(s.success(), "go build ./internal/fsprobe: {s}");
-            Some(std::fs::read(&wasm).unwrap())
-        }
-    }
+    go::wasip1(
+        &player,
+        &["build"],
+        "./internal/fsprobe",
+        &out.join("fsprobe.wasm"),
+    )
 }
 
 fn temp_dir(name: &str) -> PathBuf {

@@ -886,7 +886,7 @@ jobs:
       # A tool the image lacks fails here, by name, not in a later step.
       - name: Check the tools this job uses
         run: |
-          for t in curl tar sha256sum go; do
+          for t in curl tar sha256sum go git; do
             command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 1; }
           done
 
@@ -913,6 +913,37 @@ jobs:
           componentize-go --version
           OUT="$RUNNER_TEMP/player" hosts/player/build.sh
           echo "GOOEY_PLAYER_WASM=$RUNNER_TEMP/player/player.wasm" >> "$GITHUB_ENV"
+
+      # build.sh regenerates the committed bindings from hosts/wit, so a
+      # world change committed without them fails here.
+      - name: Check the generated bindings
+        working-directory: .
+        run: |
+          set -euo pipefail
+          git diff --exit-code hosts/player/wit
+          untracked=$(git ls-files --others --exclude-standard hosts/player/wit)
+          if [ -n "$untracked" ]; then
+            echo "::error::build.sh wrote bindings that are not committed:"
+            echo "$untracked"
+            exit 1
+          fi
+
+      # The wasip1-only Go code, which the native jobs never compile. vet
+      # skips the generated imports: wit-bindgen's unsafe.Pointer arithmetic
+      # trips vet's unsafeptr check. The root module's own tests do not build
+      # for wasip1 (they need a pty), so it is built, not vetted; the host
+      # package's wasip1 tests run in the Test step below
+      # (gooey-host/tests/go_wasip1.rs).
+      - name: Vet and build the wasip1 Go code
+        working-directory: .
+        env:
+          GOOS: wasip1
+          GOARCH: wasm
+        run: |
+          set -euo pipefail
+          go build ./...
+          # shellcheck disable=SC2046 # one package path per word
+          go vet ./host $(go list ./hosts/player/... | grep -v '/wit/imports/')
 
       # gooey-binaries embeds this very file, so it is built once.
       - uses: actions/upload-artifact@v4
@@ -947,6 +978,8 @@ jobs:
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
 
+      # Builds Go for wasip1 too (tests/go_wasip1.rs, tests/preopen.rs);
+      # with CI set, a missing go fails them rather than skipping.
       - name: Test
         run: cargo test --workspace --locked
 
