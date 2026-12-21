@@ -12,8 +12,8 @@
       <Text Grid.Row="7">  lead time: {{.Lead}}</Text>
 
       <HStack Grid.Row="9" Gap="1">
-        <Button Content="a approve" Style="ok" Click="{{wf:Signal `approve` | into .Echo}}"/>
-        <Button Content="r send back" Style="warn" Click="{{wf:Signal `reject` | into .Echo}}"/>
+        <Button Content="a approve" Style="ok" Click="{{wf:Signal `approve` .Screen | into .Echo}}"/>
+        <Button Content="r send back" Style="warn" Click="{{wf:Signal `reject` .Screen | into .Echo}}"/>
       </HStack>
 
       <Border Grid.Row="11" Title=" workflow says " Style="panel">
@@ -25,7 +25,7 @@
       </Border>
       <Text Grid.Row="15" Style="dim">tab move · enter press · the estimate came back from an activity · ctrl+c quit</Text>
     </Grid>
-    <KeyBinding Gesture="a" Command="{{wf:Signal `approve` | into .Echo}}"/>
-    <KeyBinding Gesture="r" Command="{{wf:Signal `reject` | into .Echo}}"/>
+    <KeyBinding Gesture="a" Command="{{wf:Signal `approve` .Screen | into .Echo}}"/>
+    <KeyBinding Gesture="r" Command="{{wf:Signal `reject` .Screen | into .Echo}}"/>
   </Border>
 </Gooey>
