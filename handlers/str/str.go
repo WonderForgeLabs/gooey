@@ -35,8 +35,8 @@
 //
 // The corollary is the trap the whole repo shares: an argument read
 // behind a branch drops out of the dependency set on the frames where
-// the branch does not run. Every function below reads all of its
-// arguments unconditionally, before deciding anything, and Default is
+// the branch does not run. purenative.Values reads all of a call's
+// arguments unconditionally, before Eval decides anything, and Default is
 // the one where that is load-bearing rather than incidental.
 package strhandlers
 

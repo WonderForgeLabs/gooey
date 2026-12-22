@@ -75,6 +75,26 @@ func TestValuesReadsEveryArgumentBeforeEval(t *testing.T) {
 	}
 }
 
+func TestValuesEvalReceivesFnAndEveryText(t *testing.T) {
+	var gotFn string
+	var gotTexts []string
+	p := pure.Pack{
+		Check: func(string, []pure.Arg) error { return nil },
+		Eval: func(fn string, texts []string) (string, error) {
+			gotFn, gotTexts = fn, texts
+			return "", nil
+		},
+	}
+	c, err := build(t, p, "{{x:F .A `lit` .B}}", map[string]any{"A": prop.NewSource("a1"), "B": prop.NewSource("b2")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	row(c)
+	if want := []string{"a1", "lit", "b2"}; gotFn != "F" || !reflect.DeepEqual(gotTexts, want) {
+		t.Fatalf("Eval got %q %q, want F %q", gotFn, gotTexts, want)
+	}
+}
+
 func TestValuesRendersAnEvalErrorAsText(t *testing.T) {
 	p := pure.Pack{
 		Check: func(string, []pure.Arg) error { return nil },

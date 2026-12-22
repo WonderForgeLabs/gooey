@@ -35,7 +35,7 @@ var allNames = []string{NameConcat, NameWithout, NameWhen, NameGroup, NameHas}
 // unknown function derives from this list, so the two cannot drift.
 func AllNames() []string { return append([]string{}, allNames...) }
 
-// Truthy values When accepts, beyond a non-empty set. A bound bool
+// Falsey values: When treats these as off. A bound bool
 // renders as "true"/"false" through Arg.String, and "false" is not empty,
 // so without this a When on a bool would be permanently on — the bug this
 // list exists to prevent.
