@@ -89,6 +89,36 @@ pub fn size() -> Result<(u16, u16)> {
     terminal::size().context("terminal size")
 }
 
+/// The variables besides `TERM` that `term/color.go` `colorDepthFrom`
+/// reads to choose a colour depth: `COLORTERM` and the terminals'
+/// identity variables. Each says what the terminal can draw, none holds a
+/// secret. A guest sees only the environment its host passes, so without
+/// them a 24-bit terminal draws in 256 colours. The test
+/// `color_env_names_every_variable_color_go_reads` keeps this list in step
+/// with that file.
+pub const COLOR_ENV: &[&str] = &[
+    "COLORTERM",
+    "TERM_PROGRAM",
+    "LC_TERMINAL",
+    "VTE_VERSION",
+    "WT_SESSION",
+    "KITTY_WINDOW_ID",
+    "ALACRITTY_SOCKET",
+    "ALACRITTY_WINDOW_ID",
+    "KONSOLE_VERSION",
+    "WEZTERM_EXECUTABLE",
+    "GHOSTTY_RESOURCES_DIR",
+];
+
+/// The [`COLOR_ENV`] variables that `get` finds, in that order, for a
+/// guest's environment.
+pub fn color_env(get: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    COLOR_ENV
+        .iter()
+        .filter_map(|k| get(k).map(|v| (k.to_string(), v)))
+        .collect()
+}
+
 /// What a process grant needs: the handoff for
 /// [`PlayerOptions::processes`](crate::PlayerOptions) and the stdin it
 /// pauses, for [`PlayerOptions::stdin`](crate::PlayerOptions).
@@ -210,5 +240,46 @@ mod windows_vt {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_env_names_every_variable_color_go_reads() {
+        let src = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../term/color.go"
+        ));
+        // Every quoted upper-case name in color.go is a variable it reads,
+        // but "TERM", which hosts pass on their own, and "RGB", a
+        // capability name.
+        let mut missing = Vec::new();
+        for part in src.split('"').skip(1).step_by(2) {
+            let is_name =
+                part.len() > 1 && part.chars().all(|c| c.is_ascii_uppercase() || c == '_');
+            if is_name && part != "TERM" && part != "RGB" && !COLOR_ENV.contains(&part) {
+                missing.push(part);
+            }
+        }
+        assert!(missing.is_empty(), "COLOR_ENV lacks {missing:?}");
+    }
+
+    #[test]
+    fn color_env_passes_only_what_is_set() {
+        let env = color_env(|k| match k {
+            "COLORTERM" => Some("truecolor".into()),
+            "WT_SESSION" => Some("x".into()),
+            _ => None,
+        });
+        assert_eq!(
+            env,
+            vec![
+                ("COLORTERM".to_string(), "truecolor".to_string()),
+                ("WT_SESSION".to_string(), "x".to_string()),
+            ]
+        );
     }
 }

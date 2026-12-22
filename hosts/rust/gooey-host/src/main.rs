@@ -39,6 +39,7 @@ fn real_main() -> Result<i32> {
     if let Ok(t) = std::env::var("TERM") {
         env.push(("TERM".to_string(), t));
     }
+    env.extend(terminal::color_env(|k| std::env::var(k).ok()));
 
     // Off unix the module reads wasmtime's inherited stdin.
     #[cfg(unix)]

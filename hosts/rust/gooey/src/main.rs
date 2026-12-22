@@ -60,16 +60,18 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
                 Some(g) => (Some(g.processes), Some(g.stdin)),
                 None => (None, None),
             };
+            let mut env = vec![
+                ("COLUMNS".into(), cols.to_string()),
+                ("LINES".into(), rows.to_string()),
+                (
+                    "TERM".into(),
+                    std::env::var("TERM").unwrap_or_else(|_| "xterm-256color".into()),
+                ),
+            ];
+            env.extend(terminal::color_env(|k| std::env::var(k).ok()));
             let opts = PlayerOptions {
                 args: vec!["gooey".into(), guest],
-                env: vec![
-                    ("COLUMNS".into(), cols.to_string()),
-                    ("LINES".into(), rows.to_string()),
-                    (
-                        "TERM".into(),
-                        std::env::var("TERM").unwrap_or_else(|_| "xterm-256color".into()),
-                    ),
-                ],
+                env,
                 dir,
                 processes,
                 stdin,
