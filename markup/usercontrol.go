@@ -237,6 +237,12 @@ func control(fsys fs.FS, name string, setup func(e Element, parent *Context) (*C
 		if err != nil {
 			return nil, err
 		}
+		// The packages a run loads are the page's to declare (spec
+		// docs/specs/2026-12-21-gooey-packs-wasm.md §6.1); a control
+		// reaches one through its own xmlns: instead.
+		if doc.pkgs.Name != "" {
+			return nil, &fileError{name: name, err: errors.New(errPackagesInControl)}
+		}
 		// The declared-surface registry is page-wide (see Context.Declared):
 		// it is created on the topmost context the moment any control
 		// instantiates, and every child context below shares the same map,

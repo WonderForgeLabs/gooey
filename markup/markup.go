@@ -239,9 +239,9 @@ type Context struct {
 
 	// LoadedPackages is each WASM package the host loaded this run, keyed
 	// by Id, as its first load declared it
-	// (docs/specs/2026-12-21-gooey-packs-wasm.md §6.1). Nothing reads it
-	// until plan Task 2, whose page build requires every wasm <Package>
-	// entry here with the same Source and Digest.
+	// (docs/specs/2026-12-21-gooey-packs-wasm.md §6.1). The page's build
+	// (Build, Load) requires every wasm <Package> entry here with the same
+	// Source and Digest; a control's build does not read it.
 	LoadedPackages map[string]PackageDecl
 
 	// fsys is the file system the current document was LOADED from,
@@ -351,6 +351,11 @@ type document struct {
 	content  Element
 	settings PageSettings
 	res      *resourceBlock // <Gooey.Resources>; nil when the document declares none
+	// pkgs is the root's <Gooey.Packages> slot as parsed, the zero
+	// Element when there is none. It is read, not checked, here: a page
+	// reads it (packages.go), and a control or include refuses it
+	// (usercontrol.go).
+	pkgs Element
 }
 
 // PageSettings are the declarations that belong to the DOCUMENT rather
@@ -424,7 +429,7 @@ func parseDocument(src []byte) (*document, error) {
 	if len(kids) != 1 {
 		return nil, fmt.Errorf("markup: <Gooey> must have exactly one child")
 	}
-	return &document{ns: ns, decls: decls, content: kids[0], settings: settings, res: res}, nil
+	return &document{ns: ns, decls: decls, content: kids[0], settings: settings, res: res, pkgs: root.Props["Packages"]}, nil
 }
 
 // readGooeyAttrs validates the root's own attributes. xmlns declarations
@@ -966,6 +971,9 @@ func Build(src []byte, ctx *Context) (gooey.Component, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := doc.checkPagePackages(ctx); err != nil {
+		return nil, err
+	}
 	return doc.build(ctx)
 }
 
@@ -1000,6 +1008,9 @@ func Load(fsys fs.FS, name string, ctx *Context) (gooey.Component, error) {
 	name = resolveVariant(fsys, name, ctx.Variant)
 	doc, err := loadDocument(fsys, name)
 	if err != nil {
+		return nil, err
+	}
+	if err := doc.checkPagePackages(ctx); err != nil {
 		return nil, err
 	}
 	prev := ctx.fsys
@@ -1169,7 +1180,9 @@ func attachProp(parent, e *Element) error {
 	if name == "" || strings.Contains(name, ".") {
 		return fmt.Errorf("markup: <%s> is not a property name", e.Name)
 	}
-	if len(e.Attrs) > 0 {
+	// <Gooey.Packages> is the exception: its attributes are refused by
+	// readPackages (packages.go), with the spec's own message.
+	if len(e.Attrs) > 0 && e.Name != "Gooey.Packages" {
 		return fmt.Errorf("markup: <%s> takes no attributes; it is a slot, not an element", e.Name)
 	}
 	if _, dup := parent.Props[name]; dup {

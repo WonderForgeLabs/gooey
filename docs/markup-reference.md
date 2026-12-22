@@ -1453,6 +1453,26 @@ A provider is a typed factory — `NewValue(*markup.Call) (*prop.Property[string
 
 Design record: [docs/specs/2026-08-12-value-namespaces.md](specs/2026-08-12-value-namespaces.md).
 
+### Packages: `<Gooey.Packages>`
+
+A page may declare the packages its namespaces name, and say how each one runs:
+
+```xml
+<Gooey xmlns:str="gooey.dev/packs/str" xmlns:sets="gooey.dev/handlers/sets">
+  <Gooey.Packages>
+    <Package Id="gooey.dev/packs/str" Mode="wasm" Source="packs/str.wasm" Digest="sha256:…"/>
+    <Package Id="gooey.dev/handlers/sets" Mode="native"/>
+  </Gooey.Packages>
+  <Text>{{str:Upper .Who}}</Text>
+</Gooey>
+```
+
+`<Gooey.Packages>` is a property element of the page's root. It takes no attributes and holds `<Package>` elements only; whitespace between them is ignored, and other text is a load error. A `<Package>` takes `Id` (required: the `xmlns` value that names the package), `Mode` (`native` or `wasm`, default `native`), and `Source` and `Digest` (both required for `wasm`, refused for `native`). Each attribute is a literal, and a `<Package>` has no children and no text. `Source` is a path relative to the document's directory, with no `..` and no scheme; `Digest` is `sha256:` and 64 lowercase hex digits. A `wasm` `Id` may not start with `gooey.dev/handlers/` or `wonderforge.io/gooey/`, the prefixes of the host's own packages. An `Id` must be named by an `xmlns:` in the page, and no two entries may share one.
+
+A `native` entry names a package the host registered as a value or handler provider, and changes nothing else: the page builds as it would without the entry. A `wasm` entry must be in `Context.LoadedPackages`, the packages the host loaded this run, with the same `Source` and `Digest` as their first load; a changed entry is a load error that asks for a restart. A control or include file may not declare the block. It reaches a package the page declared through its own `xmlns:`, because the provider registries are process-wide. A page with no block builds as before.
+
+`markup.Packages` reads the block without building, and applies every rule above that needs no registry; `markup.Build` and `markup.Load` apply them again with the registries and `Context.LoadedPackages`. Every load error is in the contract: [docs/specs/2026-12-21-gooey-packs-wasm.md](specs/2026-12-21-gooey-packs-wasm.md) §6.
+
 ## Property elements
 
 Most attributes are strings. Some are markup — a template, and later a declared property. Those use XAML's property-element syntax: a child whose name is `<Parent.Name>`, filed on the parent as a named structured attribute rather than built as a tree child.
@@ -1469,7 +1489,7 @@ The rules are load-time errors, all of them:
 
 - the prefix must name the element it sits inside — `<Grid.ItemTemplate>` inside an `<ItemsView>` is a typo, not a child;
 - the element must accept that property — `<VStack.ItemTemplate>` is rejected, so a misspelling cannot silently vanish;
-- a property element takes no attributes of its own, and may be given only once.
+- a property element takes no attributes of its own (`<Gooey.Packages>` refuses them with its own message), and may be given only once.
 
 A registered custom component is exempt from the second rule: its builder receives the raw `Element`, `Props` and all, and decides for itself — the same latitude it has with attributes.
 
@@ -1538,7 +1558,7 @@ A palette was the one thing a designer edits and the one thing markup could not 
 </Gooey>
 ```
 
-`<Gooey.Resources>` is the root's only property element. `<Resource>` declares a typed value; `<Style>` declares a `render.Style` recipe, either as attributes or as `<Setter>` children that can themselves reference a `Resource` by key. A resource block holds a **list** — any number of `<Resource>` and `<Style>` declarations — unlike `<ItemsView.ItemTemplate>`, which takes exactly one child; how many children a property element may hold is each slot's own rule.
+The root's property elements are `<Gooey.Resources>` and `<Gooey.Packages>` ([Packages](#packages-gooeypackages)). `<Resource>` declares a typed value; `<Style>` declares a `render.Style` recipe, either as attributes or as `<Setter>` children that can themselves reference a `Resource` by key. A resource block holds a **list** — any number of `<Resource>` and `<Style>` declarations — unlike `<ItemsView.ItemTemplate>`, which takes exactly one child; how many children a property element may hold is each slot's own rule.
 
 Three properties, all inherited from how the rest of this page already works (see `docs/specs/2026-08-10-styles-and-resources.md`):
 
