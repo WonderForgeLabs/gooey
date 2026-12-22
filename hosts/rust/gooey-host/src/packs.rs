@@ -36,6 +36,10 @@ use crate::player::gooey::host::packs::{
 };
 use crate::player::gooey::pack::types::{Color, Positions};
 use crate::process::host_dir;
+use crate::remote::{
+    Remote, SourceUrl, cache_entry, cache_escape, cache_root, remove_entry, rewrite_error,
+};
+use oci_client::Reference;
 
 /// The pack world's bindings. `with` maps `gooey:pack/types` to the
 /// player's copy, so one `Value` type serves both sides: the player's
@@ -247,6 +251,8 @@ pub struct PackHost {
     compiled: HashSet<String>,
     /// The loaded packs, by document `Id`.
     packs: HashMap<String, Loaded>,
+    /// The fetches of `gooey://` sources, made at the first one.
+    remote: Option<Remote>,
 }
 
 impl PackHost {
@@ -263,7 +269,74 @@ impl PackHost {
             components: HashMap::new(),
             compiled: HashSet::new(),
             packs: HashMap::new(),
+            remote: None,
         })
+    }
+
+    /// Spec §7.2 step 4's remote branch, (a) to (g): the bytes of a
+    /// `gooey://` source, from the cache or fetched into it, checked
+    /// against `digest`.
+    fn remote_pack(&mut self, source: &str, digest: &str) -> Result<Vec<u8>, LoadError> {
+        let policy = &self.policy;
+        let limit = policy.limits.component_bytes;
+        if !policy.remote {
+            return Err(LoadError::Refused(format!(
+                "{source}: this host does not fetch packs from a server"
+            )));
+        }
+        let url = SourceUrl::parse(source).ok_or_else(|| {
+            LoadError::Refused(format!(
+                "{source}: a pack's gooey:// Source must be gooey://<host>[:<port>]/<name>"
+            ))
+        })?;
+        let reference = Reference::with_digest(url.registry(), url.name.clone(), digest.into());
+        if let Some(m) = rewrite_error(source, &url, &reference) {
+            return Err(LoadError::Invalid(m));
+        }
+        let root = cache_root(policy).ok_or_else(|| {
+            LoadError::Invalid(format!(
+                "{source}: there is no user cache directory to keep packs in"
+            ))
+        })?;
+        if let Some(m) = cache_escape(&root, source) {
+            return Err(LoadError::Invalid(m));
+        }
+        let entry = cache_entry(&root, digest);
+        match read_pack(&root, &entry, source, limit) {
+            Ok(bytes) if sha256(&bytes) == digest => return Ok(bytes),
+            // Nothing to remove; a concurrent fetch may have just put a
+            // good entry there.
+            Err(LoadError::NotFound(_)) => {}
+            // A corrupted or refused entry is fetched again.
+            _ => remove_entry(&root, digest),
+        }
+        if policy.offline {
+            return Err(LoadError::NotFound(format!(
+                "{source}: {digest} is not in the pack cache, and gooey is offline"
+            )));
+        }
+        let remote =
+            match &mut self.remote {
+                Some(remote) => remote,
+                empty => empty.insert(Remote::new().map_err(|e| {
+                    LoadError::Invalid(format!("{source}: cannot start a fetch: {e}"))
+                })?),
+            };
+        let entry = remote.fetch(policy, &url, source, digest, &root)?;
+        let bytes = read_pack(&root, &entry, source, limit).map_err(|e| {
+            LoadError::Invalid(format!(
+                "{source}: cannot read the pack cache: {}",
+                load_text(e)
+            ))
+        })?;
+        let actual = sha256(&bytes);
+        if actual != digest {
+            return Err(LoadError::DigestMismatch(DigestMismatch {
+                declared: digest.to_string(),
+                actual,
+            }));
+        }
+        Ok(bytes)
     }
 
     /// The epoch ticks in `call_deadline`, at least one.
@@ -306,22 +379,28 @@ impl Host for PackHost {
                 "digest {digest} must be sha256: and 64 lowercase hex digits"
             )));
         }
-        let path = is_relative_source(&source)
-            .then(|| host_dir(&self.root, &format!("/{source}")))
-            .flatten()
-            .ok_or_else(|| {
-                LoadError::Refused(format!(
-                    "{source}: a pack's Source must be a path relative to the document's root"
-                ))
-            })?;
-        let bytes = read_pack(&self.root, &path, &source, limits.component_bytes)?;
-        let actual = sha256(&bytes);
-        if actual != digest {
-            return Err(LoadError::DigestMismatch(DigestMismatch {
-                declared: digest,
-                actual,
-            }));
-        }
+        let bytes = if source.starts_with("gooey://") {
+            self.remote_pack(&source, &digest)?
+        } else {
+            let path = is_relative_source(&source)
+                .then(|| host_dir(&self.root, &format!("/{source}")))
+                .flatten()
+                .ok_or_else(|| {
+                    LoadError::Refused(format!(
+                        "{source}: a pack's Source must be a path relative to the document's root"
+                    ))
+                })?;
+            let bytes = read_pack(&self.root, &path, &source, limits.component_bytes)?;
+            let actual = sha256(&bytes);
+            if actual != digest {
+                return Err(LoadError::DigestMismatch(DigestMismatch {
+                    declared: digest,
+                    actual,
+                }));
+            }
+            bytes
+        };
+        let limits = &self.policy.limits;
 
         let component = match self.components.get(&digest) {
             Some(c) => c.clone(),
@@ -430,6 +509,18 @@ impl Host for PackHost {
     }
 }
 
+/// The text of a load error that `read_pack` gives.
+fn load_text(e: LoadError) -> String {
+    match e {
+        LoadError::Refused(m)
+        | LoadError::NotFound(m)
+        | LoadError::Invalid(m)
+        | LoadError::ForbiddenImport(m)
+        | LoadError::Trapped(m) => m,
+        LoadError::DigestMismatch(d) => format!("has digest {}", d.actual),
+    }
+}
+
 /// `sha256:` and 64 lowercase hex digits.
 fn is_digest(d: &str) -> bool {
     d.strip_prefix("sha256:").is_some_and(|hex| {
@@ -437,7 +528,7 @@ fn is_digest(d: &str) -> bool {
     })
 }
 
-fn sha256(bytes: &[u8]) -> String {
+pub(crate) fn sha256(bytes: &[u8]) -> String {
     let mut out = String::from("sha256:");
     for b in Sha256::digest(bytes) {
         out.push_str(&format!("{b:02x}"));
@@ -455,7 +546,12 @@ fn is_relative_source(source: &str) -> bool {
 
 /// Spec §7.2 steps 5 and 6: `path` resolved under the canonical root, a
 /// regular file, read once and no further than `limit` bytes.
-fn read_pack(root: &Path, path: &Path, source: &str, limit: u64) -> Result<Vec<u8>, LoadError> {
+pub(crate) fn read_pack(
+    root: &Path,
+    path: &Path,
+    source: &str,
+    limit: u64,
+) -> Result<Vec<u8>, LoadError> {
     let io = |e: std::io::Error| match e.kind() {
         std::io::ErrorKind::NotFound => {
             LoadError::NotFound(format!("{source}: no such file in the document's root"))
