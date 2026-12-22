@@ -7,9 +7,14 @@ use gooey_host::process::ProcessHost;
 use gooey_host::{Handoff, PlayerOptions, run_player};
 
 /// The player component that `hosts/player/build.sh` builds, or `None`
-/// (with a note) when `GOOEY_PLAYER_WASM` does not name one.
+/// (with a note) when `GOOEY_PLAYER_WASM` does not name one. Under CI
+/// (`CI` set) an unset variable fails instead, so CI never skips a test.
 fn player() -> Option<Vec<u8>> {
     let Ok(path) = std::env::var("GOOEY_PLAYER_WASM") else {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "GOOEY_PLAYER_WASM is unset, and CI must run the player tests"
+        );
         eprintln!("skipped: GOOEY_PLAYER_WASM is unset; build hosts/player/build.sh and set it");
         return None;
     };
