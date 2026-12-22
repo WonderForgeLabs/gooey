@@ -14,7 +14,7 @@
 
 - The surfaces in the spec (the WIT `view` interface, `gooey.view.v0`, the page IPC, the Rust APIs, the command line, the registry keys and XDG files) are fixed; a task that needs one changed stops and reports, and does not change it.
 - Every binary is standalone (owner, 2026-12-21): the player and the page embedded; `+crt-static` on Windows (MSVC, via cargo-xwin) and on the console-only musl build. The Linux desktop build links WebKitGTK dynamically, the one stated exception.
-- The page loads only from the `gooey://` custom protocol (`http://gooey.app/` on Windows, wry's form of it there); it reaches no network.
+- The page loads only from `gooey://localhost/` (`http://gooey.localhost/` on Windows); the host, not the page, enforces that it reaches no network (spec Surface 3).
 - A double-clicked document gets the same grants as a shell run without flags: read-only `/`, no processes, no network (runner design §5). The picker shows no grant controls.
 - Standard Go, never patched; the workspace is Go 1.27.1 (ADR-001 Consequences).
 - Gooey's CLAUDE.md rules for code, tests and docs; commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
@@ -82,7 +82,7 @@
 **Interfaces:** Consumes `gooey_host::View` (Task 0). Produces `Gui` and `run` as the spec's Surface 4.
 
 - [ ] **Step 1: Failing tests** for the parts that need no display: `input_queue_drains_in_order`, `tree_script_escapes_the_message` (the `evaluate_script` text for a tree containing `</script>`, quotes and U+2028 is valid JS that passes the same object), `pick_message_parses` and `cancel_message_parses`, `unknown_ipc_is_ignored`.
-- [ ] **Step 2:** Implement: one tao event loop on the main thread, the picker and then the window in it; with `file: None`, wait for `Event::Opened` (macOS); the player on its own thread; `View::publish` sends the tree through an `EventLoopProxy` to `evaluate_script`; IPC messages go to a queue `take_input` drains; window close sends `{"close":{}}`, waits up to two seconds for the player, then returns (Review Focus 1); a player error before the first tree shows the error in the page (Review Focus 2); no display gives an error the caller maps to exit 2 (Review Focus 5). The page is served from `gooey://app/`.
+- [ ] **Step 2:** Implement: one tao event loop on the main thread, the picker and then the window in it; with `file: None`, wait for `Event::Opened` (macOS); the player on its own thread; `View::publish` sends the tree through an `EventLoopProxy` to `evaluate_script`; IPC messages go to a queue `take_input` drains; window close sends `{"close":{}}`, waits up to two seconds for the player, then returns (Review Focus 1); a player error before the first tree shows the error in the page (Review Focus 2); no display gives an error the caller maps to exit 2 (Review Focus 5). The page is served from `gooey://localhost/` with the spec's Surface 3 policy.
 - [ ] **Step 3:** A by-hand run on Linux in a container with WebKitGTK and `xvfb-run` (screenshot path in the report).
 - [ ] **Step 4: Verify** fmt, clippy, tests; `cargo zigbuild check -p gooey-web --target x86_64-pc-windows-gnu` and `--target aarch64-apple-darwin`. Commit.
 

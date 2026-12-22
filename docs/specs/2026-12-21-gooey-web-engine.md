@@ -130,16 +130,41 @@ tree fixtures from the sample documents; the renderer's tests read them.
 
 ## Surface 3: page ↔ host
 
-- Host → page: `window.gooey.tree(msg)` with a tree message, through
-  `WebView::evaluate_script`; `window.gooey.picker(req)` with
-  `{"file": "hello.gooey", "engines": ["console", "web"]}`.
-- Page → host: `window.ipc.postMessage(json)` with an input event (the
-  window), or `{"pick": {"engine": "web", "always": true}}` or
-  `{"cancel": {}}` (the picker).
-- The page loads from a custom protocol (`gooey://app/`), never from the
-  network; it has no other origin to reach. On Windows wry serves a custom
-  protocol under `http://gooey.app/` (WebView2 takes no other scheme for
-  it), which is the same handler in the same process, not the network.
+**Where the page comes from.** The page is served by `gooey-web`'s custom
+protocol handler at `gooey://localhost/`, the embedded page HTML at `/` and
+nothing else (every other path is 404; no file is ever read). On Windows
+wry serves a custom protocol under `http://gooey.localhost/` (WebView2
+takes no custom scheme there; `<scheme>.<host>` is wry's form). The host is
+`localhost` because a `.localhost` name never leaves the machine (RFC 6761
+reserves it for loopback) and browsers do not upgrade it to HTTPS;
+`gooey.app` would sit under `.app`, a top-level domain browsers force onto
+HTTPS (HSTS preload), so a request for it could miss the handler and go to
+the real network.
+
+**What the page may reach: nothing.** The host enforces it; the page's own
+code is not trusted to (a double-clicked document is untrusted, runner
+design §5, and its values reach the page):
+
+- every page response carries
+  `Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`;
+- a navigation to any URL but the page's is refused; a new-window request
+  is refused; a download is refused;
+- an IPC message is accepted only from the page's origin;
+- devtools are off in release builds.
+
+**Host → page**, through `WebView::evaluate_script`, the JSON passed as a
+string and parsed in the page, never spliced in as an object literal:
+
+- `window.gooey.tree(JSON.parse("…"))`: a tree message (Surface 2);
+- `window.gooey.picker(JSON.parse("…"))`: `{"file": "hello.gooey", "engines": ["console", "web"]}`;
+- `window.gooey.error(JSON.parse("…"))`: `{"message": "…"}`, an error to
+  show in place of the app (a player that failed before its first tree, or
+  a console that could not start).
+
+**Page → host**, `window.ipc.postMessage(json)`, one JSON object each: an
+input event (Surface 2) from the window; `{"pick": {"engine": "web",
+"always": true}}` or `{"cancel": {}}` from the picker. A message of any
+other shape is ignored.
 
 ## Surface 4: the Rust APIs
 
@@ -153,13 +178,20 @@ pub trait View: Send + Sync {
 }
 // PlayerOptions gains:
 pub view: Option<Arc<dyn View>>,  // None: attached() is false
+// terminal:
+pub fn no_input() -> AsyncStdinStream;                      // never yields, never ends
+pub fn no_output() -> Box<dyn StdoutStream + Sync>;         // a sink
 ```
 
-**`gooey-web`** (new crate `hosts/rust/gooey-web`, `wry` and `tao`). A
-process has one GUI event loop (AppKit, GTK and tao each allow one), and
-macOS hands a double-clicked document to an app bundle as an
-open-documents event (tao `Event::Opened`), not in its arguments; so the
-picker and the window run in one loop, entered once:
+A player driven by a view gets `no_input()` and `no_output()`: an
+inherited stdin is at end of file from a desktop launch (which ends the
+App) or takes a shell's keys, and a memory pipe fills with redraws.
+
+**`gooey-web`** (crate `hosts/rust/gooey-web`, `wry` and `tao`). A process
+has one GUI event loop (AppKit, GTK and tao each allow one), and macOS
+hands a double-clicked document to an app bundle as an open-documents
+event (tao `Event::Opened`), not in its arguments; so the picker and the
+window run in one loop, entered once:
 
 ```rust
 pub enum Engine { Console, Web }
@@ -169,17 +201,15 @@ pub struct Gui {
     pub page: &'static str,
     /// The document. None waits for the OS to hand one over (macOS).
     pub file: Option<PathBuf>,
-    /// Some: show the picker with these engines first. None: open the window at once.
+    /// Some: show the picker with these engines first.
     pub picker: Option<Vec<Engine>>,
-    /// Some: skip the picker and act as if this was picked, once the file is
-    /// known (the remembered engine; on macOS the file arrives as an event).
+    /// Some: no picker; act as if this was picked once the file is known.
+    /// Beats `picker`. With neither, the window opens at once.
     pub preset: Option<Pick>,
 }
-/// Runs the process's one event loop. After a pick, `on_pick` runs on the
-/// main thread: Ok(true) opens the window in this loop, Ok(false) ends it
-/// (the caller launched a console). The window runs `play` on its own
-/// thread with a View wired to the page. Returns the exit code: the
-/// player's, 0 after a console launch, 1 on a cancel.
+/// An error that is the user's to fix: no display, or no document within
+/// five seconds (macOS). `gooey` maps it to exit 2.
+pub struct Usage(pub String);   // Display + Error
 pub fn run(
     gui: Gui,
     on_pick: impl FnMut(&Path, &Pick) -> Result<bool> + 'static,
@@ -187,15 +217,28 @@ pub fn run(
 ) -> Result<i32>;
 ```
 
-`Result` is the crate's error type, the one `gooey-host` uses. Two of
-`run`'s errors are the user's to fix, not the program's: no display, and
-no document within five seconds on macOS. `run` returns them as
-`gooey_web::Usage(String)` inside that error type, and `gooey` maps a
-`Usage` to exit 2. An `Err` from `on_pick` (a console that could not
-start) is shown in the window, as a player error before the first tree
-is, and `run` then returns it: a double-clicked document has no stderr
-anyone reads. So every `--picker` path goes through `run`, a remembered
-engine as `preset`.
+`Result` is `wasmtime::Result`, as in `gooey-host`; a `Usage` travels
+inside it and is found with `downcast_ref`. What `run` does:
+
+- With a picker: shows it; a pick calls `on_pick(file, &pick)` on the
+  main thread. With a preset: calls `on_pick(file, &preset)` as soon as
+  the file is known. `Ok(true)` turns the same window into the app window;
+  `Ok(false)` ends the loop (the caller started a console), `run` returns
+  0. A cancel, or closing the picker, returns 1.
+- An `Err` from `on_pick` is shown with `window.gooey.error`; closing the
+  window then returns that `Err`.
+- The app window runs `play(file, view)` on its own thread with a `View`
+  wired to the page. A `play` error before the first tree is shown with
+  `window.gooey.error`, and closing the window returns 1. Otherwise `run`
+  returns `play`'s exit code.
+- Closing the app window sends `{"close": {}}` to the player and waits up
+  to two seconds for `play` to return; past that `run` returns 0 and
+  leaves the player's thread running. The caller must then end the
+  process (return from `main` or `std::process::exit`), without joining
+  or dropping anything that waits on the player.
+- No display (Linux: `DISPLAY` and `WAYLAND_DISPLAY` unset or empty, or
+  GTK cannot open one), or no document within five seconds when `file` is
+  None: `Err(Usage(…))`, naming `--engine console` or `gooey FILE.gooey`.
 
 **`gooey`** (the binary), the command line:
 
@@ -220,9 +263,16 @@ gooey --version
 - On Windows, `gooey` started by Explorer (`--picker`) owns a console it
   did not ask for; it releases it (`FreeConsole`) before the picker
   shows, unless the console is shared with a shell
-  (`GetConsoleProcessList` names more than this process).
-- `--picker` uses the remembered engine if there is one; else it shows
-  the picker; `always` remembers the choice.
+  (`GetConsoleProcessList` names more than this process), and then sets
+  its three standard handles to null (`SetStdHandle`), so a child it
+  starts does not inherit handles to the freed console. From that point
+  its errors reach the user only through the window.
+- Every `--picker` path goes through `gooey_web::run`: the remembered
+  engine, if there is one, as `preset` (with `always: false`, so it is not
+  saved again); else the picker, whose `always` remembers the pick. A
+  double-clicked document has no stderr anyone reads, so `run`'s window is
+  where its errors show.
+- `gooey` exits 2 for a `gooey_web::Usage`, 1 for any other error.
 - The page HTML is embedded with `include_str!(env!("GOOEY_WEB_PAGE"))`,
   as the player is with `GOOEY_PLAYER_WASM`.
 
@@ -277,26 +327,31 @@ gooey --version
 
 ## Surface 6: the console engine from a double-click
 
-The picker's Console starts a terminal that runs
-`<gooey> FILE.gooey` (the same executable, with the file's absolute
-path):
+The picker's Console starts a terminal that runs `<gooey> <file>`: the
+same executable and the document, both absolute paths. When that run exits
+non-zero, the terminal stays open, shows the exit code and waits for Enter,
+so the error can be read; a zero exit closes it. The two paths are always
+passed as separate arguments, never spliced into script text:
 
 - **Linux:** the first that exists of `$TERMINAL`, `x-terminal-emulator`,
-  `gnome-terminal`, `ptyxis`, `kgx`, `konsole`, `xterm`; by the
-  terminal's name: `gnome-terminal`, `ptyxis` and `kgx` take `-- <cmd>`;
-  `xfce4-terminal`, `mate-terminal` and `tilix` take `-x <cmd>` (their
-  `-e` takes one shell-parsed string); every other one `-e <cmd>`.
-- **Windows:** `wt.exe -- <cmd>` when `wt.exe` is on `PATH`; else `<cmd>`
-  itself with `CREATE_NEW_CONSOLE`.
-- On every OS the terminal keeps its window open after a failure: when
-  `<cmd>` exits non-zero, it prints the exit code and waits for Enter
-  (`sh -c` with `read` on Linux and macOS, `cmd /c … || pause` on
-  Windows), so the error can be read. A zero exit closes it.
-- **macOS:** a script `$TMPDIR/gooey-<random>.command` (mode 0700:
-  `#!/bin/sh`, `rm -- "$0"`, then `exec <cmd>`, each argument
-  shell-quoted), opened with `open -a Terminal`. Terminal runs a
-  `.command` file without the Automation permission that scripting it
-  would need.
+  `gnome-terminal`, `ptyxis`, `kgx`, `konsole`, `xterm`, with
+  `<flag> sh -c '<hold>' <gooey> <file>`, where `<hold>` is
+  `"$0" "$1"; c=$?; [ $c -eq 0 ] || { printf '\ngooey exited with code %s. Press Enter to close.\n' "$c"; read _; }; exit $c`
+  and `<flag>` follows the terminal's name: `--` for `gnome-terminal`,
+  `ptyxis` and `kgx`; `-x` for `xfce4-terminal`, `mate-terminal` and
+  `tilix` (their `-e` takes one shell-parsed string); `-e` otherwise.
+- **Windows:** `cmd /v:on /c "<hold>"` with the paths in the environment
+  variables `GOOEY_EXE` and `GOOEY_FILE`, where `<hold>` is
+  `"%GOOEY_EXE%" "%GOOEY_FILE%" || (echo gooey exited with code !errorlevel!. & pause)`
+  (cmd expands `%VAR%` inside quotes, and an expanded value is not
+  expanded again, so a path cannot inject a command), passed with
+  `CommandExt::raw_arg`; under `wt.exe -- …` when `wt.exe` is on `PATH`
+  (with `;` escaped as `\;` for wt), else with `CREATE_NEW_CONSOLE`.
+- **macOS:** a script `$TMPDIR/gooey-<random>.command`, created new with
+  mode 0700: `#!/bin/sh`, `rm -- "$0"`, then the Linux `<hold>` body with
+  the two paths single-quoted, opened with `open -a Terminal`. Terminal
+  runs a `.command` file without the Automation permission that scripting
+  it would need.
 
 ## Surface 7: builds
 
@@ -307,7 +362,10 @@ path):
 | `gooey-linux-x64-console` | `x86_64-unknown-linux-musl` | none | `cargo zigbuild`, `+crt-static` |
 | `gooey-macos-arm64` | `aarch64-apple-darwin` | `gui` | `cargo` on a GitHub-hosted `macos-latest` runner |
 
-The Linux desktop build links WebKitGTK and GTK dynamically (runner design
+The `gooey-web` tests that open a window run on every pull request in the
+Linux desktop job, under a virtual X server (`xvfb-run`), each with its own
+timeout; the window's logic is also tested without a display. The Linux
+desktop build links WebKitGTK and GTK dynamically (runner design
 §3); the console-only build is the static one. A macOS binary links only
 the system's frameworks and `libSystem`, which every macOS has. The
 self-hosted pools have no Mac, so the macOS artifact is the one job on a

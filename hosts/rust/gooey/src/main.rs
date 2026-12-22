@@ -131,6 +131,7 @@ fn web(file: &Path) -> Result<u8, Usage> {
         page: PAGE,
         file: Some(file.to_path_buf()),
         picker: None,
+        preset: None,
     })
 }
 
@@ -142,6 +143,7 @@ fn picker(file: Option<&Path>) -> Result<u8, Usage> {
         page: PAGE,
         file: file.map(Path::to_path_buf),
         picker: Some(vec![Engine::Console, Engine::Web]),
+        preset: None,
     })
 }
 
