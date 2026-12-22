@@ -59,5 +59,11 @@
   {"source": "gooey://h/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a", "reason": ""},
   {"source": "gooey://h/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a", "reason": "repository \"a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a\" is longer than 255 bytes or 16 segments"},
   {"source": "gooey://h/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "reason": ""},
-  {"source": "gooey://h/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "reason": "repository \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" is longer than 255 bytes or 16 segments"}
+  {"source": "gooey://h/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "reason": "repository \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" is longer than 255 bytes or 16 segments"},
+  {"source": "gooey://a\"b/x", "reason": "host \"a\\\"b\" is not a lowercase DNS name or an IP address"},
+  {"source": "gooey://a\\b/x", "reason": "host \"a\\\\b\" is not a lowercase DNS name or an IP address"},
+  {"source": "gooey://[a\"b]/x", "reason": "host \"[a\\\"b]\" is not a lowercase DNS name or an IP address"},
+  {"source": "gooey://h:1\"2/a", "reason": "port \"1\\\"2\" is not a number from 1 to 65535"},
+  {"source": "gooey://h/a\\b", "reason": "repository \"a\\\\b\" is not lowercase segments of letters and digits joined by \"/\", with \".\", \"_\" or \"-\" inside a segment"},
+  {"source": "gooey://é/x", "reason": "host \"é\" is not a lowercase DNS name or an IP address"}
 ]

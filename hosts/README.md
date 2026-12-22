@@ -182,13 +182,14 @@ the pin:
   to the host the `Source` names, hashes the bytes as they arrive, and
   caches them only when they equal `Digest`. It uses `https`, or `http`
   for a loopback host or a host in `GOOEY_INSECURE_REGISTRIES`
-  (comma-separated `host[:port]`; an entry with no port matches every
-  port). A redirect must stay on the `Source`'s scheme, host and port, at
+  (comma-separated `host[:port]`, an IPv6 host in brackets and matched
+  by address; an entry with no port matches every port). A redirect must stay on the `Source`'s scheme, host and port, at
   most 5 times. A load error names the `Source`.
 - **`--offline`**, or `GOOEY_OFFLINE` set to a value that is not empty
   and not `0`, reads the cache only. A miss is a load error:
   `<source>: <digest> is not in the pack cache, and gooey is offline`.
-  `gooey pull` ignores both.
+  `gooey pull` ignores `GOOEY_OFFLINE` and takes no `--offline`: given
+  one, it exits 2 with its usage error.
 - **The cache** is `gooey/packs/sha256/<hex>` under the user cache
   directory that the `dirs` crate's `cache_dir` gives: `$XDG_CACHE_HOME`
   or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%`

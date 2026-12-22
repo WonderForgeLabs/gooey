@@ -37,7 +37,8 @@ use crate::player::gooey::host::packs::{
 use crate::player::gooey::pack::types::{Color, Positions};
 use crate::process::host_dir;
 use crate::remote::{
-    Remote, SourceUrl, cache_entry, cache_escape, cache_root, remove_entry, rewrite_error,
+    Remote, SourceUrl, cache_entry, cache_entry_name, cache_escape, cache_root, remove_entry,
+    rewrite_error,
 };
 use oci_client::Reference;
 
@@ -302,7 +303,9 @@ impl PackHost {
             return Err(LoadError::Invalid(m));
         }
         let entry = cache_entry(&root, digest);
-        match read_pack(&root, &entry, source, limit) {
+        let entry_name = cache_entry_name(digest);
+        let place = Place::Cache(&entry_name);
+        match read_pack(&root, &entry, place, limit) {
             Ok(bytes) if sha256(&bytes) == digest => return Ok(bytes),
             // Nothing to remove; a concurrent fetch may have just put a
             // good entry there.
@@ -323,7 +326,7 @@ impl PackHost {
                 })?),
             };
         let entry = remote.fetch(policy, &url, source, digest, &root)?;
-        let bytes = read_pack(&root, &entry, source, limit).map_err(|e| {
+        let bytes = read_pack(&root, &entry, place, limit).map_err(|e| {
             LoadError::Invalid(format!(
                 "{source}: cannot read the pack cache: {}",
                 load_text(e)
@@ -390,7 +393,12 @@ impl Host for PackHost {
                         "{source}: a pack's Source must be a path relative to the document's root"
                     ))
                 })?;
-            let bytes = read_pack(&self.root, &path, &source, limits.component_bytes)?;
+            let bytes = read_pack(
+                &self.root,
+                &path,
+                Place::Document(&source),
+                limits.component_bytes,
+            )?;
             let actual = sha256(&bytes);
             if actual != digest {
                 return Err(LoadError::DigestMismatch(DigestMismatch {
@@ -544,33 +552,65 @@ fn is_relative_source(source: &str) -> bool {
         .all(|part| !matches!(part, "" | "." | ".."))
 }
 
+/// What a [`read_pack`] reads, as its messages name it.
+#[derive(Clone, Copy)]
+pub(crate) enum Place<'a> {
+    /// A document's `Source`, under the document's root.
+    Document(&'a str),
+    /// A cache entry, `sha256/<hex>`, under the cache root.
+    Cache(&'a str),
+}
+
+impl Place<'_> {
+    fn file(&self) -> &str {
+        match self {
+            Place::Document(name) | Place::Cache(name) => name,
+        }
+    }
+
+    fn root(&self) -> &'static str {
+        match self {
+            Place::Document(_) => "the document's root",
+            Place::Cache(_) => "the cache root",
+        }
+    }
+
+    fn outside(&self) -> String {
+        match self {
+            Place::Document(source) => {
+                format!("{source}: a pack's Source must name a file inside the document's root")
+            }
+            Place::Cache(entry) => format!("{entry}: it leads outside the cache root"),
+        }
+    }
+}
+
 /// Spec §7.2 steps 5 and 6: `path` resolved under the canonical root, a
 /// regular file, read once and no further than `limit` bytes.
 pub(crate) fn read_pack(
     root: &Path,
     path: &Path,
-    source: &str,
+    place: Place<'_>,
     limit: u64,
 ) -> Result<Vec<u8>, LoadError> {
+    let name = place.file();
     let io = |e: std::io::Error| match e.kind() {
         std::io::ErrorKind::NotFound => {
-            LoadError::NotFound(format!("{source}: no such file in the document's root"))
+            LoadError::NotFound(format!("{name}: no such file in {}", place.root()))
         }
-        _ => LoadError::Invalid(format!("{source}: {e}")),
+        _ => LoadError::Invalid(format!("{name}: {e}")),
     };
-    let not_regular = || LoadError::Invalid(format!("{source} is not a regular file"));
+    let not_regular = || LoadError::Invalid(format!("{name} is not a regular file"));
     let too_large = |n: u64| {
         LoadError::Invalid(format!(
-            "{source} is {n} bytes; a pack may be at most {limit}"
+            "{name} is {n} bytes; a pack may be at most {limit}"
         ))
     };
 
     let root = root.canonicalize().map_err(io)?;
     let path = path.canonicalize().map_err(io)?;
     if !path.starts_with(&root) {
-        return Err(LoadError::Refused(format!(
-            "{source}: a pack's Source must name a file inside the document's root"
-        )));
+        return Err(LoadError::Refused(place.outside()));
     }
     let meta = std::fs::metadata(&path).map_err(io)?;
     if !meta.is_file() {

@@ -157,6 +157,8 @@ fn a_bad_pull_reference_exits_two() {
         vec!["pull"],
         vec!["pull", "gooey://h/a"],
         vec!["pull", "a", "b"],
+        vec!["pull", "--offline", "gooey://h/a:v1"],
+        vec!["pull", "gooey://h/a:v1", "--offline"],
     ] {
         let out = gooey(&cache.0, &[], &args);
         assert_eq!(out.status.code(), Some(2), "{args:?}: {}", stderr(&out));

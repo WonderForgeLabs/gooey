@@ -603,7 +603,7 @@ wraps each as §5 says):
 | `Remote::new` cannot build its runtime, or a fetch or pull cannot build its `reqwest::Client` | `invalid("<source>: cannot start a fetch: <error>")` |
 | A status with no canonical reason | `invalid("<source>: the server answered <code> for <digest>")` |
 | The cache's `sha256` directory resolves outside the cache root (checked before any read, removal, request or write) | `invalid("<source>: cannot read the pack cache: it leads outside the cache root")` |
-| Step (g): a read of the new entry that fails other than by digest; `read_pack`'s own texts name "the document's root" | `invalid("<source>: cannot read the pack cache: <error>")` |
+| Step (g): a read of the new entry that fails other than by digest; `<error>` names the entry `sha256/<hex>` and "the cache root", e.g. `sha256/<hex>: no such file in the cache root` | `invalid("<source>: cannot read the pack cache: <error>")` |
 | `source` is not a slash-separated relative path with no empty, `.` or `..` element (a leading `/` included) | `refused("<source>: a pack's Source must be a path relative to the document's root")` |
 | `source` leads outside the root after canonicalising (a symlink out) | `refused("<source>: a pack's Source must name a file inside the document's root")` |
 | No such file | `not-found("<source>: no such file in the document's root")` |

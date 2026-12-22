@@ -32,9 +32,10 @@ use oci_client::errors::{DigestError, OciDistributionError};
 use oci_client::secrets::RegistryAuth;
 use oci_client::transport::{self, BoxError, EffectiveUrl, NoRedirect};
 use oci_client::{Client, Reference};
+use rustls_platform_verifier::BuilderVerifierExt as _;
 use sha2::{Digest as _, Sha256};
 
-use crate::packs::{PackPolicy, read_pack, sha256};
+use crate::packs::{PackPolicy, Place, read_pack, sha256};
 use crate::player::gooey::host::packs::{DigestMismatch, LoadError};
 
 /// The media types of a pack's layer, in the order `gooey pull` names
@@ -106,7 +107,12 @@ pub(crate) fn check_source(source: &str) -> Result<SourceUrl, String> {
     if rest.contains(['?', '#']) || authority.contains('@') {
         return Err("it takes no user, query or fragment".into());
     }
-    let bad_host = |h: &str| format!("host \"{h}\" is not a lowercase DNS name or an IP address");
+    let bad_host = |h: &str| {
+        format!(
+            "host {} is not a lowercase DNS name or an IP address",
+            quoted(h)
+        )
+    };
     let (host, port) = if let Some(inner) = authority.strip_prefix('[') {
         let Some((addr, after)) = inner.split_once(']') else {
             return Err(bad_host(authority));
@@ -136,7 +142,8 @@ pub(crate) fn check_source(source: &str) -> Result<SourceUrl, String> {
     let port = match port {
         None => None,
         Some(p) => Some(
-            parse_port(p).ok_or_else(|| format!("port \"{p}\" is not a number from 1 to 65535"))?,
+            parse_port(p)
+                .ok_or_else(|| format!("port {} is not a number from 1 to 65535", quoted(p)))?,
         ),
     };
     if path.contains(['@', ':']) {
@@ -144,13 +151,15 @@ pub(crate) fn check_source(source: &str) -> Result<SourceUrl, String> {
     }
     if !is_repository(path) {
         return Err(format!(
-            "repository \"{path}\" is not lowercase segments of letters and digits joined by \
-             \"/\", with \".\", \"_\" or \"-\" inside a segment"
+            "repository {} is not lowercase segments of letters and digits joined by \"/\", \
+             with \".\", \"_\" or \"-\" inside a segment",
+            quoted(path)
         ));
     }
     if path.len() > 255 || path.split('/').count() > 16 {
         return Err(format!(
-            "repository \"{path}\" is longer than 255 bytes or 16 segments"
+            "repository {} is longer than 255 bytes or 16 segments",
+            quoted(path)
         ));
     }
     Ok(SourceUrl {
@@ -158,6 +167,37 @@ pub(crate) fn check_source(source: &str) -> Result<SourceUrl, String> {
         port,
         name: path.to_string(),
     })
+}
+
+/// `s` in double quotes as Go's `strconv.Quote` writes it, so a reason
+/// reads as markup's `%q` writes it: `"` and `\` escaped, an ASCII
+/// control or DEL as `\a` to `\v` or `\xNN`, and any other control or
+/// whitespace character but the space as `\uNNNN` or `\UNNNNNNNN`.
+fn quoted(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        let code = c as u32;
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\x07' => out.push_str("\\a"),
+            '\x08' => out.push_str("\\b"),
+            '\x0c' => out.push_str("\\f"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            '\x0b' => out.push_str("\\v"),
+            ' ' => out.push(' '),
+            _ if code < 0x20 || code == 0x7f => out.push_str(&format!("\\x{code:02x}")),
+            _ if (c.is_control() || c.is_whitespace()) && code < 0x10000 => {
+                out.push_str(&format!("\\u{code:04x}"))
+            }
+            _ if c.is_control() || c.is_whitespace() => out.push_str(&format!("\\U{code:08x}")),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
 }
 
 /// Labels `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?` joined by `.`, at most
@@ -283,12 +323,38 @@ pub fn is_loopback(host: &str) -> bool {
 /// Whether `url` may be fetched over http: a loopback host, or one that
 /// `insecure` lists. An entry is `host` or `host:port` as
 /// [`SourceUrl::registry`] writes it, an IPv6 host in brackets (`[::1]`,
-/// `[::1]:7`); an entry with no port matches any port.
+/// `[::1]:7`); an entry with no port matches any port. An IPv6 entry
+/// matches by address, so `[fe80::1]` matches `[FE80:0::1]`.
 pub fn allows_http(url: &SourceUrl, insecure: &[String]) -> bool {
-    is_loopback(&url.host)
-        || insecure
-            .iter()
-            .any(|entry| *entry == url.registry() || *entry == url.bracketed_host())
+    is_loopback(&url.host) || insecure.iter().any(|entry| lists(entry, url))
+}
+
+/// Whether the insecure-registries entry `entry` names `url`'s host, and
+/// its port when the entry has one.
+fn lists(entry: &str, url: &SourceUrl) -> bool {
+    let (host, port) = match entry.strip_prefix('[') {
+        Some(inner) => match inner.split_once(']') {
+            Some((addr, "")) => (addr, None),
+            Some((addr, after)) => match after.strip_prefix(':') {
+                Some(port) => (addr, Some(port)),
+                None => return false,
+            },
+            None => return false,
+        },
+        None => match entry.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (entry, None),
+        },
+    };
+    let same_host = if entry.starts_with('[') {
+        match (host.parse::<Ipv6Addr>(), url.host.parse::<Ipv6Addr>()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        }
+    } else {
+        host == url.host
+    };
+    same_host && port.is_none_or(|p| url.port.map(|n| n.to_string()).as_deref() == Some(p))
 }
 
 /// The entries of a `GOOEY_INSECURE_REGISTRIES` value, comma-separated.
@@ -316,6 +382,15 @@ pub fn cache_root(policy: &PackPolicy) -> Option<PathBuf> {
 pub fn cache_entry(root: &Path, digest: &str) -> PathBuf {
     let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
     root.join("sha256").join(hex)
+}
+
+/// The cache file of `digest` as the cache read's messages name it:
+/// `sha256/<hex>`, below the cache root.
+pub(crate) fn cache_entry_name(digest: &str) -> String {
+    format!(
+        "sha256/{}",
+        digest.strip_prefix("sha256:").unwrap_or(digest)
+    )
 }
 
 /// The cache-escape row: `<source>: cannot read the pack cache: it leads
@@ -457,6 +532,8 @@ enum Stage {
     Opened,
     /// It created its part file.
     Created,
+    /// It renamed the part file to the entry.
+    Kept,
 }
 
 #[cfg(test)]
@@ -521,15 +598,9 @@ impl Drop for Remote {
 }
 
 impl Remote {
-    /// Builds the runtime, and installs rustls' `ring` provider as the
-    /// process default unless one is installed already.
+    /// Builds the runtime. The process's default rustls provider is left
+    /// as it is: each fetch's client gets its own (`tls_config`).
     pub fn new() -> std::io::Result<Remote> {
-        #[expect(
-            deprecated,
-            reason = "ring keeps aws-lc-rs out of the graph (the registry plan's TLS call); \
-                      rustls 0.23.48 deprecates it for lacking post-quantum key exchange"
-        )]
-        let _ = rustls::crypto::ring::default_provider().install_default();
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
@@ -900,17 +971,37 @@ struct Session {
     ended: Arc<AtomicBool>,
 }
 
+/// The TLS configuration of one fetch's client: rustls on its own `ring`
+/// provider, never the process's default one, which stays as the
+/// embedder set it, and the platform's certificate verifier, as reqwest
+/// would build it.
+fn tls_config() -> Result<rustls::ClientConfig, rustls::Error> {
+    #[expect(
+        deprecated,
+        reason = "ring keeps aws-lc-rs out of the graph (the registry plan's TLS call); \
+                  rustls 0.23.48 deprecates it for lacking post-quantum key exchange"
+    )]
+    let provider = rustls::crypto::ring::default_provider();
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_safe_default_protocol_versions()?
+        .with_platform_verifier()?
+        .with_no_client_auth();
+    config.alpn_protocols = vec![b"http/1.1".to_vec()];
+    Ok(config)
+}
+
 impl Session {
     fn new(
         policy: &PackPolicy,
         url: &SourceUrl,
         reference: &Reference,
         keep_manifest_digest: bool,
-    ) -> reqwest::Result<Session> {
+    ) -> Result<Session, Box<dyn StdError + Send + Sync>> {
         let http = allows_http(url, &policy.insecure_registries);
         let origin = Arc::new(Origin::new(url, reference.resolve_registry(), http));
         let hops = origin.clone();
         let client = reqwest::Client::builder()
+            .tls_backend_preconfigured(tls_config()?)
             .no_proxy()
             .connect_timeout(policy.limits.fetch_connect)
             // No idle connection outlives the response that used it.
@@ -1032,6 +1123,7 @@ impl Session {
         file.flush().map_err(cannot_write)?;
         drop(file);
         settle(CacheDir::rename, &mut part, cache, source, digest, limit)?;
+        hook(cache, Stage::Kept);
         Ok(entry)
     }
 
@@ -1147,7 +1239,12 @@ fn settle(
             part.kept = true;
             Ok(())
         }
-        Err(e) => match read_pack(cache, &part.dir.join(hex), source, limit) {
+        Err(e) => match read_pack(
+            cache,
+            &part.dir.join(hex),
+            Place::Cache(&cache_entry_name(digest)),
+            limit,
+        ) {
             Ok(bytes) if sha256(&bytes) == digest => Ok(()),
             _ => Err(LoadError::Invalid(format!(
                 "{source}: cannot write the pack cache: {e}"
@@ -1248,7 +1345,12 @@ mod tests {
 
     #[test]
     fn source_urls_agree_with_markup() {
-        for (source, reason) in cases() {
+        let cases = cases();
+        assert!(
+            !cases.is_empty(),
+            "markup/testdata/gooey-sources.json has no cases"
+        );
+        for (source, reason) in cases {
             assert_eq!(
                 SourceUrl::parse(&source).is_some(),
                 reason.is_empty(),
@@ -1295,6 +1397,36 @@ mod tests {
         assert!(listed("reg.lan:5000"));
         assert!(!listed("reg.lan:5001"));
         assert!(allows_http(&url("[fe80::1]:7"), &["[fe80::1]".to_string()]));
+    }
+
+    #[test]
+    fn an_insecure_entry_matches_an_ipv6_host_as_an_address() {
+        let listed = |host: &str, entry: &str| allows_http(&url(host), &[entry.to_string()]);
+        assert!(listed("[FE80::1]", "[fe80::1]"));
+        assert!(listed("[FE80::1]:7", "[fe80::1]:7"));
+        assert!(listed("[fe80::1]", "[FE80::1]"));
+        assert!(listed("[fe80:0:0::1]", "[fe80::1]"));
+        assert!(!listed("[FE80::1]:7", "[fe80::1]:8"));
+        assert!(!listed("[FE80::2]", "[fe80::1]"));
+        assert!(!listed("[FE80::1]", "fe80::1"));
+        let env = insecure_from_env(Some("[FE80::1]"));
+        assert!(allows_http(&url("[FE80::1]:5000"), &env));
+    }
+
+    #[test]
+    fn a_remote_installs_no_process_wide_tls_provider() {
+        let first = Remote::new().unwrap();
+        let url = url("reg.lan");
+        let reference = Reference::with_digest(url.registry(), url.name.clone(), sha256(b"x"));
+        let policy = PackPolicy::default();
+        assert!(Session::new(&policy, &url, &reference, false).is_ok());
+        let second = Remote::new().unwrap();
+        assert!(Session::new(&policy, &url, &reference, false).is_ok());
+        drop((first, second));
+        assert!(
+            rustls::crypto::CryptoProvider::get_default().is_none(),
+            "a Remote set the process's default rustls provider"
+        );
     }
 
     #[test]
@@ -1511,5 +1643,44 @@ mod tests {
         );
         assert!(outside.contains(&hex), "{outside:?}");
         assert_eq!(opened, Vec::<String>::new(), "the part file is removed");
+    }
+
+    /// Step (g): the new entry is gone when the load reads it back.
+    #[cfg(unix)]
+    #[test]
+    fn an_entry_that_does_not_read_back_is_the_cache_read_row() {
+        use crate::player::gooey::host::packs::Host as _;
+
+        let digest = sha256(b"a pack");
+        let hex = digest.trim_start_matches("sha256:").to_string();
+        let port = serve_once(b"a pack".to_vec());
+        let cache = Scratch::new("read-back");
+        let doc = Scratch::new("read-back-doc");
+        let entry = cache_entry(&cache.0, &digest);
+        HOOKS.lock().unwrap().push((
+            cache.0.clone(),
+            Stage::Kept,
+            Box::new(move || std::fs::remove_file(&entry).unwrap()),
+        ));
+
+        let source = format!("gooey://127.0.0.1:{port}/acme/fx");
+        let policy = PackPolicy {
+            remote: true,
+            cache_dir: Some(cache.0.clone()),
+            ..PackPolicy::default()
+        };
+        let mut host = crate::packs::PackHost::new(doc.0.clone(), policy).unwrap();
+        let got = host.load("fx".into(), source.clone(), digest.clone());
+        HOOKS.lock().unwrap().retain(|(root, ..)| *root != cache.0);
+        assert_eq!(
+            format!("{got:?}"),
+            format!(
+                "{:?}",
+                Err::<(), _>(LoadError::Invalid(format!(
+                    "{source}: cannot read the pack cache: sha256/{hex}: no such file in the \
+                     cache root"
+                )))
+            )
+        );
     }
 }

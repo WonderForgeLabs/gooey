@@ -901,6 +901,7 @@ dependencies = [
  "oci-client",
  "reqwest",
  "rustls",
+ "rustls-platform-verifier",
  "serde_json",
  "sha2 0.10.9",
  "signal-hook",

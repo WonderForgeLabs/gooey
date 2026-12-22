@@ -601,6 +601,90 @@ fn a_closed_port_cannot_be_reached() {
     );
 }
 
+/// A TLS server on loopback that answers one handshake with the
+/// self-signed certificate in `tests/support/self-signed-cert.der`
+/// (P-256, end-entity, IP 0.0.0.0 and localhost, valid to 2126). It
+/// returns the port, and a handle giving the first byte the client sent
+/// and whether the handshake failed; it gives up on a client after 30 s.
+#[cfg(target_os = "linux")]
+fn self_signed_tls_server() -> (u16, std::thread::JoinHandle<(Option<u8>, bool)>) {
+    use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let server = std::thread::spawn(move || {
+        let began = Instant::now();
+        let mut tcp = loop {
+            match listener.accept() {
+                Ok((tcp, _)) => break tcp,
+                Err(_) if began.elapsed() < Duration::from_secs(30) => {
+                    std::thread::sleep(Duration::from_millis(10))
+                }
+                Err(_) => return (None, false),
+            }
+        };
+        tcp.set_nonblocking(false).unwrap();
+        tcp.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+        let mut first = [0u8; 1];
+        if tcp.peek(&mut first).unwrap_or(0) != 1 {
+            return (None, false);
+        }
+        #[expect(
+            deprecated,
+            reason = "the host's own provider; rustls deprecates ring for lacking post-quantum \
+                      key exchange"
+        )]
+        let provider = rustls::crypto::ring::default_provider();
+        let config = rustls::ServerConfig::builder_with_provider(std::sync::Arc::new(provider))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(
+                vec![CertificateDer::from(
+                    include_bytes!("support/self-signed-cert.der").to_vec(),
+                )],
+                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
+                    include_bytes!("support/self-signed-key.der").to_vec(),
+                )),
+            )
+            .unwrap();
+        let mut conn = rustls::ServerConnection::new(std::sync::Arc::new(config)).unwrap();
+        let mut failed = false;
+        while conn.is_handshaking() && !failed {
+            failed = conn.complete_io(&mut tcp).is_err();
+        }
+        (Some(first[0]), failed)
+    });
+    (port, server)
+}
+
+/// A Source whose host is not loopback is fetched over https, and a
+/// certificate that no trust store holds is the cannot-reach row with
+/// rustls' refusal. The Source names 0.0.0.0, which is not loopback by
+/// its text (`is_loopback`), and which Linux connects to the local host.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_self_signed_certificate_is_refused() {
+    let (port, server) = self_signed_tls_server();
+    let cache = TempDir::new();
+    let source = format!("gooey://0.0.0.0:{port}/{NAME}");
+    let m = message(load(&policy(cache.path()), &source, &digest_of(b"a pack")));
+    let (first, failed) = server.join().unwrap();
+    assert_eq!(
+        first,
+        Some(0x16),
+        "the client opens with a TLS handshake record"
+    );
+    assert!(failed, "the client refused the handshake");
+    assert!(
+        m.starts_with(&format!("{source}: cannot reach 0.0.0.0:{port}: ")),
+        "{m}"
+    );
+    assert!(m.contains("invalid peer certificate"), "{m}");
+    assert_eq!(cached(cache.path()), Vec::<String>::new());
+}
+
 #[test]
 fn a_source_the_client_would_rewrite_is_refused() {
     let cache = TempDir::new();
