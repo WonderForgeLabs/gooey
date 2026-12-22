@@ -945,7 +945,7 @@ func Forget()
 - **Text that reaches a terminal.** Pack results drawn into cells are
   made safe by the renderer (gooey#672). Every message built from pack or
   host text that the player writes outside the renderer (load errors,
-  call failures, its stderr) escapes C0 controls, DEL and C1 controls
+  call failures, its stderr, `--snapshot`'s rows) escapes C0 controls, DEL and C1 controls
   as `\xNN` / `\u00NN` first.
 - **Arguments.** Each argument is sent as §4 says,
   `strings.ToValidUTF8(Arg.String(), "\uFFFD")`.
@@ -966,8 +966,8 @@ func Forget()
   the host, and an entry this run loaded keeps Ruling 6's same `Source`
   and `Digest` rule.
 - **`load.Snapshot(fsys, name, host, cols, rows)`** builds the page,
-  composes one frame and returns its rows, each right-trimmed, joined by
-  newlines with a final newline. `load.ParseSize(s)` reads `COLSxROWS`,
+  composes one frame and returns its rows, each right-trimmed and with
+  its controls escaped as above, joined by newlines with a final newline. `load.ParseSize(s)` reads `COLSxROWS`,
   each from 1 to 1000, else the error `--snapshot "<s>": want COLSxROWS,
   each from 1 to 1000`. The player's argv grammar is `[player, "/<file>"]`,
   `[player, "--check", "/<file>"]` or `[player, "--snapshot",

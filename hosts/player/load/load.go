@@ -135,9 +135,12 @@ func (p *page) register(src []byte) error {
 }
 
 // Snapshot builds the document, composes one cols×rows frame and returns
-// its rows, each right-trimmed, joined by newlines with a final newline.
-// host is as for Document. It is what the player's --snapshot prints, so
-// a page through WASM can be compared with the same page natively.
+// its rows, each right-trimmed and with its controls escaped
+// (packs.EscapeControls), joined by newlines with a final newline. host
+// is as for Document. It is what the player's --snapshot prints, so a
+// page through WASM can be compared with the same page natively; the
+// escaping keeps a pack's result from putting a control on the terminal
+// that stdout may be.
 func Snapshot(fsys fs.FS, name string, host packs.Host, cols, rows int) (string, error) {
 	content, _, err := Document(fsys, name, gooey.NewDispatcher(), host)
 	if err != nil {
@@ -151,7 +154,7 @@ func Snapshot(fsys fs.FS, name string, host packs.Host, cols, rows int) (string,
 	comp.Frame()
 	var b strings.Builder
 	for y := range rows {
-		b.WriteString(strings.TrimRight(render.RowText(comp.Cells(), y), " "))
+		b.WriteString(packs.EscapeControls(strings.TrimRight(render.RowText(comp.Cells(), y), " ")))
 		b.WriteByte('\n')
 	}
 	return b.String(), nil

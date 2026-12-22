@@ -47,8 +47,12 @@ func packPage(body string) fstest.MapFS {
 type hostLoad struct{ id, source, digest string }
 
 // fakeHost serves acme:a with one value function, Echo, which joins its
-// arguments with ",". It records every Load.
-type fakeHost struct{ loads []hostLoad }
+// arguments with ",", or returns result when it is set. It records every
+// Load.
+type fakeHost struct {
+	loads  []hostLoad
+	result string
+}
 
 func (f *fakeHost) Load(id, source, digest string) ([]packs.Function, error) {
 	f.loads = append(f.loads, hostLoad{id, source, digest})
@@ -58,6 +62,9 @@ func (f *fakeHost) Load(id, source, digest string) ([]packs.Function, error) {
 func (f *fakeHost) Check(id, fn string, args []packs.Shape) error { return nil }
 
 func (f *fakeHost) Call(id, fn string, args []packs.Value) (packs.Value, error) {
+	if f.result != "" {
+		return packs.Value{Kind: packs.KindText, Text: f.result}, nil
+	}
 	texts := make([]string, len(args))
 	for i, a := range args {
 		texts[i] = a.Text
@@ -101,6 +108,22 @@ func TestDocumentForgetsTheLastDocumentsPackages(t *testing.T) {
 	if slices.Contains(markup.RegisteredValues(), "acme:a") || slices.Contains(markup.RegisteredHandlers(), "acme:a") {
 		t.Fatalf("after a document without it, acme:a still has a provider: values %v, handlers %v",
 			markup.RegisteredValues(), markup.RegisteredHandlers())
+	}
+}
+
+// A snapshot is text for a test to read, so a pack's result reaches it
+// with its controls escaped, whatever the cells hold.
+func TestASnapshotEscapesTheControlsInAPacksResult(t *testing.T) {
+	t.Cleanup(packs.Forget)
+	h := &fakeHost{result: "\x1b]52;c;eA==\x07\u009b2J\rforged"}
+	got, err := load.Snapshot(packPage("  <Text>{{fx:Echo `a`}}</Text>"), "page.gooey", h, 80, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "forged") || strings.ContainsFunc(got, func(r rune) bool {
+		return r != '\n' && (r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f))
+	}) {
+		t.Fatalf("the snapshot reads %q, want the result with no control but its row ends", got)
 	}
 }
 

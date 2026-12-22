@@ -77,6 +77,11 @@ func call(fn string, args []string) (packrt.Value, error) {
 		// A panic whose message would clear a terminal and overwrite its
 		// line, if a host or the player printed it unescaped.
 		panic("\x1b[2J\rforged")
+	case "Controls":
+		// A result that would set the clipboard (OSC 52), clear the
+		// screen (an 8-bit CSI) and overwrite its line, if it reached a
+		// terminal as it is.
+		return text("\x1b]52;c;eA==\x07\u009b2J\rforged"), nil
 	case "Hungry":
 		for {
 			hoard = append(hoard, make([]byte, 1<<20))
@@ -94,7 +99,7 @@ func call(fn string, args []string) (packrt.Value, error) {
 	return packrt.Value{}, errors.New("fixture: no such function " + fn)
 }
 
-var value = []string{"Echo", "Picky", "Wordy", "Number", "Big", "Mojibake", "Loop", "Sleep", "Panic", "PanicControls", "Hungry", "Exit", "Random"}
+var value = []string{"Echo", "Picky", "Wordy", "Number", "Big", "Mojibake", "Loop", "Sleep", "Panic", "PanicControls", "Controls", "Hungry", "Exit", "Random"}
 
 func init() {
 	fns := make([]packrt.Function, 0, len(value)+1)
