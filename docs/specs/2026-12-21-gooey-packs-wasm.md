@@ -62,13 +62,13 @@ The rulings on the drafts (2026-12-21):
    test moves to the integration task; each task owns its own plan
    section and Review Focus rows; and `feat/gooey-packs` rebases onto
    `feat/gooey-web` (below). Cost if wrong: a rebase the other way.
-6. **The packages are fixed for a run.** A reload whose
-   `<Gooey.Packages>` differs in any `Source` or `Digest` from the run's
-   first load is a load error saying that the packages changed and
-   `gooey` must be restarted (§6.1); and each pack gets a wall-time budget
-   of 10 s of total call time per run, after which it is disabled like the
-   failure count (§7.4). Cost if wrong: a restart where a hot swap would
-   have done.
+6. **A loaded package is fixed for a run.** A reload may add or drop
+   packages within a run (Ruling 16, §8.4). A reload that gives an `Id`
+   this run already loaded another `Source` or `Digest` is a load error
+   saying that the packages changed and `gooey` must be restarted (§6.1).
+   Each pack gets a wall-time budget of 10 s of total call time per run,
+   after which it is disabled like the failure count (§7.4). Cost if
+   wrong: a restart where a hot swap would have done.
 
 **Merge order with the Web engine (Ruling 5).** `feat/gooey-web` also
 changes the host. After the Web engine integrates, `feat/gooey-packs`
@@ -542,7 +542,7 @@ wraps each as §5 says):
 | Input | Case and string |
 |---|---|
 | The host's policy refuses WASM packs | `refused("this host does not grant WASM packages")` |
-| More than `packages` loads in one run | `invalid("a document may load at most <n> WASM packages")` |
+| More than `packages` loads in one run, or a digest not yet compiled once `packages` digests were compiled in it (Ruling 17) | `invalid("a document may load at most <n> WASM packages")` |
 | `digest` is not `sha256:` and 64 lowercase hex digits | `invalid("digest <d> must be sha256: and 64 lowercase hex digits")` |
 | `source` is not a slash-separated relative path with no empty, `.` or `..` element (a leading `/` included) | `refused("<source>: a pack's Source must be a path relative to the document's root")` |
 | `source` leads outside the root after canonicalising (a symlink out) | `refused("<source>: a pack's Source must name a file inside the document's root")` |
@@ -682,18 +682,28 @@ cases (§9).
 In order, each step's failure being the §6.2 host row:
 
 1. `policy.wasm`, else `refused`.
-2. Fewer than `packages` loads so far this run.
+2. Fewer than `packages` loads so far this run and, for a digest this
+   run has not compiled, fewer than `packages` digests compiled this
+   run, whether their loads succeeded or not (Ruling 17: reloads cannot
+   compile and cache an unbounded number of components).
 3. `digest` is `sha256:` and 64 lowercase hex digits.
 4. `source` is slash-separated, relative, and has no empty, `.` or `..`
    element; then `process::host_dir(root, "/" + source)` maps it.
 5. Canonicalise it and require it under the canonical root (a symlink
    out is refused here, as the read-only preopen refuses it for the
    player's own reads); then require a regular file, before opening it.
-6. Open it (on unix with `O_NONBLOCK | O_NOFOLLOW`), require the opened
-   file to be a regular file and, on unix, the one step 5 checked (the
-   same device and inode; else `invalid("<source>: the file changed
-   between its check and its open")`, §6.2's unreadable row), and read
-   it once, through `take(component_bytes + 1)`, refusing more than
+6. Open it. On unix the open walks from the canonical root one
+   component at a time with `openat` and `O_NOFOLLOW` (`O_DIRECTORY` for
+   each directory, `O_NONBLOCK` for the file), so a directory or the
+   file swapped for a symlink after step 5 is refused, not followed
+   (§6.2's unreadable row). Then it requires the opened file to be a
+   regular file and, on unix, the one step 5 checked (the same device
+   and inode; else `invalid("<source>: the file changed between its
+   check and its open")`, the same row). On Windows the file is opened
+   by its canonical path: a link swapped in between step 5 and the open
+   is followed, and neither the walk nor the same-file check runs; the
+   digest pin still bounds what such a swap can load. Then it reads the
+   file once, through `take(component_bytes + 1)`, refusing more than
    `component_bytes`. The bytes hashed are the bytes compiled.
 7. Take its sha256 and compare it with `digest`.
 8. Compile it with the pack engine. One compile per digest per run: a
@@ -956,8 +966,8 @@ func Forget()
 - **Text that reaches a terminal.** Pack results drawn into cells are
   made safe by the renderer (gooey#672). Every message built from pack or
   host text that the player writes outside the renderer (load errors,
-  call failures, its stderr, `--snapshot`'s rows) escapes C0 controls, DEL and C1 controls
-  as `\xNN` / `\u00NN` first.
+  call failures, its stderr, `--snapshot`'s rows) escapes C0 controls,
+  DEL and C1 controls as `\xNN` / `\u00NN` first.
 - **Arguments.** Each argument is sent as §4 says,
   `strings.ToValidUTF8(Arg.String(), "\uFFFD")`.
 - **The wasip1 `Host`** over the generated `gooey_host_packs` binding is
@@ -971,15 +981,21 @@ func Forget()
   (b) registers the natives; (c) reads `markup.Packages` and runs
   `packs.Register`, whose Ruling 2 check runs before any `Load`; (d) sets
   `Context.LoadedPackages` and builds. Every build of the content it
-  returns, a hot reload's included, runs (c) and (d) on the page as it
-  then reads, so a reload treats `<Gooey.Packages>` as a fresh load does:
+  returns, a hot reload's included, reads the page once and runs (c) and
+  (d) on those bytes, so a reload treats `<Gooey.Packages>` as a fresh
+  load does (Ruling 16): a reload may add or drop packages within a run,
   an entry it drops loses its providers, an entry it adds loads through
-  the host, and an entry this run loaded keeps Ruling 6's same `Source`
-  and `Digest` rule.
+  the host, and a changed `Source` or `Digest` of an `Id` this run
+  already loaded stays refused (Ruling 6). When a build fails, in
+  `packs.Register` or after it, the content registers the packages of the
+  last page that built again: the App keeps that page on screen, and a
+  row an `ItemsView` realizes later resolves its providers then. Each of
+  those packages is one the host loaded this run, as declared, so this
+  loads nothing and is refused nothing.
 - **`load.Snapshot(fsys, name, host, cols, rows)`** builds the page,
   composes one frame and returns its rows, each right-trimmed and with
-  its controls escaped as above, joined by newlines with a final newline. `load.ParseSize(s)` reads `COLSxROWS`,
-  each from 1 to 1000, else the error `--snapshot "<s>": want COLSxROWS,
+  its controls escaped as above, joined by newlines with a final
+  newline. `load.ParseSize(s)` reads `COLSxROWS`, each from 1 to 1000, else the error `--snapshot "<s>": want COLSxROWS,
   each from 1 to 1000`. The player's argv grammar is `[player, "/<file>"]`,
   `[player, "--check", "/<file>"]` or `[player, "--snapshot",
   "<COLS>x<ROWS>", "/<file>"]`; anything else is the error `usage: player

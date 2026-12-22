@@ -1,15 +1,20 @@
 package load_test
 
 import (
+	"io/fs"
 	"os"
 	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
 
+	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/hosts/player/load"
 	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
 	"github.com/WonderForgeLabs/gooey/markup"
+	"github.com/WonderForgeLabs/gooey/prop"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // The parity page as written uses the native str and sets; the Rust
@@ -48,14 +53,18 @@ type hostLoad struct{ id, source, digest string }
 
 // fakeHost serves acme:a with one value function, Echo, which joins its
 // arguments with ",", or returns result when it is set. It records every
-// Load.
+// Load, and refuses the load of the Id refuse.
 type fakeHost struct {
 	loads  []hostLoad
 	result string
+	refuse string
 }
 
 func (f *fakeHost) Load(id, source, digest string) ([]packs.Function, error) {
 	f.loads = append(f.loads, hostLoad{id, source, digest})
+	if id == f.refuse {
+		return nil, &packs.LoadError{Kind: packs.LoadInvalid, Message: "refused by the test"}
+	}
 	return []packs.Function{{Name: "Echo", Positions: packs.ValuePosition}}, nil
 }
 
@@ -149,13 +158,18 @@ const reloadHead = `<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:fx="acme:a">
 
 // A reload that drops the page's <Package> for a WASM package, but keeps
 // the xmlns that names it, builds as a fresh load of that page does: the
-// pack has no provider, so the page cannot reach it.
+// pack has no provider, so the page cannot reach it. Once a page without
+// it builds, the pack has no provider.
 func TestAReloadThatDropsAPackageForgetsIt(t *testing.T) {
 	t.Cleanup(packs.Forget)
 	err := reload(t, packPage("  <Text>{{fx:Echo `a`}}</Text>"), &fakeHost{},
 		reloadHead+"  <Text>{{fx:Echo `a`}}</Text>\n</Gooey>")
 	if err == nil {
 		t.Fatal("the reloaded page reached acme:a, which it no longer declares")
+	}
+	if err := reload(t, packPage("  <Text>{{fx:Echo `a`}}</Text>"), &fakeHost{},
+		reloadHead+"  <Text>plain</Text>\n</Gooey>"); err != nil {
+		t.Fatalf("the reload without acme:a: %v", err)
 	}
 	if slices.Contains(markup.RegisteredValues(), "acme:a") || slices.Contains(markup.RegisteredHandlers(), "acme:a") {
 		t.Fatalf("after a reload without it, acme:a still has a provider: values %v, handlers %v",
@@ -189,5 +203,116 @@ func TestAReloadMayNotRelabelAWasmPackageNative(t *testing.T) {
 	const want = `markup: <Package Id="acme:a" Mode="native">: this host has no native package "acme:a"`
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("err = %v, want it to contain %q", err, want)
+	}
+}
+
+// listPage is a page whose ItemsView calls acme:a's Echo in each row, so
+// a row realized later resolves the pack's provider then. packages is
+// its <Gooey.Packages> entries and body anything after the list.
+func listPage(packages, body string) string {
+	return `<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:fx="acme:a" xmlns:fy="acme:b">
+  <Gooey.Packages>
+` + packages + `
+  </Gooey.Packages>
+  <VStack>
+    <ItemsView Items="{{.Items}}" Selected="{{.Sel}}">
+      <ItemsView.ItemTemplate>
+        <Text>{{fx:Echo .S}}</Text>
+      </ItemsView.ItemTemplate>
+    </ItemsView>
+` + body + `
+  </VStack>
+</Gooey>`
+}
+
+func entryFor(id, digest string) string {
+	return `    <Package Id="` + id + `" Mode="wasm" Source="a.wasm" Digest="` + digest + `"/>`
+}
+
+const otherDigest = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+// A reload that fails leaves the screen that is still up working: the
+// packages it reaches keep their providers, so a row the list realizes
+// after the failure still calls the pack.
+func TestAFailedReloadKeepsTheLiveScreensPackages(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		next string
+	}{
+		// Ruling 6 refuses it after Register has forgotten the providers.
+		{"a changed digest", listPage(entryFor("acme:a", otherDigest), "")},
+		// Register fails at acme:b, before it reaches acme:a.
+		{"a load that fails partway", listPage(entryFor("acme:b", packDigest)+"\n"+entryFor("acme:a", packDigest), "")},
+		// Register succeeds without acme:a, then the build fails.
+		{"a build error after Register", listPage("", "    <Nope/>")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Cleanup(packs.Forget)
+			fsys := fstest.MapFS{"page.gooey": {Data: []byte(listPage(entryFor("acme:a", packDigest), ""))}}
+			content, ctx, err := load.Document(fsys, "page.gooey", nil, &fakeHost{refuse: "acme:b"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			items := prop.NewSource([]string{"first"})
+			ctx.Values["Items"] = components.Items(items, func(s string) map[string]any {
+				return map[string]any{"S": s}
+			})
+			ctx.Values["Sel"] = prop.NewSource(0)
+			root, err := content.Build()
+			if err != nil {
+				t.Fatal(err)
+			}
+			comp := gooey.NewComposer(root, 40, 4)
+			comp.Frame()
+
+			fsys["page.gooey"] = &fstest.MapFile{Data: []byte(tc.next)}
+			if _, err := content.Build(); err == nil {
+				t.Fatal("the reload built; the test needs it to fail")
+			}
+			items.Set([]string{"first", "second"})
+			comp.Frame()
+			if got := strings.TrimRight(render.RowText(comp.Cells(), 1), " "); got != "second" {
+				t.Fatalf("the row realized after the failed reload reads %q, want %q; the screen:\n%s",
+					got, "second", render.BufferText(comp.Cells()))
+			}
+		})
+	}
+}
+
+// readCounter counts the reads of page.gooey.
+type readCounter struct {
+	fstest.MapFS
+	reads int
+}
+
+func (r *readCounter) Open(name string) (fs.File, error) {
+	if name == "page.gooey" {
+		r.reads++
+	}
+	return r.MapFS.Open(name)
+}
+
+func (r *readCounter) ReadFile(name string) ([]byte, error) {
+	if name == "page.gooey" {
+		r.reads++
+	}
+	return r.MapFS.ReadFile(name)
+}
+
+// A build reads the page once, so the packages it registers are the
+// ones of the page it builds.
+func TestABuildReadsThePageOnce(t *testing.T) {
+	t.Cleanup(packs.Forget)
+	fsys := &readCounter{MapFS: packPage("  <Text>{{fx:Echo `a`}}</Text>")}
+	content, _, err := load.Document(fsys, "page.gooey", nil, &fakeHost{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	before := fsys.reads
+	if _, err := content.Build(); err != nil {
+		t.Fatal(err)
+	}
+	if n := fsys.reads - before; n != 1 {
+		t.Fatalf("a build read page.gooey %d times, want 1", n)
 	}
 }
