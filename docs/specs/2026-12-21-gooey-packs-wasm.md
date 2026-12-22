@@ -592,6 +592,7 @@ wraps each as §5 says):
 | policy.offline and no good cache entry | `not-found("<source>: <digest> is not in the pack cache, and gooey is offline")` |
 | Connect or TLS; `<registry>` is `host[:port]`, an IPv6 host in brackets | `invalid("<source>: cannot reach <registry>: <error>")` |
 | A redirect to another origin | `refused("<source>: the server redirected to <url>; gooey follows a redirect only to <origin>, the Source's own origin")` |
+| A redirect whose `Location` carries a user name or a password | `refused("<source>: the server redirected to a URL with credentials; gooey sends none")` |
 | A sixth redirect | `invalid("<source>: the server redirected more than 5 times")` |
 | 401 or 403 | `refused("<source>: the server asks for credentials; gooey sends none")` |
 | Any other status that is not success | `invalid("<source>: the server answered <code> <reason> for <digest>")` |
@@ -601,6 +602,7 @@ wraps each as §5 says):
 | The cache directory, the part file or the rename fails | `invalid("<source>: cannot write the pack cache: <io error>")` |
 | `Remote::new` cannot build its runtime, or a fetch or pull cannot build its `reqwest::Client` | `invalid("<source>: cannot start a fetch: <error>")` |
 | A status with no canonical reason | `invalid("<source>: the server answered <code> for <digest>")` |
+| The cache's `sha256` directory resolves outside the cache root (checked before any read, removal, request or write) | `invalid("<source>: cannot read the pack cache: it leads outside the cache root")` |
 | Step (g): a read of the new entry that fails other than by digest; `read_pack`'s own texts name "the document's root" | `invalid("<source>: cannot read the pack cache: <error>")` |
 | `source` is not a slash-separated relative path with no empty, `.` or `..` element (a leading `/` included) | `refused("<source>: a pack's Source must be a path relative to the document's root")` |
 | `source` leads outside the root after canonicalising (a symlink out) | `refused("<source>: a pack's Source must name a file inside the document's root")` |
@@ -780,10 +782,11 @@ In order, each step's failure being the §6.2 host row:
    `policy.remote`; (b) `SourceUrl::parse`, then the rewrite check: a
    `Reference::with_digest(url.registry(), url.name, digest)` whose
    `resolve_registry()` differs from `url.registry()` is the rewrite
-   row, before any cache read or request; (c) the cache root; (d) read
+   row, before any cache read or request; (c) the cache root, refused with the cache-escape row when its
+   `sha256` directory resolves outside it; (d) read
    `<root>/sha256/<hex>` through steps 5–7 against the cache root, and a
-   match goes on to step 8 with those bytes; any other outcome removes
-   the entry; (e) `policy.offline` → the offline row; (f) fetch into the
+   match goes on to step 8 with those bytes; a missing entry stays
+   missing and any other outcome removes the entry; (e) `policy.offline` → the offline row; (f) fetch into the
    cache; (g) read the new entry through steps 5–7, a mismatch being
    `digest-mismatch` and any other failure the cache-read row, and go on
    to step 8 with its bytes. Any other `source` is slash-separated,
