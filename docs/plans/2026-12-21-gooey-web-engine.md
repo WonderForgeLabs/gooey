@@ -115,6 +115,8 @@ Runs after Tasks 1–5 merge into `feat/gooey-web`.
 
 ## Rework after contract round 2
 
+Added after Task 3's rework review (the exit hang): spec Surface 4 "Ending the process after `run`". Task 4: after every `run` that may have opened a window, flush and end with `libc::_exit` / `TerminateProcess`. Task 3: each desktop test ends its process with `libc::_exit(0)` after its assertions (gooey-web's Linux dev-dependency `libc`, on the base); the no-network test gets a positive control (a `securitypolicyviolation` listener posting the blocked URIs, all three asserted); the webview is built on the first `Show` or `Play`, so a preset console run starts no WebKit. Task 5: on a desktop-test timeout, dump the stuck process's stacks (`eu-stack -p`, elfutils in the image) before killing it.
+
 Added after round 3 (an automated security review of Task 2): a paste is the input event `{"paste": {"text": …}}` (spec Surface 2), not `keys.text`. Task 1: the view package applies it as one `input.PasteOf` to the composer, on the UI goroutine, with a test that a pasted newline does not fire an Enter binding. Task 2: the page posts it from the paste event.
 
 <!-- spec-tests: planned -->
