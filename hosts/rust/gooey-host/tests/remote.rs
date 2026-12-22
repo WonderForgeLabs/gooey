@@ -1019,19 +1019,22 @@ fn a_cache_that_leads_outside_its_root_is_refused() {
     std::os::unix::fs::symlink(outside.path(), cache.path().join("sha256")).unwrap();
     let source = source(server.port());
 
-    let m = message(load(&policy(cache.path()), &source, &digest));
-    assert!(
-        m.starts_with(&format!("{source}: cannot read the pack cache: ")),
-        "{m}"
+    same(
+        load(&policy(cache.path()), &source, &digest),
+        invalid(format!(
+            "{source}: cannot read the pack cache: it leads outside the cache root"
+        )),
     );
     assert!(server.seen().is_empty(), "no request");
 
     let arg = format!("gooey://127.0.0.1:{}/{NAME}:v1", server.port());
-    let err = pull(cache.path(), &arg).expect_err("the pull is refused");
-    assert!(
-        err.starts_with(&format!("{arg}: cannot read the pack cache: ")),
-        "{err}"
+    assert_eq!(
+        pull(cache.path(), &arg),
+        Err(format!(
+            "{arg}: cannot read the pack cache: it leads outside the cache root"
+        ))
     );
+    assert!(server.seen().is_empty(), "no request from the pull either");
 
     assert_eq!(cached(cache.path()), vec![hex.clone()], "nothing added");
     assert_eq!(
@@ -1100,6 +1103,7 @@ fn a_redirect_with_credentials_is_refused() {
         format!("http://u:p@127.0.0.1:{port}/moved"),
         format!("http://u@127.0.0.1:{port}/moved"),
         format!("http://:p@127.0.0.1:{port}/moved"),
+        "https://u:p@packs.example/x".to_string(),
     ] {
         let server = start_on_port(
             port,
@@ -1110,13 +1114,14 @@ fn a_redirect_with_credentials_is_refused() {
         );
         let cache = TempDir::new();
         let source = source(port);
+        let got = load(&policy(cache.path()), &source, &digest);
         same(
-            load(&policy(cache.path()), &source, &digest),
-            refused(format!(
-                "{source}: the server redirected to {target}; gooey follows a redirect only to \
-                 http://127.0.0.1:{port}, the Source's own origin"
+            &got,
+            &refused(format!(
+                "{source}: the server redirected to a URL with credentials; gooey sends none"
             )),
         );
+        assert!(!message(got).contains(":p@"), "the Location is not printed");
         let seen = server.seen();
         assert_eq!(paths(&seen), vec![format!("GET {path}")], "{target}");
         no_authorization(&seen);
@@ -1169,8 +1174,48 @@ fn no_connection_outlives_a_fetch() {
     drop(remote);
 }
 
+/// `BY_HANDLE_FILE_INFORMATION`, for the file ID: std's `file_index` is
+/// unstable.
+#[cfg(windows)]
+#[repr(C)]
+#[derive(Default)]
+struct ByHandleFileInformation {
+    attributes: u32,
+    creation: [u32; 2],
+    access: [u32; 2],
+    write: [u32; 2],
+    volume_serial: u32,
+    size_high: u32,
+    size_low: u32,
+    links: u32,
+    index_high: u32,
+    index_low: u32,
+}
+
+#[cfg(windows)]
+#[link(name = "kernel32")]
+unsafe extern "system" {
+    fn GetFileInformationByHandle(
+        file: std::os::windows::io::RawHandle,
+        info: *mut ByHandleFileInformation,
+    ) -> i32;
+}
+
+/// The volume and file index that name `file` on its volume.
+#[cfg(windows)]
+fn file_id(file: &std::fs::File) -> (u32, u32, u32) {
+    use std::os::windows::io::AsRawHandle;
+    let mut info = ByHandleFileInformation::default();
+    // SAFETY: the handle is open for the call, and `info` is a writable
+    // BY_HANDLE_FILE_INFORMATION.
+    let ok = unsafe { GetFileInformationByHandle(file.as_raw_handle(), &mut info) };
+    assert_ne!(ok, 0, "{}", std::io::Error::last_os_error());
+    (info.volume_serial, info.index_high, info.index_low)
+}
+
 /// On Windows a rename onto an entry another process holds open fails;
 /// the fetch then stands on the entry, which reads back with the digest.
+/// The entry afterwards is the held file itself, so the fallback ran.
 #[cfg(windows)]
 #[test]
 fn an_entry_held_open_still_fetches() {
@@ -1184,7 +1229,7 @@ fn an_entry_held_open_still_fetches() {
     let entry = cache_entry(cache.path(), &digest);
     std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
     std::fs::write(&entry, &body).unwrap();
-    let _held = std::fs::OpenOptions::new()
+    let held = std::fs::OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ)
         .open(&entry)
@@ -1196,5 +1241,10 @@ fn an_entry_held_open_still_fetches() {
         .fetch(&policy(cache.path()), &url, &source, &digest, cache.path())
         .unwrap_or_else(|e| panic!("fetching: {e:?}"));
     assert_eq!(got, entry);
+    assert_eq!(
+        file_id(&std::fs::File::open(&entry).unwrap()),
+        file_id(&held),
+        "the entry is still the held file: the rename failed and the fallback stood on it"
+    );
     assert_eq!(part_files(entry.parent().unwrap()), Vec::<String>::new());
 }

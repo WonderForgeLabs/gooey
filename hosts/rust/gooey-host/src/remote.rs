@@ -318,21 +318,158 @@ pub fn cache_entry(root: &Path, digest: &str) -> PathBuf {
     root.join("sha256").join(hex)
 }
 
-/// Why the cache's `sha256` directory is not inside `root` (a symlink
-/// out), or `None`. A root or directory that does not exist yet is
-/// inside: the fetch creates it.
-pub(crate) fn cache_escape(root: &Path) -> Option<String> {
+/// The cache-escape row: `<source>: cannot read the pack cache: it leads
+/// outside the cache root`, when the cache's `sha256` directory resolves
+/// outside `root` (a symlink out). A root or directory that does not
+/// exist yet is inside: the fetch creates it.
+pub(crate) fn cache_escape(root: &Path, source: &str) -> Option<String> {
     let canonical = root.canonicalize().ok()?;
-    let dir = root.join("sha256");
-    let real = dir.canonicalize().ok()?;
-    (!real.starts_with(&canonical)).then(|| {
-        format!(
-            "{} leads to {}, outside the pack cache",
-            dir.display(),
-            real.display()
-        )
-    })
+    let real = root.join("sha256").canonicalize().ok()?;
+    (!real.starts_with(&canonical))
+        .then(|| format!("{source}: cannot read the pack cache: it leads outside the cache root"))
 }
+
+/// Removes the cache entry of `digest` under `root`, through
+/// [`CacheDir`]; a missing directory or entry is nothing to remove.
+pub(crate) fn remove_entry(root: &Path, digest: &str) {
+    if let Ok(dir) = CacheDir::open(&root.join("sha256")) {
+        let _ = dir.remove(digest.strip_prefix("sha256:").unwrap_or(digest));
+    }
+}
+
+/// The cache's `sha256` directory, opened once. On unix it is opened with
+/// `O_DIRECTORY | O_NOFOLLOW`, and every write and removal in it goes
+/// through that handle (`openat`, `renameat`, `unlinkat`), so a symlink
+/// swapped in for the directory after [`cache_escape`] cannot redirect
+/// them. std has no `*at` family on Windows, so there the operations take
+/// paths and [`cache_escape`] is the guard.
+pub(crate) struct CacheDir {
+    path: PathBuf,
+    #[cfg(unix)]
+    fd: std::os::fd::OwnedFd,
+}
+
+#[cfg(unix)]
+impl CacheDir {
+    pub(crate) fn open(path: &Path) -> std::io::Result<CacheDir> {
+        use std::os::fd::FromRawFd;
+        use std::os::unix::ffi::OsStrExt;
+        let c = std::ffi::CString::new(path.as_os_str().as_bytes())?;
+        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        // SAFETY: `c` is a NUL-terminated path that outlives the call.
+        let fd = unsafe { libc::open(c.as_ptr(), flags) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(CacheDir {
+            path: path.to_path_buf(),
+            // SAFETY: `fd` was just opened and nothing else owns it.
+            fd: unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) },
+        })
+    }
+
+    fn name(name: &str) -> std::io::Result<std::ffi::CString> {
+        Ok(std::ffi::CString::new(name)?)
+    }
+
+    fn raw(&self) -> std::os::fd::RawFd {
+        use std::os::fd::AsRawFd;
+        self.fd.as_raw_fd()
+    }
+
+    /// A new file `name` in the directory, opened for writing; an
+    /// existing one, or a symlink there, is an error.
+    fn create_new(&self, name: &str) -> std::io::Result<std::fs::File> {
+        use std::os::fd::FromRawFd;
+        let c = Self::name(name)?;
+        let flags =
+            libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        // SAFETY: the directory handle is open and `c` outlives the call.
+        let fd = unsafe { libc::openat(self.raw(), c.as_ptr(), flags, 0o644 as libc::c_uint) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `fd` was just opened and nothing else owns it.
+        Ok(unsafe { std::fs::File::from_raw_fd(fd) })
+    }
+
+    fn rename(&self, from: &str, to: &str) -> std::io::Result<()> {
+        let (from, to) = (Self::name(from)?, Self::name(to)?);
+        // SAFETY: the directory handle is open and both names outlive the call.
+        let r = unsafe { libc::renameat(self.raw(), from.as_ptr(), self.raw(), to.as_ptr()) };
+        if r < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    fn remove(&self, name: &str) -> std::io::Result<()> {
+        let c = Self::name(name)?;
+        // SAFETY: the directory handle is open and `c` outlives the call.
+        if unsafe { libc::unlinkat(self.raw(), c.as_ptr(), 0) } < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(())
+    }
+}
+
+#[cfg(not(unix))]
+impl CacheDir {
+    pub(crate) fn open(path: &Path) -> std::io::Result<CacheDir> {
+        if !std::fs::metadata(path)?.is_dir() {
+            return Err(std::io::Error::other(format!(
+                "{} is not a directory",
+                path.display()
+            )));
+        }
+        Ok(CacheDir {
+            path: path.to_path_buf(),
+        })
+    }
+
+    fn create_new(&self, name: &str) -> std::io::Result<std::fs::File> {
+        std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(self.path.join(name))
+    }
+
+    fn rename(&self, from: &str, to: &str) -> std::io::Result<()> {
+        std::fs::rename(self.path.join(from), self.path.join(to))
+    }
+
+    fn remove(&self, name: &str) -> std::io::Result<()> {
+        std::fs::remove_file(self.path.join(name))
+    }
+}
+
+impl CacheDir {
+    /// The path of `name` in the directory, for reads and messages.
+    fn join(&self, name: &str) -> PathBuf {
+        self.path.join(name)
+    }
+}
+
+/// Where a fetch runs the test hooks registered for its cache root.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum Stage {
+    /// It holds the directory handle and has written nothing.
+    Opened,
+    /// It created its part file.
+    Created,
+}
+
+#[cfg(test)]
+fn hook(cache: &Path, stage: Stage) {
+    for (root, at, hook) in tests::HOOKS.lock().unwrap().iter() {
+        if root == cache && *at == stage {
+            hook();
+        }
+    }
+}
+
+#[cfg(not(test))]
+fn hook(_: &Path, _: Stage) {}
 
 /// The rewrite row (Ruling 4): `oci-client` sends a `docker.io` host's
 /// requests to `index.docker.io`, so a reference whose resolved registry
@@ -453,8 +590,8 @@ impl Remote {
                 "{arg}: there is no user cache directory to keep packs in"
             ));
         };
-        if let Some(why) = cache_escape(&cache) {
-            return Err(format!("{arg}: cannot read the pack cache: {why}"));
+        if let Some(m) = cache_escape(&cache, arg) {
+            return Err(m);
         }
         let time = policy.limits.fetch_time;
         self.run(time, async {
@@ -562,6 +699,8 @@ enum Fault {
     Status(u16),
     /// A redirect off the origin, to this URL.
     Redirected(String),
+    /// A redirect whose `Location` carries a user name or a password.
+    RedirectCredentials,
     TooManyRedirects,
     /// A manifest whose `Content-Length` is over [`MANIFEST_BYTES`].
     ManifestTooLarge,
@@ -575,6 +714,9 @@ impl fmt::Display for Fault {
             Fault::Credentials => f.write_str("the server asks for credentials"),
             Fault::Status(code) => write!(f, "the server answered {code}"),
             Fault::Redirected(url) => write!(f, "the server redirected to {url}"),
+            Fault::RedirectCredentials => {
+                f.write_str("the server redirected to a URL with credentials")
+            }
             Fault::TooManyRedirects => f.write_str("too many redirects"),
             Fault::ManifestTooLarge => f.write_str("the manifest is too large"),
             Fault::Reach(e) => f.write_str(e),
@@ -634,6 +776,9 @@ fn fault_error(fault: &Fault, source: &str, origin: &Origin, what: &str) -> Load
         Fault::Redirected(url) => LoadError::Refused(format!(
             "{source}: the server redirected to {url}; gooey follows a redirect only to {origin}, \
              the Source's own origin"
+        )),
+        Fault::RedirectCredentials => LoadError::Refused(format!(
+            "{source}: the server redirected to a URL with credentials; gooey sends none"
         )),
         Fault::TooManyRedirects => LoadError::Invalid(format!(
             "{source}: the server redirected more than {REDIRECTS} times"
@@ -772,8 +917,11 @@ impl Session {
             .pool_max_idle_per_host(0)
             .redirect(reqwest::redirect::Policy::custom(move |attempt| {
                 let to = attempt.url();
-                let userinfo = !to.username().is_empty() || to.password().is_some();
-                if userinfo || !hops.holds(to) {
+                if !to.username().is_empty() || to.password().is_some() {
+                    // The Location is not kept: its credentials stay out
+                    // of every message.
+                    attempt.error(Fault::RedirectCredentials)
+                } else if !hops.holds(to) {
                     let to = attempt.url().to_string();
                     attempt.error(Fault::Redirected(to))
                 } else if attempt.previous().len() > REDIRECTS {
@@ -839,19 +987,15 @@ impl Session {
             LoadError::Invalid(format!("{source}: cannot write the pack cache: {e}"))
         };
         let entry = cache_entry(cache, digest);
-        let dir = entry.parent().unwrap_or(cache);
-        std::fs::create_dir_all(dir).map_err(cannot_write)?;
-        if let Some(why) = cache_escape(cache) {
-            return Err(LoadError::Invalid(format!(
-                "{source}: cannot read the pack cache: {why}"
-            )));
+        std::fs::create_dir_all(cache.join("sha256")).map_err(cannot_write)?;
+        if let Some(m) = cache_escape(cache, source) {
+            return Err(LoadError::Invalid(m));
         }
-        let mut part = Part::new(dir, digest);
-        let mut file = std::fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&part.path)
-            .map_err(cannot_write)?;
+        let dir = CacheDir::open(&cache.join("sha256")).map_err(cannot_write)?;
+        hook(cache, Stage::Opened);
+        let mut part = Part::new(&dir, digest);
+        let mut file = dir.create_new(&part.name).map_err(cannot_write)?;
+        hook(cache, Stage::Created);
 
         let mut hasher = Sha256::new();
         let mut count: u64 = 0;
@@ -887,15 +1031,7 @@ impl Session {
         }
         file.flush().map_err(cannot_write)?;
         drop(file);
-        settle(
-            |from: &Path, to: &Path| std::fs::rename(from, to),
-            &mut part,
-            &entry,
-            cache,
-            source,
-            digest,
-            limit,
-        )?;
+        settle(CacheDir::rename, &mut part, cache, source, digest, limit)?;
         Ok(entry)
     }
 
@@ -993,24 +1129,25 @@ impl Session {
     }
 }
 
-/// Moves the part file to `entry` with `rename`. When that fails (on
-/// Windows, another process holding the entry open), the entry stands if
-/// it reads back with `digest`; else it is the cache-write row.
+/// Moves the part file to the entry of `digest` with `rename`, in the
+/// part's directory. When that fails (on Windows, another process holding
+/// the entry open), the entry stands if it reads back with `digest`; else
+/// it is the cache-write row.
 fn settle(
-    rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
-    part: &mut Part,
-    entry: &Path,
+    rename: impl FnOnce(&CacheDir, &str, &str) -> std::io::Result<()>,
+    part: &mut Part<'_>,
     cache: &Path,
     source: &str,
     digest: &str,
     limit: u64,
 ) -> Result<(), LoadError> {
-    match rename(&part.path, entry) {
+    let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
+    match rename(part.dir, &part.name, hex) {
         Ok(()) => {
             part.kept = true;
             Ok(())
         }
-        Err(e) => match read_pack(cache, entry, source, limit) {
+        Err(e) => match read_pack(cache, &part.dir.join(hex), source, limit) {
             Ok(bytes) if sha256(&bytes) == digest => Ok(()),
             _ => Err(LoadError::Invalid(format!(
                 "{source}: cannot write the pack cache: {e}"
@@ -1028,30 +1165,33 @@ fn hex_digest(hasher: Sha256) -> String {
     out
 }
 
-/// A fetch's part file, `<dir>/.<hex>.<pid>.<n>.part`, removed when
-/// dropped unless kept.
-struct Part {
-    path: PathBuf,
+/// A fetch's part file, `.<hex>.<pid>.<n>.part` in the cache's `sha256`
+/// directory, removed through that directory's handle when dropped
+/// unless kept.
+struct Part<'a> {
+    dir: &'a CacheDir,
+    name: String,
     /// Set once the file was renamed to the entry.
     kept: bool,
 }
 
-impl Part {
-    fn new(dir: &Path, digest: &str) -> Part {
+impl<'a> Part<'a> {
+    fn new(dir: &'a CacheDir, digest: &str) -> Part<'a> {
         static N: AtomicU64 = AtomicU64::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
         let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
         Part {
-            path: dir.join(format!(".{hex}.{}.{n}.part", std::process::id())),
+            dir,
+            name: format!(".{hex}.{}.{n}.part", std::process::id()),
             kept: false,
         }
     }
 }
 
-impl Drop for Part {
+impl Drop for Part<'_> {
     fn drop(&mut self) {
         if !self.kept {
-            let _ = std::fs::remove_file(&self.path);
+            let _ = self.dir.remove(&self.name);
         }
     }
 }
@@ -1059,6 +1199,37 @@ impl Drop for Part {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use std::sync::Mutex;
+
+    /// A server on loopback that answers one request with `body`, and
+    /// its port.
+    #[cfg(unix)]
+    fn serve_once(body: Vec<u8>) -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut head = Vec::new();
+            let mut byte = [0u8; 1];
+            while !head.ends_with(b"\r\n\r\n") && stream.read(&mut byte).unwrap_or(0) == 1 {
+                head.push(byte[0]);
+            }
+            let _ = write!(
+                stream,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                body.len()
+            );
+            let _ = stream.write_all(&body);
+        });
+        port
+    }
+
+    type Hook = Box<dyn Fn() + Send>;
+
+    /// The hooks a fetch runs, by cache root and [`Stage`].
+    pub(super) static HOOKS: Mutex<Vec<(PathBuf, Stage, Hook)>> = Mutex::new(Vec::new());
 
     /// `markup/testdata/gooey-sources.json`: each source and its reason.
     fn cases() -> Vec<(String, String)> {
@@ -1203,7 +1374,7 @@ mod tests {
         }
     }
 
-    fn held_open(_: &Path, _: &Path) -> std::io::Result<()> {
+    fn held_open(_: &CacheDir, _: &str, _: &str) -> std::io::Result<()> {
         Err(std::io::Error::other("the entry is held open"))
     }
 
@@ -1213,11 +1384,12 @@ mod tests {
         let digest = sha256(b"a pack");
         let entry = cache_entry(&cache.0, &digest);
         std::fs::write(&entry, b"a pack").unwrap();
-        let mut part = Part::new(entry.parent().unwrap(), &digest);
-        std::fs::write(&part.path, b"a pack").unwrap();
-        let path = part.path.clone();
+        let dir = CacheDir::open(entry.parent().unwrap()).unwrap();
+        let mut part = Part::new(&dir, &digest);
+        let path = dir.join(&part.name);
+        std::fs::write(&path, b"a pack").unwrap();
 
-        let got = settle(held_open, &mut part, &entry, &cache.0, "s", &digest, 64);
+        let got = settle(held_open, &mut part, &cache.0, "s", &digest, 64);
         assert!(got.is_ok(), "{got:?}");
         drop(part);
         assert!(!path.exists(), "the part file is removed");
@@ -1229,15 +1401,16 @@ mod tests {
         let cache = Scratch::new("settle-bad");
         let digest = sha256(b"a pack");
         let entry = cache_entry(&cache.0, &digest);
+        let dir = CacheDir::open(entry.parent().unwrap()).unwrap();
         for existing in [None, Some(&b"other bytes"[..])] {
             if let Some(bytes) = existing {
                 std::fs::write(&entry, bytes).unwrap();
             }
-            let mut part = Part::new(entry.parent().unwrap(), &digest);
-            std::fs::write(&part.path, b"a pack").unwrap();
-            let path = part.path.clone();
+            let mut part = Part::new(&dir, &digest);
+            let path = dir.join(&part.name);
+            std::fs::write(&path, b"a pack").unwrap();
 
-            let got = settle(held_open, &mut part, &entry, &cache.0, "s", &digest, 64);
+            let got = settle(held_open, &mut part, &cache.0, "s", &digest, 64);
             assert_eq!(
                 format!("{got:?}"),
                 format!(
@@ -1250,5 +1423,93 @@ mod tests {
             drop(part);
             assert!(!path.exists(), "the part file is removed");
         }
+    }
+
+    /// The names in `dir`, sorted.
+    #[cfg(unix)]
+    fn names(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = std::fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
+    /// A fetch whose cache's `sha256` directory is swapped, at `stage`,
+    /// for a symlink to a directory outside the cache, which holds a
+    /// garbage entry and, for [`Stage::Created`], a decoy with the part
+    /// file's name. It serves `served` for the digest of `b"a pack"`, and
+    /// returns the fetch's result, the names outside afterwards, and the
+    /// names the directory the fetch opened holds.
+    #[cfg(unix)]
+    fn swapped_fetch(
+        name: &str,
+        stage: Stage,
+        served: &[u8],
+    ) -> (Result<PathBuf, LoadError>, Vec<String>, Vec<String>) {
+        let digest = sha256(b"a pack");
+        let hex = digest.trim_start_matches("sha256:").to_string();
+        let port = serve_once(served.to_vec());
+        let cache = Scratch::new(name);
+        let outside = Scratch::new(&format!("{name}-outside"));
+        std::fs::remove_dir(outside.0.join("sha256")).unwrap();
+        std::fs::write(outside.0.join(&hex), b"garbage").unwrap();
+        let (root, target) = (cache.0.clone(), outside.0.clone());
+        HOOKS.lock().unwrap().push((
+            cache.0.clone(),
+            stage,
+            Box::new(move || {
+                std::fs::rename(root.join("sha256"), root.join("opened")).unwrap();
+                std::os::unix::fs::symlink(&target, root.join("sha256")).unwrap();
+                for part in names(&root.join("opened")) {
+                    std::fs::write(target.join(part), b"decoy").unwrap();
+                }
+            }),
+        ));
+
+        let source = format!("gooey://127.0.0.1:{port}/acme/fx");
+        let url = SourceUrl::parse(&source).unwrap();
+        let policy = PackPolicy {
+            remote: true,
+            cache_dir: Some(cache.0.clone()),
+            ..PackPolicy::default()
+        };
+        let got = Remote::new()
+            .unwrap()
+            .fetch(&policy, &url, &source, &digest, &cache.0);
+        HOOKS.lock().unwrap().retain(|(root, ..)| *root != cache.0);
+        assert_eq!(
+            std::fs::read(outside.0.join(&hex)).unwrap(),
+            b"garbage",
+            "the entry outside was replaced"
+        );
+        (got, names(&outside.0), names(&cache.0.join("opened")))
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_swapped_after_the_check_is_not_written() {
+        let hex = sha256(b"a pack").trim_start_matches("sha256:").to_string();
+        let (got, outside, opened) = swapped_fetch("swap-write", Stage::Opened, b"a pack");
+        assert!(got.is_ok(), "{got:?}");
+        assert_eq!(outside, vec![hex.clone()], "nothing written outside");
+        assert_eq!(opened, vec![hex], "the entry is in the directory checked");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_directory_swapped_after_the_check_has_nothing_removed() {
+        let hex = sha256(b"a pack").trim_start_matches("sha256:").to_string();
+        let (got, outside, opened) = swapped_fetch("swap-remove", Stage::Created, b"other bytes");
+        assert!(matches!(got, Err(LoadError::DigestMismatch(_))), "{got:?}");
+        let decoys: Vec<&String> = outside.iter().filter(|n| n.ends_with(".part")).collect();
+        assert_eq!(
+            decoys.len(),
+            1,
+            "the decoy outside was removed: {outside:?}"
+        );
+        assert!(outside.contains(&hex), "{outside:?}");
+        assert_eq!(opened, Vec::<String>::new(), "the part file is removed");
     }
 }
