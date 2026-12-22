@@ -37,6 +37,11 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
   required; a tag in `Source` is refused.
 - A network fetch from the player or from a pack. Only the host fetches.
 - A server that accepts writes from the network without auth.
+- A document may make `gooey` send one `GET` of `/v2/<name>/blobs/<digest>`
+  (no body, no credentials) to the host its `Source` names: any https host, or a
+  loopback or `GOOEY_INSECURE_REGISTRIES` host over http. Nothing of the answer
+  reaches the document. An embedder that does not want this leaves
+  `PackPolicy::remote` false.
 
 ## Approaches considered
 
@@ -86,7 +91,8 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
   `Digest`, or nothing is cached.
 - Cache: `<user cache dir>/gooey/packs/sha256/<hex>`, written to a
   temporary file and renamed after the digest matched. A load reads the
-  cache through milestone 1's steps 6–7 (size cap, digest) every time,
+  cache through milestone 1's steps 5–7 against the cache root (inside it,
+  a regular file, the size cap, the digest) every time,
   so a corrupted cache entry is refetched, not run.
 - `GOOEY_OFFLINE=1` (and `gooey --offline`) uses the cache only; a miss
   is a load error naming the `Source`.
@@ -95,12 +101,15 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
   `insecure_registries` and `cache_dir`, and `PackLimits` gains the two
   fetch timeouts. The `gooey` binary fills them from `--offline`,
   `GOOEY_OFFLINE` and `GOOEY_INSECURE_REGISTRIES`; `gooey-host` reads no
-  environment, so its tests set each field directly.
+  `GOOEY_*` variable; with `cache_dir` `None` it asks `dirs::cache_dir`, which
+  reads `XDG_CACHE_HOME` and `HOME` on Linux. Its tests set `cache_dir` and
+  every other field directly.
 - A 401 or 403 is a load error: "<Source>: the server asks for
   credentials; gooey sends none".
 - Load-error rows (§6.2 host table) for: bad URL form, refused scheme or
   insecure host, connect or TLS failure, HTTP status, too large, digest
-  mismatch (the existing row), timeout, offline miss.
+  mismatch (the existing row), timeout, offline miss, a fetch that cannot
+  start, and a cache that cannot be written or read.
 
 ### `gooey pull`
 
@@ -110,6 +119,8 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
   and caches it under the same bounds, and prints
   `Source="gooey://host/name" Digest="sha256:…"`. The tag is read here
   only, by a person, never on the load path.
+- A pull always reads the server: `GOOEY_OFFLINE` does not apply to it.
+  It takes `GOOEY_INSECURE_REGISTRIES` as a load does.
 
 ### The server (Go)
 
@@ -153,13 +164,16 @@ setting; `new_with_transport` takes a custom transport), and oras-go v2's
 2. **Size cap.** Host code: refuse a `content_length` over
    `component_bytes` before reading, count bytes while streaming into the
    cache's temporary file, abort past the cap. The descriptor passed to
-   `pull_blob_stream` carries the digest; its size is not trusted. The
-   stream's own digest check must pass before the rename, and the load
-   then reads the cached file through milestone 1's steps 6–7, so the
-   bytes hashed are the bytes compiled. The host also hashes the bytes
-   itself (sha2) as they arrive: `oci-client` reports a mismatch as an
-   `io::Error` around a type of its private `digest` module, which names
-   no digest the host can read. The transport marks a response body that
+   `pull_blob_stream` carries the digest; its size is not trusted. The sha2
+   digest must equal `Digest` before the rename, and the load then reads
+   the cached file through milestone 1's steps 5–7 against the cache
+   root, so the bytes hashed are the bytes compiled. The host hashes the
+   bytes itself (sha2) as they arrive: `oci-client` reports a mismatch as
+   an `io::Error` around `oci_client::errors::DigestError`, which compares
+   against the `Docker-Content-Digest` header too; the host does not read
+   it. The transport removes that header from every blob response, so a
+   server's wrong or malformed header neither fails a good download nor
+   decides a bad one. The transport marks a response body that
    ended, so a mismatch at the end is told from a download that broke
    off.
 3. **Timeouts.** `connect_timeout` 10 s, and a `tokio::time::timeout` of
@@ -192,8 +206,10 @@ setting; `new_with_transport` takes a custom transport), and oras-go v2's
    `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on
    Windows), then `gooey/packs/sha256/<hex>`. Two processes fetching one
    digest each write their own temporary file and rename; the content is
-   the same, so the last rename is harmless. No eviction in this
-   milestone.
+   the same, so the last rename is harmless. On Windows a rename onto an
+   entry another process holds open fails; the fetch then succeeds when
+   the entry reads back with `Digest`, and is the cache-write error
+   otherwise. No eviction in this milestone.
 10. **Server.** A name maps to nested directories under the root and
     resolves only to a directory holding an `oci-layout` file; a name
     that crosses into or past a layout is 404. The store is opened per
@@ -209,6 +225,13 @@ setting; `new_with_transport` takes a custom transport), and oras-go v2's
     pull from the handler with oras-go. One CI step starts the Go
     `gooey-registry` on a fixture layout and runs the Rust `gooey pull`
     and a `gooey --check` of a page that names it.
+12. **A manifest's digest header** (contract review 1, 2026-12-22; the
+    more secure of the two readings). Only blob responses lose
+    `Docker-Content-Digest`. On `gooey pull`, `oci-client` checks the
+    manifest against the `@sha256:` reference, and for a tag against the
+    server's `Docker-Content-Digest`; either mismatch fails the pull with
+    the one row "the manifest has digest <actual>; the reference says
+    <declared>", `<declared>` being the header's digest for a tag.
 
 ## Left to the builder
 
