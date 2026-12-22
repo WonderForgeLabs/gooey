@@ -5,9 +5,11 @@
 package load
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -86,52 +88,96 @@ func Document(fsys fs.FS, name string, disp *gooey.Dispatcher, host packs.Host) 
 	markup.RegisterHandlers(fshandlers.URI, fshandlers.New(fsys))
 	markup.RegisterHandlers(nethandlers.URI, nethandlers.New())
 
+	pkgs, err := markup.Packages(src)
+	if err != nil {
+		return nil, nil, err
+	}
 	ctx := &markup.Context{Values: values, Dispatcher: disp}
 	p := &page{Content: markup.Page(fsys, name, ctx), fsys: fsys, name: name, host: host, ctx: ctx}
-	if err := p.register(src); err != nil {
+	if err := p.register(pkgs); err != nil {
 		return nil, nil, err
 	}
 	return p, ctx, nil
 }
 
-// page is markup.Page with the page's packages registered before each
-// build.
+// page is markup.Page (whose Watch it keeps) with the page's packages
+// registered before each build.
 type page struct {
 	gooey.Content
 	fsys fs.FS
 	name string
 	host packs.Host
 	ctx  *markup.Context
+	// built is the <Gooey.Packages> of the last page that built: the
+	// packages the screen still up reaches.
+	built []markup.PackageDecl
 }
 
-// Build reads the page, registers the packages its <Gooey.Packages>
-// declares (register) and builds it.
+// Build reads the page once, registers the packages its
+// <Gooey.Packages> declares (register) and builds it from the same
+// bytes, clearing Context.Named and Context.Declared first as
+// markup.Page's build does. When the registration or the build fails,
+// it registers the last built page's packages again (restore): the App
+// keeps that page's tree on screen, and a row an ItemsView realizes
+// later resolves its providers then.
 func (p *page) Build() (gooey.Component, error) {
 	src, err := fs.ReadFile(p.fsys, p.name)
 	if err != nil {
 		return nil, err
 	}
-	if err := p.register(src); err != nil {
-		return nil, err
-	}
-	return p.Content.Build()
-}
-
-// register reads the <Gooey.Packages> of src and runs packs.Register on
-// it, which first forgets every package provider and then registers
-// those src declares, and puts what the host loaded this run in
-// Context.LoadedPackages.
-func (p *page) register(src []byte) error {
 	pkgs, err := markup.Packages(src)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	if err := p.register(pkgs); err != nil {
+		return nil, p.restore(err)
+	}
+	p.ctx.Named = map[string]gooey.Component{}
+	p.ctx.Declared = nil
+	root, err := markup.Load(pinned{FS: p.fsys, name: p.name, data: src}, p.name, p.ctx)
+	if err != nil {
+		return nil, p.restore(err)
+	}
+	p.built = pkgs
+	return root, nil
+}
+
+// register runs packs.Register on pkgs, which first forgets every
+// package provider and then registers those pkgs declares, and puts what
+// the host loaded this run in Context.LoadedPackages.
+func (p *page) register(pkgs []markup.PackageDecl) error {
 	loaded, err := packs.Register(p.host, path.Dir(p.name), pkgs)
 	if err != nil {
 		return err
 	}
 	p.ctx.LoadedPackages = loaded
 	return nil
+}
+
+// restore registers the last built page's packages again and returns
+// err. The host loaded each of them this run, as declared, so Register
+// loads nothing and refuses none of them.
+func (p *page) restore(err error) error {
+	if rerr := p.register(p.built); rerr != nil {
+		return errors.Join(err, rerr)
+	}
+	return err
+}
+
+// pinned is an fs.FS that reads name as data and every other file from
+// the FS it wraps, so a build parses the bytes its packages were read
+// from.
+type pinned struct {
+	fs.FS
+	name string
+	data []byte
+}
+
+func (p pinned) ReadFile(name string) ([]byte, error) {
+	if name == p.name {
+		return slices.Clone(p.data), nil
+	}
+	return fs.ReadFile(p.FS, name)
 }
 
 // Snapshot builds the document, composes one cols×rows frame and returns

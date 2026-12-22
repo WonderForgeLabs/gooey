@@ -52,7 +52,11 @@ impl Drop for RawTerminal {
 /// The reset and cooked mode: all that dropping a [`RawTerminal`] does on
 /// unix.
 fn restore() {
-    let mut out = std::io::stdout();
+    restore_to(&mut std::io::stdout());
+}
+
+/// The reset, written to `out`, and cooked mode.
+fn restore_to(out: &mut impl Write) {
     let _ = out.write_all(RESET);
     let _ = out.flush();
     let _ = terminal::disable_raw_mode();
@@ -65,7 +69,11 @@ fn restore() {
 /// screen and in mouse mode. In raw mode ctrl+c is a key, so SIGINT comes
 /// from `kill`, or from ctrl+c while a child holds the terminal
 /// (`--allow-process`), which ends gooey too (#658). The wait is on a
-/// thread of its own, so a guest that never returns still ends.
+/// thread of its own, so a guest that never returns still ends. The guest
+/// keeps running until the exit, so the reset goes out only after
+/// [`take_terminal`] has taken the terminal from it: nothing it writes,
+/// on stdout or stderr, can follow the reset. The signal path prints
+/// nothing of its own.
 #[cfg(unix)]
 pub fn restore_on_signal() -> Result<()> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
@@ -75,12 +83,67 @@ pub fn restore_on_signal() -> Result<()> {
         .name("gooey-signals".into())
         .spawn(move || {
             if let Some(signo) = signals.forever().next() {
-                restore();
+                match take_terminal() {
+                    Some(mut tty) => restore_to(&mut tty),
+                    None => restore(),
+                }
                 std::process::exit(128 + signo);
             }
         })
         .context("starting the signal thread")?;
     Ok(())
+}
+
+/// How long [`take_terminal`] waits for a write already under way through
+/// Rust's stdout or stderr to end.
+#[cfg(unix)]
+const WRITE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Takes the terminal from every other writer and returns fd 1's file:
+/// fd 1, and fd 2 when it is a terminal, then name `/dev/null`, so a
+/// guest's later writes, and the flush of what Rust's stdout still
+/// buffers at exit, go nowhere. A stderr that is not a terminal (a log
+/// file) keeps its writes. It then holds Rust's stdout lock, and the
+/// stderr lock for a terminal stderr, which a guest's writes take
+/// (wasmtime-wasi's inherited streams write through `std::io::stdout` and
+/// `std::io::stderr`), so a write already under way ends before the
+/// caller writes; it waits for that at most [`WRITE_WAIT`]. `None` when
+/// fd 1 cannot be duplicated.
+#[cfg(unix)]
+fn take_terminal() -> Option<std::fs::File> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+
+    // SAFETY: duplicates this process's fd 1; the new descriptor is ours.
+    let saved = unsafe { libc::dup(libc::STDOUT_FILENO) };
+    if saved < 0 {
+        return None;
+    }
+    // SAFETY: dup returned this descriptor, and nothing else owns it.
+    let tty = unsafe { std::fs::File::from_raw_fd(saved) };
+    // SAFETY: isatty only reads this process's fd 2.
+    let stderr_tty = unsafe { libc::isatty(libc::STDERR_FILENO) } == 1;
+    if let Ok(null) = std::fs::OpenOptions::new().write(true).open("/dev/null") {
+        // SAFETY: both are open descriptors of this process.
+        unsafe { libc::dup2(null.as_raw_fd(), libc::STDOUT_FILENO) };
+        if stderr_tty {
+            // SAFETY: both are open descriptors of this process.
+            unsafe { libc::dup2(null.as_raw_fd(), libc::STDERR_FILENO) };
+        }
+    }
+    let (held, wait) = std::sync::mpsc::channel();
+    // Never ends: the locks are held until the process exits.
+    let _ = std::thread::Builder::new()
+        .name("gooey-stdout".into())
+        .spawn(move || {
+            let _out = std::io::stdout().lock();
+            let _err = stderr_tty.then(|| std::io::stderr().lock());
+            let _ = held.send(());
+            loop {
+                std::thread::park();
+            }
+        });
+    let _ = wait.recv_timeout(WRITE_WAIT);
+    Some(tty)
 }
 
 /// The terminal's (columns, rows). WASI has no way to ask it, so a guest
@@ -90,17 +153,23 @@ pub fn size() -> Result<(u16, u16)> {
 }
 
 /// The variables besides `TERM` that `term/color.go` `colorDepthFrom`
-/// reads to choose a colour depth: `COLORTERM` and the terminals'
-/// identity variables. Each says what the terminal can draw, none holds a
-/// secret. A guest sees only the environment its host passes, so without
-/// them a 24-bit terminal draws in 256 colours. The test
-/// `color_env_names_every_variable_color_go_reads` keeps this list in step
-/// with that file.
-pub const COLOR_ENV: &[&str] = &[
-    "COLORTERM",
-    "TERM_PROGRAM",
-    "LC_TERMINAL",
-    "VTE_VERSION",
+/// reads to choose a colour depth, split by what the guest needs of each.
+/// A guest sees only the environment its host passes, so without them a
+/// 24-bit terminal draws in 256 colours. The test
+/// `color_env_names_every_variable_color_go_reads` keeps the two lists
+/// together covering that file.
+///
+/// Variables whose value is the capability: `color.go` compares the value
+/// (`COLORTERM` to truecolor or 24bit, `TERM_PROGRAM` to a terminal name,
+/// `LC_TERMINAL` to iTerm2, `VTE_VERSION` to a number). The value names a
+/// terminal or a version, never a path or an identifier.
+pub const VALUE_ENV: &[&str] = &["COLORTERM", "TERM_PROGRAM", "LC_TERMINAL", "VTE_VERSION"];
+
+/// Variables whose presence is the capability: `color.go` only checks that
+/// each is not empty. Their values are paths, sockets or identifiers (the
+/// user's runtime directory, an install path under `$HOME`, a session
+/// GUID), so the guest gets `"1"`, never the host's value.
+pub const PRESENCE_ENV: &[&str] = &[
     "WT_SESSION",
     "KITTY_WINDOW_ID",
     "ALACRITTY_SOCKET",
@@ -110,13 +179,19 @@ pub const COLOR_ENV: &[&str] = &[
     "GHOSTTY_RESOURCES_DIR",
 ];
 
-/// The [`COLOR_ENV`] variables that `get` finds, in that order, for a
-/// guest's environment.
+/// What the guest's environment gets for the colour variables that `get`
+/// finds: [`VALUE_ENV`] with their values, then [`PRESENCE_ENV`] as `"1"`.
+/// A variable that is set but empty is not forwarded: `color.go` treats it
+/// as absent.
 pub fn color_env(get: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
-    COLOR_ENV
+    let values = VALUE_ENV
         .iter()
-        .filter_map(|k| get(k).map(|v| (k.to_string(), v)))
-        .collect()
+        .filter_map(|k| get(k).map(|v| (k.to_string(), v)));
+    let presence = PRESENCE_ENV
+        .iter()
+        .filter(|k| get(k).is_some_and(|v| !v.is_empty()))
+        .map(|k| (k.to_string(), "1".to_string()));
+    values.chain(presence).collect()
 }
 
 /// What a process grant needs: the handoff for
@@ -260,25 +335,61 @@ mod tests {
         for part in src.split('"').skip(1).step_by(2) {
             let is_name =
                 part.len() > 1 && part.chars().all(|c| c.is_ascii_uppercase() || c == '_');
-            if is_name && part != "TERM" && part != "RGB" && !COLOR_ENV.contains(&part) {
+            if is_name
+                && part != "TERM"
+                && part != "RGB"
+                && !VALUE_ENV.contains(&part)
+                && !PRESENCE_ENV.contains(&part)
+            {
                 missing.push(part);
             }
         }
-        assert!(missing.is_empty(), "COLOR_ENV lacks {missing:?}");
+        assert!(
+            missing.is_empty(),
+            "VALUE_ENV and PRESENCE_ENV lack {missing:?}"
+        );
+    }
+
+    #[test]
+    fn color_env_never_forwards_an_identity_value() {
+        let sentinel = "/run/user/1000/SENTINEL";
+        let env = color_env(|_| Some(sentinel.to_string()));
+        for k in PRESENCE_ENV {
+            let (_, v) = env.iter().find(|(n, _)| n == k).expect("forwarded");
+            assert!(!v.contains("SENTINEL"), "{k} forwards the host's value");
+            assert!(
+                env.contains(&(k.to_string(), "1".to_string())),
+                "{k} is not forwarded as a presence marker"
+            );
+        }
+    }
+
+    #[test]
+    fn color_env_forwards_capability_values() {
+        let env = color_env(|k| match k {
+            "COLORTERM" => Some("truecolor".into()),
+            "TERM_PROGRAM" => Some("iTerm.app".into()),
+            "LC_TERMINAL" => Some("iTerm2".into()),
+            "VTE_VERSION" => Some("7600".into()),
+            _ => None,
+        });
+        assert_eq!(env.len(), 4);
+        assert!(env.contains(&("VTE_VERSION".to_string(), "7600".to_string())));
+        assert!(env.contains(&("TERM_PROGRAM".to_string(), "iTerm.app".to_string())));
     }
 
     #[test]
     fn color_env_passes_only_what_is_set() {
         let env = color_env(|k| match k {
             "COLORTERM" => Some("truecolor".into()),
-            "WT_SESSION" => Some("x".into()),
+            "WT_SESSION" => Some("{guid}".into()),
             _ => None,
         });
         assert_eq!(
             env,
             vec![
                 ("COLORTERM".to_string(), "truecolor".to_string()),
-                ("WT_SESSION".to_string(), "x".to_string()),
+                ("WT_SESSION".to_string(), "1".to_string()),
             ]
         );
     }
