@@ -570,6 +570,9 @@ the first `/`, the path the rest):
 5. The path does not match
    `^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`:
    `repository "<name>" is not lowercase segments of letters and digits joined by "/", with ".", "_" or "-" inside a segment`.
+6. The path is longer than 255 bytes or has more than 16 segments (the
+   limits `gooey-registry` serves; Ruling 9):
+   `repository "<name>" is longer than 255 bytes or 16 segments`.
 
 `markup/testdata/gooey-sources.json` holds the cases, good and bad, each
 bad one with its reason.
