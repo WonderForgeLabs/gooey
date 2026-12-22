@@ -137,7 +137,9 @@ tree fixtures from the sample documents; the renderer's tests read them.
   window), or `{"pick": {"engine": "web", "always": true}}` or
   `{"cancel": {}}` (the picker).
 - The page loads from a custom protocol (`gooey://app/`), never from the
-  network; it has no other origin to reach.
+  network; it has no other origin to reach. On Windows wry serves a custom
+  protocol under `http://gooey.app/` (WebView2 takes no other scheme for
+  it), which is the same handler in the same process, not the network.
 
 ## Surface 4: the Rust APIs
 

@@ -14,7 +14,7 @@
 
 - The surfaces in the spec (the WIT `view` interface, `gooey.view.v0`, the page IPC, the Rust APIs, the command line, the registry keys and XDG files) are fixed; a task that needs one changed stops and reports, and does not change it.
 - Every binary is standalone (owner, 2026-12-21): the player and the page embedded; `+crt-static` on Windows (MSVC, via cargo-xwin) and on the console-only musl build. The Linux desktop build links WebKitGTK dynamically, the one stated exception.
-- The page loads only from the `gooey://` custom protocol; it reaches no network.
+- The page loads only from the `gooey://` custom protocol (`http://gooey.app/` on Windows, wry's form of it there); it reaches no network.
 - A double-clicked document gets the same grants as a shell run without flags: read-only `/`, no processes, no network (runner design §5). The picker shows no grant controls.
 - Standard Go, never patched; the workspace is Go 1.27.1 (ADR-001 Consequences).
 - Gooey's CLAUDE.md rules for code, tests and docs; commits end with `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`.
