@@ -329,8 +329,10 @@ func (s *Screen) DecoderErr() error { return s.decErr }
 
 // Detect probes the terminal for graphics capabilities. It must run on a
 // real tty. Strategy: send a Kitty graphics query, a cell-size query
-// (XTWINOPS 16), and DA1 — terminals answer DA1 unconditionally, so it
-// acts as the terminator; anything that arrived before it is parsed.
+// (XTWINOPS 16), XTGETTCAP (the RGB/Tc color capability), XTVERSION (the
+// terminal's name, which tells tmux apart), and DA1 — terminals answer DA1
+// unconditionally, so it acts as the terminator; anything that arrived
+// before it is parsed.
 func (s *Screen) Detect() (Caps, error) {
 	caps := Caps{}
 	caps.Cols, caps.Rows = s.Size()
@@ -353,7 +355,8 @@ func (s *Screen) Detect() (Caps, error) {
 	defer s.control(func(fd int) error { return term.Restore(fd, st) })
 
 	// Kitty query (tiny 1×1 RGB transmit, q=1 → responds if supported),
-	// then cell size, then DA1 terminator.
+	// then cell size, then XTGETTCAP (color), then XTVERSION (tmux
+	// check), then DA1 terminator.
 	fmt.Fprint(s.tty, "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\")
 	fmt.Fprint(s.tty, "\x1b[16t")
 	fmt.Fprint(s.tty, xtgettcapQuery)
