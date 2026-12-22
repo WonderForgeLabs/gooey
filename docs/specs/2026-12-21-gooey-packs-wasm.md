@@ -1,10 +1,12 @@
 # Packs as WASM packages, milestone 1: `str` and `sets`
 
-Date: 2026-12-21. Status: contract, for the owner's approval. Epic: #633.
-Stacked on the `gooey` runner (PR #659). The design it builds on is
+Date: 2026-12-21. Status: contract, round 2 (after contract review 1), for
+the owner's approval. Epic: #633. Stacked on the `gooey` runner (PR #659).
+The design it builds on is
 `docs/specs/2026-12-21-packages-and-wasm-functions.md` (§3 the document,
-§5–§6 packs are components and the host keeps every rule, §12 the
-function contract). The plan is `docs/plans/2026-12-21-gooey-packs-wasm.md`.
+§5–§6 packs are components and the host keeps every rule, §7 policy, §12
+the function contract). The plan is
+`docs/plans/2026-12-21-gooey-packs-wasm.md`.
 
 This document is the contract: every surface between the parts is stated
 here once, before any task starts, so that tasks that run in parallel
@@ -16,7 +18,8 @@ The owner's direction:
 
 - 2026-12-21: "start building the packs as packages in wasm also"; earlier
   the same day, "we want packs via wasm is really what we want", and
-  "allowlist and policy belong to the host".
+  "allowlist and policy belong to the host"; on policy, "for the
+  policies, we should use OPA" (packages design §7).
 - 2026-12-21, on the method: "why not do it properly?" The answer is this
   contract: all surfaces first, then tasks with disjoint files.
 
@@ -34,23 +37,62 @@ The controller's calls, on that direction (not reopened here):
   player calls to reach packs, `gooey:host/packs` (§5); `<Gooey.Packages>`
   in the document (§6); the Rust host loads, limits and calls each pack
   (§7); CI builds the packs and runs the parity tests (§9).
-- Stacked on PR #659. The Web engine branch (`feat/gooey-web`) adds
-  `gooey:host/view` to `hosts/wit/world.wit`; this change is additive
-  (a new file and one line in `world player`), so the two merge.
 
-Calls made in this contract, each with what it costs if it is wrong:
+The rulings on the first draft (2026-12-21):
+
+1. **Pure WASM packs load by default.** A pack whose imports are only the
+   WASI runtime set, under fuel, the memory cap and a clock that never
+   waits, loads with no flag; any other import is a load error until the
+   host grants it. Such a pack can reach nothing. Cost if wrong: an
+   opt-in flag later.
+2. **A `wasm` `<Package>` whose `Id` is a native pack's URI is a load
+   error**, not a shadow: a document must not swap a trusted pack for a
+   lookalike (§6.2). Cost if wrong: authors rename an `Id`.
+3. **100,000,000 fuel per call**, about 10 ms of a tight loop (§2). That
+   bound holds for wasm code; host work inside a call is bounded by §7.4's
+   other limits instead. Cost if wrong: one constant.
+4. **Milestone 2 grants go through OPA from the start** (Rego compiled to
+   WASM, run in the host's wasmtime). Milestone 1's `PackPolicy` is the v0
+   grant only. Cost if wrong: a milestone 2 design change.
+5. **Round 2 choices:** `describe` is read through a raw list type with
+   its count and lengths checked before anything is copied, and the WIT
+   stays typed (§7.4); every gap, contradiction and safety finding of
+   review 1 is fixed as the reviewer worded it; the plan's cross-task
+   test moves to the integration task; each task owns its own plan
+   section and Review Focus rows; and `feat/gooey-packs` rebases onto
+   `feat/gooey-web` (below). Cost if wrong: a rebase the other way.
+
+**Merge order with the Web engine (Ruling 5).** `feat/gooey-web` also
+changes the host. After the Web engine integrates, `feat/gooey-packs`
+rebases onto it and re-applies its own linker line and fields. Measured
+in review 1 (`git merge-file` of the two branches): these merge cleanly:
+`hosts/wit/world.wit` (the result is `import packs; import process;
+import view;`) and `hosts/player/wit/**` (re-run `hosts/player/build.sh`
+after the rebase; CI's bindings check catches drift). These conflict,
+and the rebase re-applies this branch's part by hand:
+`hosts/rust/gooey-host/src/player.rs` (both replace the world's
+`add_to_linker` with per-interface linking and both add `PlayerOptions`
+and `PlayerState` fields), `hosts/rust/gooey-host/src/lib.rs`,
+`hosts/rust/gooey-host/Cargo.toml`, `hosts/rust/Cargo.toml`,
+`hosts/rust/Cargo.lock`, `hosts/rust/gooey/src/main.rs`,
+`hosts/rust/gooey-host/tests/player.rs` (every `PlayerOptions` literal),
+`hosts/README.md`, and
+`hosts/player/wit/exports/export_wasi_cli_run/run.go` (`--snapshot`
+beside the Web branch's `--view`, one usage string, and `--view` passes
+the new host argument to `load.Document`).
+
+The drafter's calls, each with what it costs if it is wrong:
 
 | Call | Why | Cost if wrong |
 |---|---|---|
-| Lists and records cross as `json(string)`, not as a WIT tree | WIT has no recursive types (measured, §2); JSON is already Gooey's wire spelling of `any` (`control.v1` `TypedValue.any_json`) and what `http` mode will send | A pack that returns a record pays one JSON encode and decode; a later typed tree is a `gooey:pack@0.2.0` |
-| In milestone 1 the player sends every argument as `text`, rendered by `markup.Arg.String` | That is the rendering every native pack sees, so parity holds by construction | A pack that wants a typed argument waits for a later contract version that declares parameter kinds |
+| Lists and records cross as `json(string)`, not as a WIT tree | WIT has no recursive types (measured, §2); JSON is already Gooey's wire spelling of `any` (`control.v1` `TypedValue.any_json`) and what `http` mode will send | A pack that returns a record pays one JSON encode and decode; a typed tree later is a `gooey:pack@0.2.0` |
+| In milestone 1 the player sends every argument as `text`, from `Arg.String` | The rendering every native pack sees, so parity holds by construction (with one exception, §4) | A pack that wants a typed argument waits for a contract version that declares parameter kinds |
 | A value or event result reaching markup must be `text` | Markup's value providers return a `*prop.Property[string]` and `Target.Deliver` takes a string | A pack cannot yet feed a typed property; the other kinds are carried but rendered as an error (§4) |
-| The host reads the pack file, not the player | The grant stays in the host: it decides which files a pack may come from, and the player cannot hand it bytes it built | The host must resolve `Source` against the document's directory itself (§7.2) |
-| A `Mode="wasm"` package whose `Id` is a native pack's URI replaces the native provider for that document | "The body never changes when a package moves" (packages design §3): `xmlns:str="gooey.dev/handlers/str"` runs natively without the entry and as WASM with it. A pack imports nothing, so replacing a native capability gains it nothing | A document can shadow a native namespace on purpose; two entries with one `Id` are still a load error |
-| Fuel, not epochs, bounds a call | Deterministic: a looping fixture fails the same way on every machine, so the tests need no timing. Fuel is enabled on a pack-only engine, so the player pays nothing | Fuel is wasm instructions, not wall time; §7.4 closes the one gap that measured (sleep) |
-| A pack's clock never waits: `subscribe-duration` and `subscribe-instant` return a pollable that is ready at once | Measured: `time.Sleep` in a pack blocks the player for the whole sleep and uses almost no fuel (§2) | A pack that sleeps on purpose spins to its fuel limit instead; no pure pack needs to wait |
-| After a trap the host discards the instance and starts a new one at the next call | Measured: a trapped component instance refuses every later call ("cannot enter component instance"); a new one from the pre-instantiated component took 0.2–1 ms | A pack that keeps trapping costs a fresh start per call; packs are pure, so no state is lost |
-| WASM packages are allowed by default, with no imports | A pack can only compute inside its fuel and memory caps, as markup itself can | A host that wants none sets `PackPolicy.wasm` to `false` (§7.1) |
+| The pack contract is `describe`, `check` and `call` | `check` runs a site's load-time validation inside the pack, so a load error reads the same natively and through WASM | One export beyond §12's `call` |
+| The host reads the pack file, not the player | The grant stays in the host: it decides which files a pack may come from, and the player cannot hand it bytes it built | The host resolves `Source` itself (§7.2) |
+| Fuel, not epochs, is the main bound of a call | Deterministic: a looping fixture fails the same way on every machine, so the tests need no timing. An epoch deadline is only the wall-clock backstop (§7.4) | Fuel counts wasm instructions only; §7.4 bounds host work separately |
+| A pack's clock never waits | Measured: `time.Sleep` in a pack blocks the player for the whole sleep on almost no fuel (§2) | A pack that sleeps on purpose spins to its fuel limit instead; no pure pack needs to wait |
+| After a trap the host starts a new instance at the next call, up to `failures` times | Measured: a trapped instance refuses every later call; a new one took 0.2–1 ms | A pack that keeps failing is disabled for the run (§7.4) |
 | Pack WIT lives in `hosts/wit/deps/gooey-pack/` | wit-parser resolves another package only from `deps/`; one file serves the player's `use`, the pack build and both `bindgen!` calls (measured, §2) | The directory holds first-party WIT beside copied WASI WIT; its header says which it is |
 
 ## 2. Measured facts
@@ -65,20 +107,21 @@ world in §3, and called them from a wasmtime 52 Rust host.
 
 - **componentize-go accepts the §3 WIT whole:** a variant of eight cases
   with a record and a `list<u8>` payload, a variant inside a variant, an
-  enum (in an earlier draft), a flags type, records, `result<_, E>`, and a type-only
-  interface `use`d from another interface. No feature was refused. WIT
-  itself refuses a recursive type: wasm-tools says "type `value` depends
-  on itself" for `variant value { text(string), items(list<value>) }`.
-  An interface and a world may not share a name ("duplicate item named
-  `pack`"), hence `interface functions` in `world pack`.
+  enum (in an earlier draft), a flags type, records, `result<_, E>`, and a
+  type-only interface `use`d from another package. No feature was
+  refused. WIT itself refuses a recursive type: wasm-tools says "type
+  `value` depends on itself" for `variant value { text(string),
+  items(list<value>) }`. An interface and a world may not share a name
+  ("duplicate item named `pack`"), hence `interface functions` in `world
+  pack`.
 - **Sizes** (built with `GOFLAGS=-trimpath -buildvcs=false`): `str`
   2,797,920 bytes (797,584 with `gzip -9`); the `sets` slice 3,221,344
   bytes (915,770 gzipped). Importing the root `gooey` package costs a
   pack about 0.4 MB over one that imports only `render`. Two clean builds
   of `str` on one machine gave the same sha256. Without `-trimpath` the
-  component holds absolute module-cache and toolchain paths; with it,
-  the build info still names the replaced module's directory, so digests
-  can differ between checkouts. Cross-machine reproducibility is not
+  component holds absolute module-cache and toolchain paths; with it, the
+  build info still names the replaced module's directory, so digests can
+  differ between checkouts. Cross-machine reproducibility is not
   measured.
 - **What a Go pack imports:** `gooey:pack/types@0.1.0` (type-only) and,
   from the Go runtime, `wasi:cli/{environment, exit, stdin, stdout,
@@ -92,7 +135,8 @@ world in §3, and called them from a wasmtime 52 Rust host.
   0.65–1.14 million fuel; a call 2–50 µs and 8,000–162,000 fuel
   (`Upper` about 25,000, the `sets` `Concat` 162,000); 1,000 `Upper` calls
   3.8 ms. A pack starts under a 4 MiB memory cap (its minimum is 42
-  pages); 2 MiB refuses it at instantiation.
+  pages); 2 MiB refuses it at instantiation ("memory minimum size of 42
+  pages exceeds memory limits").
 - **Misbehaviour:** a loop with 100,000,000 fuel stops with
   `Trap::OutOfFuel` after 10.4 ms. A Go panic prints `panic: …` on the
   pack's stderr and ends in `Trap::UnreachableCodeReached`, not an exit.
@@ -111,9 +155,27 @@ world in §3, and called them from a wasmtime 52 Rust host.
   (`-w gooey:pack/pack@0.1.0`) from `hosts/wit`'s layout, and generates
   the player's `gooey:host/packs` bindings (`Load`, `Check`, `Call`).
 - The runner design's earlier measurement (a Rust pack behind a Go
-  player, 2026-12-21, `docs/specs/2026-12-21-gooey-runner-design.md`
-  §4.3 on PR #651) proved the bridge itself: the player imports a
-  function interface and the host serves it by calling the pack.
+  player, `docs/specs/2026-12-21-gooey-runner-design.md` §4.3 on PR #651)
+  proved the bridge itself: the player imports a function interface and
+  the host serves it by calling the pack. A trap in a pack inside the
+  player's host call is not measured; the plan's integration task tests
+  it.
+
+Facts read from source in review 1 (wasmtime 52 and wasmtime-wasi 52),
+which §4 and §7 rely on: wasmtime decodes every lifted string with
+`str::from_utf8` (`runtime/component/func/typed.rs`, `decode_utf8`), and
+the Go bindings lower strings unchecked; lifting a `list` or `string` into
+a Rust `Vec`/`String` copies every element, with no aggregate limit; the
+default `ResourceLimiter`/`StoreLimits` allow 10,000 instances, memories
+and tables per store and cap each memory separately
+(`runtime/limits.rs`); wasmtime-wasi's random source returns up to 64 MiB
+per call unless `WasiCtxBuilder::max_random_size` lowers it (`ctx.rs`);
+`MemoryOutputPipe` traps a write past its capacity and reports `Closed`
+when full (`p2/pipe.rs`); the guest's bulk-memory instructions are
+charged fuel per byte but host functions are not charged
+(wasmtime-environ 52 `tunables.rs`); the default `max_wasm_stack` is
+512 KiB (`config.rs`); the default features include GC, threads and stack
+switching.
 
 ## 3. Surface 1: the `gooey:pack` WIT package
 
@@ -183,27 +245,32 @@ world pack {
 }
 ```
 
-Rules every pack keeps:
+Rules every pack keeps (the host checks the first four, §7.4):
 
-- `describe` names follow markup's function grammar,
-  `[A-Za-z_][A-Za-z0-9_]*`, are unique, and each has at least one
-  position.
+- `describe` lists at least one function and at most `functions`
+  (§7.1).
+- Each name follows markup's function grammar, `[A-Za-z_][A-Za-z0-9_]*`,
+  is at most `name_bytes` long, and is unique.
+- Each function has at least one position.
+- Every string a pack returns is valid UTF-8.
 - `check` is the whole of a site's load-time validation. A site whose
   `check` passed may still get `failed` from `call`, which renders as a
   value (§4), never as a load error.
-- `call` gets exactly as many arguments as the site wrote. A pack does
-  not keep state between calls that changes a result: the host may
-  start a new instance at any call (§7.4).
-- The export name carries the version (`gooey:pack/functions@0.1.0`). A
-  pack built for another version fails to load with `invalid` (§6.2).
+- `call` gets exactly as many arguments as the site wrote. A pack keeps no
+  state between calls that changes a result: the host may start a new
+  instance at any call (§7.4).
 
 ## 4. Surface 2: values and errors
 
 **Into a pack (milestone 1).** At load, each argument becomes an
 `arg-shape`: `literal(text)` for a backtick literal, `bound(path)` for a
-`.Path`. At a call, each argument becomes `text(Arg.String())`, read on
-the UI goroutine. Every argument is read before the call, so a pack
-cannot drop a dependency by not reading one.
+`.Path`. At a call, each argument becomes
+`text(strings.ToValidUTF8(Arg.String(), "�"))`, read on the UI
+goroutine before the call, so a pack cannot drop a dependency by not
+reading one. The `ToValidUTF8` is the one difference from native: a
+lifted string that is not UTF-8 is an error in wasmtime, and a bound
+value can hold anything (an `fs:Read` of a binary file). No parity case
+holds invalid UTF-8.
 
 **Out of a pack.** A `text` result is the value (value position) or what
 `Target.Deliver` sets (event position). Any other case is a failure in
@@ -214,7 +281,7 @@ milestone 1.
 | Gooey (Go) | `value` case |
 |---|---|
 | `string` | `text` |
-| `int` | `int` (s64; outside Go's `int` range is `bad-arguments`) |
+| `int` | `int` (s64; Go's `int` is 64 bits on wasm) |
 | `bool` | `boolean` |
 | `float64` | `float` |
 | `time.Duration` | `duration` (nanoseconds) |
@@ -222,10 +289,17 @@ milestone 1.
 | `any` (lists, records, maps) | `json` (UTF-8 JSON) |
 | encoded image bytes | `image` |
 
+Neither the host nor the player parses or validates `json` in
+milestone 1. It has `control.v1` `any_json`'s fidelity: nested values
+lose their Gooey kinds (a duration is a number), and NaN and the
+infinities do not cross. Milestone 2 decodes it with `UseNumber`.
+
 **What a failure looks like.** A failure at load is a load error; a
 failure at a call is a value, the text `ERROR: <prefix>:<Fn>: <message>`,
 the same "ERROR: …" convention `handlers/net` and `handlers/fs` deliver.
-The player's `<message>` for each failure:
+A failed value is cached like any computed: it is evaluated again when an
+argument changes, so a site with no bound argument does not retry. That
+is intended; a reload retries. The player's `<message>` for each failure:
 
 | Failure | At load (`check`) | At a call (`call`) |
 |---|---|---|
@@ -233,6 +307,9 @@ The player's `<message>` for each failure:
 | `trapped(m)` | `package "<id>": the pack trapped: m` | `the pack trapped: m` |
 | `out-of-fuel` | `package "<id>": the pack ran past its fuel limit` | `the pack ran past its fuel limit` |
 | `out-of-memory` | `package "<id>": the pack ran past its memory limit` | `the pack ran past its memory limit` |
+| `timed-out` | `package "<id>": the pack ran past its time limit` | `the pack ran past its time limit` |
+| `result-too-large(m)` | | `m` |
+| `disabled(m)` | `m` | `m` |
 | `not-loaded(id)` | `package "<id>" is not loaded` | `package "<id>" is not loaded` |
 | a result that is not `text` | | `the pack returned <case>; markup takes text` |
 
@@ -242,10 +319,16 @@ provider's (`markup: {{str:Pad …}}: Pad width must be a backtick
 literal, not .W — …`), so a pack's own message reads the same natively and
 through WASM.
 
-`trapped`'s message, from the host: wasmtime's trap text, then, when the
-pack wrote to stderr during that call, `; stderr: ` and the first
-non-empty line it wrote (a Go panic's `panic: …` line). A pack that calls
-`exit` is `trapped("exited with code <n>")`.
+**The host's strings.** A trap message is the `Display` of the `Trap`
+that `downcast_ref::<Trap>()` finds in wasmtime's error, or else the
+error's top-level message (an invalid UTF-8 string from the pack is such
+an error); the pack engine has `wasm_backtrace(false)`, so neither holds
+a backtrace. When the pack wrote to stderr during that call, `; stderr: `
+and the first non-empty line it wrote follow (a Go panic's `panic: …`
+line). A pack that calls `exit` is `trapped("exited with code <n>")`.
+Every message the host passes on (a pack's `call-error` text, a trap
+message, a stderr line) is cut to at most `message_bytes` bytes at a
+UTF-8 boundary, with `…` appended when cut.
 
 ## 5. Surface 3: the host interface the player calls
 
@@ -263,15 +346,18 @@ interface packs {
 
   /// Why `load` loaded nothing.
   variant load-error {
-    /// The host's policy does not allow this package.
+    /// The host's policy does not allow this package, or its source.
     refused(string),
-    /// No file at Source in the document's directory.
+    /// No file at source.
     not-found(string),
     digest-mismatch(digest-mismatch),
-    /// The component imports an interface the host does not grant a pack.
+    /// The component imports an interface the host does not grant a
+    /// pack: its name, with its version.
     forbidden-import(string),
-    /// Too large, not a component, not a gooey:pack@0.1.0 pack, a bad
-    /// describe, or an id already loaded.
+    /// A bad digest, too many packages, not a regular file, too large,
+    /// not a component, a feature the host turns off, another contract
+    /// version, no gooey:pack/functions@0.1.0 export, too little memory
+    /// to start, a bad describe, or an id already loaded.
     invalid(string),
     /// It trapped while starting or in describe.
     trapped(string),
@@ -286,11 +372,18 @@ interface packs {
     out-of-fuel,
     out-of-memory,
     not-loaded(string),
+    /// The call ran past the host's wall-clock deadline.
+    timed-out,
+    /// The result is larger than the host takes.
+    result-too-large(string),
+    /// The pack failed too often; the host no longer runs it.
+    disabled(string),
   }
 
-  /// Loads the pack at source (a path relative to the document's
-  /// directory), checks its sha256 against digest ("sha256:" and 64
-  /// lowercase hex digits), and returns what it defines.
+  /// Loads the pack at source, a slash-separated path relative to the
+  /// player's root (its `/`), checks its sha256 against digest
+  /// ("sha256:" and 64 lowercase hex digits), and returns what it
+  /// defines.
   load: func(id: string, source: string, digest: string) -> result<list<function-info>, load-error>;
   check: func(id: string, name: string, args: list<arg-shape>) -> result<_, call-failure>;
   call: func(id: string, name: string, args: list<value>) -> result<value, call-failure>;
@@ -298,21 +391,30 @@ interface packs {
 ```
 
 `hosts/wit/world.wit` gains one line, `import packs;`, as the first line
-of `world player`, above `import process;`. A package is named by its
-document `Id` in every call; the host keeps one loaded pack per `Id`.
+of `world player`, above `import process;` (§1's merge order). A package
+is named by its document `Id` in every call; the host keeps one loaded
+pack per `Id`.
 
 The player's load error for a failed `load` is `package "<id>"
-(<source>): <message>`, where `<message>` is the case's string, and for
-`digest-mismatch` is `<source> has digest <actual>; the document says
-<declared>`.
+(<Source>): <message>`, where `<Source>` is the document's attribute and
+`<message>` is:
+
+| Case | `<message>` |
+|---|---|
+| `refused(m)`, `not-found(m)`, `invalid(m)` | `m` |
+| `digest-mismatch` | `<source> has digest <actual>; the document says <declared>` |
+| `forbidden-import(name)` | `<source> imports <name>, which this host does not grant a pack` |
+| `trapped(m)` | `the pack trapped while starting: m` |
+
+Here `<source>` is the path the player passed to `load`.
 
 ## 6. Surface 4: `<Gooey.Packages>` in the document
 
 ```xml
-<Gooey xmlns:str="gooey.dev/handlers/str"
+<Gooey xmlns:str="gooey.dev/packs/str"
        xmlns:sets="gooey.dev/handlers/sets">
   <Gooey.Packages>
-    <Package Id="gooey.dev/handlers/str" Mode="wasm"
+    <Package Id="gooey.dev/packs/str" Mode="wasm"
              Source="packs/str.wasm" Digest="sha256:…"/>
     <Package Id="gooey.dev/handlers/sets" Mode="native"/>
   </Gooey.Packages>
@@ -320,37 +422,53 @@ The player's load error for a failed `load` is `package "<id>"
 </Gooey>
 ```
 
+The body is unchanged when a package moves from native to WASM; the
+`xmlns` value and the entry change (Ruling 2). `gooey.dev/packs/str` and
+`gooey.dev/packs/sets` are the Ids this repo's tests and samples give the
+WASM builds of `str` and `sets`; a document may choose any Id outside the
+reserved prefixes.
+
 ### 6.1 What markup accepts
 
 - `<Gooey.Packages>` is a property element of the top-level page's root.
   It takes no attributes in milestone 1 and holds `<Package>` elements
-  only.
+  only; whitespace between them is ignored, other text is an error.
 - `<Package>` attributes: `Id` (required; the `xmlns` value that names
   the package), `Mode` (`native` or `wasm`; default `native`), `Source`
   and `Digest` (both required for `wasm`, refused for `native`). Each is
-  a literal. No child elements.
+  a literal. No child elements and no text.
 - `Source` in milestone 1 is a path relative to the document's
-  directory: `fs.ValidPath` holds, it is not `.`, and it names no
-  scheme. `Digest` is `sha256:` and 64 lowercase hex digits.
-- A `native` entry changes nothing: the prefix resolves to the host's
-  registered provider, as with no entry.
+  directory: `fs.ValidPath` holds, it is not `.`, and it does not start
+  with a scheme (`^[a-z][a-z0-9+.-]*:`). `Digest` is `sha256:` and 64
+  lowercase hex digits.
+- A `wasm` entry's `Id` may not start with a reserved prefix,
+  `gooey.dev/handlers/` or `wonderforge.io/gooey/` (Ruling 2's static
+  half; the dynamic half is in §6.2).
+- A `native` entry names a package the host registered as a native
+  provider, in either registry; with one, it changes nothing.
+- The check that an `Id` is named by an `xmlns:` reads the page only.
+  An include or a control reaches a page-declared WASM package through
+  its own `xmlns:` declaration: the registries are process-wide.
 - A document with no `<Gooey.Packages>` builds exactly as before.
 
 The reader is `markup.Packages(src)`, returning one `PackageDecl{ID,
 Mode, Source, Digest}` per entry in document order (no build, no
-context, the same shape as `markup.Declarations`). The build validates
-the block again and, for each `wasm` entry, requires its `Id` in the new
-`Context.LoadedPackages` set, which a host that loaded the package fills
-in.
+context, the same shape as `markup.Declarations`). It applies every rule
+above that needs no registry. The build applies them again, checks each
+`native` entry against the registries, and requires each `wasm` entry's
+`Id` in `Context.LoadedPackages`, the set a host that loaded the package
+fills in.
 
 ### 6.2 What loads, and every load error
 
-The player reads the block before it builds the page. For each `wasm`
-entry it calls `packs.load(id, source, digest)`, then registers a markup
-provider for `Id`: a value provider when any function lists `value`, a
-handler provider when any lists `event`. It removes any native provider
-for `Id` from both registries, so the pack owns the URI for this
-process. A call site runs `packs.check` at load; a value site becomes a
+The player reads the block before it builds the page (§8.4 gives the
+order). Before any `load`, it refuses a `wasm` entry whose `Id` has a
+provider in either registry (Ruling 2's dynamic half: the player does not
+register every native pack, so the static prefixes in §6.1 cover the
+rest). For each `wasm` entry it then calls `packs.load(id, source,
+digest)` and registers a markup provider for `Id`: a value provider when
+any function lists `value`, a handler provider when any lists `event`. A
+call site runs `packs.check` at load; a value site becomes a
 `prop.NewComputed` that reads every argument and runs `packs.call`; an
 event site becomes a command that does the same when the event fires and
 delivers the text to its target.
@@ -361,43 +479,56 @@ Load errors from markup (each prefixed `markup: `):
 |---|---|
 | An attribute on `<Gooey.Packages>` (`Discovery`, `DefaultMode`, …) | `<Gooey.Packages> takes no attributes in this version, got <Name>; list each package in a <Package> element` |
 | A child other than `<Package>` | `<Gooey.Packages> holds <Package> elements only, got <<Name>>` |
+| Text other than whitespace in `<Gooey.Packages>` | `<Gooey.Packages> holds <Package> elements only, got text "<text>"` |
 | `<Gooey.Packages>` in a control or include file | `<Gooey.Packages> belongs to the page; a control or include may not declare packages` |
 | `<Package>` with no `Id` | `<Package> needs an Id` |
 | Two entries with one `Id` | `<Package Id="<id>"> is declared twice` |
-| An `Id` that no `xmlns:` in the document names | `<Package Id="<id>"> is declared, but no xmlns: in this document names it` |
+| An `Id` that no `xmlns:` in the page names | `<Package Id="<id>"> is declared, but no xmlns: in this document names it` |
 | `Mode` of `http`, `serve` or `temporal` | `<Package Id="<id>" Mode="<mode>">: mode <mode> is not supported yet; this version runs native and wasm packages` |
 | Any other `Mode` | `<Package Id="<id>" Mode="<mode>">: the modes are native and wasm` |
 | An attribute other than the four (`Endpoint`, …) | `<Package Id="<id>"> does not accept the attribute <Name>` |
 | A child element (`<Package.Configuration>`, …) | `<Package Id="<id>"> takes no child elements in this version, got <<Name>>` |
+| Text other than whitespace in `<Package>` | `<Package Id="<id>"> takes no text` |
 | A `{{…}}` in an attribute | `<Package Id="<id>"> <Name> is read once, at load, and must be a literal` |
 | `wasm` without `Source` or `Digest` | `<Package Id="<id>" Mode="wasm"> needs Source and Digest` |
 | `native` with `Source` or `Digest` | `<Package Id="<id>" Mode="native"> takes no Source or Digest: a native package is the host's own` |
-| `Source` with `://` | `<Package Id="<id>">: Source "<s>": only a file beside the document is supported in this version` |
+| A `native` entry the host has no native provider for | `<Package Id="<id>" Mode="native">: this host has no native package <id>` |
+| A `wasm` `Id` under a reserved prefix | `<Package Id="<id>" Mode="wasm">: <id> is a native package of this host; a WASM package needs an Id of its own` |
+| `Source` starting with a scheme | `<Package Id="<id>">: Source "<s>": only a file beside the document is supported in this version` |
 | Any other bad `Source` (absolute, `..`, empty, `.`) | `<Package Id="<id>">: Source "<s>" must be a path relative to the document's directory, with no ".."` |
 | A bad `Digest` | `<Package Id="<id>">: Digest "<d>" must be sha256: and 64 lowercase hex digits` |
 | A `wasm` entry the host did not load | `<Package Id="<id>" Mode="wasm">: this host does not load WASM packages` |
 
-Load errors from the host (§5 `load-error`, with the player's wrapper):
+Load errors from the host (§5 `load-error`, in §7.2's order; the player
+wraps each as §5 says):
 
 | Input | Case and string |
 |---|---|
 | The host's policy refuses WASM packs | `refused("this host does not grant WASM packages")` |
-| `Source` leads outside the document's directory (a `..` after normalising, or a symlink out) | `refused("<source>: a pack's Source must name a file inside the document's directory")` |
+| More than `packages` loads in one run | `invalid("a document may load at most <n> WASM packages")` |
+| `digest` is not `sha256:` and 64 lowercase hex digits | `invalid("digest <d> must be sha256: and 64 lowercase hex digits")` |
+| `source` is not a slash-separated relative path with no empty, `.` or `..` element (a leading `/` included) | `refused("<source>: a pack's Source must be a path relative to the document's directory")` |
+| `source` leads outside the root after canonicalising (a symlink out) | `refused("<source>: a pack's Source must name a file inside the document's directory")` |
 | No such file | `not-found("<source>: no such file in the document's directory")` |
-| A directory, or unreadable | `invalid("<source>: <io error>")` |
-| Larger than the limit | `invalid("<source> is <n> bytes; a pack may be at most <limit>")` |
+| Not a regular file (a directory, a FIFO, a device) after canonicalising | `invalid("<source> is not a regular file")` |
+| Unreadable | `invalid("<source>: <io error>")` |
+| Larger than `component_bytes` | `invalid("<source> is <n> bytes; a pack may be at most <limit>")` |
 | The sha256 differs | `digest-mismatch({declared, actual})` |
 | Not a component | `invalid("<source> is not a WebAssembly component: <error>")` |
-| Imports anything outside §7.3's set | `forbidden-import("<interface name with version>")`, the first in the component's import order |
+| Needs a feature the pack engine turns off (§7.4) | `invalid("<source> is not a WebAssembly component: <error>")` (wasmtime's error names the feature) |
+| Imports `gooey:pack/…` at another version | `invalid("<source> is built for gooey:pack@<v>; this host runs gooey:pack@0.1.0")` |
+| Imports anything else outside §7.3's set | `forbidden-import("<interface name with version>")`, the first in the component's import order |
 | No `gooey:pack/functions@0.1.0` export | `invalid("<source> does not export gooey:pack/functions@0.1.0: <error>")` |
-| Traps while starting or in `describe` | `trapped("<message>")`, as §4 |
-| `describe` breaks a §3 rule | `invalid("<source>: describe: <rule>")` |
+| The limiter refuses its start | `invalid("<source> needs more memory than <limit> bytes to start")` |
+| Traps or runs out of fuel or time while starting or in `describe` | `trapped("<message>")`, as §4 |
+| `describe` breaks a §3 rule | `invalid("<source>: describe: <rule>")`, `<rule>` one of: `lists no function`; `lists <n> functions; a pack may list at most <limit>`; `a name is <n> bytes; a name may be at most <limit>`; `<name> is not a markup function name`; `<name> is listed twice`; `<name> has no position`; `a name is not UTF-8` |
 | An `Id` already loaded | `invalid("package <id> is already loaded")` |
 
-Load errors from the player's provider:
+Load errors from the player:
 
 | Input | Message |
 |---|---|
+| A `wasm` `Id` with a provider in either registry (before any `load`) | `<Package Id="<id>" Mode="wasm">: <id> is a native package of this host; a WASM package needs an Id of its own` |
 | A value site of a function that lists only `event` | `{{<p>:<Fn> …}} is in a value position, but <Fn> is an event function of package "<id>": invoke it from an event attribute` |
 | An event site of a function that lists only `value` | `<Fn> is a value function of package "<id>": write {{<p>:<Fn> …}} where a binding goes` |
 
@@ -413,20 +544,44 @@ error.
 ```rust
 // hosts/rust/gooey-host/src/packs.rs
 pub struct PackLimits {
-    /// Fuel for each check or call, and for describe.
-    pub call_fuel: u64,       // default 100_000_000
+    /// Fuel for each describe, check or call (Ruling 3).
+    pub call_fuel: u64,        // default 100_000_000
     /// Fuel for starting an instance.
-    pub start_fuel: u64,      // default 100_000_000
-    /// The most linear memory one instance may have.
-    pub memory_bytes: usize,  // default 64 << 20
+    pub start_fuel: u64,       // default 100_000_000
+    /// Wall-clock backstop for a start, describe, check or call.
+    pub call_deadline: Duration, // default 2 s
+    /// The total of all linear memories in one instance's store.
+    pub memory_bytes: usize,   // default 64 << 20
+    /// Per store: core instances, memories, tables, and elements per table.
+    pub instances: usize,      // default 64
+    pub memories: usize,       // default 8
+    pub tables: usize,         // default 16
+    pub table_elements: usize, // default 1 << 20
     /// The largest pack file the host reads.
-    pub component_bytes: u64, // default 32 << 20
-    /// How much of a pack's stderr the host keeps per instance.
-    pub stderr_bytes: usize,  // default 4096
+    pub component_bytes: u64,  // default 32 << 20
+    /// WASM packages one run may load.
+    pub packages: usize,       // default 16
+    /// Functions one describe may list, and the longest name.
+    pub functions: usize,      // default 256
+    pub name_bytes: usize,     // default 64
+    /// The largest text, json or image result.
+    pub result_bytes: usize,   // default 1 << 20
+    /// The longest message passed on (cut, not refused, §4).
+    pub message_bytes: usize,  // default 1024
+    /// The most bytes one get-random-bytes call returns.
+    pub random_bytes: u64,     // default 4096
+    /// The stderr kept per call, for trap messages.
+    pub stderr_bytes: usize,   // default 4096
+    /// Failing calls (trapped, out of fuel, out of memory, timed out)
+    /// after which the host disables a pack for the run.
+    pub failures: u32,         // default 3
 }
+/// Milestone 1's v0 grant (Ruling 4): WASM packs with the runtime
+/// imports only, or none. Milestone 2's grants are OPA decisions, not
+/// fields here.
 pub struct PackPolicy {
     /// `false` refuses every load with `load-error::refused`.
-    pub wasm: bool,           // default true
+    pub wasm: bool,            // default true (Ruling 1)
     pub limits: PackLimits,
 }
 impl Default for PackLimits { /* the defaults above */ }
@@ -436,10 +591,11 @@ impl Default for PackPolicy { /* wasm: true, limits: default */ }
 pub const RUNTIME_IMPORTS: &[&str];
 /// The type-only interface every pack imports.
 pub const TYPES_IMPORT: &str = "gooey:pack/types@0.1.0";
-/// The first import a pack may not have, or None.
-pub fn forbidden_import<'a>(imports: impl IntoIterator<Item = &'a str>) -> Option<&'a str>;
+/// Why an import list fails §7.2 step 9, or None.
+pub enum ImportProblem<'a> { OtherContract(&'a str /* the version */), Forbidden(&'a str /* the name */) }
+pub fn check_imports<'a>(imports: impl IntoIterator<Item = &'a str>) -> Option<ImportProblem<'a>>;
 
-pub struct PackHost { /* the pack engine, the root, the policy, the loaded packs */ }
+pub struct PackHost { /* the pack engine, its epoch ticker, the root, the policy, the loaded packs */ }
 impl PackHost {
     /// `root` is the host directory that is the player's `/`.
     pub fn new(root: PathBuf, policy: PackPolicy) -> wasmtime::Result<PackHost>;
@@ -454,6 +610,10 @@ impl crate::player::gooey::host::packs::Host for PackHost {
 }
 ```
 
+The `instances`, `memories`, `tables` and `table_elements` defaults are
+not measured; the plan's Task 4 checks that every built pack loads under
+them and records what each needed.
+
 `PlayerOptions` gains `pub packs: PackPolicy`; `run_player` builds a
 `PackHost` from `opts.dir` and it, keeps it in the player's store data,
 and links `gooey:host/packs` and `gooey:host/process` with their
@@ -462,37 +622,48 @@ for both a run and `--check`. The pack bindings come from
 `bindgen!({ path: "../../wit", world: "gooey:pack/pack@0.1.0", with: {
 "gooey:pack/types": crate::player::gooey::pack::types } })`, so one
 `Value` type serves both sides (§2). `lib.rs` re-exports `PackPolicy`
-and `PackLimits`. The crate gains one dependency, `sha2` 0.10 (already in
-`Cargo.lock` through wasmtime).
+and `PackLimits`. The workspace gains one dependency, `sha2 = "0.10"`
+in `hosts/rust/Cargo.toml`'s `[workspace.dependencies]` (already in
+`Cargo.lock` through wasmtime), used by `gooey-host` as
+`sha2.workspace = true`.
 
 ### 7.2 Loading
 
-In order, each step's failure being the §6.2 row:
+In order, each step's failure being the §6.2 host row:
 
 1. `policy.wasm`, else `refused`.
-2. Resolve `source`: `process::host_dir(root, "/" + source)` (which
-   refuses `..`, a root and a drive), then canonicalise it and require
-   it under the canonical root (a symlink out is refused here, as the
-   read-only preopen refuses it for the player's own reads).
-3. Read it, refusing a file over `component_bytes`; take its sha256 and
-   compare it with `digest`.
-4. Compile it with the pack engine. One compile per digest per run: a
+2. Fewer than `packages` loads so far this run.
+3. `digest` is `sha256:` and 64 lowercase hex digits.
+4. `source` is slash-separated, relative, and has no empty, `.` or `..`
+   element; then `process::host_dir(root, "/" + source)` maps it.
+5. Canonicalise it and require it under the canonical root (a symlink
+   out is refused here, as the read-only preopen refuses it for the
+   player's own reads); then require a regular file, before opening it.
+6. Read it once, through `take(component_bytes + 1)`, refusing more than
+   `component_bytes`. The bytes hashed are the bytes compiled.
+7. Take its sha256 and compare it with `digest`.
+8. Compile it with the pack engine. One compile per digest per run: a
    second package with the same digest reuses the `Component`.
-5. Walk `component_type().imports()`; `forbidden_import` refuses the
-   first name outside `RUNTIME_IMPORTS` (compared without the version,
-   so any `wasi:…@0.2.x`) and `TYPES_IMPORT` (compared exactly).
-6. Link and pre-instantiate (`PackPre`); a missing export is `invalid`.
-7. Start an instance (§7.4), call `describe`, check §3's rules.
-8. Keep it under `id`, and return the functions.
+9. `check_imports` over `component_type().imports()`: a name matches when
+   it is `TYPES_IMPORT` exactly, or a `RUNTIME_IMPORTS` entry followed by
+   `@0.2.` and digits. Any other `gooey:pack/…` import is
+   `OtherContract`; anything else is `Forbidden`, the first in import
+   order.
+10. Link and pre-instantiate (`PackPre`); a missing export is `invalid`.
+11. Start an instance (§7.4) and read `describe` through the raw type of
+    §7.4, applying §3's rules before any copy.
+12. Keep it under `id`, and return the functions.
 
 ### 7.3 What a pack is linked with
 
-The pack's linker holds wasmtime-wasi's p2 synchronous implementation,
-over a context that grants nothing: no arguments, no environment, no
-preopened directory, an empty stdin, stdout to a pipe the host discards,
-stderr to a pipe of `stderr_bytes` the host reads for trap messages
-(§4), the real wall clock and random source, and no network.
-`RUNTIME_IMPORTS` is exactly the measured set (§2):
+The pack's linker holds only the `RUNTIME_IMPORTS` interfaces, linked one
+by one with wasmtime-wasi's per-interface p2 `add_to_linker` functions
+(the body of `p2::add_to_linker_with_options_sync` without its
+`wasi:sockets` lines), over a context that grants nothing: no arguments,
+no environment, no preopened directory, an empty stdin, stdout to a sink
+the host discards, the real wall clock and random source with
+`max_random_size(random_bytes)`, and no network. `RUNTIME_IMPORTS` is
+exactly the measured set (§2):
 
 ```
 wasi:cli/environment, wasi:cli/exit, wasi:cli/stdin, wasi:cli/stdout,
@@ -503,29 +674,62 @@ wasi:clocks/monotonic-clock, wasi:clocks/wall-clock,
 wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
 ```
 
-The linker shadows `wasi:clocks/monotonic-clock`'s `subscribe-duration`
-and `subscribe-instant` with functions that return a pollable that is
-ready at once (§1). With that, no import a pack may have can wait, so
-fuel bounds a call's wall time too.
+- **The clock never waits.** The linker shadows
+  `wasi:clocks/monotonic-clock`'s `subscribe-duration` and
+  `subscribe-instant` with functions that return a pollable that is
+  ready at once (§1).
+- **stderr** goes to a sink of the host's own (not `MemoryOutputPipe`):
+  it keeps the first `stderr_bytes` written since the current call began,
+  accepts and drops the rest, never reports `Closed` and never traps. The
+  host empties it when each start, describe, check or call begins.
 
-### 7.4 Limits and instances
+### 7.4 Limits, instances, and reading results
 
-- A dedicated `Engine` for packs, `consume_fuel(true)`, otherwise
-  wasmtime's defaults (its default `max_wasm_stack`; a pack runs inside a
-  player host call, on the player's 16 MiB thread). The player's engine
+- **The engine.** A dedicated `Engine` for packs: `consume_fuel(true)`,
+  `epoch_interruption(true)`, `wasm_backtrace(false)`, and
+  `wasm_gc`, `wasm_function_references`, `wasm_threads`,
+  `wasm_stack_switching`, `wasm_component_model_async` and
+  `wasm_memory64` off (a component that needs one fails to compile,
+  §6.2). Its `max_wasm_stack` is wasmtime's default, 512 KiB; with the
+  player's 8 MiB it fits the player's 16 MiB thread. The player's engine
   does not change.
-- Each instance has its own `Store` with a `ResourceLimiter` that allows
-  linear memory up to `memory_bytes` and records whether it refused a
-  growth.
-- Starting an instance sets `start_fuel`. Each `describe`, `check` and
-  `call` first sets the fuel to `call_fuel`.
-- A call that fails with a wasmtime error drops the instance. The next
-  call starts a new one from the `PackPre`. The failure is classified:
-  `Trap::OutOfFuel` → `out-of-fuel`; any trap after the limiter refused a
-  growth → `out-of-memory`; an `I32Exit(n)` → `trapped("exited with code
-  <n>")`; anything else → `trapped` with §4's message.
+- **The deadline.** One ticker thread per `PackHost` calls
+  `increment_epoch` every 10 ms and stops when the `PackHost` drops; each
+  start, describe, check and call sets `set_epoch_deadline` to
+  `call_deadline` in ticks. Its trap is `timed-out`. Fuel stays the main
+  limit; no test reaches the deadline.
+- **The store.** Each instance has its own `Store` with a
+  `ResourceLimiter` that allows linear memory up to `memory_bytes` in
+  total across the store's memories, at most `instances`, `memories` and
+  `tables`, at most `table_elements` per table, and records whether it
+  refused a growth.
+- **Fuel.** Starting an instance sets `start_fuel`; each `describe`,
+  `check` and `call` first sets the fuel to `call_fuel`.
+- **Reading results.** The host reads `describe`, `check` and `call`
+  through typed functions whose strings and lists are raw: `describe`
+  returns `WasmList<RawInfo>`, `RawInfo { name: WasmStr, positions:
+  Positions }` (`#[derive(ComponentType, Lift)]`); `check` and `call`
+  return a raw mirror of `result<value, call-error>` whose `text`, `json`
+  and message payloads are `WasmStr` and whose `image` is `WasmList<u8>`.
+  `WasmList::len` is checked against `functions` (or `result_bytes`) and
+  each `WasmStr`, borrowed with `to_str` (no copy), against `name_bytes`
+  (or `result_bytes`, or cut to `message_bytes`) before anything is
+  copied. A result over `result_bytes` is `result-too-large("the pack
+  returned <n> bytes; a result may be at most <limit>")`.
+- **Failures.** A call that fails with a wasmtime error drops the
+  instance, and the next call starts a new one from the `PackPre`; a
+  failure starting that instance is the call's failure, classified the
+  same way: `Trap::OutOfFuel` → `out-of-fuel`; `Trap::Interrupt` →
+  `timed-out`; any trap after the limiter refused a growth, or a start the
+  limiter refused → `out-of-memory`; an `I32Exit(n)` → `trapped("exited
+  with code <n>")`; anything else → `trapped` with §4's message.
+- **Disabling.** After `failures` failing calls of one pack in a run, the
+  host stops running it: later checks and calls get `disabled("package
+  <id> failed <n> times and is disabled for this run")` without running.
+  That bounds a page with many failing sites (each costs up to 10 ms of
+  fuel and a 1–3 ms restart) to `failures` such calls per pack.
 - Calls run on the player's thread, inside its `packs` import, one at a
-  time. There is no wall-clock timer: §7.3 makes fuel enough.
+  time.
 
 ## 8. Surface 6: the Go side
 
@@ -608,22 +812,23 @@ type Value struct{ Kind Kind; Text string; Int int64 } // milestone 1 carries te
 type ErrorKind uint8 // UnknownFunction, BadArguments, Failed
 type Error struct{ Kind ErrorKind; Message string }
 type Impl struct {
-    Functions []Function
+    Functions []Function // at least one
     Check     func(fn string, args []pure.Arg) error
     Call      func(fn string, args []string) (Value, error)
 }
 func FromPure(p pure.Pack) Impl // every name a value function; Call wraps Eval's text
-func Register(i Impl)
+func Register(i Impl)           // panics on an Impl with no function
 func Describe() []Function
 func Check(fn string, args []Shape) *Error // Impl.Check; UnknownFunction when fn is not listed, else BadArguments
-func Call(fn string, args []Value) (Value, *Error) // a non-text argument is BadArguments("argument <n> is <case>; this pack takes text"); Impl.Call's error is Failed
+func Call(fn string, args []Value) (Value, *Error) // an unlisted fn is UnknownFunction with Impl.Check's message for it; a non-text argument is BadArguments("argument <n> is <case>; this pack takes text"); Impl.Call's error is Failed
 ```
 
-`build.sh` runs componentize-go 0.5.4 with `--ignore-toml-files -d
-../wit -w gooey:pack/pack@0.1.0`, `--pkg-name
-github.com/WonderForgeLabs/gooey/hosts/packs/wit`, tags and formats the
-bindings as `hosts/player/build.sh` does, and builds each pack from its
-own directory with `GOFLAGS` extended by `-trimpath -buildvcs=false`.
+`build.sh` regenerates the bindings with componentize-go 0.5.4,
+`--ignore-toml-files -d ../wit -w gooey:pack/pack@0.1.0 bindings
+--pkg-name github.com/WonderForgeLabs/gooey/hosts/packs/wit`, tags and
+formats them as `hosts/player/build.sh` does, and builds each pack from
+its own directory (`hosts/packs/<pack>`), so there with `-d ../../wit`,
+and with `GOFLAGS` extended by `-trimpath -buildvcs=false`.
 `digests.txt` has one line per file, `sha256:<hex>  <file>`.
 
 ### 8.4 The player's side
@@ -636,7 +841,7 @@ type Function struct{ Name string; Positions Position }
 type Shape struct{ Literal bool; Text string }
 type Kind uint8 // as packrt's
 type Value struct{ Kind Kind; Text string } // Text for KindText only
-type FailureKind uint8 // FailPack, FailTrapped, FailOutOfFuel, FailOutOfMemory, FailNotLoaded
+type FailureKind uint8 // FailPack, FailTrapped, FailOutOfFuel, FailOutOfMemory, FailNotLoaded, FailTimedOut, FailResultTooLarge, FailDisabled
 type Failure struct{ Kind FailureKind; Message string } // Error() is §4's call-time message
 type LoadErrorKind uint8 // LoadRefused, LoadNotFound, LoadDigestMismatch, LoadForbiddenImport, LoadInvalid, LoadTrapped
 type LoadError struct{ Kind LoadErrorKind; Message, Declared, Actual string }
@@ -645,25 +850,42 @@ type Host interface {
     Check(id, fn string, args []Shape) error            // *Failure
     Call(id, fn string, args []Value) (Value, error)    // *Failure
 }
-// Register loads each wasm entry through h and registers its providers;
-// it returns the Ids it loaded, for Context.LoadedPackages. A nil h
-// loads nothing.
-func Register(h Host, decls []markup.PackageDecl) (map[string]bool, error)
+// Register refuses a wasm entry whose Id has a provider in either
+// registry before any Load (Ruling 2), then loads each wasm entry through
+// h with source path.Join(dir, Source), and registers its providers. dir
+// is path.Dir of the document's name. It returns the Ids it loaded, for
+// Context.LoadedPackages. A nil h loads nothing.
+func Register(h Host, dir string, decls []markup.PackageDecl) (map[string]bool, error)
 ```
 
-The wasip1 implementation of `Host` over the generated `gooey_host_packs`
-binding is `hosts/player/wit/exports/export_wasi_cli_run/packs.go`.
-`load.Document` and `load.Check` take a `packs.Host` as their last
-argument; `load.Document` calls `markup.Packages`, `packs.Register`, and
-sets `Context.LoadedPackages`, and, before registering, removes the
-providers the previous call registered for wasm packages (the
-registries are process-wide; the player runs one document, the tests
-run several). A new `load.Snapshot(fsys, name, host, cols, rows)`
-builds the page, composes one frame and returns its rows, each
-right-trimmed, joined by newlines with a final newline; the player's
-argv `[player, "--snapshot", "<cols>x<rows>", "/<file>"]` prints it on
-stdout. It exists so the host's tests can compare a page through WASM
-with the same page natively; `gooey` does not expose it.
+- **Source.** `Source` is relative to the document's directory; the
+  player passes `path.Join(path.Dir(name), Source)` and the host resolves
+  that against `/`. They differ for a document below the root
+  (`/sub/page.gooey`).
+- **Arguments.** Each argument is sent as §4 says,
+  `strings.ToValidUTF8(Arg.String(), "�")`.
+- **The wasip1 `Host`** over the generated `gooey_host_packs` binding is
+  `hosts/player/wit/exports/export_wasi_cli_run/packs.go`, `witHost{}`.
+  Every mode that loads a document passes it: a run, `--check`,
+  `--snapshot`, and the Web branch's `--view`.
+- **`load.Document` and `load.Check`** take a `packs.Host` as their last
+  argument. `load.Document`, in order: (a) removes the providers the
+  previous call registered for WASM packages (the registries are
+  process-wide; the player runs one document, the tests run several);
+  (b) registers the natives; (c) reads `markup.Packages` and runs
+  `packs.Register`, whose Ruling 2 check runs before any `Load`; (d) sets
+  `Context.LoadedPackages` and builds.
+- **`load.Snapshot(fsys, name, host, cols, rows)`** builds the page,
+  composes one frame and returns its rows, each right-trimmed, joined by
+  newlines with a final newline. `load.ParseSize(s)` reads `COLSxROWS`,
+  each from 1 to 1000, else the error `--snapshot "<s>": want COLSxROWS,
+  each from 1 to 1000`. The player's argv grammar is `[player, "/<file>"]`,
+  `[player, "--check", "/<file>"]` or `[player, "--snapshot",
+  "<COLS>x<ROWS>", "/<file>"]`; anything else is the error `usage: player
+  [--check | --snapshot COLSxROWS] /<file>`. `--snapshot` prints the
+  snapshot on stdout and exits 0. It exists so the host's tests can
+  compare a page through WASM with the same page natively; `gooey` does
+  not expose it.
 
 ## 9. Surface 7: builds, CI and artifacts
 
@@ -674,15 +896,18 @@ with the same page natively; `gooey` does not expose it.
   generated bindings" to `hosts/packs/wit`; extend the wasip1 vet to
   `hosts/packs/...` (generated imports excluded); upload
   `gooey-packs` (`str.wasm`, `sets.wasm`, `digests.txt`).
-- The Rust tests read `GOOEY_PACKS_DIR` and skip with a printed note
-  when it is unset, as the player tests do with `GOOEY_PLAYER_WASM`.
+- The Rust pack tests read `GOOEY_PACKS_DIR`. Unset, they skip with a
+  printed note; with `CI` set, an unset `GOOEY_PACKS_DIR` fails them.
 - The discovery matrix vets and tests `hosts/packs` natively like any
   nested module (its wasip1 files carry the tag).
 - Shared fixtures: `handlers/str/testdata/parity.json` and
   `handlers/sets/testdata/parity.json`, read by a Go test natively and
   by a Rust test through the WASM pack; `hosts/packs/testdata/parity-page.gooey`
   and its expected screen `parity-page.txt`, compared natively by the
-  player's Go test and through WASM by the Rust test.
+  player's Go test (with `xmlns:str="gooey.dev/handlers/str"` and
+  `xmlns:sets="gooey.dev/handlers/sets"`) and through WASM by the Rust
+  test, which rewrites those two `xmlns` values to `gooey.dev/packs/str`
+  and `gooey.dev/packs/sets` and adds their `wasm` entries.
 
 Case file schema:
 
@@ -699,53 +924,63 @@ Case file schema:
 
 An argument is `{"literal": text}` or `{"bound": path, "text": current
 value}`; a case has exactly one of `want` and `load_error`. A literal
-holds no backtick. Natively the case runs as `<Text>[{{ns:Fn …}}]</Text>`
-and the screen must read `[want]`, or the build error must contain
-`load_error`; through WASM, `check` must fail with `load_error` exactly,
-or `call` must return `text(want)`.
+holds no backtick, and no case holds invalid UTF-8 (§4). Natively the
+case runs as `<Text>[{{ns:Fn …}}]</Text>` and the screen must read
+`[want]`, or the build error must contain `load_error`; through WASM,
+`check` must fail with `load_error` exactly, or `call` must return
+`text(want)`.
 
 ## 10. Review Focus inputs
 
-Each is pinned to a test in the plan's tasks.
+Each is pinned to a test in the plan's tasks. The fixture pack's
+functions are listed in the plan's Task 0; the tests name its prefix
+`fx`.
 
-- **A pack that loops** (`fixture` `Loop`): `out-of-fuel`; the value
-  reads `ERROR: fx:Loop: the pack ran past its fuel limit`; the next call
-  works on a new instance. A pack that sleeps (`Sleep`) ends the same
-  way, without waiting.
+- **A pack that loops** (`Loop`): `out-of-fuel`; the value reads `ERROR:
+  fx:Loop: the pack ran past its fuel limit`; the next call works on a
+  new instance. A pack that sleeps (`Sleep`) ends the same way, without
+  waiting. After `failures` failing calls the pack is `disabled`.
 - **A pack that traps** (`Panic`, a nil-map write): `trapped`, with
-  `; stderr: panic: assignment to entry in nil map`; `Exit` is `trapped("exited
-  with code 3")`; `Hungry` is `out-of-memory`.
+  `; stderr: panic: assignment to entry in nil map`, through the host and
+  through the player, which keeps running. `Exit` is `trapped("exited
+  with code 3")`; `Hungry` is `out-of-memory`; `Mojibake` (invalid
+  UTF-8) is `trapped`; `Big` is `result-too-large`.
 - **A pack that returns the wrong type** (`Number` returns `int(7)` in a
   value position): `ERROR: fx:Number: the pack returned int; markup takes
   text`.
 - **A digest mismatch:** `digest-mismatch` naming both digests; the
   player's `--check` exits 1.
-- **A missing file:** `not-found`; a `Source` with `..` or a symlink out
-  of the directory: `refused`.
-- **A name collision with a native pack:** a `wasm` entry for
-  `gooey.dev/handlers/str` replaces native `str` for the document; two
-  entries with one `Id` are a load error.
+- **A missing or unsafe file:** `not-found`; a `Source` with `..`, a
+  leading `/` or a symlink out of the directory: `refused`; a FIFO:
+  `invalid`, without blocking.
+- **A name collision with a native pack:** a `wasm` entry whose `Id` is
+  `gooey.dev/handlers/str` is a load error (markup's reserved prefix, and
+  the player's registry check for an `Id` outside it); `--check` exits 1
+  and the host sees no `load`. Two entries with one `Id` are a load
+  error.
 - **A pack that imports a capability:** `forbidden-import` naming the
   interface. The test uses the player component, which imports
-  `gooey:host/packs` and `gooey:host/process`; `forbidden_import` is
+  `gooey:host/packs` and `gooey:host/process`; `check_imports` is
   unit-tested with `wasi:sockets/tcp@0.2.12`.
 
 ## 11. Left to milestone 2
 
-- **Capability imports, behind the interceptor (#637).** `env` needs a
-  `gooey:host/environment` import (`get: func(name: string) ->
-  option<string>`), `fs` `wasi:filesystem` with the host's roots as
-  preopens, `net` `wasi:http/outgoing-handler` with the host's origin
-  rules, `exec` `gooey:host/process`. `RUNTIME_IMPORTS` stays the
+- **Capability imports, behind the interceptor (#637).** In milestone 1
+  WASM calls pass no interceptor; #637 adds it at the player's provider.
+  `env` needs a `gooey:host/environment` import (`get: func(name:
+  string) -> option<string>`), `fs` `wasi:filesystem` with the host's
+  roots as preopens, `net` `wasi:http/outgoing-handler` with the host's
+  origin rules, `exec` `gooey:host/process`. `RUNTIME_IMPORTS` stays the
   runtime set; a grant adds named interfaces per package.
-- **Grants per package** in `PackPolicy` (a map from `Id` to granted
-  interfaces and an environment profile), and `<Package.Configuration>`
-  with host-supplied secrets.
+- **Grants are OPA decisions** (Ruling 4): Rego compiled to WASM, run in
+  the host's wasmtime, deciding per package which interfaces it gets and
+  in which environment profile; `PackPolicy` stays the v0 grant.
+  `<Package.Configuration>` with host-supplied secrets comes with them.
 - **Event functions that wait** (`net`, `exec`): a call that does I/O
   cannot run on the UI goroutine under fuel alone; it needs an async
-  call and a wall-clock deadline.
-- **Typed arguments and results:** parameter kinds in `describe` and
-  typed targets, as `gooey:pack@0.2.0`.
-- `oci://`, `https://` and wasm-pkg sources, discovery, signatures,
-  a compiled-component cache across runs, and `http`, `serve` and
-  `temporal` modes.
+  call and its own deadline.
+- **Typed arguments and results:** parameter kinds in `describe`, typed
+  targets, and `json` decoded with `UseNumber`, as `gooey:pack@0.2.0`.
+- `oci://`, `https://` and wasm-pkg sources, discovery, signatures, a
+  compiled-component cache across runs, an import check with wasmparser
+  before compiling, and `http`, `serve` and `temporal` modes.
