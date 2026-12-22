@@ -600,10 +600,19 @@ func layoutAttr(k string) bool {
 // func changes nothing in the document, and the Button on the other end
 // starts painting itself disabled.
 func (ctx *Context) Command(attr string) (gooey.Action, error) {
+	return ctx.command(attr)
+}
+
+// InvokeCommand is Command for an attribute that names what to do when
+// the user INVOKES the element: Button Click, KeyBinding Command,
+// MenuItem Command, ItemsView Activate. Inside a toast such a command
+// dismisses the toast after it runs (see Context.wrapCommand). Every
+// other command attribute — a TextBox's Changed, a Timer's Tick, a
+// list's SelectionChanged — goes through Command and leaves the toast
+// up, because it fires on its own or on every keystroke, and a toast
+// that closed on the first character typed into it could hold no form.
+func (ctx *Context) InvokeCommand(attr string) (gooey.Action, error) {
 	a, err := ctx.command(attr)
-	// Inside a toast, every command dismisses the toast after it runs —
-	// see Context.wrapCommand. One seam here rather than one per branch,
-	// so a fourth way to name a command cannot be added without it.
 	if a != nil && err == nil && ctx.wrapCommand != nil {
 		a = ctx.wrapCommand(a)
 	}

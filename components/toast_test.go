@@ -300,3 +300,64 @@ func TestToastBannerCoversItsWholeRow(t *testing.T) {
 		t.Fatalf("padded toast row = %q, want the toast right-aligned over the content", got)
 	}
 }
+
+// A stack taller than the host keeps the newest toasts that fit and
+// clips the older ones to an empty rectangle, at a bottom corner as at a
+// top one (review of #627). Placed above the host instead, a toast could
+// not be clicked, since the hit walk prunes on the host's bounds, yet it
+// would still be focusable and hold its timer. A clipped toast comes back
+// once there is room.
+func TestAnOverflowingStackClipsTheOldestToastsInsideTheHost(t *testing.T) {
+	for _, corner := range []ToastCorner{ToastBottomRight, ToastTopRight} {
+		host, page, _ := toastPage(30, 2)
+		host.Corner = corner
+		c := gooey.NewComposer(page, 30, 2)
+		c.Frame()
+		oldest := host.Show("one")
+		host.Show("two")
+		host.Show("three")
+		c.Frame()
+		hb := host.Bounds()
+		for i, s := range host.ChildComponents() {
+			b := s.(gooey.Bounded).Bounds()
+			if b.Y < hb.Y || b.Y+b.H > hb.Y+hb.H {
+				t.Fatalf("corner %d: toast %d at %+v, outside the host %+v", corner, i, b, hb)
+			}
+		}
+		if b := oldest.Bounds(); b.W != 0 || b.H != 0 {
+			t.Fatalf("corner %d: the oldest toast is at %+v; it does not fit and must be clipped", corner, b)
+		}
+		rows := row(c.Cells(), 0) + "|" + row(c.Cells(), 1)
+		if strings.Contains(rows, "one") || !strings.Contains(rows, "two") || !strings.Contains(rows, "three") {
+			t.Fatalf("corner %d: rows = %q, want the two newest toasts and not the oldest", corner, rows)
+		}
+		host.DismissAll()
+		host.Show("four")
+		c.Frame()
+		if !strings.Contains(row(c.Cells(), 0)+row(c.Cells(), 1), "four") {
+			t.Fatalf("corner %d: a toast shown into an emptied host was not placed", corner)
+		}
+	}
+}
+
+// A clipped toast is no focus target: FocusCommand's condition and
+// FocusNewest skip it, since the user cannot see what would take focus.
+func TestAClippedToastIsNoFocusTarget(t *testing.T) {
+	host, _, _, _, page := actionPage(40, 1, false)
+	c := gooey.NewComposer(page, 40, 1)
+	c.Frame()
+	host.Show("with undo") // templated: its Undo button is a focus stop
+	c.Frame()
+	if !host.focusable().Get() {
+		t.Fatal("precondition: the templated toast is not a focus target")
+	}
+	host.Template = nil
+	host.Show("newest") // a plain bar: no focus stop, and it pushes the first out
+	c.Frame()
+	if host.focusable().Get() {
+		t.Fatal("FocusCommand is enabled while the only toast with a focus stop is clipped")
+	}
+	if host.FocusNewest() {
+		t.Fatal("FocusNewest focused a toast that is clipped")
+	}
+}

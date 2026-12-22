@@ -21,8 +21,9 @@ take the toast down.
   `ShowFor` keep working. A host with no template paints the same
   one-row bar as before.
 - A built-in `_dismiss` command in every toast's values.
-- Any command run from inside a toast dismisses that toast after it
-  runs.
+- Invoking an element inside a toast (a click, a key binding, a menu
+  item, a list's Activate) dismisses that toast after its command runs.
+  A change notification or a timer tick does not.
 - Placement: corner, inset, stacking direction, and a cap on how many
   are up.
 - A toast's empty area is transparent to the pointer; its buttons are
@@ -64,24 +65,34 @@ value the toast lacks fails that toast. The toast then shows the error
 as a plain bar and `Toast.Err` returns it, rather than vanishing
 (`components.TestAFailingTemplateShowsItsErrorAsABar`).
 
-### Dismiss-after-run is one seam in `Context.Command`
+### Dismiss-after-run is one seam in `Context.InvokeCommand`
 
-`Context` has a new unexported field, `wrapCommand`. `Context.Command`
-is the one resolver for every command attribute: a bound value, a
-code-behind handler, a handler-namespace call. It applies the wrapper
-after it resolves, so a fourth way to name a command cannot skip it.
+`Context` has a new unexported field, `wrapCommand`, and a new resolver,
+`Context.InvokeCommand`. It resolves a command attribute exactly as
+`Context.Command` does (a bound value, a code-behind handler, a
+handler-namespace call) and then applies the wrapper, so a fourth way to
+name a command cannot skip it. Only the invocation attributes use it:
+Button `Click`, KeyBinding `Command`, MenuItem `Command` and ItemsView
+`Activate`. Every other command attribute (a TextBox's or Toggle's
+`Changed`, a Timer's `Tick`, a list's `SelectionChanged`) still goes
+through `Command` and is not wrapped. Those fire on every keystroke or on
+their own, and wrapping them closed a toast on the first character typed
+into it or on its first tick. The review of #627 found that; the first
+design wrapped every command attribute.
 The toast template's instance sets the field to its toast's wrapper.
 It crosses the control boundary and the row seam, because a control or
 a nested list inside a toast is still inside the toast. Both
 partition tables carry the field with that reason, and both behavioural
 tests read it.
 
-In Go, `ShowWith` wraps each `gooey.Action` and each `func()` in the
-values the same way, so a Go template gets the same rule. The wrapper
-asks `CanExecute` first: a refused action neither runs nor dismisses.
-Wrapping is idempotent per toast, and `Dismiss` of a toast that is
-already gone does nothing, so an action wrapped twice (a value passed
-in and then bound through markup) dismisses once.
+In Go, `ShowWith` passes the values through unwrapped, and a Go template
+applies the `wrap` argument of `ToastFactory` to the actions it binds to
+an invocation, the same split markup makes. (The first design wrapped
+every `gooey.Action` and `func()` in the values, which had the same
+fault.) The wrapper asks `CanExecute` first: a refused action neither
+runs nor dismisses. Wrapping is idempotent per toast, and `Dismiss` of a
+toast that is already gone does nothing, so an action wrapped twice
+dismisses once.
 
 `_dismiss` is set after the caller's values are copied, so a caller
 cannot replace it.
@@ -191,7 +202,12 @@ tests can replace
 syntax and parser, because it is the same kind of value, but it is a
 separate attribute: `Margin` places the host in its parent, and
 overloading it would move the host. `MaxVisible` dismisses the oldest
-when one more is shown; 0 (absent) means no cap. None of the new
+when one more is shown; 0 (absent) means no cap. When the stack is taller
+than the host, the newest toasts that fit are placed and the older ones
+are clipped to an empty rectangle: they paint nothing, are no focus
+target, keep their timers, and come back when there is room. Before the
+review of #627 a bottom-corner stack grew above the host, where its
+toasts could not be clicked but still took focus. None of the new
 attributes declares a `Default` in the vocabulary, because a corner,
 stack, inset or cap has no static render effect with no toast up, and
 `TestDeclaredDefaultsAreDiscriminating` refuses a default it cannot
@@ -210,11 +226,14 @@ discriminate. The reference states each absent value in prose instead.
 |---|---|
 | A template is built from the toast's own values; `Show` fills `Text` | `components.TestATemplatedToastIsBuiltFromItsOwnValues` |
 | `_dismiss` takes its own toast down and is reserved | `components.TestTheDismissValueTakesItsToastDown` |
-| An action dismisses after it runs; a refused one does neither | `components.TestRunningAToastActionDismissesItsToast` |
+| An invoked action dismisses after it runs; a refused one does neither; an unwrapped value leaves the toast up | `components.TestRunningAToastActionDismissesItsToast` |
+| Markup: a TextBox `Changed` and a Timer `Tick` leave the toast up; a `Click` dismisses it | `markup.TestATextBoxChangedOrTimerTickInAToastLeavesItUp` |
 | Markup: a template button bound to a `ShowWith` command, clicked through `DispatchMouse`, runs it and dismisses the toast; so do a code-behind handler and `{{._dismiss}}` | `markup.TestAToastTemplateButtonRunsItsCommandAndDismissesTheToast` |
 | The wrapper crosses the control boundary and the row seam | `markup.TestEveryInheritedRegistrationReachesAControl`, `markup.TestEveryInheritedRegistrationReachesATemplateRow` |
 | Corner, inset and stack | `components.TestToastPlacement` |
 | The cap dismisses the oldest | `components.TestMaxVisibleDismissesTheOldest` |
+| An overflowing stack clips its oldest toasts inside the host, at either corner | `components.TestAnOverflowingStackClipsTheOldestToastsInsideTheHost` |
+| A clipped toast is no focus target | `components.TestAClippedToastIsNoFocusTarget` |
 | Empty area passes the pointer; buttons take it | `components.TestATemplatedToastPassesItsEmptyAreaAndKeepsItsButtons`, `components.TestAPlainToastPassesThePointerToWhatItCovers`, `TestAPointerSparseSubtreeIsHitOnlyWhereSomethingTakesThePointer` |
 | The watcher is told of focus moves and new pointer cells | `TestAnInputStateWatcherIsToldOfFocusAndPointerMoves` |
 | Markup attributes reach the host; malformed markup is refused | `markup.TestToastHostAttributesReachTheHost`, `markup.TestToastHostRefusesMalformedMarkup` |

@@ -81,7 +81,7 @@ func buildItemsView(e Element, ctx *Context) (gooey.Component, error) {
 			return nil, err
 		}
 	}
-	if v.Activate, err = ctx.Command(e.Attrs["Activate"]); err != nil {
+	if v.Activate, err = ctx.InvokeCommand(e.Attrs["Activate"]); err != nil {
 		return nil, fmt.Errorf("markup: <ItemsView Activate=%q>: %w", e.Attrs["Activate"], err)
 	}
 	if v.SelectionChanged, err = ctx.Command(e.Attrs["SelectionChanged"]); err != nil {

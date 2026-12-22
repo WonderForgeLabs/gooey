@@ -150,7 +150,7 @@ var defButton = &ElementDef{
 		if content == nil {
 			content = components.Str(e.Attrs["Content"])
 		}
-		click, err := ctx.Command(e.Attrs["Click"])
+		click, err := ctx.InvokeCommand(e.Attrs["Click"])
 		if err != nil {
 			return nil, fmt.Errorf("markup: <Button Click=%q>: %w", e.Attrs["Click"], err)
 		}
@@ -1668,7 +1668,7 @@ var defKeyBinding = &ElementDef{
 		if err != nil {
 			return nil, fmt.Errorf("markup: <KeyBinding Gesture=%q>: %w", e.Attrs["Gesture"], err)
 		}
-		cmd, err := ctx.Command(e.Attrs["Command"])
+		cmd, err := ctx.InvokeCommand(e.Attrs["Command"])
 		if err != nil {
 			return nil, fmt.Errorf("markup: <KeyBinding Gesture=%q>: %w", e.Attrs["Gesture"], err)
 		}

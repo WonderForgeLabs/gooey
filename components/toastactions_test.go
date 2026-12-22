@@ -25,11 +25,13 @@ type actionToast struct {
 	undo []*Button
 }
 
-func (a *actionToast) build(values map[string]any, _ func(gooey.Action) gooey.Action) (gooey.Component, error) {
+func (a *actionToast) build(values map[string]any, wrap func(gooey.Action) gooey.Action) (gooey.Component, error) {
 	a.seen = append(a.seen, values)
 	text, _ := values[ToastTextKey].(string)
 	undo, _ := values["Undo"].(gooey.Action)
-	u := &Button{Content: Str("Undo"), Click: undo}
+	// Undo is invoked by a click, so the template wraps it; that is the
+	// factory's half of the contract (see ToastFactory).
+	u := &Button{Content: Str("Undo"), Click: wrap(undo)}
 	a.undo = append(a.undo, u)
 	box := &HStack{Gap: 1, Children: []gooey.Component{
 		&Text{Content: Str(text)},
@@ -117,21 +119,25 @@ func TestRunningAToastActionDismissesItsToast(t *testing.T) {
 			order = append(order, "already dismissed")
 		}
 	})})
-	tmpl.seen[0]["Undo"].(gooey.Action).Run()
+	tmpl.undo[0].Click.Run()
 	if strings.Join(order, ",") != "undo" || len(host.toasts) != 0 {
 		t.Fatalf("ran %v and left %d toasts; want the action to run first and then the toast to go", order, len(host.toasts))
 	}
 
-	funcRan := false
-	host.ShowWith(map[string]any{"Undo": func() { funcRan = true }})
-	tmpl.seen[1]["Undo"].(func())()
-	if !funcRan || len(host.toasts) != 0 {
-		t.Fatalf("a func() value ran=%v and left %d toasts", funcRan, len(host.toasts))
+	// The values themselves are passed through unwrapped: an action the
+	// template does not invoke — a change notification, a tick — runs
+	// and leaves the toast up (review of #627).
+	changed := 0
+	kept := host.ShowWith(map[string]any{"Undo": gooey.Command(func() {}), "Changed": gooey.Command(func() { changed++ })})
+	tmpl.seen[1]["Changed"].(gooey.Action).Run()
+	if changed != 1 || len(host.toasts) != 1 || host.toasts[0] != kept {
+		t.Fatalf("an unwrapped value ran %d times and left %d toasts; it must run and leave the toast up", changed, len(host.toasts))
 	}
+	host.Dismiss(kept)
 
 	off := prop.NewSource(false)
 	refused := host.ShowWith(map[string]any{"Undo": gooey.NewCommand(func() { t.Fatal("a disabled command ran") }).When(off)})
-	tmpl.seen[2]["Undo"].(gooey.Action).Run()
+	tmpl.undo[2].Click.Run()
 	if len(host.toasts) != 1 || host.toasts[0] != refused {
 		t.Fatal("a refused action dismissed its toast")
 	}

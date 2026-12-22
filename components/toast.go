@@ -95,12 +95,15 @@ func ParseToastStack(s string) (ToastStack, bool) {
 // <ToastHost.ToastTemplate> becomes one through the same row machinery an
 // <ItemsView.ItemTemplate> does.
 //
-// The values are already the toast's: every gooey.Action and func() in
-// them is wrapped to dismiss the toast after it runs, and ToastDismissKey
-// is present. wrap is that same wrapper, for an action the factory finds
-// somewhere else — a markup template naming a code-behind handler — so
-// that running ANY command from inside a toast dismisses it. Wrapping an
-// action twice wraps it once.
+// The values are a copy of the caller's with ToastDismissKey and
+// ToastUnfocusKey added; their actions are passed through unwrapped.
+// wrap makes an action dismiss the toast after it runs. The factory
+// applies it where the user INVOKES something — a button's Click, a key
+// binding — and not where a component reports a change or a tick: a
+// TextBox's Changed fires on every keystroke and a Timer's Tick on its
+// own, and wrapping those would close the toast before anyone could use
+// it. A markup <ToastHost.ToastTemplate> does exactly this through
+// Context.InvokeCommand. Wrapping an action twice wraps it once.
 type ToastFactory func(values map[string]any, wrap func(gooey.Action) gooey.Action) (gooey.Component, error)
 
 // ToastHost is the notification layer: a transparent overlay that paints
@@ -263,9 +266,11 @@ func (h *ToastHost) ShowWith(values map[string]any) *Toast {
 // without one it is the plain bar, showing values[ToastTextKey] when that
 // is a string.
 //
-// The toast's values are a copy of values in which every gooey.Action
-// and func() is wrapped to dismiss the toast after it runs, plus
-// ToastDismissKey. The caller's map is not modified.
+// The toast's values are a copy of values plus ToastDismissKey and
+// ToastUnfocusKey; the caller's map is not modified. Its actions are not
+// wrapped here: the template wraps the ones the user invokes (see
+// ToastFactory), so an action bound to a Click dismisses the toast after
+// it runs and one bound to a Changed does not.
 //
 // A template that fails to build does not fail the call: the toast falls
 // back to the plain bar and shows the error, which Toast.Err also
@@ -277,16 +282,9 @@ func (h *ToastHost) ShowWith(values map[string]any) *Toast {
 // the app, is how a user reaches one from the keyboard.
 func (h *ToastHost) ShowWithFor(values map[string]any, d time.Duration) *Toast {
 	t := &Toast{Style: h.Style, host: h, remaining: d}
-	vals := make(map[string]any, len(values)+1)
+	vals := make(map[string]any, len(values)+2)
 	for k, v := range values {
-		switch a := v.(type) {
-		case gooey.Action:
-			vals[k] = t.wrap(a)
-		case func():
-			vals[k] = func() { a(); h.Dismiss(t) }
-		default:
-			vals[k] = v
-		}
+		vals[k] = v
 	}
 	vals[ToastDismissKey] = gooey.Command(func() { h.Dismiss(t) })
 	vals[ToastUnfocusKey] = keepOpen{gooey.Command(func() { h.ReturnFocus() })}
@@ -498,6 +496,9 @@ func (h *ToastHost) FocusNewest() bool {
 	}
 	order := h.mgr.Order()
 	for i := len(h.toasts) - 1; i >= 0; i-- {
+		if h.toasts[i].clipped {
+			continue
+		}
 		s := h.toasts[i].surface()
 		for _, o := range order {
 			if h.mgr.Within(s, o) {
@@ -583,7 +584,7 @@ func (h *ToastHost) refresh() {
 // input tree, which lags a show by one frame.
 func (h *ToastHost) anyFocusStop() bool {
 	for _, t := range h.toasts {
-		if hasFocusStop(t.surface()) {
+		if !t.clipped && hasFocusStop(t.surface()) {
 			return true
 		}
 	}
@@ -620,18 +621,41 @@ func (h *ToastHost) Measure(avail gooey.Size) gooey.Size {
 // Arrange stacks the toasts in Corner, Inset from the host's edges, in
 // Stack order. The stack is anchored to the corner's edge, so at a
 // bottom corner it is laid out upward from there.
+//
+// When the stack is taller than the host, the newest toasts that fit are
+// placed and the older ones are clipped: arranged to an empty rectangle,
+// so they paint nothing, and skipped by FocusNewest and FocusCommand's
+// condition. A toast placed outside the host could not be clicked, since
+// the hit walk prunes on the host's bounds, yet it would still hold the
+// keyboard and pause its timer. A clipped toast keeps its timer and comes
+// back once there is room again.
 func (h *ToastHost) Arrange(b gooey.Rect) {
 	h.Base.Arrange(b)
 	area := gooey.Rect{
 		X: b.X + h.Inset.L, Y: b.Y + h.Inset.T,
 		W: max(0, b.W-h.Inset.L-h.Inset.R), H: max(0, b.H-h.Inset.T-h.Inset.B),
 	}
-	y := area.Y
-	if h.Corner.bottom() {
-		total := 0
-		for _, t := range h.toasts {
+	total, clipped, changed := 0, false, false
+	for i := len(h.toasts) - 1; i >= 0; i-- {
+		t := h.toasts[i]
+		was := t.clipped
+		t.clipped = clipped || total+t.height() > area.H
+		clipped = t.clipped
+		if !t.clipped {
 			total += t.height()
 		}
+		if t.clipped {
+			gooey.ArrangeChild(t.surface(), gooey.Rect{X: area.X, Y: area.Y})
+		}
+		changed = changed || was != t.clipped
+	}
+	if changed {
+		// Only on a change: prop.Set does not compare, and each Set
+		// repaints whatever reads the condition.
+		h.refresh()
+	}
+	y := area.Y
+	if h.Corner.bottom() {
 		y = area.Y + area.H - total
 	}
 	n := len(h.toasts)
@@ -639,6 +663,9 @@ func (h *ToastHost) Arrange(b gooey.Rect) {
 		t := h.toasts[i]
 		if h.Stack == ToastStackUp {
 			t = h.toasts[n-1-i]
+		}
+		if t.clipped {
+			continue
 		}
 		w := min(t.wantWidth(), area.W)
 		x := area.X + area.W - w
@@ -698,6 +725,9 @@ type Toast struct {
 	view *toastView // nil for the plain bar
 	err  error
 	want gooey.Size
+	// clipped is set by Arrange when the stack is taller than the host
+	// and this toast is one of the older ones that do not fit.
+	clipped bool
 
 	// The timer. remaining is what is left of the lifetime as of since,
 	// the start of the current running stretch; non-positive is sticky.

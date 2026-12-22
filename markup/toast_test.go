@@ -7,6 +7,7 @@ import (
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/input"
+	"github.com/WonderForgeLabs/gooey/prop"
 )
 
 // The markup side of actionable toasts (#624): a <ToastHost.ToastTemplate>
@@ -199,5 +200,84 @@ func TestEscBoundToUnfocusInATemplateGivesFocusBackAndKeepsTheToast(t *testing.T
 	}
 	if !strings.Contains(cellRow(c.Cells(), 0), "saved") {
 		t.Fatalf("row 0 = %q; esc bound to _unfocus dismissed the toast", cellRow(c.Cells(), 0))
+	}
+}
+
+// Only an element the user INVOKES dismisses its toast (review of #627).
+// A TextBox's Changed fires on every keystroke and a Timer's Tick on its
+// own; if they dismissed the toast, a reply box would close on its first
+// character and a countdown on its first tick.
+func TestATextBoxChangedOrTimerTickInAToastLeavesItUp(t *testing.T) {
+	page := `<Gooey><Canvas>
+	  <ToastHost Name="toasts">
+	    <ToastHost.ToastTemplate>
+	      <HStack Gap="1">
+	        <TextBox Text="{{.Reply}}" Changed="{{.Typed}}"/>
+	        <Timer Interval="1s" Tick="{{.Ticked}}"/>
+	        <Button Content="Send" Click="{{.Send}}"/>
+	      </HStack>
+	    </ToastHost.ToastTemplate>
+	  </ToastHost>
+	</Canvas></Gooey>`
+	ctx := &Context{}
+	w, err := Build([]byte(page), ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	host, _ := Find[*components.ToastHost](ctx, "toasts")
+	c := gooey.NewComposer(w, 40, 5)
+	c.Frame()
+	var typed, ticked, sent int
+	shown := host.ShowWith(map[string]any{
+		"Reply":  prop.NewSource(""),
+		"Typed":  func() { typed++ },
+		"Ticked": func() { ticked++ },
+		"Send":   func() { sent++ },
+	})
+	if shown.Err() != nil {
+		t.Fatal(shown.Err())
+	}
+	c.Frame()
+	var box *components.TextBox
+	var timer *components.Timer
+	var send *components.Button
+	var walk func(gooey.Component)
+	walk = func(n gooey.Component) {
+		switch v := n.(type) {
+		case *components.TextBox:
+			box = v
+		case *components.Timer:
+			timer = v
+		case *components.Button:
+			send = v
+		}
+		if p, ok := n.(gooey.Container); ok {
+			for _, k := range p.ChildComponents() {
+				walk(k)
+			}
+		}
+		// A Timer is non-visual, so markup attaches it to its panel
+		// rather than adding it as a child.
+		if a, ok := n.(gooey.Attacher); ok {
+			for _, k := range a.Attachments() {
+				walk(k)
+			}
+		}
+	}
+	walk(host)
+	if box == nil || timer == nil || send == nil {
+		t.Fatalf("template built TextBox=%v Timer=%v Button=%v", box != nil, timer != nil, send != nil)
+	}
+	box.Changed.Run()
+	timer.Tick.Run()
+	if typed != 1 || ticked != 1 {
+		t.Fatalf("Changed ran %d times and Tick %d; want 1 each", typed, ticked)
+	}
+	if len(host.ChildComponents()) != 1 {
+		t.Fatalf("a Changed or a Tick dismissed the toast: %d left", len(host.ChildComponents()))
+	}
+	send.Click.Run()
+	if sent != 1 || len(host.ChildComponents()) != 0 {
+		t.Fatalf("Send ran %d times and left %d toasts; a Click must run and dismiss", sent, len(host.ChildComponents()))
 	}
 }
