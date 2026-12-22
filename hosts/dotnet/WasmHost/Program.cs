@@ -39,7 +39,10 @@ using var linker = new Linker(engine);
 linker.DefineWasi();
 using var store = new Store(engine);
 
+// argv[0] is the module's path: a Go module that parses flags reads
+// os.Args[1:] and panics when os.Args is empty.
 var wasi = new WasiConfiguration()
+    .WithArg(args[0])
     .WithInheritedStandardInput()
     .WithInheritedStandardOutput()
     .WithInheritedStandardError()
@@ -61,22 +64,27 @@ var start = instance.GetAction("_start") ?? throw new InvalidOperationException(
 Console.CancelKeyPress += (_, _) => ResetTerminal();
 AppDomain.CurrentDomain.ProcessExit += (_, _) => ResetTerminal();
 Stty("raw -echo");
+var status = 0;
+string? failure = null;
 try
 {
     start();
 }
-catch (WasmtimeException e) when (e.Message.Contains("exit status 0"))
+catch (WasmtimeException e) when (e.ExitCode is int code)
 {
-    // proc_exit(0): the module quit normally.
+    // proc_exit(code): the module chose its exit status.
+    status = code;
 }
 catch (WasmtimeException e)
 {
-    ResetTerminal();
-    Console.Error.WriteLine($"module failed: {e.Message.Split('\n')[0]}");
-    return 1;
+    failure = e.Message.Split('\n')[0];
+    status = 1;
 }
 finally
 {
     ResetTerminal();
 }
-return 0;
+// Printed after ResetTerminal: a line written on the alternate screen
+// disappears when the terminal leaves it.
+if (failure is not null) Console.Error.WriteLine($"module failed: {failure}");
+return status;

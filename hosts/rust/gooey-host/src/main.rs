@@ -12,7 +12,7 @@ use wasmtime::{Result, bail};
 
 fn main() -> ExitCode {
     match real_main() {
-        Ok(code) => ExitCode::from(code as u8),
+        Ok(code) => ExitCode::from(gooey_host::exit_code(code)),
         Err(e) => {
             eprintln!("gooey-host: {e:#}");
             ExitCode::FAILURE

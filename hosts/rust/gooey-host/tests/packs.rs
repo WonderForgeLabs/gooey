@@ -483,6 +483,31 @@ fn too_many_packages_are_invalid() {
     );
 }
 
+/// A component compiled for a load that fails still counts toward
+/// `packages` (Ruling 17), so reloads cannot compile and cache an
+/// unbounded number of them.
+#[test]
+fn a_component_compiled_for_a_failed_load_counts_toward_packages() {
+    let (Some(player), Some(fixture)) = (player_file(), pack_file("fixture")) else {
+        return;
+    };
+    let mut s = setup_file(&player, limits(|l| l.packages = 1));
+    match s.load("refused") {
+        Err(LoadError::ForbiddenImport(_)) => {}
+        other => panic!("want forbidden-import, got {other:?}"),
+    }
+    let bytes = std::fs::read(&fixture).unwrap();
+    std::fs::write(s.dir.0.join("q.wasm"), &bytes).unwrap();
+    same(
+        s.host
+            .load("fx".into(), "q.wasm".into(), digest_of(&bytes))
+            .map(|_| ()),
+        Err(LoadError::Invalid(
+            "a document may load at most 1 WASM packages".into(),
+        )),
+    );
+}
+
 #[test]
 fn a_pack_too_big_to_start_is_invalid() {
     let Some(mut s) = setup("fixture", limits(|l| l.memory_bytes = 2 << 20)) else {
@@ -611,13 +636,21 @@ fn a_pack_that_fails_three_times_is_disabled() {
 
 #[test]
 fn a_pack_over_its_call_time_is_disabled() {
-    // A budget the load alone does not use up, and a failure count that
-    // never disables the pack first.
+    // The budget is a whole load of the fixture on this machine (compile,
+    // start and describe; the host counts only the last two) plus 100 ms
+    // for the calls, so a slow load does not use it up alone. The failure
+    // count never disables the pack first.
+    let Some(mut probe) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let began = Instant::now();
+    probe.load("fx").unwrap();
+    let budget = began.elapsed() + Duration::from_millis(100);
     let Some(s) = setup(
         "fixture",
         limits(|l| {
-            l.call_time = Duration::from_millis(100);
-            l.failures = 1_000;
+            l.call_time = budget;
+            l.failures = u32::MAX;
         }),
     ) else {
         return;
@@ -631,8 +664,8 @@ fn a_pack_over_its_call_time_is_disabled() {
             other => break other,
         }
         assert!(
-            out_of_fuel < 1_000,
-            "1,000 Loop calls and still not disabled"
+            out_of_fuel < 10_000,
+            "10,000 Loop calls and still not disabled"
         );
     };
     assert!(
@@ -641,9 +674,9 @@ fn a_pack_over_its_call_time_is_disabled() {
     );
     same(
         disabled,
-        Err(CallFailure::Disabled(
-            "package \"fx\" used more than 100ms of call time and is disabled for this run".into(),
-        )),
+        Err(CallFailure::Disabled(format!(
+            "package \"fx\" used more than {budget:?} of call time and is disabled for this run"
+        ))),
     );
 }
 

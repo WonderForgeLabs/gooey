@@ -30,9 +30,15 @@ const usage = "usage: player [--check | --snapshot COLSxROWS] /<file>"
 // loads it, and with --snapshot prints its first frame on stdout
 // (load.Snapshot). It returns Err after printing the error on stderr.
 // Every mode loads the document's WASM packages through the host's
-// gooey:host/packs (witHost).
+// gooey:host/packs (witHost). A signal that ended the run exits with
+// exitCode's 128 plus the signal's number, which Err (exit 1) cannot
+// carry.
 func Run() witTypes.Result[witTypes.Unit, witTypes.Unit] {
-	if err := run(os.Args[1:]); err != nil {
+	err := run(os.Args[1:])
+	if code := exitCode(err); code > 1 {
+		os.Exit(code)
+	}
+	if err != nil {
 		// Escaped: the error can carry a pack's or the host's text, and
 		// stderr is a terminal the renderer does not stand in front of.
 		fmt.Fprintln(os.Stderr, "gooey:", packs.EscapeControls(err.Error()))
@@ -81,11 +87,7 @@ func run(args []string) error {
 	// The App drains its own Dispatcher, so handler results go through
 	// that one. The content is built inside app.Run, after this.
 	ctx.Dispatcher = app.Dispatcher()
-	err = app.Run(context.Background())
-	if _, ok := errors.AsType[*gooey.SignalError](err); ok {
-		return nil
-	}
-	return err
+	return app.Run(context.Background())
 }
 
 // runProcess is the host.Runner over the host's gooey:host/process

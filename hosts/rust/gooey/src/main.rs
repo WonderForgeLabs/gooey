@@ -119,11 +119,11 @@ fn play(opts: PlayerOptions) -> u8 {
     report(run_player(PLAYER, opts))
 }
 
-/// The player's exit code; an error is printed and is 1. A code outside
-/// 0..=255 is 1, not a wrap to 0.
+/// The player's exit code ([`gooey_host::exit_code`]); an error is
+/// printed and is 1.
 fn report<E: std::fmt::Display>(result: Result<i32, E>) -> u8 {
     match result {
-        Ok(code) => u8::try_from(code).unwrap_or(1),
+        Ok(code) => gooey_host::exit_code(code),
         Err(e) => {
             eprintln!("gooey: {e:#}");
             1

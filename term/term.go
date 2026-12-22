@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"strings"
-	"sync/atomic"
 	"time"
 
 	"golang.org/x/term"
@@ -58,11 +57,12 @@ type Screen struct {
 	// out is where output goes when it is not tty: a WASI module reads
 	// stdin and writes stdout, which are two files (Open in
 	// term_wasip1.go). Nil means tty carries both directions.
-	out *os.File
-	// inputClosed stops a WASI read loop (term_wasip1.go closeInput),
-	// which closing stdin there cannot do without losing it for good.
-	inputClosed atomic.Bool
-	oldState    *term.State
+	out      *os.File
+	oldState *term.State
+	// in is what this build needs to read and stop reading the input:
+	// nothing on a tty (term_tty.go), the stop flag and the descriptor
+	// on WASI (term_wasip1.go).
+	in inputState
 
 	// Decoder ownership. A Screen that started a decoder must be able to
 	// prove it died before teardown returns — see Events and Restore.
@@ -93,11 +93,6 @@ func FromFiles(in, out *os.File) *Screen { return &Screen{tty: in, out: out} }
 // File is the file the Screen writes to: the terminal, or its output
 // half when the input arrives on another file (FromFiles).
 func (s *Screen) File() *os.File { return s.writer() }
-
-// readInput reads the terminal's input. A WASI module waits for input
-// without blocking its only thread (term_wasip1.go); everywhere else this
-// is a plain read of the tty.
-func (s *Screen) readInput(p []byte) (int, error) { return readFile(s.tty, p, &s.inputClosed) }
 
 func (s *Screen) writer() *os.File {
 	if s.out != nil {
@@ -274,7 +269,9 @@ func (s *Screen) joinDecoder() bool {
 //
 // The ORDER is the contract. Escapes and termios state have to be put
 // back while the fd is still open; Close comes next and is what cancels
-// the decoder's pending Read; the join is last. That establishes the
+// the decoder's pending Read; the join is last. On WASI, stopInput sets a
+// flag instead of closing stdin, which the module cannot open again
+// (term_wasip1.go). That establishes the
 // invariant this package now guarantees:
 //
 //	no Screen teardown leaves a goroutine reading the terminal.
@@ -291,7 +288,7 @@ func (s *Screen) Restore() {
 		s.restoreRaw(s.oldState)
 		s.oldState = nil
 	}
-	s.closeInput()
+	s.stopInput()
 	s.decLeaked = !s.joinDecoder()
 }
 
@@ -353,6 +350,12 @@ func (s *Screen) Detect() (Caps, error) {
 	tp := os.Getenv("TERM_PROGRAM")
 	if tp == "iTerm.app" || tp == "WezTerm" || os.Getenv("LC_TERMINAL") == "iTerm2" {
 		caps.ITerm2 = true
+	}
+
+	if !probeTerminal {
+		caps.Color = DetectColorDepth()
+		caps.CellW, caps.CellH = DefaultCellW, DefaultCellH
+		return caps, nil
 	}
 
 	st, err := s.makeRaw()
