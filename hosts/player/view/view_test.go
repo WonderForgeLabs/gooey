@@ -375,6 +375,56 @@ func TestBadEventIsDropped(t *testing.T) {
 	}
 }
 
+// lockedBuffer is an errOut a test reads while Loop writes it.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// What Loop writes about a dropped event names its kind and length and
+// never its text: keys carry what the user typed, a password included.
+func TestDroppedEventTextIsNotWritten(t *testing.T) {
+	out := &lockedBuffer{}
+	errOut = out
+	t.Cleanup(func() { errOut = os.Stderr })
+	r := start(t, "../samples", "hello.gooey")
+	r.next(t)
+	const secret = "hunter2"
+	dropped := []string{
+		`{"keys":{"text":"` + secret + `"`,                                 // not JSON
+		`{"` + secret + `":1}`,                                             // no known kind
+		`{"keys":{"text":"` + secret + `","` + secret + `":1}}`,            // a field keys lacks
+		`{"keys":{"text":"` + secret + `","gestures":["` + secret + `"]}}`, // a gesture the app refuses
+	}
+	r.send(dropped...)
+	r.send(`{"keys":{"text":"X"}}`)
+	r.until(t, "the event after the dropped ones applied", func(m Message) bool { return heading(m) == "hello, XWORLD" })
+	got := out.String()
+	if strings.Contains(got, secret) {
+		t.Fatalf("the dropped events' text reached stderr:\n%s", got)
+	}
+	if n := strings.Count(got, "dropped an input event"); n != len(dropped) {
+		t.Fatalf("%d events reported dropped, want %d:\n%s", n, len(dropped), got)
+	}
+	for _, want := range []string{"unparsed", "unknown", "keys", strconv.Itoa(len(dropped[0])) + " bytes"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("stderr does not name %q:\n%s", want, got)
+		}
+	}
+}
+
 // rev starts at 1 and grows by one per published message, and nothing is
 // published while the tree stays the same. A close event ends the App.
 func TestRevGrowsOnlyOnChange(t *testing.T) {

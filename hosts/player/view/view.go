@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"strconv"
 	"time"
@@ -214,55 +215,101 @@ type event struct {
 	Close *struct{} `json:"close"`
 }
 
+// DroppedError is Apply's error for an event it did not apply. It never
+// holds the event's text: keys carry what the user typed, a password
+// field's included, and the player's stderr is shown to the user and may
+// be kept.
+type DroppedError struct {
+	// Kind is the event's kind ("keys", "click", "close"), "unknown" for
+	// an object with no known kind, "unparsed" for one that is not a
+	// JSON object.
+	Kind string
+	// Len is the event's length in bytes.
+	Len int
+	// Reason is a fixed phrase, never a quote of the event.
+	Reason string
+}
+
+func (e *DroppedError) Error() string {
+	return fmt.Sprintf("view: dropped an input event (kind %s, %d bytes): %s", e.Kind, e.Len, e.Reason)
+}
+
 // Apply parses one input event and sends it into the app through svc,
 // on the UI goroutine through bridge: keys as SendKeys, a click as a left
 // press and release at its cell. A close event returns ErrClose and
-// changes nothing; an event it cannot parse or send returns another
-// error.
+// changes nothing; an event it cannot parse or send returns a
+// *DroppedError.
 func Apply(svc *control.Service, bridge *control.Bridge, raw []byte) error {
+	drop := func(kind, reason string) error { return &DroppedError{Kind: kind, Len: len(raw), Reason: reason} }
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
+		return drop("unparsed", "not one JSON object")
+	}
+	if len(fields) != 1 {
+		return drop("unknown", "names none or several of keys, click and close")
+	}
+	kind := "unknown"
+	for k := range fields {
+		if k == "keys" || k == "click" || k == "close" {
+			kind = k
+		}
+	}
+	if kind == "unknown" {
+		return drop(kind, "names none of keys, click and close")
+	}
 	var ev event
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(&ev); err != nil {
-		return fmt.Errorf("view: bad input event: %w", err)
-	}
-	if dec.More() {
-		return errors.New("view: bad input event: more than one JSON value")
-	}
-	set := 0
-	for _, ok := range []bool{ev.Keys != nil, ev.Click != nil, ev.Close != nil} {
-		if ok {
-			set++
-		}
-	}
-	if set != 1 {
-		return errors.New("view: an input event names exactly one of keys, click and close")
+		return drop(kind, "its fields do not match the event's")
 	}
 	switch {
 	case ev.Close != nil:
 		return ErrClose
 	case ev.Keys != nil:
-		return bridge.Do(func() error {
+		return refused(kind, len(raw), bridge.Do(func() error {
 			_, err := svc.SendKeys(ev.Keys.Text, ev.Keys.Gestures)
 			return err
-		})
+		}))
+	case ev.Click == nil:
+		return drop(kind, "its fields do not match the event's")
 	}
 	if ev.Click.X == nil || ev.Click.Y == nil {
-		return errors.New("view: a click needs x and y")
+		return drop(kind, "a click needs x and y")
 	}
 	x, y := *ev.Click.X, *ev.Click.Y
-	return bridge.Do(func() error {
+	return refused(kind, len(raw), bridge.Do(func() error {
 		for _, k := range []control.PointerKind{control.PointerPress, control.PointerRelease} {
 			if _, err := svc.SendPointer(control.Pointer{Kind: k, X: x, Y: y, Button: input.ButtonLeft}); err != nil {
 				return err
 			}
 		}
 		return nil
-	})
+	}))
+}
+
+// refused is a *DroppedError for an error sending an event, or nil. The
+// error itself is not kept: control's errors can quote a gesture, and a
+// panic's value can hold anything.
+func refused(kind string, n int, err error) error {
+	if err == nil {
+		return nil
+	}
+	reason := "the app refused it"
+	if _, ok := errors.AsType[*control.TimeoutError](err); ok {
+		reason = "the app did not answer in time"
+	} else if _, ok := errors.AsType[*control.PanicError](err); ok {
+		reason = "the app panicked applying it"
+	}
+	return &DroppedError{Kind: kind, Len: n, Reason: reason}
 }
 
 // pace is how often the loop takes input and reads the tree.
 const pace = 30 * time.Millisecond
+
+// errOut is where Loop reports a dropped event or a failed read: the
+// player's stderr. A test swaps it to read what Loop wrote.
+var errOut io.Writer = os.Stderr
 
 // Loop is the view loop. Every pace it applies the events take returns,
 // in order, then reads app's tree and publishes it when its JSON
@@ -284,14 +331,14 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title string, pub
 				app.Quit()
 				return
 			case err != nil:
-				fmt.Fprintf(os.Stderr, "gooey: dropped the view's input event %q: %v\n", raw, err)
+				fmt.Fprintln(errOut, "gooey:", err) // a *DroppedError: no text of the event
 			}
 		}
 		m, err := Tree(bridge, app, mctx, title)
 		switch {
 		case err == nil:
 			if key, err := json.Marshal(m); err != nil {
-				fmt.Fprintln(os.Stderr, "gooey: view:", err)
+				fmt.Fprintln(errOut, "gooey: view:", err)
 			} else if !bytes.Equal(key, last) {
 				last = key
 				rev++
@@ -300,7 +347,7 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title string, pub
 				publish(string(tree))
 			}
 		case !errors.Is(err, errNoTree):
-			fmt.Fprintln(os.Stderr, "gooey: view: reading the tree:", err)
+			fmt.Fprintln(errOut, "gooey: view: reading the tree:", err)
 		}
 		select {
 		case <-ctx.Done():
