@@ -31,6 +31,25 @@ import (
 	"oras.land/oras-go/v2/errdef"
 )
 
+// The write deadline of a response (writeTime): writeFloor, plus a
+// blob's size at writeRate bytes a second, at most maxWriteTime. A
+// client that reads a blob at writeRate or faster never meets it.
+// Tests change writeFloor and writeRate.
+var (
+	writeFloor = time.Minute
+	writeRate  = int64(64 << 10)
+)
+
+const maxWriteTime = 24 * time.Hour
+
+func writeTime(size int64) time.Duration {
+	d := writeFloor + time.Duration(float64(size)/float64(writeRate)*float64(time.Second))
+	if d < writeFloor || d > maxWriteTime {
+		return maxWriteTime
+	}
+	return d
+}
+
 // The file system calls the handler makes on a layout; tests replace
 // them to inject I/O errors.
 var (
@@ -93,6 +112,14 @@ var (
 // disk, not hashed again: the client checks the digest and the size,
 // and the root belongs to the publisher.
 //
+// Each response sets its own write deadline through
+// http.ResponseController, in place of any WriteTimeout of the server:
+// one minute, and for a blob one minute plus a second for each 64 KiB of
+// its size (at most 24 h). A client that reads at 64 KiB/s or faster
+// gets the whole blob; one that stalls is cut off, which frees the
+// request's goroutine and the blob's file. A ResponseWriter with no
+// deadline support gets none.
+//
 // Every response carries Docker-Distribution-API-Version: registry/2.0
 // and no CORS header; Range is ignored. A 500 says only "internal
 // error"; its cause goes to the log package's output.
@@ -142,7 +169,15 @@ func fail(status int, code, format string, args ...any) *apiError {
 	return &apiError{status: status, code: code, message: fmt.Sprintf(format, args...)}
 }
 
+// writeBy sets the write deadline of the response w to d from now. A
+// ResponseWriter that has no deadline (an httptest.ResponseRecorder)
+// is written with none.
+func writeBy(w http.ResponseWriter, d time.Duration) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Now().Add(d))
+}
+
 func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	writeBy(w, writeFloor)
 	w.Header().Set("Docker-Distribution-API-Version", "registry/2.0")
 	var err error
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -564,6 +599,7 @@ func (h *handler) blob(w http.ResponseWriter, r *http.Request, name, ref string)
 	hdr.Set("Content-Type", "application/octet-stream")
 	hdr.Set("Content-Length", strconv.FormatInt(desc.Size, 10))
 	hdr.Set("Docker-Content-Digest", desc.Digest.String())
+	writeBy(w, writeTime(desc.Size))
 	w.WriteHeader(http.StatusOK)
 	if r.Method != http.MethodHead {
 		io.CopyN(w, rc, desc.Size)

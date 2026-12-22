@@ -58,7 +58,8 @@ func main() {
 // reads (`gooey-registry: serving <root> on http://<addr>/v2/`), and
 // serves registry.Handler(root) until ctx ends; then it returns nil.
 // Its server gives a request 10 s to send its headers and closes a
-// connection idle for 60 s.
+// connection idle for 60 s; the handler sets each response's write
+// deadline, scaled to a blob's size (registry.Handler).
 // The handler is the server's whole handler: it answers every path
 // that is not under /v2/ with 404 itself, and an http.ServeMux in front
 // of it would redirect a name holding ".." to its cleaned form instead
@@ -88,8 +89,9 @@ func serve(ctx context.Context, addr, root string, stderr io.Writer) error {
 	return nil
 }
 
-// newServer has no WriteTimeout: a blob may be large and the client
-// slow.
+// newServer has no WriteTimeout: one deadline for every response would
+// cut a large blob to a slow client, so registry.Handler sets each
+// response's own, scaled to the blob's size.
 func newServer(root string) *http.Server {
 	return &http.Server{
 		Handler:           registry.Handler(root),
