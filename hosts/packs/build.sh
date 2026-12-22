@@ -2,7 +2,9 @@
 # Builds the WASM packs, $OUT/{str,sets,fixture}.wasm, and $OUT/digests.txt
 # (OUT defaults to target, relative to this directory), from this module
 # and the gooey:pack world in ../wit
-# (docs/specs/2026-12-21-gooey-packs-wasm.md §8.3).
+# (docs/specs/2026-12-21-gooey-packs-wasm.md §8.3). digests.txt lists the
+# packs a document declares; the fixture is the tests' pack, and they
+# compute its digest.
 #
 # Needs Go 1.27.1 or later and componentize-go v0.5.4 on PATH, as
 # ../player/build.sh does.
@@ -10,7 +12,8 @@ set -eu
 cd "$(dirname "$0")"
 out=${OUT:-target}
 world=gooey:pack/pack@0.1.0
-packs="str sets fixture"
+declared="str sets"
+packs="$declared fixture"
 
 # Before anything is deleted: a missing tool fails here, by name, and
 # leaves the committed bindings in place.
@@ -60,6 +63,6 @@ for p in $packs; do
 done
 
 : > "$out/digests.txt"
-for p in $packs; do
+for p in $declared; do
   (cd "$out" && printf 'sha256:%s  %s\n' "$(sha256 "$p.wasm" | cut -d' ' -f1)" "$p.wasm") >> "$out/digests.txt"
 done

@@ -177,7 +177,7 @@ component (`hosts/player`), so build that first: `GOOEY_PLAYER_WASM` names
 the file, and the `gooey` crate does not build without it. The host's pack
 tests (`gooey-host/tests/packs.rs`, `parity.rs`) load the WASM packs
 `hosts/packs/build.sh` builds from the directory `GOOEY_PACKS_DIR` names
-(`hosts/README.md`, "WASM packs"). Both `build.sh` scripts need
+(`hosts/README.md`, "WASM packs"). Each `build.sh` script needs
 componentize-go on `PATH` and Go 1.27.1 or later, which the whole
 workspace needs (ADR-001, Consequences). Verify it on its own, as
 `ci.yml`'s `rust` job does, from the repo root:

@@ -1,7 +1,8 @@
 # Packs as WASM packages, milestone 1: `str` and `sets`
 
-Date: 2026-12-21. Status: built, in PRs #668, #669, #670, #671, #675 and #680,
-from the contract of round 3 (after contract reviews 1 and 2). Epic: #633. Stacked on the `gooey` runner (PR #659).
+Date: 2026-12-21. Status: built, in PRs #668, #669, #670, #671, #675
+and #680, from the contract of round 3 (after contract reviews 1 and
+2). Epic: #633. Stacked on the `gooey` runner (PR #659).
 The design it builds on is
 `docs/specs/2026-12-21-packages-and-wasm-functions.md` (§3 the document,
 §5–§6 packs are components and the host keeps every rule, §7 policy, §12
@@ -331,10 +332,13 @@ through WASM.
 **The host's strings.** A trap message is the `Display` of the `Trap`
 that `downcast_ref::<Trap>()` finds in wasmtime's error, or else the
 error's top-level message (an invalid UTF-8 string from the pack is such
-an error); the pack engine has `wasm_backtrace(false)`, so neither holds
-a backtrace. When the pack wrote to stderr during that call, `; stderr: `
-and the first non-empty line it wrote follow (a Go panic's `panic: …`
-line). A pack that calls `exit` is `trapped("exited with code <n>")`, where `<n>` is the code that reaches the host: `wasi:cli/exit@0.2` has only `exit(result)`, so a Go `os.Exit(3)` arrives as code 1 (measured on wasmtime-wasi 52 by Task 4).
+an error); the pack engine has `wasm_backtrace_max_frames(None)`, so
+neither holds a backtrace. When the pack wrote to stderr during that
+call, `; stderr: ` and the first non-empty line it wrote follow (a Go
+panic's `panic: …` line). A pack that calls `exit` is
+`trapped("exited with code <n>")`, where `<n>` is the code that reaches
+the host: `wasi:cli/exit@0.2` has only `exit(result)`, so a Go
+`os.Exit(3)` arrives as code 1 (measured on wasmtime-wasi 52 by Task 4).
 Every message the host passes on (a pack's `call-error` text, a trap
 message, a stderr line) is cut to at most `message_bytes` bytes at a
 UTF-8 boundary, with `…` appended when cut.
@@ -685,7 +689,11 @@ In order, each step's failure being the §6.2 host row:
 5. Canonicalise it and require it under the canonical root (a symlink
    out is refused here, as the read-only preopen refuses it for the
    player's own reads); then require a regular file, before opening it.
-6. Read it once, through `take(component_bytes + 1)`, refusing more than
+6. Open it (on unix with `O_NONBLOCK | O_NOFOLLOW`), require the opened
+   file to be a regular file and, on unix, the one step 5 checked (the
+   same device and inode; else `invalid("<source>: the file changed
+   between its check and its open")`, §6.2's unreadable row), and read
+   it once, through `take(component_bytes + 1)`, refusing more than
    `component_bytes`. The bytes hashed are the bytes compiled.
 7. Take its sha256 and compare it with `digest`.
 8. Compile it with the pack engine. One compile per digest per run: a
@@ -735,7 +743,8 @@ wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
 ### 7.4 Limits, instances, and reading results
 
 - **The engine.** A dedicated `Engine` for packs: `consume_fuel(true)`,
-  `epoch_interruption(true)`, `wasm_backtrace(false)`, and
+  `epoch_interruption(true)`, `wasm_backtrace_max_frames(None)` (the
+  setting the deprecated `wasm_backtrace(false)` names), and
   `wasm_gc`, `wasm_function_references`, `wasm_threads`,
   `wasm_stack_switching`, `wasm_component_model_async` and
   `wasm_memory64` off (a component that needs one fails to compile,
@@ -901,7 +910,9 @@ func Call(fn string, args []Value) (Value, *Error) // an unlisted fn is UnknownF
 formats them as `hosts/player/build.sh` does, and builds each pack from
 its own directory (`hosts/packs/<pack>`), so there with `-d ../../wit`,
 and with `GOFLAGS` extended by `-trimpath -buildvcs=false`.
-`digests.txt` has one line per file, `sha256:<hex>  <file>`.
+`digests.txt` has one line per pack a document declares (`str.wasm`,
+`sets.wasm`; not the tests' `fixture.wasm`, whose digest the tests
+compute), `sha256:<hex>  <file>`.
 
 ### 8.4 The player's side
 

@@ -94,7 +94,8 @@ one the host registered natively.
   `gooey:pack/functions@0.1.0` export (`hosts/wit/deps/gooey-pack`).
   `fixture/` is the tests' pack, one function per way a pack can fail.
 - **`build.sh`** builds `str.wasm`, `sets.wasm`, `fixture.wasm` and
-  `digests.txt` into `$OUT` (default `target/`), and regenerates the
+  `digests.txt` (the digests of `str.wasm` and `sets.wasm`) into `$OUT`
+  (default `target/`), and regenerates the
   committed bindings in `hosts/packs/wit` first. It needs what
   `hosts/player/build.sh` needs:
 
@@ -111,11 +112,12 @@ one the host registered natively.
   an empty stdin, stdout discarded, and a clock that never waits, so
   `time.Sleep` runs the call out of fuel instead of blocking. Only
   `utf8` string encodings load.
-- **The limits** are `gooey-host` `PackLimits::default`, per pack: fuel
-  per call, a wall-clock deadline per call, a total of call time per
-  run, the memory of one instance, the store's instance, memory and
-  table counts, the file's size, and the size of a result, message and
-  random read. A trap, or a call past its fuel, memory or deadline,
+- **The limits** are `gooey-host` `PackLimits::default`; its fields are
+  the full list. Among them, per pack: fuel per call, a wall-clock
+  deadline per call, a total of call time per run, the memory of one
+  instance, the store's instance, memory and table counts, the file's
+  size, and the size of a result, message and random read; and per run,
+  the number of packages a document may load. A trap, or a call past its fuel, memory or deadline,
   renders as `ERROR: <prefix>:<Fn>: <message>` where the value goes, and
   the next call gets a new instance. After `failures` failing calls, or
   past its total call time, the pack is disabled for the run. A load
