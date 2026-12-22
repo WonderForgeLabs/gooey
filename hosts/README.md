@@ -19,7 +19,7 @@ is the absolute path of its `player.wasm`.
 `gooey` is one standalone binary. It embeds the player, a Go component
 (`hosts/player`) that exports `wasi:cli/run`, and runs it on the
 `wasmtime` crate. The host protocol is the WIT world `gooey:host` in
-`hosts/wit` (world `player`: it imports `process`). The WASI WIT it
+`hosts/wit` (world `player`: it imports `process` and `view`). The WASI WIT it
 depends on is wasmtime-wasi's, in `hosts/wit/deps`.
 
 - `gooey [--allow-process] FILE` runs the document. `--allow-process`

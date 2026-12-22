@@ -34,6 +34,7 @@ fn check(dir: PathBuf, file: &str) -> PlayerOptions {
         env: Vec::new(),
         dir,
         processes: None,
+        view: None,
         stdin: None,
         stdout: None,
         stderr: None,
@@ -80,6 +81,51 @@ impl tokio::io::AsyncRead for Keys {
     }
 }
 
+/// The hello sample runs as a console app with no view attached: its
+/// first frame reaches the screen and ctrl+c ends it with 0, as before
+/// `gooey:host/view` existed.
+#[cfg(unix)] // Keys needs tokio, a unix-only dependency
+#[test]
+fn a_console_run_has_no_view() {
+    use std::time::{Duration, Instant};
+    use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
+
+    let Some(wasm) = player() else { return };
+    let screen = MemoryOutputPipe::new(1 << 20);
+    let (keys, rx) = tokio::sync::mpsc::unbounded_channel();
+    let shown = |s: &str| String::from_utf8_lossy(&screen.contents()).contains(s);
+    let opts = PlayerOptions {
+        args: vec!["player".into(), "/hello.gooey".into()],
+        env: vec![
+            ("COLUMNS".into(), "120".into()),
+            ("LINES".into(), "40".into()),
+        ],
+        dir: samples(),
+        processes: None,
+        view: None,
+        stdin: Some(wasmtime_wasi::cli::AsyncStdinStream::new(Keys(rx))),
+        stdout: Some(Box::new(screen.clone())),
+        stderr: None,
+    };
+    let code = std::thread::scope(|s| {
+        // The thread owns `keys`, so its end is the end of input too.
+        s.spawn(move || {
+            let end = Instant::now() + Duration::from_secs(60);
+            while !shown("hello, WORLD") && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let _ = keys.send(b"\x03".to_vec()); // ctrl+c quits
+        });
+        run_player(&wasm, opts).unwrap()
+    });
+    assert_eq!(code, 0);
+    assert!(
+        shown("hello, WORLD"),
+        "the first frame never reached the screen:\n{}",
+        String::from_utf8_lossy(&screen.contents())
+    );
+}
+
 /// A document's fs:Read result reaches the screen. In the component the
 /// read waits in Go's network poller, so this fails if anything keeps
 /// the poller from running. A goroutine that is always runnable does
@@ -124,6 +170,7 @@ fn a_click_that_reads_a_file_shows_the_file() {
         ],
         dir: dir.clone(),
         processes: None,
+        view: None,
         stdin: Some(wasmtime_wasi::cli::AsyncStdinStream::new(Keys(rx))),
         stdout: Some(Box::new(screen.clone())),
         stderr: None,
@@ -191,6 +238,7 @@ fn a_click_that_fetches_shows_the_net_error() {
         ],
         dir: dir.clone(),
         processes: None,
+        view: None,
         stdin: Some(wasmtime_wasi::cli::AsyncStdinStream::new(Keys(rx))),
         stdout: Some(Box::new(screen.clone())),
         stderr: Some(Box::new(err.clone())),

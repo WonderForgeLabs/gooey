@@ -11,6 +11,7 @@ pub mod process;
 pub mod terminal;
 #[cfg(unix)]
 pub mod tty;
+pub mod view;
 
 use std::path::{Path, PathBuf};
 
@@ -22,6 +23,7 @@ use wasmtime_wasi::{FsPerms, I32Exit, WasiCtxBuilder};
 
 pub use player::{PlayerOptions, run_player};
 pub use process::Handoff;
+pub use view::View;
 pub use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
 
 /// What the host gives a module. The module sees these variables and no

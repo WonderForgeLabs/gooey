@@ -1,6 +1,7 @@
 //! Runs the player component (`hosts/player`): Gooey's core built by
 //! componentize-go, exporting `wasi:cli/run` and importing
-//! `gooey:host/process` (the world `player` in `hosts/wit`).
+//! `gooey:host/process` and `gooey:host/view` (the world `player` in
+//! `hosts/wit`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -12,6 +13,7 @@ use wasmtime_wasi::cli::{AsyncStdinStream, StdoutStream};
 use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use crate::process::{Handoff, ProcessHost};
+use crate::view::{View, ViewHost};
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "player" });
 
@@ -38,6 +40,9 @@ pub struct PlayerOptions {
     pub dir: PathBuf,
     /// `Some` grants `gooey:host/process` ([`ProcessHost::processes`]).
     pub processes: Option<Arc<dyn Handoff>>,
+    /// `Some` attaches a view of the app to `gooey:host/view`
+    /// ([`ViewHost::view`]). `None`, a console run: `attached` is false.
+    pub view: Option<Arc<dyn View>>,
     /// The player's stdin. `None` inherits this process's.
     pub stdin: Option<AsyncStdinStream>,
     /// The player's stdout. `None` inherits this process's.
@@ -51,6 +56,7 @@ struct PlayerState {
     ctx: WasiCtx,
     table: ResourceTable,
     process: ProcessHost,
+    view: ViewHost,
 }
 
 impl WasiView for PlayerState {
@@ -90,7 +96,12 @@ fn run_here(component: &[u8], opts: PlayerOptions) -> Result<i32> {
 
     let mut linker: Linker<PlayerState> = Linker::new(&engine);
     wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
-    Player::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| &mut s.process)?;
+    gooey::host::process::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| {
+        &mut s.process
+    })?;
+    gooey::host::view::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| {
+        &mut s.view
+    })?;
 
     let mut wasi = WasiCtxBuilder::new();
     wasi.args(&opts.args);
@@ -117,6 +128,7 @@ fn run_here(component: &[u8], opts: PlayerOptions) -> Result<i32> {
             root: opts.dir,
             processes: opts.processes,
         },
+        view: ViewHost { view: opts.view },
     };
     let mut store = Store::new(&engine, state);
 

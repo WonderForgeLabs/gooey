@@ -15,7 +15,22 @@ interface process {
   run: func(dir: string, argv: list<string>) -> result<s32, run-error>;
 }
 
+/// A view of the running app other than its own console: the Web
+/// engine's window.
+interface view {
+  /// Whether a view is attached. The player runs its view loop only
+  /// when it is.
+  attached: func() -> bool;
+  /// The app's tree, a `gooey.view.v0` tree message as JSON.
+  publish: func(tree: string);
+  /// The input events that arrived since the last call, each a
+  /// `gooey.view.v0` input event as JSON. Never blocks; empty when
+  /// nothing arrived.
+  take-input: func() -> list<string>;
+}
+
 world player {
   import process;
+  import view;
   export wasi:cli/run@0.2.12;
 }
