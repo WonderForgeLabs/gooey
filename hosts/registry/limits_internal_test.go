@@ -95,9 +95,10 @@ func withWriteTime(t *testing.T, floor time.Duration, rate int64) {
 }
 
 // blobServer serves a 32 MiB blob from a real http.Server with no
-// WriteTimeout, and returns the server, the blob's path, its size, and
-// a channel that receives once the handler has returned.
-func blobServer(t *testing.T) (*httptest.Server, string, int64, <-chan struct{}) {
+// WriteTimeout and the ReadTimeout readTimeout (0: none), and returns
+// the server, the blob's path, its size, and a channel that receives
+// once the handler has returned.
+func blobServer(t *testing.T, readTimeout time.Duration) (*httptest.Server, string, int64, <-chan struct{}) {
 	t.Helper()
 	root := t.TempDir()
 	data := make([]byte, 32<<20)
@@ -107,10 +108,12 @@ func blobServer(t *testing.T) (*httptest.Server, string, int64, <-chan struct{})
 	layer := packOf(t, filepath.Join(root, "acme", "big"), data)
 	h := Handler(root)
 	done := make(chan struct{}, 16)
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h.ServeHTTP(w, r)
 		done <- struct{}{}
 	}))
+	srv.Config.ReadTimeout = readTimeout
+	srv.Start()
 	t.Cleanup(srv.Close)
 	return srv, "/v2/acme/big/blobs/" + layer.Digest.String(), layer.Size, done
 }
@@ -137,7 +140,7 @@ func get(t *testing.T, srv *httptest.Server, path string) (net.Conn, *bufio.Read
 // frees the handler and the blob's file.
 func TestAStalledBlobReadIsCutOff(t *testing.T) {
 	withWriteTime(t, 300*time.Millisecond, 1<<30)
-	srv, path, _, done := blobServer(t)
+	srv, path, _, done := blobServer(t, 0)
 	_, _, code := get(t, srv, path)
 	if code != http.StatusOK {
 		t.Fatalf("status %d; want 200", code)
@@ -153,7 +156,30 @@ func TestAStalledBlobReadIsCutOff(t *testing.T) {
 // than writeRate, gets all of it: the deadline grows with the size.
 func TestASlowBlobReadWithinTheRateCompletes(t *testing.T) {
 	withWriteTime(t, 200*time.Millisecond, 8<<20)
-	srv, path, size, _ := blobServer(t)
+	srv, path, size, _ := blobServer(t, 0)
+	took := slowRead(t, srv, path, size)
+	if took < writeFloor {
+		t.Fatalf("the read took %v, under writeFloor %v: it does not show the deadline grows", took, writeFloor)
+	}
+}
+
+// A server's ReadTimeout, which gooey-registry sets, does not cut a blob
+// that a client reads for longer than it: the handler reads no body, and
+// the response's own write deadline is what bounds the write.
+func TestAReadTimeoutDoesNotCutASlowBlobRead(t *testing.T) {
+	withWriteTime(t, 200*time.Millisecond, 8<<20)
+	readTimeout := 300 * time.Millisecond
+	srv, path, size, _ := blobServer(t, readTimeout)
+	if took := slowRead(t, srv, path, size); took < readTimeout {
+		t.Fatalf("the read took %v, under the ReadTimeout %v: it shows nothing", took, readTimeout)
+	}
+}
+
+// slowRead GETs path from srv and reads the body 256 KiB at a time with
+// a 12 ms pause, about 20 MiB/s; it fails unless all size bytes arrive,
+// and returns how long the body took.
+func slowRead(t *testing.T, srv *httptest.Server, path string, size int64) time.Duration {
+	t.Helper()
 	_, r, code := get(t, srv, path)
 	if code != http.StatusOK {
 		t.Fatalf("status %d; want 200", code)
@@ -173,9 +199,7 @@ func TestASlowBlobReadWithinTheRateCompletes(t *testing.T) {
 	if got != size {
 		t.Fatalf("read %d of %d bytes in %v", got, size, took)
 	}
-	if took < writeFloor {
-		t.Fatalf("the read took %v, under writeFloor %v: it does not show the deadline grows", took, writeFloor)
-	}
+	return took
 }
 
 func TestWriteTimeGrowsWithTheSize(t *testing.T) {

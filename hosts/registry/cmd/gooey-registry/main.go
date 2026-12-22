@@ -57,8 +57,9 @@ func main() {
 // serve listens on addr, writes the line Task 5's cross-check script
 // reads (`gooey-registry: serving <root> on http://<addr>/v2/`), and
 // serves registry.Handler(root) until ctx ends; then it returns nil.
-// Its server gives a request 10 s to send its headers and closes a
-// connection idle for 60 s; the handler sets each response's write
+// Its server gives a request 10 s to send its headers and 30 s to send
+// all of it, and closes a connection idle for 60 s; the handler sets
+// each response's write
 // deadline, scaled to a blob's size (registry.Handler).
 // The handler is the server's whole handler: it answers every path
 // that is not under /v2/ with 404 itself, and an http.ServeMux in front
@@ -91,11 +92,15 @@ func serve(ctx context.Context, addr, root string, stderr io.Writer) error {
 
 // newServer has no WriteTimeout: one deadline for every response would
 // cut a large blob to a slow client, so registry.Handler sets each
-// response's own, scaled to the blob's size.
+// response's own, scaled to the blob's size. Its ReadTimeout bounds a
+// client that stalls while it sends a request: the handler answers GET
+// and HEAD and reads no body, and the ReadTimeout does not cut a
+// response still being read (TestAReadTimeoutDoesNotCutASlowBlobRead).
 func newServer(root string) *http.Server {
 	return &http.Server{
 		Handler:           registry.Handler(root),
 		ReadHeaderTimeout: 10 * time.Second,
+		ReadTimeout:       30 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 }

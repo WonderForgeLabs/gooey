@@ -60,9 +60,11 @@ func TestServeListensAndPrintsItsAddress(t *testing.T) {
 
 func TestTheServerTimesOutIdleConnectionsButNotWrites(t *testing.T) {
 	srv := newServer(t.TempDir())
-	if srv.ReadHeaderTimeout != 10*time.Second || srv.IdleTimeout != 60*time.Second || srv.WriteTimeout != 0 {
-		t.Errorf("ReadHeaderTimeout %v, IdleTimeout %v, WriteTimeout %v; want 10s, 60s and none (a blob may be large)",
-			srv.ReadHeaderTimeout, srv.IdleTimeout, srv.WriteTimeout)
+	if srv.ReadHeaderTimeout != 10*time.Second || srv.ReadTimeout != 30*time.Second ||
+		srv.IdleTimeout != 60*time.Second || srv.WriteTimeout != 0 {
+		t.Errorf("ReadHeaderTimeout %v, ReadTimeout %v, IdleTimeout %v, WriteTimeout %v; "+
+			"want 10s, 30s, 60s and none (a blob may be large)",
+			srv.ReadHeaderTimeout, srv.ReadTimeout, srv.IdleTimeout, srv.WriteTimeout)
 	}
 }
 
