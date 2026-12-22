@@ -55,5 +55,9 @@
   {"source": "gooey://h.0x/a", "reason": "host \"h.0x\" is not a lowercase DNS name or an IP address"},
   {"source": "gooey://[FE80::1]/a", "reason": ""},
   {"source": "gooey://[::ffff:127.0.0.1]/a", "reason": ""},
-  {"source": "gooey://[0:0:0:0:0:0:0:1]/a", "reason": ""}
+  {"source": "gooey://[0:0:0:0:0:0:0:1]/a", "reason": ""},
+  {"source": "gooey://h/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a", "reason": ""},
+  {"source": "gooey://h/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a", "reason": "repository \"a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a/a\" is longer than 255 bytes or 16 segments"},
+  {"source": "gooey://h/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "reason": ""},
+  {"source": "gooey://h/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "reason": "repository \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\" is longer than 255 bytes or 16 segments"}
 ]
