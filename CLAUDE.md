@@ -185,11 +185,39 @@ git diff --exit-code hosts/player/wit   # build.sh regenerates the committed bin
 export GOOEY_PLAYER_WASM=$PWD/hosts/player/target/player.wasm
 (export GOOS=wasip1 GOARCH=wasm && go build -o "$(mktemp -d)/" ./... &&
   go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/))
+(cd hosts/web && pnpm test)   # builds dist/page.html, then the page's tests
+export GOOEY_WEB_PAGE=$PWD/hosts/web/dist/page.html
 cd hosts/rust
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-CI=true cargo test --workspace --locked
+cargo clippy --workspace --exclude gooey-web --all-targets --no-default-features --locked -- -D warnings
+CI=true cargo test --workspace --exclude gooey-web --no-default-features --locked
 ```
+
+That block builds `gooey` with its `gui` feature off (a console-only
+`gooey`), so it needs no WebKitGTK on the machine. The `gui` feature,
+on by default, is the Web engine (`gooey-web`: the window and the
+picker). With it on, `gooey` also embeds the page, so `GOOEY_WEB_PAGE`
+must be the absolute path of `hosts/web/dist/page.html`, and on Linux
+the build needs WebKitGTK's development files. `hosts/web/build.sh`
+writes that file and needs Node 24 and pnpm. CI's `gooey-linux` job
+checks the whole workspace with `gui` on in a container, and the same
+two scripts run it here (Docker, from the repo root, with the two
+variables above set):
+
+```sh
+.github/scripts/gooey-linux-image.sh gooey-linux:local
+.github/scripts/gooey-linux-gui.sh gooey-linux:local
+```
+
+`gooey-linux-gui.sh` runs fmt, clippy and `cargo test --workspace` with
+`gui` on, then the desktop tests (`gooey-web/tests/window.rs`, which open
+real windows) through `.github/scripts/gooey-desktop-tests.sh`: each in
+its own process under `xvfb-run` and `dbus-run-session`, with a 60
+second limit, in a container started with `--shm-size=1g`, because
+WebKitGTK needs more shared memory than Docker's 64 MB default. A desktop
+test passes only when it exits 0 and prints its `GOOEY-DESKTOP-PASS`
+line. Then the script builds the Linux desktop `gooey` and checks with
+`ldd` that it links `libwebkit2gtk-4.1`.
 
 The wasip1-only Go code is invisible to the native `go vet` and `go test`
 above. The `GOOS=wasip1` subshell compiles and vets it (vet skips the

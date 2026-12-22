@@ -133,5 +133,28 @@ graph TD
   not need the newer Go.
 - A demo that needs the network, `$HOME` or a captured process waits for
   the matching host import.
+- The Windows `gooey.exe` is built for `x86_64-pc-windows-msvc` with <!-- symbols: not-go gooey.exe -->
+  cargo-xwin and a static CRT (the owner, 2026-12-21: "MSVC via
+  cargo-xwin"), cross-built on the Linux runners (`ci.yml`,
+  `gooey-binaries`). The reason is the Web engine. `webview2-com-sys`
+  links the static `WebView2LoaderStatic.lib` only on the MSVC target;
+  the GNU target imports `WebView2Loader.dll`, and a standalone binary
+  cannot depend on a DLL that Windows does not ship (measured
+  2026-12-21: a `wry` 0.53 probe cross-built for `x86_64-pc-windows-gnu`
+  imports `WebView2Loader.dll`). cargo-xwin downloads Microsoft's CRT and
+  Windows SDK, so a build accepts Microsoft's licence for them
+  (`XWIN_ACCEPT_LICENSE=1`), and it compiles C dependencies with
+  clang-cl. `.github/scripts/check-windows-imports.sh` fails the build
+  when the exe imports a DLL outside the system DLLs.
+- The Web engine's window draws an interim contract, `gooey.view.v0`: a
+  JSON mirror of the running App's tree that the player pushes through
+  the `gooey:host` `view` import, not `gooey.serve.v1` (the owner,
+  2026-12-21: "Interim JSON, converge later"). `gooey.serve.v1` has no
+  focus, hover, caret, selection, resolved style, bounds or input, and
+  its backend refuses the `<x:Property>` declarations and handler
+  namespaces a runner document uses. `hosts/web` is the interim renderer
+  until `gooey.serve.v1` gains those fields; then the runner converges
+  on it and on `clients/web/gooey-react`
+  (`docs/specs/2026-12-21-gooey-web-engine.md`, Decisions).
 - Design: `docs/specs/2026-12-21-packages-and-wasm-functions.md`
   (branch `docs/packages-and-wasm-functions`).
