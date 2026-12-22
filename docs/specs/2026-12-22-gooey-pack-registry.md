@@ -1,0 +1,198 @@
+# Gooey pack registry: pull packs from a Gooey server
+
+Status: design, awaiting the owner's approval.
+Parent: [packages and WASM functions](2026-12-21-packages-and-wasm-functions.md)
+(identifier forms, "adopted, not built"); builds on
+[packs as WASM packages](2026-12-21-gooey-packs-wasm.md) (milestone 1,
+where `Source` is a file beside the document).
+
+## Intent
+
+A document names a pack that lives on a Gooey server, and `gooey` pulls
+it, checks it and runs it, with no copy step by hand. The owner chose the
+first form (2026-12-22): "gooey server first. no auth.", "with oras".
+
+## Goals
+
+- `<Package Id="acme:str" Mode="wasm" Source="gooey://packs.lan/acme/str"
+  Digest="sha256:…"/>` loads the pack from that server.
+- A Gooey server serves packs over the OCI distribution API, so ORAS
+  (and any OCI tool) can publish to its store and read from it.
+- `gooey pull gooey://host/name:tag` fetches a pack into the cache and
+  prints the `Digest` line to paste into a document.
+- Pulled packs are cached by digest and work offline.
+
+## Non-goals (this milestone)
+
+- Authentication of any kind. Gooey sends no credentials, ever.
+- Pushing over HTTP. The server is read-only on the network.
+- `oci://` on other registries (ghcr.io), `https://` sources, wasm-pkg
+  names and `.well-known` discovery, signatures (cosign, Notation): later,
+  behind the same resolver.
+- Component packages (controls, includes): later, same path.
+
+## Anti-goals
+
+- A document that runs code its author did not pin. The `Digest` stays
+  required; a tag in `Source` is refused.
+- A network fetch from the player or from a pack. Only the host fetches.
+- A server that accepts writes from the network without auth.
+
+## Approaches considered
+
+1. **Gooey server speaking the OCI distribution API, ORAS tooling**
+   (chosen by the owner). Packs are OCI artifacts; one layer, the
+   component, whose digest is the document's `Digest`. Publishing uses
+   `oras` against the server's on-disk OCI layouts. Any OCI client can
+   read it, so the same client later reads ghcr.io.
+2. A bespoke `GET /packs/<sha256>` endpoint. Simpler, but no tool can
+   publish to it and nothing carries over to standard registries.
+3. Standard registries first through wasm-pkg-client. Deferred by the
+   owner.
+
+## Design
+
+### The document
+
+- `Source` gains one form beside the relative path:
+  `gooey://<host>[:<port>]/<name>`, where `<host>` is a DNS name or an IP
+  literal, and `<name>` is an OCI repository name (lowercase
+  `[a-z0-9]+([._-][a-z0-9]+)*` segments joined by `/`). No userinfo,
+  query, fragment, tag (`:tag`) or digest (`@sha256:…`) in it: the
+  `Digest` attribute is the pin, and there is one place for it.
+- Markup checks the form statically (§6.1 of the packs spec gains it);
+  every other `Source` with a scheme stays refused.
+
+### Fetching (the Rust host)
+
+- The digest pins the component's bytes, as in milestone 1. The host
+  fetches the blob directly: `GET /v2/<name>/blobs/<Digest>`. No
+  manifest is read on the load path, so a manifest cannot redirect the
+  host to other bytes.
+- Client: the ORAS project's Rust `oci-client` crate, anonymous only.
+- Transport: `https` by default. `http` only for a loopback host, or for
+  a host the user lists in `GOOEY_INSECURE_REGISTRIES` (comma-separated
+  `host[:port]`). Redirects: at most 5, to `https` only (or to the same
+  insecure-listed host), and no header the host added is resent.
+- Bounds: the download stops past `component_bytes` (a
+  `Content-Length` over it is refused before reading); 10 s to connect,
+  60 s in all; the bytes are hashed as they arrive and must equal
+  `Digest`, or nothing is cached.
+- Cache: `<user cache dir>/gooey/packs/sha256/<hex>`, written to a
+  temporary file and renamed after the digest matched. A load reads the
+  cache through milestone 1's steps 6–7 (size cap, digest) every time,
+  so a corrupted cache entry is refetched, not run.
+- `GOOEY_OFFLINE=1` (and `gooey --offline`) uses the cache only; a miss
+  is a load error naming the `Source`.
+- Policy: `PackPolicy` gains `remote` (default `false`); the `gooey`
+  binary sets it `true`. An embedder opts in.
+- A 401 or 403 is a load error: "<Source>: the server asks for
+  credentials; gooey sends none".
+- Load-error rows (§6.2 host table) for: bad URL form, refused scheme or
+  insecure host, connect or TLS failure, HTTP status, too large, digest
+  mismatch (the existing row), timeout, offline miss.
+
+### `gooey pull`
+
+- `gooey pull gooey://host/name:tag` (or `@sha256:…`) reads the
+  manifest, takes the single layer whose media type is
+  `application/vnd.gooey.pack.v1+wasm` (or `application/wasm`), fetches
+  and caches it under the same bounds, and prints
+  `Source="gooey://host/name" Digest="sha256:…"`. The tag is read here
+  only, by a person, never on the load path.
+
+### The server (Go)
+
+- A Go `http.Handler`, `registry.Handler(root string)`, that serves the
+  read-only OCI distribution API from `<root>/<name>/`, each an OCI image
+  layout (what `oras push --oci-layout` writes): `GET`/`HEAD` on
+  `/v2/`, `/v2/<name>/manifests/<tag|digest>`,
+  `/v2/<name>/blobs/<digest>`, and `/v2/<name>/tags/list`. Built on
+  `oras-go` v2's OCI layout store. Every other method is 405.
+- Any Gooey server can mount it at `/v2/`; a small `gooey-registry`
+  command serves a directory on its own.
+- Publishing: `oras push --oci-layout <root>/<name>:<tag>
+  pack.wasm:application/vnd.gooey.pack.v1+wasm` on the server's machine.
+- It checks names and digests before touching the disk (no `..`, no
+  absolute paths, the layout's own index decides what exists), sets
+  `Docker-Distribution-API-Version: registry/2.0`, and sends no CORS.
+
+## Tests that prove it
+
+- A Go test serves a temp layout with the handler; `oras` (the Go
+  library) pulls from it; path-traversal names and bad digests get 400/404.
+- Rust: an in-process server (the Go handler's fixture layout served by a
+  small Rust test server, or the Go binary started by the test) serves a
+  pack; the parity page loads `str` from `gooey://127.0.0.1:<port>/…`
+  and renders the same golden; a wrong digest, an oversize blob, a 401,
+  a redirect to `http`, a timeout and an offline miss each give their row.
+- The cache: a corrupted entry is refetched; offline uses a good entry.
+
+## Calls made for the builder (the controller's, 2026-12-22; correct any)
+
+Checked against the libraries: `oci-client` 0.20 (rustls by default;
+`pull_blob_stream` returns a `SizedStream` with `content_length` and a
+digest-verifying stream; no size cap, no total timeout, no redirect
+setting; `new_with_transport` takes a custom transport), and oras-go v2's
+`oci.ReadOnlyStore` (`NewFromFS`: `Fetch`, `Exists`, `Resolve`, `Tags`).
+
+1. **Transport.** `oci-client` through `new_with_transport`, with a
+   reqwest client whose redirect policy is the rule above (at most 5;
+   `https` only, or the same insecure-listed host; it sees each hop's
+   URL). Used on both the load path and `gooey pull`.
+2. **Size cap.** Host code: refuse a `content_length` over
+   `component_bytes` before reading, count bytes while streaming into the
+   cache's temporary file, abort past the cap. The descriptor passed to
+   `pull_blob_stream` carries the digest; its size is not trusted. The
+   stream's own digest check must pass before the rename, and the load
+   then reads the cached file through milestone 1's steps 6–7, so the
+   bytes hashed are the bytes compiled.
+3. **Timeouts.** `connect_timeout` 10 s, and a `tokio::time::timeout` of
+   60 s around each whole fetch, on the load path and in `gooey pull`.
+4. **Insecure hosts.** `GOOEY_INSECURE_REGISTRIES` entries are
+   `host[:port]`; one without a port matches any port. Loopback is
+   `localhost`, `127.0.0.0/8` and `::1`. The client's protocol is
+   `HttpsExcept` with the source's host when it qualifies.
+5. **References.** Built with `Reference::with_digest(registry, repo,
+   digest)` from the parsed `gooey://` URL, never by parsing a string, so
+   no Docker Hub defaulting applies. IPv6 literals in brackets are
+   allowed and tested once.
+6. **No credentials.** `auth()` is never called; a 401 or 403 is the
+   load error above, and no token is fetched from a `WWW-Authenticate`
+   realm.
+7. **Digests.** `sha256` only, as milestone 1's markup already requires;
+   the server refuses any other algorithm with 400.
+8. **`gooey pull`.** An image index is refused (naming it); exactly one
+   layer must have one of the two media types, else an error lists what
+   the manifest holds; the config blob is ignored; a manifest over 4 MiB
+   is refused.
+9. **Cache.** The OS user cache directory (`dirs::cache_dir`:
+   `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%` on
+   Windows), then `gooey/packs/sha256/<hex>`. Two processes fetching one
+   digest each write their own temporary file and rename; the content is
+   the same, so the last rename is harmless. No eviction in this
+   milestone.
+10. **Server.** A name maps to nested directories under the root and
+    resolves only to a directory holding an `oci-layout` file; a name
+    that crosses into or past a layout is 404. The store is opened per
+    request (or reopened when `index.json` changes), so an `oras push`
+    shows up without a restart. A blob is served only if a manifest
+    reachable from that layout's `index.json` names it (config, a layer,
+    or the manifest itself). Responses carry `Content-Length`,
+    `Docker-Content-Digest` and the manifest's media type
+    (`application/octet-stream` for blobs). No `Range` support.
+    `tags/list` honours `n` and `last`. `GET /v2/` answers 200 `{}`.
+11. **Proof of the wire format.** The Rust tests serve fixture blobs
+    from a small in-test HTTP server (no Go build needed). The Go tests
+    pull from the handler with oras-go. One CI step starts the Go
+    `gooey-registry` on a fixture layout and runs the Rust `gooey pull`
+    and a `gooey --check` of a page that names it.
+
+## Left to the builder
+
+- The exact `oci-client` version (rustls stays its TLS backend, so the
+  binaries stay standalone).
+- Whether `gooey-registry` is its own module under `cmd/` or a
+  subcommand of an existing Gooey server binary.
+- Exact message wording, written into the packs spec's §6.2 table in the
+  same style as its rows.
