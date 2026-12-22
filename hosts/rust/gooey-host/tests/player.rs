@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use gooey_host::player::gooey::host::process::{Host, RunError};
 use gooey_host::process::ProcessHost;
@@ -375,11 +377,14 @@ impl TestView {
         self.input.lock().unwrap().push(event.into());
     }
 
-    /// Waits up to 60 s for a published tree that `ok` accepts, and
+    /// Waits up to `limit` for a published tree that `ok` accepts, and
     /// returns it parsed.
-    fn wait_for(&self, ok: impl Fn(&serde_json::Value) -> bool) -> Option<serde_json::Value> {
-        use std::time::{Duration, Instant};
-        let end = Instant::now() + Duration::from_secs(60);
+    fn wait_for(
+        &self,
+        limit: Duration,
+        ok: impl Fn(&serde_json::Value) -> bool,
+    ) -> Option<serde_json::Value> {
+        let end = Instant::now() + limit;
         while Instant::now() < end {
             for tree in self.trees.lock().unwrap().iter() {
                 let tree: serde_json::Value = serde_json::from_str(tree)
@@ -394,6 +399,14 @@ impl TestView {
     }
 }
 
+/// The wait for the first tree. It includes compiling the player
+/// component, which takes most of a minute on a loaded machine.
+const FIRST_TREE: Duration = Duration::from_secs(180);
+/// The wait for a tree after the first.
+const LATER_TREE: Duration = Duration::from_secs(60);
+/// How long the window host waits for the player after a close.
+const CLOSE_BOUND: Duration = Duration::from_secs(2);
+
 /// Whether `node` or a node under it has the label `label`.
 fn has_label(node: &serde_json::Value, label: &str) -> bool {
     node["label"] == label
@@ -402,11 +415,13 @@ fn has_label(node: &serde_json::Value, label: &str) -> bool {
             .is_some_and(|c| c.iter().any(|n| has_label(n, label)))
 }
 
-/// The hello sample in view mode, as `gooey --engine web` runs it: a
+/// Runs the hello sample in view mode, as `gooey --engine web` runs it (a
 /// view attached, 120 x 40, a stdout that keeps nothing and a stdin that
-/// never yields.
-fn view_mode(view: Arc<TestView>) -> PlayerOptions {
-    PlayerOptions {
+/// never yields), on a thread of its own. The receiver gets the exit
+/// code. Nothing but a close ends this player, so a test bounds its wait
+/// with [`closed`] instead of joining the thread.
+fn view_mode(wasm: Vec<u8>, view: Arc<TestView>) -> mpsc::Receiver<i32> {
+    let opts = PlayerOptions {
         args: vec!["player".into(), "--view".into(), "/hello.gooey".into()],
         env: vec![
             ("COLUMNS".into(), "120".into()),
@@ -418,7 +433,29 @@ fn view_mode(view: Arc<TestView>) -> PlayerOptions {
         stdin: Some(gooey_host::terminal::no_input()),
         stdout: Some(gooey_host::terminal::no_output()),
         stderr: None,
-    }
+    };
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(run_player(&wasm, opts).unwrap());
+    });
+    rx
+}
+
+/// Sends a close and returns the player's exit code. It panics unless the
+/// player ends within ten seconds, and fails unless it ends within
+/// [`CLOSE_BOUND`].
+fn closed(view: &TestView, player: &mpsc::Receiver<i32>) -> i32 {
+    let sent = Instant::now();
+    view.send(r#"{"close":{}}"#);
+    let code = player
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap_or_else(|e| panic!("the player did not end within 10 s of a close: {e}"));
+    let took = sent.elapsed();
+    assert!(
+        took < CLOSE_BOUND,
+        "the player took {took:?} to end after a close"
+    );
+    code
 }
 
 /// The player in view mode publishes a `gooey.view.v0` tree message that
@@ -427,16 +464,9 @@ fn view_mode(view: Arc<TestView>) -> PlayerOptions {
 fn view_mode_publishes_the_tree() {
     let Some(wasm) = player() else { return };
     let view = Arc::new(TestView::default());
-    let opts = view_mode(view.clone());
-    let (code, tree) = std::thread::scope(|s| {
-        let waiter = s.spawn(|| {
-            let tree = view.wait_for(|t| has_label(&t["root"], "read notes.txt"));
-            view.send(r#"{"close":{}}"#);
-            tree
-        });
-        let code = run_player(&wasm, opts).unwrap();
-        (code, waiter.join().unwrap())
-    });
+    let player = view_mode(wasm, view.clone());
+    let tree = view.wait_for(FIRST_TREE, |t| has_label(&t["root"], "read notes.txt"));
+    let code = closed(&view, &player);
     let tree = tree.unwrap_or_else(|| {
         panic!(
             "no published tree names the button: {:?}",
@@ -457,22 +487,14 @@ fn view_mode_publishes_the_tree() {
 fn view_mode_takes_keys() {
     let Some(wasm) = player() else { return };
     let view = Arc::new(TestView::default());
-    let opts = view_mode(view.clone());
-    let (code, typed) = std::thread::scope(|s| {
-        let waiter = s.spawn(|| {
-            if view
-                .wait_for(|t| has_label(&t["root"], "hello, WORLD"))
-                .is_some()
-            {
-                view.send(r#"{"keys":{"text":"X"}}"#);
-            }
-            let typed = view.wait_for(|t| has_label(&t["root"], "hello, XWORLD"));
-            view.send(r#"{"close":{}}"#);
-            typed
+    let player = view_mode(wasm, view.clone());
+    let typed = view
+        .wait_for(FIRST_TREE, |t| has_label(&t["root"], "hello, WORLD"))
+        .and_then(|_| {
+            view.send(r#"{"keys":{"text":"X"}}"#);
+            view.wait_for(LATER_TREE, |t| has_label(&t["root"], "hello, XWORLD"))
         });
-        let code = run_player(&wasm, opts).unwrap();
-        (code, waiter.join().unwrap())
-    });
+    let code = closed(&view, &player);
     assert!(
         typed.is_some(),
         "the heading never changed: {:?}",
