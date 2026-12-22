@@ -33,13 +33,17 @@ cleanup() {
   fi
   rm -rf "$work"
 }
-trap cleanup EXIT INT TERM
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 
 digest=$(awk '$2 == "str.wasm" { print $1 }' "$GOOEY_PACKS_DIR/digests.txt")
 case "$digest" in
   sha256:*) ;;
   *) fail "digests.txt has no sha256 line for str.wasm" "got: $digest" ;;
 esac
+actual="sha256:$(sha256sum "$GOOEY_PACKS_DIR/str.wasm" | cut -d' ' -f1)" || fail "cannot hash str.wasm"
+[ "$actual" = "$digest" ] || fail "digests.txt does not match str.wasm" "expected: $actual" "got: $digest"
 
 # 1. Publish.
 (cd "$GOOEY_PACKS_DIR" &&
@@ -89,7 +93,7 @@ XDG_CACHE_HOME="$work/c2" "$GOOEY_BIN" --check "$work/page.gooey" ||
   fail "gooey --check of the page failed against the server" "expected: exit 0"
 
 # 5. Check, offline, from the cache the last step filled.
-kill "$server_pid"
+kill "$server_pid" || fail "gooey-registry was not running at step 5"
 wait "$server_pid" 2>/dev/null || true
 server_pid=
 XDG_CACHE_HOME="$work/c2" "$GOOEY_BIN" --offline --check "$work/page.gooey" ||
