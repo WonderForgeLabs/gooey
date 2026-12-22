@@ -36,25 +36,28 @@ if grep -qi '</script' "$js"; then
   exit 1
 fi
 
-# The page reaches no network: it loads from gooey://app/ and this policy
-# refuses every fetch but its own inline script and style.
-{
-  cat <<'EOF'
-<!doctype html>
+# The page reaches no network: gooey serves it from gooey://localhost/ (on
+# Windows http://gooey.localhost/) with the same policy as a header, which
+# is the guarantee (spec Surface 3). This meta copy pins the one inline
+# script by its sha256, so no other script runs. The policy is the first
+# element in <head>. Node's crypto hashes the script's exact bytes.
+node - "$js" > dist/page.html <<'EOF_NODE'
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+const js = readFileSync(process.argv[2], "utf8");
+const hash = createHash("sha256").update(js, "utf8").digest("base64");
+const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`;
+process.stdout.write(`<!doctype html>
 <html lang="en">
 <head>
+<meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>gooey</title>
 </head>
 <body>
-<script type="module">
-EOF
-  cat "$js"
-  cat <<'EOF'
-</script>
+<script type="module">${js}</script>
 </body>
 </html>
-EOF
-} > dist/page.html
+`);
+EOF_NODE

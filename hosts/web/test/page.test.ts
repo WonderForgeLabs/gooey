@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
 import { parseHTML } from "linkedom";
 import { keyEvent, mount, type TreeMessage, type TreeNode } from "../src/main.js";
 
@@ -135,12 +136,21 @@ test("a click posts the middle of the node's bounds", () => {
   assert.deepEqual(posted, [{ click: { x: 14, y: 5 } }]);
 });
 
-test("a choice click posts the middle of that option's cells", () => {
+test("a choice click posts the middle of the option's span", () => {
   const { g, doc, posted, click } = setup();
-  g.tree(msg({ role: "choice", value: 0, hints: { options: ["Small", "Medium"] }, bounds: b(2, 3, 20, 1) }));
+  // spans are from the App's drawing: a wide option need not follow the text's length
+  g.tree(msg({ role: "choice", value: 0, hints: { options: ["Small", "Medium"], spans: [[3, 7], [11, 10]] }, bounds: b(2, 3, 20, 3) }));
   click(doc.querySelectorAll(".choice span")[1]!);
-  // option 0 takes 5+3 cells; option 1 starts at x=2+8, middle at +1+3
-  assert.deepEqual(posted, [{ click: { x: 14, y: 3 } }]);
+  assert.deepEqual(posted, [{ click: { x: 16, y: 4 } }]);
+  click(doc.querySelectorAll(".choice span")[0]!);
+  assert.deepEqual(posted[1], { click: { x: 6, y: 4 } });
+});
+
+test("a choice without spans posts no click", () => {
+  const { g, doc, posted, click } = setup();
+  g.tree(msg({ role: "choice", value: 0, hints: { options: ["A"] }, bounds: b(2, 3, 20, 1) }));
+  click(doc.querySelector(".choice span")!);
+  assert.deepEqual(posted, []);
 });
 
 test("a bar click posts the fraction along the bar", () => {
@@ -253,4 +263,105 @@ test("ctrl+alt with an ASCII letter is a gesture; AltGraph state makes text", ()
   assert.deepEqual(k("t", { ctrlKey: true, altKey: true }), gest("ctrl+alt+t"));
   assert.deepEqual(k("@", { ctrlKey: true, altKey: true, getModifierState: (m: string) => m === "AltGraph" }), text("@"));
   assert.deepEqual(k("e", { ctrlKey: true, altKey: true, getModifierState: (m: string) => m === "AltGraph" }), text("e"));
+});
+
+const gooeyOf = (w: unknown) => (w as { gooey: { error(m: object): void; tree(m: TreeMessage): void; picker(r: object): void } }).gooey;
+
+test("loading shows before the first message", () => {
+  const { doc, g } = setup();
+  assert.equal(doc.querySelector("#view")!.textContent, "Loading\u2026");
+  g.tree(msg({ role: "text", label: "x", bounds: b(0, 0, 1, 1) }));
+  assert.equal(doc.querySelector("#view")!.textContent, "x");
+});
+
+test("loading shows before the first picker too", () => {
+  const { doc, g } = setup();
+  g.picker({ file: "a.gooey", engines: ["console"] });
+  assert.ok(!doc.querySelector("#view")!.textContent!.includes("Loading"));
+});
+
+test("error shows the message as text", () => {
+  const { window, doc, g } = setup();
+  g.tree(msg({ role: "text", label: "app", bounds: b(0, 0, 1, 1) }));
+  gooeyOf(window).error({ message: "<img src=x onerror=1> could not open" });
+  const v = doc.querySelector("#view")!;
+  assert.equal(v.textContent, "<img src=x onerror=1> could not open");
+  assert.equal(v.querySelector("img"), null);
+});
+
+test("error replaces the picker", () => {
+  const { window, doc, g } = setup();
+  g.picker({ file: "a.gooey", engines: ["console"] });
+  gooeyOf(window).error({ message: "boom" });
+  assert.equal(doc.querySelector("#view")!.textContent, "boom");
+  assert.equal(doc.querySelector("input"), null);
+});
+
+test("no input after error", () => {
+  const { window, doc, g, key, posted, click } = setup();
+  g.tree(msg({ role: "button", label: "go", bounds: b(0, 0, 4, 1) }));
+  const btn = doc.querySelector(".btn")!;
+  gooeyOf(window).error({ message: "boom" });
+  key({ key: "a" });
+  key({ key: "Tab" });
+  click(btn);
+  paste(doc, "x");
+  g.tree(msg({ role: "text", label: "late", bounds: b(0, 0, 1, 1) }));
+  assert.equal(doc.querySelector("#view")!.textContent, "boom");
+  assert.deepEqual(posted, []);
+});
+
+test("no pick or cancel after error", () => {
+  const { window, doc, g, key, posted, click } = setup();
+  g.picker({ file: "a.gooey", engines: ["console"] });
+  const open = doc.querySelector("[data-action=open]")!;
+  const cancel = doc.querySelector("[data-action=cancel]")!;
+  gooeyOf(window).error({ message: "boom" });
+  click(open);
+  click(cancel);
+  key({ key: "Escape" });
+  assert.deepEqual(posted, []);
+});
+
+function paste(doc: Document, t: string) {
+  const e = Object.assign(new (doc.defaultView as unknown as { Event: typeof Event }).Event("paste", { bubbles: true, cancelable: true }), {
+    clipboardData: { getData: (type: string) => (type === "text/plain" || type === "text" ? t : "") },
+  });
+  doc.dispatchEvent(e);
+  return e;
+}
+
+test("a paste posts keys.text", () => {
+  const { doc, posted } = setup();
+  const e = paste(doc, "hello\nworld");
+  assert.deepEqual(posted, [text("hello\nworld")]);
+  assert.ok(e.defaultPrevented);
+});
+
+test("ctrl+v is left to the browser so the paste event fires", () => {
+  const { key, posted } = setup();
+  const e = key({ key: "v", ctrlKey: true });
+  assert.deepEqual(posted, []);
+  assert.ok(!e.defaultPrevented);
+});
+
+test("the page never posts close", () => {
+  const { key, posted, doc, g } = setup();
+  g.tree(msg({ role: "text", label: "x", bounds: b(0, 0, 1, 1) }));
+  key({ key: "w", ctrlKey: true });
+  key({ key: "F4", altKey: true });
+  doc.dispatchEvent(new (doc.defaultView as unknown as { Event: typeof Event }).Event("beforeunload"));
+  assert.ok(!JSON.stringify(posted).includes("close"));
+});
+
+test("the meta policy pins the inlined script", () => {
+  const html = readFileSync(new URL("../../../dist/page.html", import.meta.url), "utf8");
+  const head = html.slice(html.indexOf("<head>") + 6);
+  assert.match(head.trimStart(), /^<meta http-equiv="Content-Security-Policy"/);
+  const m = /<script type="module">([\s\S]*)<\/script>/.exec(html);
+  assert.ok(m);
+  const hash = createHash("sha256").update(m[1]!, "utf8").digest("base64");
+  const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`;
+  assert.ok(head.trimStart().startsWith(`<meta http-equiv="Content-Security-Policy" content="${policy}">`), "meta policy");
+  assert.equal(html.match(/<script/g)!.length, 1);
 });

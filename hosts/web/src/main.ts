@@ -77,6 +77,7 @@ body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .pmark { position: absolute; top: -3px; width: 4px; height: 20px; margin-left: -2px; background: #fff; border: 1px solid #1d1b26; border-radius: 2px; }
 .pval { width: 64px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .pswatch { flex: 1; height: 22px; border-radius: 6px; border: 1px solid var(--line); }
+.error { color: var(--ink); }
 .disabled { opacity: .55; cursor: default; }
 .focused { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
 .hovered { filter: brightness(1.06); }
@@ -136,7 +137,10 @@ export function keyEvent(e: {
 
 export function mount(win: Window & typeof globalThis): void {
   const doc = win.document;
+  // After an error the page posts nothing; only closing the window ends it.
+  let dead = false;
   const post = (msg: object): void => {
+    if (dead) return;
     (win as unknown as { ipc: { postMessage(s: string): void } }).ipc.postMessage(JSON.stringify(msg));
   };
 
@@ -154,12 +158,15 @@ export function mount(win: Window & typeof globalThis): void {
 
   let mode: "tree" | "picker" = "tree";
 
+
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
     const e = doc.createElement(tag);
     if (cls) e.className = cls;
     e.append(...kids);
     return e;
   };
+
+  view.append(el("div", "text", "Loading\u2026"));
 
   const clickAt = (x: number, y: number): void => post({ click: { x, y } });
   const clickNode = (n: TreeNode): void => {
@@ -225,15 +232,14 @@ export function mount(win: Window & typeof globalThis): void {
       case "choice": {
         const d = el("div", "choice");
         const opts = Array.isArray(h.options) ? (h.options as unknown[]).map(String) : [];
-        // The terminal draws " A | B | C": click the middle of option i's cells.
-        let x = n.bounds?.x ?? 0;
-        const y = n.bounds?.y ?? 0;
+        // Option i is clicked at the middle of the App's own span for it.
+        const spans = Array.isArray(h.spans) ? (h.spans as number[][]) : [];
+        const y = (n.bounds?.y ?? 0) + Math.floor((n.bounds?.h ?? 1) / 2);
         opts.forEach((o, i) => {
           const s = el("span", i === n.value ? "on" : "", o);
-          const cx = x + 1 + Math.floor([...o].length / 2);
-          onClick(s, n, () => clickAt(cx, y));
+          const span = spans[i];
+          if (span && span.length === 2) onClick(s, n, () => clickAt(span[0]! + Math.floor(span[1]! / 2), y));
           d.append(s);
-          x += [...o].length + 3;
         });
         return mark(d, n);
       }
@@ -298,6 +304,7 @@ export function mount(win: Window & typeof globalThis): void {
   }
 
   function tree(msg: TreeMessage): void {
+    if (dead) return;
     mode = "tree";
     if (msg.title) doc.title = msg.title;
     const scroller = doc.scrollingElement;
@@ -309,7 +316,13 @@ export function mount(win: Window & typeof globalThis): void {
     if (doc.activeElement !== app) app.focus();
   }
 
+  function error(e: { message: string }): void {
+    view.replaceChildren(el("div", "text error", String(e.message)));
+    dead = true;
+  }
+
   function picker(req: PickerRequest): void {
+    if (dead) return;
     mode = "picker";
     const labels = new Map<string, [string, string]>([
       ["console", ["Console", "in a terminal window"]],
@@ -348,6 +361,7 @@ export function mount(win: Window & typeof globalThis): void {
   }
 
   doc.addEventListener("keydown", (e: KeyboardEvent) => {
+    if (dead) return;
     if (mode === "picker") {
       if (e.repeat) return;
       // Radios and buttons keep their own keys; Enter opens, Escape cancels.
@@ -358,13 +372,21 @@ export function mount(win: Window & typeof globalThis): void {
       }
       return;
     }
+    // ctrl+v is the browser's paste: the paste event below sends the text.
+    if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "v") return;
     const ev = keyEvent(e);
     if (ev === null) return;
     e.preventDefault();
     post(ev);
   });
+  doc.addEventListener("paste", (e: Event) => {
+    if (dead || mode === "picker") return;
+    const t = (e as ClipboardEvent).clipboardData?.getData("text/plain");
+    e.preventDefault();
+    if (t) post({ keys: { text: t } });
+  });
 
-  (win as unknown as { gooey: object }).gooey = { tree, picker };
+  (win as unknown as { gooey: object }).gooey = { tree, picker, error };
 }
 
 if (typeof window !== "undefined") mount(window);
