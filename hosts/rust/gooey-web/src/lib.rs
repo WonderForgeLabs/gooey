@@ -20,6 +20,8 @@ use wasmtime::{Result, bail};
 mod display;
 mod ipc;
 mod machine;
+#[cfg(target_os = "macos")]
+mod menu;
 mod page;
 mod script;
 mod usage;

@@ -3,7 +3,8 @@
 # the rust image (the version rust-toolchain.toml pins, by digest), WebKitGTK's
 # development files for the Web engine's window (wry), Xvfb, xauth and dbus for
 # the window tests (gooey-desktop-tests.sh), elfutils for the stacks of a hung
-# one, the toolchain's rustfmt and
+# one, Node for the tests that run a host-to-page script in it
+# (hosts/rust/gooey-web/src/script.rs `in_node`), the toolchain's rustfmt and
 # clippy (installed here, as root: the container runs as the caller and cannot
 # write RUSTUP_HOME), and Go for the tests that
 # build Go (hosts/rust/gooey-host/tests/go_wasip1.rs). Go's tarball is pinned by
@@ -47,7 +48,7 @@ ARG GO_SHA256
 RUN set -eux; \
     rustup toolchain install "${RUST_CHANNEL}" --profile minimal --component rustfmt --component clippy --no-self-update; \
     apt-get update; \
-    apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev xvfb xauth dbus elfutils; \
+    apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev xvfb xauth dbus elfutils nodejs; \
     rm -rf /var/lib/apt/lists/*; \
     curl -fsSL -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"; \
     echo "${GO_SHA256}  /tmp/go.tar.gz" | sha256sum -c -; \

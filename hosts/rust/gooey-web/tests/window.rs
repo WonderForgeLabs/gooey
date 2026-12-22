@@ -1,4 +1,5 @@
-//! `run` on a real desktop, with test pages in place of `hosts/web`'s.
+//! `run` on a real desktop, with test pages in place of `hosts/web`'s,
+//! and one test of the real page (`GOOEY_WEB_PAGE`) typed at with XTEST.
 //! GTK keeps to the one thread that starts it, and every test starts it,
 //! so each runs in a process of its own, under a display
 //! (`docs/specs/2026-12-21-gooey-web-engine.md`, Surface 7):
@@ -61,6 +62,15 @@ window.gooey = {{
 </script></body></html>"#
     );
     Box::leak(page.into_boxed_str())
+}
+
+/// The real page, `hosts/web/dist/page.html`, which `GOOEY_WEB_PAGE` names
+/// (CLAUDE.md, Verify): the one `gooey` embeds.
+fn real_page() -> &'static str {
+    let path = std::env::var("GOOEY_WEB_PAGE")
+        .expect("GOOEY_WEB_PAGE names hosts/web/dist/page.html; build it with hosts/web/build.sh");
+    let html = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("reading {path}: {e}"));
+    Box::leak(html.into_boxed_str())
 }
 
 fn web_page() -> &'static str {
@@ -128,11 +138,19 @@ mod x11 {
     use std::thread;
     use std::time::{Duration, Instant};
 
+    use x11rb::COPY_DEPTH_FROM_PARENT;
+    use x11rb::COPY_FROM_PARENT;
+    use x11rb::CURRENT_TIME;
     use x11rb::connection::Connection;
+    use x11rb::protocol::Event;
     use x11rb::protocol::xproto::{
-        AtomEnum, ClientMessageEvent, ConnectionExt, EventMask, MapState, Window,
+        AtomEnum, ClientMessageEvent, ConnectionExt, CreateWindowAux, EventMask, InputFocus,
+        KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT, MapState, PropMode,
+        SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, Window, WindowClass,
     };
+    use x11rb::protocol::xtest::ConnectionExt as _;
     use x11rb::rust_connection::RustConnection;
+    use x11rb::wrapper::ConnectionExt as _;
 
     struct Atoms {
         net_wm_name: u32,
@@ -228,6 +246,191 @@ mod x11 {
             .and_then(|c| c.reply().ok())
             .is_some_and(|a| a.map_state == MapState::VIEWABLE)
     }
+
+    /// The keysyms the tests press (X11 `keysymdef.h`).
+    pub const RETURN: u32 = 0xff0d;
+    pub const CONTROL_L: u32 = 0xffe3;
+    pub const V: u32 = 0x0076;
+    pub const X: u32 = 0x0078;
+
+    /// A keyboard aimed at one window, through XTEST: the key events the
+    /// server makes are a real keyboard's, so they reach the page through
+    /// GTK and WebKit as a user's keys do.
+    pub struct Keyboard {
+        conn: RustConnection,
+        window: Window,
+        codes: Vec<(u32, u8)>,
+    }
+
+    impl Keyboard {
+        /// For the window titled `title`, once it shows. The pointer moves
+        /// into it, as a user's would.
+        pub fn of(title: &str) -> Keyboard {
+            let (conn, screen) = x11rb::connect(None).expect("an X display");
+            let root = conn.setup().roots[screen].root;
+            let atoms = Atoms {
+                net_wm_name: atom(&conn, "_NET_WM_NAME"),
+                utf8: atom(&conn, "UTF8_STRING"),
+            };
+            let deadline = Instant::now() + Duration::from_secs(30);
+            let window = loop {
+                if let Some(w) = find(&conn, &atoms, root, title) {
+                    break w;
+                }
+                assert!(Instant::now() < deadline, "no window titled {title:?}");
+                thread::sleep(Duration::from_millis(50));
+            };
+            let geometry = conn.get_geometry(window).unwrap().reply().unwrap();
+            let centre = conn
+                .translate_coordinates(
+                    window,
+                    root,
+                    (geometry.width / 2) as i16,
+                    (geometry.height / 2) as i16,
+                )
+                .unwrap()
+                .reply()
+                .unwrap();
+            conn.xtest_fake_input(
+                MOTION_NOTIFY_EVENT,
+                0,
+                CURRENT_TIME,
+                root,
+                centre.dst_x,
+                centre.dst_y,
+                0,
+            )
+            .unwrap();
+            let setup = conn.setup();
+            let (first, last) = (setup.min_keycode, setup.max_keycode);
+            let map = conn
+                .get_keyboard_mapping(first, last - first + 1)
+                .unwrap()
+                .reply()
+                .unwrap();
+            let per = usize::from(map.keysyms_per_keycode);
+            let codes = map
+                .keysyms
+                .chunks(per)
+                .zip(first..=last)
+                .filter_map(|(syms, code)| syms.first().map(|&sym| (sym, code)))
+                .collect();
+            Keyboard {
+                conn,
+                window,
+                codes,
+            }
+        }
+
+        /// Presses `keys` in order and releases them in reverse, with the
+        /// window focused: `[CONTROL_L, V]` is Ctrl+V.
+        pub fn press(&self, keys: &[u32]) {
+            let code = |sym: u32| {
+                self.codes
+                    .iter()
+                    .find(|&&(s, _)| s == sym)
+                    .map(|&(_, c)| c)
+                    .unwrap_or_else(|| panic!("no keycode for keysym {sym:#x}"))
+            };
+            self.conn
+                .set_input_focus(InputFocus::PARENT, self.window, CURRENT_TIME)
+                .unwrap();
+            for &sym in keys {
+                self.fake(KEY_PRESS_EVENT, code(sym));
+            }
+            for &sym in keys.iter().rev() {
+                self.fake(KEY_RELEASE_EVENT, code(sym));
+            }
+            // A round trip: the server has made the events when it answers.
+            self.conn.get_input_focus().unwrap().reply().unwrap();
+        }
+
+        fn fake(&self, kind: u8, code: u8) {
+            self.conn
+                .xtest_fake_input(kind, code, CURRENT_TIME, x11rb::NONE, 0, 0, 0)
+                .unwrap();
+        }
+    }
+
+    /// Makes `text` the CLIPBOARD selection, as a copy in another
+    /// application does: an owner window of this process, which answers
+    /// each request for the text (`UTF8_STRING` or `text/plain`) on a
+    /// thread of its own until the process ends.
+    pub fn offer_clipboard(text: &'static str) {
+        let (conn, screen) = x11rb::connect(None).expect("an X display");
+        let root = conn.setup().roots[screen].root;
+        let owner = conn.generate_id().unwrap();
+        conn.create_window(
+            COPY_DEPTH_FROM_PARENT,
+            owner,
+            root,
+            0,
+            0,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            COPY_FROM_PARENT,
+            &CreateWindowAux::new(),
+        )
+        .unwrap();
+        let clipboard = atom(&conn, "CLIPBOARD");
+        let targets = atom(&conn, "TARGETS");
+        let utf8 = atom(&conn, "UTF8_STRING");
+        let plain = atom(&conn, "text/plain;charset=utf-8");
+        conn.set_selection_owner(owner, clipboard, CURRENT_TIME)
+            .unwrap();
+        let now = conn
+            .get_selection_owner(clipboard)
+            .unwrap()
+            .reply()
+            .unwrap();
+        assert_eq!(now.owner, owner, "the clipboard was not taken");
+        thread::spawn(move || {
+            loop {
+                let Ok(Event::SelectionRequest(req)) = conn.wait_for_event() else {
+                    continue;
+                };
+                let property = if req.property == x11rb::NONE {
+                    req.target
+                } else {
+                    req.property
+                };
+                let answered = if req.target == targets {
+                    conn.change_property32(
+                        PropMode::REPLACE,
+                        req.requestor,
+                        property,
+                        AtomEnum::ATOM,
+                        &[targets, utf8, plain],
+                    )
+                    .is_ok()
+                } else if req.target == utf8 || req.target == plain {
+                    conn.change_property8(
+                        PropMode::REPLACE,
+                        req.requestor,
+                        property,
+                        req.target,
+                        text.as_bytes(),
+                    )
+                    .is_ok()
+                } else {
+                    false
+                };
+                let notify = SelectionNotifyEvent {
+                    response_type: SELECTION_NOTIFY_EVENT,
+                    sequence: 0,
+                    time: req.time,
+                    requestor: req.requestor,
+                    selection: req.selection,
+                    target: req.target,
+                    property: if answered { property } else { x11rb::NONE },
+                };
+                let _ = conn.send_event(false, req.requestor, EventMask::NO_EVENT, notify);
+                let _ = conn.flush();
+            }
+        });
+    }
 }
 
 /// Ends the process now, as `gooey` does after a window run, once the
@@ -299,6 +502,130 @@ fn a_picked_document_plays_in_the_window() {
     );
     assert_eq!(code.unwrap(), 7);
     end();
+}
+
+/// Presses keys with `press` until the page sends input, at most 20 times
+/// a second apart, and returns what it sent: a key the page is not yet up
+/// to take (while it loads) is lost, and pressing again is what a user
+/// would do.
+fn press_until_input(view: &dyn View, press: impl Fn()) -> Result<Vec<String>> {
+    for _ in 0..20 {
+        press();
+        let sent = Instant::now();
+        while sent.elapsed() < Duration::from_secs(1) {
+            let mut input = view.take_input();
+            if !input.is_empty() {
+                // Another press may be on its way.
+                thread::sleep(Duration::from_millis(300));
+                input.extend(view.take_input());
+                return Ok(input);
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+    bail!("the page sent nothing for 20 presses")
+}
+
+/// The input events in `input`, parsed.
+fn events(input: &[String]) -> Vec<serde_json::Value> {
+    input
+        .iter()
+        .map(|e| serde_json::from_str(e).unwrap())
+        .collect()
+}
+
+/// The real page (`GOOEY_WEB_PAGE`) on a real keyboard (XTEST): Enter in
+/// its picker opens the checked engine, a typed key reaches the player as
+/// text, and Ctrl+V reaches it as one paste of the clipboard's text, and
+/// as no key. `gooey` offers Console first; here Web is first, so Enter
+/// alone opens it and an Enter pressed again cannot move the choice.
+#[test]
+#[ignore = "needs a display"]
+fn the_real_page_picks_types_and_pastes() {
+    const CLIPBOARD: &str = "pasted ✓ text";
+    x11::offer_clipboard(CLIPBOARD);
+    let picked = Arc::new(AtomicBool::new(false));
+    let seen = picked.clone();
+    // An Enter before the picker shows reaches the page while it loads,
+    // as a key the host drops (the picker is up): Enter goes again until
+    // `on_pick` has run.
+    thread::spawn(move || {
+        let keys = x11::Keyboard::of("gooey");
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while !seen.load(Ordering::SeqCst) {
+            if Instant::now() > deadline {
+                fail_now("Enter in the picker opened nothing for 30 s: the picker did not show");
+            }
+            keys.press(&[x11::RETURN]);
+            let sent = Instant::now();
+            while !seen.load(Ordering::SeqCst) && sent.elapsed() < Duration::from_secs(2) {
+                thread::sleep(Duration::from_millis(20));
+            }
+        }
+    });
+    let code = run(
+        Gui {
+            page: real_page(),
+            file: Some("/docs/hello.gooey".into()),
+            picker: Some(vec![Engine::Web, Engine::Console]),
+            preset: None,
+        },
+        move |file, pick| {
+            assert_eq!(file, Path::new("/docs/hello.gooey"));
+            assert_eq!(
+                *pick,
+                Pick {
+                    engine: Engine::Web,
+                    always: false
+                }
+            );
+            picked.store(true, Ordering::SeqCst);
+            Ok(true)
+        },
+        |_, view| {
+            // A player's error shows in the window until it is closed,
+            // which no one does here: the test fails at once instead.
+            if let Err(e) = types_and_pastes(&*view, CLIPBOARD) {
+                fail_now(&format!("{e:#}"));
+            }
+            close_window("hello.gooey", hold());
+            if answer(&*view)? != [r#"{"close":{}}"#] {
+                fail_now("no close");
+            }
+            Ok(5)
+        },
+    );
+    assert_eq!(code.unwrap(), 5);
+    end();
+}
+
+/// The app's part of [`the_real_page_picks_types_and_pastes`].
+fn types_and_pastes(view: &dyn View, clipboard: &str) -> Result<()> {
+    view.publish(hello_tree());
+    let keys = x11::Keyboard::of("hello.gooey");
+    let typed = press_until_input(view, || keys.press(&[x11::X]))?;
+    let key = serde_json::json!({"keys": {"text": "x"}});
+    if events(&typed).iter().any(|e| *e != key) {
+        bail!("typing x sent {typed:?}");
+    }
+    keys.press(&[x11::CONTROL_L, x11::V]);
+    let mut pasted = answer(view)?;
+    thread::sleep(Duration::from_millis(500));
+    pasted.extend(view.take_input());
+    if events(&pasted) != [serde_json::json!({"paste": {"text": clipboard}})] {
+        bail!("Ctrl+V sent {pasted:?}");
+    }
+    Ok(())
+}
+
+/// Fails the test now, from any thread: `msg` on the process's stderr
+/// (not through `eprintln!`, which the harness captures), then exit 1.
+fn fail_now(msg: &str) -> ! {
+    let mut err = std::io::stderr().lock();
+    let _ = writeln!(err, "\n{msg}");
+    let _ = err.flush();
+    // SAFETY: _exit ends the process at once; nothing after it runs.
+    unsafe { libc::_exit(1) }
 }
 
 #[test]

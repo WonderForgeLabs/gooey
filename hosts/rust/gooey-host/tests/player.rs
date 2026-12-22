@@ -9,9 +9,15 @@ use gooey_host::process::ProcessHost;
 use gooey_host::{Handoff, PlayerOptions, run_player};
 
 /// The player component that `hosts/player/build.sh` builds, or `None`
-/// (with a note) when `GOOEY_PLAYER_WASM` does not name one.
+/// (with a note) when `GOOEY_PLAYER_WASM` does not name one. Under CI
+/// (`CI` set) an unset `GOOEY_PLAYER_WASM` fails instead, so CI never
+/// skips these tests.
 fn player() -> Option<Vec<u8>> {
     let Ok(path) = std::env::var("GOOEY_PLAYER_WASM") else {
+        assert!(
+            std::env::var_os("CI").is_none(),
+            "GOOEY_PLAYER_WASM is unset, and CI must run the player's tests"
+        );
         eprintln!("skipped: GOOEY_PLAYER_WASM is unset; build hosts/player/build.sh and set it");
         return None;
     };
@@ -112,7 +118,7 @@ fn a_console_run_has_no_view() {
     let code = std::thread::scope(|s| {
         // The thread owns `keys`, so its end is the end of input too.
         s.spawn(move || {
-            let end = Instant::now() + Duration::from_secs(60);
+            let end = Instant::now() + FIRST_TREE;
             while !shown("hello, WORLD") && Instant::now() < end {
                 std::thread::sleep(Duration::from_millis(20));
             }
@@ -158,8 +164,8 @@ fn a_click_that_reads_a_file_shows_the_file() {
     let screen = MemoryOutputPipe::new(1 << 20);
     let (keys, rx) = tokio::sync::mpsc::unbounded_channel();
     let shown = |s: &str| String::from_utf8_lossy(&screen.contents()).contains(s);
-    let wait_for = |s: &str| {
-        let end = Instant::now() + Duration::from_secs(60);
+    let wait_for = |wait: Duration, s: &str| {
+        let end = Instant::now() + wait;
         while !shown(s) && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -180,9 +186,9 @@ fn a_click_that_reads_a_file_shows_the_file() {
     let code = std::thread::scope(|s| {
         // The thread owns `keys`, so its end is the end of input too.
         s.spawn(move || {
-            wait_for("unread"); // the first frame: the button has focus
+            wait_for(FIRST_TREE, "unread"); // the first frame: the button has focus
             keys.send(b" ".to_vec()).unwrap();
-            wait_for("notes-were-read");
+            wait_for(LATER_TREE, "notes-were-read");
             keys.send(b"\x03".to_vec()).unwrap(); // ctrl+c quits
         });
         run_player(&wasm, opts).unwrap()
@@ -226,8 +232,8 @@ fn a_click_that_fetches_shows_the_net_error() {
     let err = MemoryOutputPipe::new(1 << 16);
     let (keys, rx) = tokio::sync::mpsc::unbounded_channel();
     let shown = |s: &str| String::from_utf8_lossy(&screen.contents()).contains(s);
-    let wait_for = |s: &str| {
-        let end = Instant::now() + Duration::from_secs(60);
+    let wait_for = |wait: Duration, s: &str| {
+        let end = Instant::now() + wait;
         while !shown(s) && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -249,9 +255,9 @@ fn a_click_that_fetches_shows_the_net_error() {
         // The thread owns `keys`, so its end is the end of input too: a
         // document that fails to load still ends the test.
         s.spawn(move || {
-            wait_for("unfetched");
+            wait_for(FIRST_TREE, "unfetched");
             let _ = keys.send(b" ".to_vec()); // the player may be gone
-            wait_for("ERROR:");
+            wait_for(LATER_TREE, "ERROR:");
             let _ = keys.send(b"\x03".to_vec());
         });
         run_player(&wasm, opts).unwrap()
@@ -399,13 +405,16 @@ impl TestView {
     }
 }
 
-/// The wait for the first tree. It includes compiling the player
-/// component, which takes most of a minute on a loaded machine.
+/// The wait for the first tree or frame. It includes compiling the
+/// player component, which takes most of a minute on a loaded machine.
 const FIRST_TREE: Duration = Duration::from_secs(180);
-/// The wait for a tree after the first.
+/// The wait for a tree or frame after the first.
 const LATER_TREE: Duration = Duration::from_secs(60);
-/// How long the window host waits for the player after a close.
-const CLOSE_BOUND: Duration = Duration::from_secs(2);
+/// How long a test waits for the player to end after a close. The window
+/// host waits 2 s and then returns without the player (spec Surface 4):
+/// that is the host's bound, not the player's. This one leaves room for a
+/// loaded machine and checks only that a close ends the player.
+const CLOSE_BOUND: Duration = Duration::from_secs(10);
 
 /// Whether `node` or a node under it has the label `label`.
 fn has_label(node: &serde_json::Value, label: &str) -> bool {
@@ -457,20 +466,12 @@ fn view_mode_of(
 }
 
 /// Sends a close and returns the player's exit code. It panics unless the
-/// player ends within ten seconds, and fails unless it ends within
-/// [`CLOSE_BOUND`].
+/// player ends within [`CLOSE_BOUND`].
 fn closed(view: &TestView, player: &mpsc::Receiver<i32>) -> i32 {
-    let sent = Instant::now();
     view.send(r#"{"close":{}}"#);
-    let code = player
-        .recv_timeout(Duration::from_secs(10))
-        .unwrap_or_else(|e| panic!("the player did not end within 10 s of a close: {e}"));
-    let took = sent.elapsed();
-    assert!(
-        took < CLOSE_BOUND,
-        "the player took {took:?} to end after a close"
-    );
-    code
+    player
+        .recv_timeout(CLOSE_BOUND)
+        .unwrap_or_else(|e| panic!("the player did not end within {CLOSE_BOUND:?} of a close: {e}"))
 }
 
 /// The player in view mode publishes a `gooey.view.v0` tree message that

@@ -10,6 +10,20 @@ publish = false
 crossterm = "0.29"
 dirs = "7"
 libc = "0.2"
+# The macOS Edit menu (gooey-web src/menu.rs): tao already links these.
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSApplication",
+  "NSMenu",
+  "NSMenuItem",
+  "NSResponder",
+] }
+objc2-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "NSArray",
+  "NSString",
+] }
 # macOS registration: LaunchServices' LSRegisterURL and
 # LSSetDefaultRoleHandlerForContentType, over CFURL and CFString.
 objc2-core-foundation = { version = "0.3", default-features = false, features = [

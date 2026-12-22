@@ -250,14 +250,13 @@ fn web(file: &Path) -> Result<u8, Usage> {
 /// the picker asks.
 #[cfg(feature = "gui")]
 fn picker(file: Option<&Path>) -> Result<u8, Usage> {
-    let file = file.map(absolute).transpose()?;
-    let remembered = engine::config_dir().as_deref().and_then(engine::load);
-    let gui_args = picker_gui(file, remembered);
-    // From here on Explorer's console is gone, and gooey's own messages
-    // show in message boxes.
+    // First: from here on Explorer's console is gone, and gooey's own
+    // messages show in message boxes, a usage error below among them.
     #[cfg(windows)]
     launch::free_explorer_console();
-    gui(gui_args)
+    let file = file.map(absolute).transpose()?;
+    let remembered = engine::config_dir().as_deref().and_then(engine::load);
+    gui(picker_gui(file, remembered))
 }
 
 /// The event loop's arguments for `--picker`.

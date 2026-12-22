@@ -392,6 +392,14 @@ export function mount(win: Window & typeof globalThis): void {
     e.preventDefault();
     post(ev);
   });
+  // The page has no editable element, so WebKit enables its Paste command
+  // (Ctrl+V's key binding, the macOS Edit menu's Paste) only when this
+  // event is cancelled (WebCore Editor::canDHTMLPaste). The text still
+  // arrives only through the paste event below.
+  doc.addEventListener("beforepaste", (e: Event) => {
+    if (dead || mode === "picker") return;
+    e.preventDefault();
+  });
   doc.addEventListener("paste", (e: Event) => {
     if (dead || mode === "picker") return;
     const t = (e as ClipboardEvent).clipboardData?.getData("text/plain");

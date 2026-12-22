@@ -90,14 +90,27 @@ mod tests {
 
     /// Where Node is installed, it runs `script` against a page whose
     /// `window.gooey.<function>` keeps its argument, and returns the
-    /// argument's JSON with the names of its own keys. None without Node.
+    /// argument's JSON with the names of its own keys. None without Node;
+    /// under CI (`CI` set) a missing Node fails instead, so CI never skips
+    /// the check.
     fn in_node(script: &str, function: &str) -> Option<(Value, Vec<String>)> {
         let program = format!(
             "var got; var window = {{gooey: {{{function}: function (m) {{ got = m; }}}}}};\n\
              {script}\n\
              process.stdout.write(JSON.stringify([got, Object.keys(got)]));"
         );
-        let out = Command::new("node").arg("-e").arg(program).output().ok()?;
+        let out = match Command::new("node").arg("-e").arg(program).output() {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                assert!(
+                    std::env::var_os("CI").is_none(),
+                    "node is not on PATH, and CI must run the script in it"
+                );
+                eprintln!("skipped: node is not on PATH, so the script is not run");
+                return None;
+            }
+            Err(e) => panic!("running node: {e}"),
+            Ok(out) => out,
+        };
         assert!(
             out.status.success(),
             "{}",

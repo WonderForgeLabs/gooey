@@ -344,6 +344,31 @@ test("a paste posts one paste event and no keys", () => {
   assert.ok(e.defaultPrevented);
 });
 
+// WebKit enables its Paste command (a key binding, or macOS's Edit menu)
+// on a page with no editable element only when a beforepaste listener
+// cancels the event (WebCore Editor::canDHTMLPaste).
+function beforepaste(doc: Document) {
+  const e = new (doc.defaultView as unknown as { Event: typeof Event }).Event("beforepaste", { bubbles: true, cancelable: true });
+  doc.dispatchEvent(e);
+  return e;
+}
+
+test("beforepaste is cancelled in the app, so WebKit enables Paste", () => {
+  const { doc, g, posted } = setup();
+  g.tree(msg({ role: "text", label: "x", bounds: b(0, 0, 1, 1) }));
+  assert.ok(beforepaste(doc).defaultPrevented);
+  assert.deepEqual(posted, []);
+});
+
+test("beforepaste is left alone in the picker and after an error", () => {
+  const { window, doc, g } = setup();
+  g.picker({ file: "a.gooey", engines: ["console"] });
+  assert.ok(!beforepaste(doc).defaultPrevented);
+  g.tree(msg({ role: "text", label: "x", bounds: b(0, 0, 1, 1) }));
+  gooeyOf(window).error({ message: "boom" });
+  assert.ok(!beforepaste(doc).defaultPrevented);
+});
+
 test("ctrl+shift+v is left to the browser too", () => {
   const { key, posted } = setup();
   const e = key({ key: "V", ctrlKey: true, shiftKey: true });

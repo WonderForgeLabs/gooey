@@ -123,8 +123,8 @@ that blocks every network request.
 
 **`gooey register`** makes `gooey` the handler for `.gooey` files, for
 the current user, with no root or admin. A second `register` changes
-nothing. `gooey unregister` removes only what `register` wrote, and is
-not an error when nothing is registered.
+nothing. `gooey unregister` undoes `register` as each system's item
+below says, and is not an error when nothing is registered.
 
 - **Linux:** `register` writes `~/.local/share/mime/packages/gooey.xml`
   (type `application/x-gooey`, glob `*.gooey`) and
@@ -132,8 +132,11 @@ not an error when nothing is registered.
   %f`), under `$XDG_DATA_HOME` when it is set. Then it runs
   `update-mime-database`, `update-desktop-database` and `xdg-mime
   default gooey.desktop application/x-gooey`. A missing tool is reported
-  and skipped. `unregister` removes the two files and runs the first two
-  tools again.
+  and skipped. `unregister` removes the two files by name, without a
+  check that `register` wrote them, and runs the first two tools again.
+  It leaves the `application/x-gooey=gooey.desktop` line that `xdg-mime
+  default` wrote in `mimeapps.list`; once the desktop entry is gone, that
+  line names nothing.
 - **Windows:** under `HKEY_CURRENT_USER\Software\Classes`, `.gooey`
   names `Gooey.Document`, whose `shell\open\command` is
   `"<gooey.exe>" --picker "%1"`. `unregister` deletes the

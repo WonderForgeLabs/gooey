@@ -216,7 +216,8 @@ its own process under `xvfb-run` and `dbus-run-session`, with a 60
 second limit, in a container started with `--shm-size=1g`, because
 WebKitGTK needs more shared memory than Docker's 64 MB default. A desktop
 test passes only when it exits 0 and prints its `GOOEY-DESKTOP-PASS`
-line. Then the script builds the Linux desktop `gooey` and checks with
+line. `the_real_page_picks_types_and_pastes` loads the page that
+`GOOEY_WEB_PAGE` names and presses keys at it through XTEST. Then the script builds the Linux desktop `gooey` and checks with
 `ldd` that it links `libwebkit2gtk-4.1`.
 
 The wasip1-only Go code is invisible to the native `go vet` and `go test`

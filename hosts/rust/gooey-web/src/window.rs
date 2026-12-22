@@ -50,6 +50,8 @@ where
     // `event_loop` is safe only then.
     let mut event_loop = event_loop()?;
     let proxy = event_loop.create_proxy();
+    #[cfg(target_os = "macos")]
+    crate::menu::install();
 
     let publish = Mutex::new(proxy.clone());
     let view = Arc::new(PageView::new(move |tree| {

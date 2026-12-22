@@ -6,10 +6,9 @@
 # own process, because GTK belongs to one thread, under xvfb-run and
 # dbus-run-session, each with a 60 second timeout.
 #
-# With no `window` test target the script passes and says so in the job's
-# summary (the window tests arrive with the window). Once the target exists, a
-# listing with no test in it fails: a window.rs whose tests were all removed or
-# un-ignored must not pass.
+# A missing `window` test target fails the listing, and a listing with no test
+# in it fails too: a window.rs that was renamed or removed, or whose tests were
+# all removed or un-ignored, must not pass.
 #
 # A desktop test ends its process with _exit(0) after its assertions, so the
 # exit code alone cannot tell a test that ran from a process that never reached
@@ -22,12 +21,6 @@ cd "${GOOEY_RUST_DIR:-/work/hosts/rust}"
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 # 60 seconds; the variable is for trying the script, with a shorter limit.
 limit="${GOOEY_TEST_TIMEOUT:-60}"
-
-if ! cargo metadata --locked --format-version 1 --no-deps |
-  grep -q '"kind":\["test"\][^}]*"name":"window"'; then
-  echo "No \`window\` test target in gooey-web yet: the desktop tests did not run." | tee -a "$summary"
-  exit 0
-fi
 
 # "name: test" lines on stdout; cargo's own messages go to stderr.
 if ! listing="$(cargo test --locked -p gooey-web --test window -- --list --ignored)"; then

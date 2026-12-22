@@ -876,7 +876,7 @@ jobs:
   # (`--exclude gooey-web --no-default-features`), and `gooey-linux` checks the
   # whole workspace with it, inside a container that has them. This job also
   # builds the Web engine's page (hosts/web/build.sh, `GOOEY_WEB_PAGE`) once,
-  # for every job that builds gooey with `gui`.
+  # for every job that builds gooey with `gui`, and runs the page's tests.
   rust:
     # Compiles wasmtime and cranelift: the 4Gi default tier, as the module
     # legs use, not small's 2Gi.
@@ -970,8 +970,10 @@ jobs:
       # `dist/` folder, so the folder goes on PATH whole. build.sh installs
       # hosts/web's dependencies with --frozen-lockfile, so the lockfile pins
       # them. Node's version is the one `hosts/web` was written against; pnpm's
-      # is package.json's `packageManager`.
-      - name: Build the Web engine's page
+      # is package.json's `packageManager`. `pnpm test` runs build.sh, which
+      # writes dist/page.html, and then the page's tests, as CLAUDE.md's
+      # Verify block does.
+      - name: Build and test the Web engine's page
         working-directory: .
         env:
           NODE_VERSION: 24.22.3
@@ -994,7 +996,7 @@ jobs:
           node --version
           pnpm --version
           grep -q "\"packageManager\": \"pnpm@${PNPM_VERSION}\"" hosts/web/package.json
-          hosts/web/build.sh
+          (cd hosts/web && pnpm test)
           test -s hosts/web/dist/page.html
           mkdir -p "$RUNNER_TEMP/web"
           cp hosts/web/dist/page.html "$RUNNER_TEMP/web/page.html"
