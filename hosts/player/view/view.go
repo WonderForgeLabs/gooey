@@ -459,9 +459,11 @@ type Link struct {
 // the view loop (Loop) runs beside the App, titled with name's base name.
 // opts go to gooey.NewApp.
 //
-// Run returns nil after a close event, the App's own quit or a signal,
-// the ends the player exits 0 after. Any other end is its error, a
-// document that fails to load among them, from one of two places: a
+// Run returns nil after a close event or the App's own quit, the ends
+// the player exits 0 after. A signal that ended the App is its
+// *gooey.SignalError, which the player exits 128 plus the signal's
+// number after. Any other end is its error, a document that fails to
+// load among them, from one of two places: a
 // document load.Document refuses comes back before the App exists, and
 // content that fails to build comes back from app.Run, which builds it
 // lazily, after starting the App's companions and before taking the
@@ -480,9 +482,5 @@ func Run(fsys fs.FS, name string, link *Link, opts ...gooey.Option) error {
 		defer stop()
 		go Loop(ctx, app, mctx, path.Base(name), link.Publish, link.Take)
 	}
-	err = app.Run(context.Background())
-	if _, ok := errors.AsType[*gooey.SignalError](err); ok {
-		return nil
-	}
-	return err
+	return app.Run(context.Background())
 }

@@ -19,7 +19,7 @@ for t in go gofmt componentize-go; do
 done
 
 # The bindings are regenerated from ../wit on every build, so a change to
-# the world reaches them. wit/exports/export_wasi_cli_run/run.go is the
+# the world reaches them. wit/exports/export_wasi_cli_run is the
 # export's body, not generated, and stays. --pkg-name keeps go.mod's
 # module path; without it componentize-go rewrites it to wit_component.
 rm -rf wit/imports wit/exports/wit_exports

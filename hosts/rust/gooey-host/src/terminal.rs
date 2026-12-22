@@ -52,7 +52,11 @@ impl Drop for RawTerminal {
 /// The reset and cooked mode: all that dropping a [`RawTerminal`] does on
 /// unix.
 fn restore() {
-    let mut out = std::io::stdout();
+    restore_to(&mut std::io::stdout());
+}
+
+/// The reset, written to `out`, and cooked mode.
+fn restore_to(out: &mut impl Write) {
     let _ = out.write_all(RESET);
     let _ = out.flush();
     let _ = terminal::disable_raw_mode();
@@ -65,7 +69,11 @@ fn restore() {
 /// screen and in mouse mode. In raw mode ctrl+c is a key, so SIGINT comes
 /// from `kill`, or from ctrl+c while a child holds the terminal
 /// (`--allow-process`), which ends gooey too (#658). The wait is on a
-/// thread of its own, so a guest that never returns still ends.
+/// thread of its own, so a guest that never returns still ends. The guest
+/// keeps running until the exit, so the reset goes out only after
+/// [`take_terminal`] has taken the terminal from it: nothing it writes,
+/// on stdout or stderr, can follow the reset. The signal path prints
+/// nothing of its own.
 #[cfg(unix)]
 pub fn restore_on_signal() -> Result<()> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
@@ -75,12 +83,67 @@ pub fn restore_on_signal() -> Result<()> {
         .name("gooey-signals".into())
         .spawn(move || {
             if let Some(signo) = signals.forever().next() {
-                restore();
+                match take_terminal() {
+                    Some(mut tty) => restore_to(&mut tty),
+                    None => restore(),
+                }
                 std::process::exit(128 + signo);
             }
         })
         .context("starting the signal thread")?;
     Ok(())
+}
+
+/// How long [`take_terminal`] waits for a write already under way through
+/// Rust's stdout or stderr to end.
+#[cfg(unix)]
+const WRITE_WAIT: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Takes the terminal from every other writer and returns fd 1's file:
+/// fd 1, and fd 2 when it is a terminal, then name `/dev/null`, so a
+/// guest's later writes, and the flush of what Rust's stdout still
+/// buffers at exit, go nowhere. A stderr that is not a terminal (a log
+/// file) keeps its writes. It then holds Rust's stdout lock, and the
+/// stderr lock for a terminal stderr, which a guest's writes take
+/// (wasmtime-wasi's inherited streams write through `std::io::stdout` and
+/// `std::io::stderr`), so a write already under way ends before the
+/// caller writes; it waits for that at most [`WRITE_WAIT`]. `None` when
+/// fd 1 cannot be duplicated.
+#[cfg(unix)]
+fn take_terminal() -> Option<std::fs::File> {
+    use std::os::fd::{AsRawFd, FromRawFd};
+
+    // SAFETY: duplicates this process's fd 1; the new descriptor is ours.
+    let saved = unsafe { libc::dup(libc::STDOUT_FILENO) };
+    if saved < 0 {
+        return None;
+    }
+    // SAFETY: dup returned this descriptor, and nothing else owns it.
+    let tty = unsafe { std::fs::File::from_raw_fd(saved) };
+    // SAFETY: isatty only reads this process's fd 2.
+    let stderr_tty = unsafe { libc::isatty(libc::STDERR_FILENO) } == 1;
+    if let Ok(null) = std::fs::OpenOptions::new().write(true).open("/dev/null") {
+        // SAFETY: both are open descriptors of this process.
+        unsafe { libc::dup2(null.as_raw_fd(), libc::STDOUT_FILENO) };
+        if stderr_tty {
+            // SAFETY: both are open descriptors of this process.
+            unsafe { libc::dup2(null.as_raw_fd(), libc::STDERR_FILENO) };
+        }
+    }
+    let (held, wait) = std::sync::mpsc::channel();
+    // Never ends: the locks are held until the process exits.
+    let _ = std::thread::Builder::new()
+        .name("gooey-stdout".into())
+        .spawn(move || {
+            let _out = std::io::stdout().lock();
+            let _err = stderr_tty.then(|| std::io::stderr().lock());
+            let _ = held.send(());
+            loop {
+                std::thread::park();
+            }
+        });
+    let _ = wait.recv_timeout(WRITE_WAIT);
+    Some(tty)
 }
 
 /// The terminal's (columns, rows). WASI has no way to ask it, so a guest

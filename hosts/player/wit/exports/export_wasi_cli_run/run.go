@@ -28,9 +28,14 @@ const usage = "usage: player [--check | --view] /<file>"
 // It runs the document (view.Run), with --check only loads it, and with
 // --view runs it with a view loop on gooey:host/view when the host has a
 // view attached. It returns Err, the exit code 1, after printing the
-// error on stderr.
+// error on stderr. A signal that ended the run exits with exitCode's 128
+// plus the signal's number, which Err (exit 1) cannot carry.
 func Run() witTypes.Result[witTypes.Unit, witTypes.Unit] {
-	if err := run(os.Args[1:]); err != nil {
+	err := run(os.Args[1:])
+	if code := exitCode(err); code > 1 {
+		os.Exit(code)
+	}
+	if err != nil {
 		fmt.Fprintln(os.Stderr, "gooey:", err)
 		return witTypes.Err[witTypes.Unit, witTypes.Unit](witTypes.Unit{})
 	}
@@ -64,8 +69,9 @@ func run(args []string) error {
 	if viewed && viewhost.Attached() {
 		link = &view.Link{Publish: viewhost.Publish, Take: viewhost.TakeInput}
 	}
-	// nil after a close, the App's quit or a signal (exit 0); a document
-	// that fails to load is an error (exit 1).
+	// nil after a close or the App's quit (exit 0); a *gooey.SignalError
+	// after a signal (exitCode); a document that fails to load is an
+	// error (exit 1).
 	return view.Run(fsys, name, link)
 }
 
