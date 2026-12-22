@@ -153,17 +153,23 @@ pub fn size() -> Result<(u16, u16)> {
 }
 
 /// The variables besides `TERM` that `term/color.go` `colorDepthFrom`
-/// reads to choose a colour depth: `COLORTERM` and the terminals'
-/// identity variables. Each says what the terminal can draw, none holds a
-/// secret. A guest sees only the environment its host passes, so without
-/// them a 24-bit terminal draws in 256 colours. The test
-/// `color_env_names_every_variable_color_go_reads` keeps this list in step
-/// with that file.
-pub const COLOR_ENV: &[&str] = &[
-    "COLORTERM",
-    "TERM_PROGRAM",
-    "LC_TERMINAL",
-    "VTE_VERSION",
+/// reads to choose a colour depth, split by what the guest needs of each.
+/// A guest sees only the environment its host passes, so without them a
+/// 24-bit terminal draws in 256 colours. The test
+/// `color_env_names_every_variable_color_go_reads` keeps the two lists
+/// together covering that file.
+///
+/// Variables whose value is the capability: `color.go` compares the value
+/// (`COLORTERM` to truecolor or 24bit, `TERM_PROGRAM` to a terminal name,
+/// `LC_TERMINAL` to iTerm2, `VTE_VERSION` to a number). The value names a
+/// terminal or a version, never a path or an identifier.
+pub const VALUE_ENV: &[&str] = &["COLORTERM", "TERM_PROGRAM", "LC_TERMINAL", "VTE_VERSION"];
+
+/// Variables whose presence is the capability: `color.go` only checks that
+/// each is not empty. Their values are paths, sockets or identifiers (the
+/// user's runtime directory, an install path under `$HOME`, a session
+/// GUID), so the guest gets `"1"`, never the host's value.
+pub const PRESENCE_ENV: &[&str] = &[
     "WT_SESSION",
     "KITTY_WINDOW_ID",
     "ALACRITTY_SOCKET",
@@ -173,13 +179,19 @@ pub const COLOR_ENV: &[&str] = &[
     "GHOSTTY_RESOURCES_DIR",
 ];
 
-/// The [`COLOR_ENV`] variables that `get` finds, in that order, for a
-/// guest's environment.
+/// What the guest's environment gets for the colour variables that `get`
+/// finds: [`VALUE_ENV`] with their values, then [`PRESENCE_ENV`] as `"1"`.
+/// A variable that is set but empty is not forwarded: `color.go` treats it
+/// as absent.
 pub fn color_env(get: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
-    COLOR_ENV
+    let values = VALUE_ENV
         .iter()
-        .filter_map(|k| get(k).map(|v| (k.to_string(), v)))
-        .collect()
+        .filter_map(|k| get(k).map(|v| (k.to_string(), v)));
+    let presence = PRESENCE_ENV
+        .iter()
+        .filter(|k| get(k).is_some_and(|v| !v.is_empty()))
+        .map(|k| (k.to_string(), "1".to_string()));
+    values.chain(presence).collect()
 }
 
 /// What a process grant needs: the handoff for
@@ -323,25 +335,61 @@ mod tests {
         for part in src.split('"').skip(1).step_by(2) {
             let is_name =
                 part.len() > 1 && part.chars().all(|c| c.is_ascii_uppercase() || c == '_');
-            if is_name && part != "TERM" && part != "RGB" && !COLOR_ENV.contains(&part) {
+            if is_name
+                && part != "TERM"
+                && part != "RGB"
+                && !VALUE_ENV.contains(&part)
+                && !PRESENCE_ENV.contains(&part)
+            {
                 missing.push(part);
             }
         }
-        assert!(missing.is_empty(), "COLOR_ENV lacks {missing:?}");
+        assert!(
+            missing.is_empty(),
+            "VALUE_ENV and PRESENCE_ENV lack {missing:?}"
+        );
+    }
+
+    #[test]
+    fn color_env_never_forwards_an_identity_value() {
+        let sentinel = "/run/user/1000/SENTINEL";
+        let env = color_env(|_| Some(sentinel.to_string()));
+        for k in PRESENCE_ENV {
+            let (_, v) = env.iter().find(|(n, _)| n == k).expect("forwarded");
+            assert!(!v.contains("SENTINEL"), "{k} forwards the host's value");
+            assert!(
+                env.contains(&(k.to_string(), "1".to_string())),
+                "{k} is not forwarded as a presence marker"
+            );
+        }
+    }
+
+    #[test]
+    fn color_env_forwards_capability_values() {
+        let env = color_env(|k| match k {
+            "COLORTERM" => Some("truecolor".into()),
+            "TERM_PROGRAM" => Some("iTerm.app".into()),
+            "LC_TERMINAL" => Some("iTerm2".into()),
+            "VTE_VERSION" => Some("7600".into()),
+            _ => None,
+        });
+        assert_eq!(env.len(), 4);
+        assert!(env.contains(&("VTE_VERSION".to_string(), "7600".to_string())));
+        assert!(env.contains(&("TERM_PROGRAM".to_string(), "iTerm.app".to_string())));
     }
 
     #[test]
     fn color_env_passes_only_what_is_set() {
         let env = color_env(|k| match k {
             "COLORTERM" => Some("truecolor".into()),
-            "WT_SESSION" => Some("x".into()),
+            "WT_SESSION" => Some("{guid}".into()),
             _ => None,
         });
         assert_eq!(
             env,
             vec![
                 ("COLORTERM".to_string(), "truecolor".to_string()),
-                ("WT_SESSION".to_string(), "x".to_string()),
+                ("WT_SESSION".to_string(), "1".to_string()),
             ]
         );
     }
