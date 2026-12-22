@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# gooey-linux-image.sh TAG: builds the image the Linux desktop gooey is built in:
+# the rust image (the version rust-toolchain.toml pins, by digest), WebKitGTK's
+# development files for the Web engine's window (wry), and Go for the tests that
+# build Go (hosts/rust/gooey-host/tests/go_wasip1.rs). Go's tarball is pinned by
+# sha256 per architecture; the runner is amd64, and a laptop may be arm64.
+set -euo pipefail
+
+tag="${1:?usage: gooey-linux-image.sh TAG}"
+
+# rust:1.100.1-bookworm, the index digest (amd64 and arm64). Keep the version
+# in step with hosts/rust/rust-toolchain.toml.
+base='mirror.gcr.io/library/rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d'
+go_version=1.27.5
+
+case "$(uname -m)" in
+  x86_64)
+    go_arch=amd64
+    go_sha256=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+    ;;
+  aarch64 | arm64)
+    go_arch=arm64
+    go_sha256=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+    ;;
+  *) echo "gooey-linux-image.sh: unsupported machine $(uname -m)" >&2; exit 1 ;;
+esac
+
+docker build --tag "$tag" \
+  --build-arg "BASE=$base" \
+  --build-arg "GO_VERSION=$go_version" \
+  --build-arg "GO_ARCH=$go_arch" \
+  --build-arg "GO_SHA256=$go_sha256" \
+  - <<'DOCKERFILE'
+ARG BASE
+FROM ${BASE}
+ARG GO_VERSION
+ARG GO_ARCH
+ARG GO_SHA256
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev; \
+    rm -rf /var/lib/apt/lists/*; \
+    curl -fsSL -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"; \
+    echo "${GO_SHA256}  /tmp/go.tar.gz" | sha256sum -c -; \
+    tar -C /usr/local -xzf /tmp/go.tar.gz; \
+    rm /tmp/go.tar.gz
+ENV PATH=/usr/local/go/bin:${PATH}
+DOCKERFILE
