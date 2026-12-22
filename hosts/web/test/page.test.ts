@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseHTML } from "linkedom";
-import { mount, type TreeMessage, type TreeNode } from "../src/main.js";
+import { keyEvent, mount, type TreeMessage, type TreeNode } from "../src/main.js";
 
 type Win = Window & typeof globalThis;
 
@@ -189,4 +189,62 @@ test("in the picker keys are not sent to the app", () => {
   key({ key: "a" });
   key({ key: "Tab" });
   assert.deepEqual(posted, []);
+});
+
+const k = (key: string, mods: Record<string, unknown> = {}) =>
+  keyEvent({ key, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, ...mods });
+const text = (t: string) => ({ keys: { text: t } });
+const gest = (g: string) => ({ keys: { gestures: [g] } });
+
+test("AltGr sends the character as text", () => {
+  assert.deepEqual(k("@", { ctrlKey: true, altKey: true }), text("@"));
+  assert.deepEqual(k("\u20ac", { ctrlKey: true, altKey: true }), text("\u20ac"));
+  assert.deepEqual(k("{", { getModifierState: (m: string) => m === "AltGraph" }), text("{"));
+});
+
+test("Option on macOS sends the produced character as text", () => {
+  assert.deepEqual(k("\u00e5", { altKey: true }), text("\u00e5"));
+  assert.deepEqual(k("@", { altKey: true }), text("@"));
+});
+
+test("alt with an ASCII letter or digit stays a gesture; shift keeps the case", () => {
+  assert.deepEqual(k("x", { altKey: true }), gest("alt+x"));
+  assert.deepEqual(k("3", { altKey: true }), gest("alt+3"));
+  assert.deepEqual(k("A", { altKey: true, shiftKey: true }), gest("alt+A"));
+  assert.deepEqual(k("A", { ctrlKey: true, shiftKey: true }), gest("ctrl+a"));
+});
+
+test("insert and function keys are left to the browser", () => {
+  assert.equal(k("Insert"), null);
+  assert.equal(k("F1"), null);
+  assert.equal(k("F11"), null);
+});
+
+test("a held key in the picker acts once", () => {
+  const { g, key, posted } = setup();
+  g.picker({ file: "a.gooey", engines: ["console"] });
+  key({ key: "Escape" });
+  key({ key: "Escape", repeat: true });
+  key({ key: "Enter", repeat: true });
+  assert.deepEqual(posted, [{ cancel: {} }]);
+});
+
+test("an unknown role with a label and no children draws the label", () => {
+  const { g, doc } = setup();
+  g.tree(msg({ role: "tab", label: "Settings", bounds: b(0, 0, 9, 1) }));
+  assert.equal(doc.querySelector("#view")!.textContent, "Settings");
+});
+
+test("a busy progress without a value shows a busy state", () => {
+  const { g, doc } = setup();
+  g.tree(msg({ role: "progress", states: { busy: true }, bounds: b(0, 0, 9, 1) }));
+  const bar = doc.querySelector(".bar")!;
+  assert.ok(bar.classList.contains("busy"));
+  assert.equal(bar.getAttribute("aria-busy"), "true");
+});
+
+test("an engine named constructor does not throw", () => {
+  const { g, doc } = setup();
+  g.picker({ file: "a.gooey", engines: ["constructor", "toString"] });
+  assert.ok(doc.body.textContent!.includes("constructor"));
 });

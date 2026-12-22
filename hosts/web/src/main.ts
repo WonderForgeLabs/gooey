@@ -66,6 +66,8 @@ body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .sel { background: var(--sel); }
 .bar { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
 .bar > div { height: 100%; background: var(--accent); }
+.bar.busy > div { width: 30%; animation: slide 1.4s ease-in-out infinite alternate; }
+@keyframes slide { from { margin-left: 0; } to { margin-left: 70%; } }
 .picker { display: flex; flex-direction: column; gap: 6px; }
 .prow { display: flex; align-items: center; gap: 10px; }
 .plabel { width: 14px; color: var(--muted); }
@@ -79,7 +81,7 @@ body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .focused { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
 .hovered { filter: brightness(1.06); }
 @keyframes blink { 50% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .caret { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .caret, .bar.busy > div { animation: none; } }
 .dialog { max-width: 440px; margin: 8vh auto 0; background: var(--surface); border: 1px solid var(--line);
   border-radius: 10px; padding: 22px 24px 18px; }
 .dialog h1 { font-size: 17px; font-weight: 600; margin: 0 0 14px; word-break: break-all; }
@@ -100,24 +102,33 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); out
 const NAMED: Record<string, string> = {
   Tab: "tab", Enter: "enter", Escape: "esc", Backspace: "backspace", Delete: "delete",
   ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
-  Home: "home", End: "end", PageUp: "pageup", PageDown: "pagedown", Insert: "insert",
+  Home: "home", End: "end", PageUp: "pageup", PageDown: "pagedown",
 };
 
 // The input event a key press makes, in Gooey gesture syntax, or null for
-// a key the page leaves alone (a bare modifier, the browser's reload and
-// developer-tools keys, Meta combinations the desktop owns).
-export function keyEvent(e: { key: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean }): object | null {
+// a key the page leaves alone: a bare modifier, Meta combinations the
+// desktop owns, and every key Gooey has no gesture name for (the browser
+// keeps F1-F12 and Insert; input.ParseGesture knows the named keys above).
+export function keyEvent(e: {
+  key: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean;
+  getModifierState?: (m: string) => boolean;
+}): object | null {
   const k = e.key;
-  if (["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Dead", "Process", "F5", "F12"].includes(k)) return null;
+  if (["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Dead", "Process"].includes(k)) return null;
   if (e.metaKey) return null;
-  const named = NAMED[k] ?? (/^F([1-9]|1[0-2])$/.test(k) ? k.toLowerCase() : undefined);
+  const named = NAMED[k];
   if (named !== undefined) {
     const mods = (e.ctrlKey ? "ctrl+" : "") + (e.altKey ? "alt+" : "") + (e.shiftKey ? "shift+" : "");
     return { keys: { gestures: [mods + named] } };
   }
   if ([...k].length !== 1) return null;
+  // AltGr (ctrl and alt together on Windows and Linux) and Option on macOS
+  // produce characters: they are text, not gestures. Only alt with an ASCII
+  // letter or digit is a gesture.
+  const altGr = e.getModifierState?.("AltGraph") === true || (e.ctrlKey && e.altKey);
+  if (altGr || (e.altKey && !/^[A-Za-z0-9]$/.test(k))) return { keys: { text: k } };
   if (e.ctrlKey || e.altKey) {
-    const name = k === " " ? "space" : k.toLowerCase();
+    const name = k === " " ? "space" : e.altKey && e.shiftKey ? k : k.toLowerCase();
     return { keys: { gestures: [(e.ctrlKey ? "ctrl+" : "") + (e.altKey ? "alt+" : "") + name] } };
   }
   return { keys: { text: k } };
@@ -270,14 +281,17 @@ export function mount(win: Window & typeof globalThis): void {
         const pct = Math.max(0, Math.min(100, Number(n.value) || 0));
         const b = el("div", "bar");
         const fill = el("div");
-        fill.style.width = `${pct}%`;
+        if (n.states?.busy && n.value === undefined) {
+          b.classList.add("busy");
+          b.setAttribute("aria-busy", "true");
+        } else fill.style.width = `${pct}%`;
         b.append(fill);
         return mark(b, n);
       }
       default: {
         // An unknown role (or "") has no look of its own: its children stand in.
         const k = kids();
-        if (k.length === 0) return null;
+        if (k.length === 0) return n.label ? mark(el("div", "text", n.label), n) : null;
         return k.length === 1 ? k[0]! : el("div", "stack", ...k);
       }
     }
@@ -297,14 +311,14 @@ export function mount(win: Window & typeof globalThis): void {
 
   function picker(req: PickerRequest): void {
     mode = "picker";
-    const labels: Record<string, [string, string]> = {
-      console: ["Console", "in a terminal window"],
-      web: ["Web", "a window on this desktop"],
-    };
+    const labels = new Map<string, [string, string]>([
+      ["console", ["Console", "in a terminal window"]],
+      ["web", ["Web", "a window on this desktop"]],
+    ]);
     doc.title = `Open ${req.file}`;
     const set = el("fieldset");
     req.engines.forEach((eng, i) => {
-      const [name, how] = labels[eng] ?? [eng, ""];
+      const [name, how] = labels.get(eng) ?? [eng, ""];
       const input = el("input");
       input.type = "radio";
       input.name = "engine";
@@ -335,6 +349,7 @@ export function mount(win: Window & typeof globalThis): void {
 
   doc.addEventListener("keydown", (e: KeyboardEvent) => {
     if (mode === "picker") {
+      if (e.repeat) return;
       // Radios and buttons keep their own keys; Enter opens, Escape cancels.
       if (e.key === "Escape") { e.preventDefault(); post({ cancel: {} }); }
       else if (e.key === "Enter" && (e.target as HTMLElement | null)?.tagName !== "BUTTON") {
