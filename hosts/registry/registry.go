@@ -71,7 +71,12 @@ var (
 // exists does not read or parse (oras-go rewrites it in place, so a
 // reader can find it cut short), the last good one serves, and a file
 // that stays broken is logged once per change. An index.json that no
-// longer exists is NAME_UNKNOWN and drops the entry.
+// longer exists is NAME_UNKNOWN and drops the entry, and so does a name
+// whose layout directory no longer opens. An entry also keeps its
+// directory's own stamp (its change time, or its real path where
+// stamp_other.go applies): a directory made again in its place, on a
+// recycled inode, drops the entry rather than serve the old layout's
+// index.json.
 //
 // A blob or a manifest by digest is served only when the layout's
 // index.json reaches it: one of its descriptors, or recursively a
@@ -83,13 +88,14 @@ var (
 // and no CORS header; Range is ignored. A 500 says only "internal
 // error"; its cause goes to the log package's output.
 func Handler(root string) http.Handler {
-	return &handler{root: root, good: map[string]goodIndex{}}
+	return &handler{root: root, good: map[string]goodIndex{}, names: map[string]string{}}
 }
 
 type handler struct {
-	root string
-	mu   sync.Mutex
-	good map[string]goodIndex // by dirKey: the last index.json that opened
+	root  string
+	mu    sync.Mutex
+	good  map[string]goodIndex // by dirIdentity's key: the last index.json that opened
+	names map[string]string    // by request name: the key it last loaded
 }
 
 // stamp is what tells one state of index.json from the next.
@@ -107,6 +113,7 @@ func stampOf(fi fs.FileInfo) stamp {
 // just before it was read, and the stamp of the broken file last served
 // in its place.
 type goodIndex struct {
+	dir    string // dirIdentity's stamp of the layout directory
 	stamp  stamp
 	data   []byte
 	bad    stamp
@@ -240,6 +247,7 @@ func (h *handler) open(ctx context.Context, name string) (*layout, error) {
 		next, err := dir.OpenRoot(seg)
 		dir.Close()
 		if err != nil {
+			h.forget(name)
 			return nil, unknown
 		}
 		dir = next
@@ -247,23 +255,40 @@ func (h *handler) open(ctx context.Context, name string) (*layout, error) {
 		holdsLayout, isLast := err == nil, i == len(segs)-1
 		if holdsLayout != isLast {
 			dir.Close()
+			h.forget(name)
 			return nil, unknown
 		}
 	}
-	key, err := dirKey(dir, filepath.Join(h.root, filepath.FromSlash(name)))
+	key, dirStamp, err := dirIdentity(dir, filepath.Join(h.root, filepath.FromSlash(name)))
 	if err != nil {
-		key = "name " + name
+		key, dirStamp = "name "+name, ""
 	}
-	l, ok := h.load(ctx, key, name, dir)
+	l, ok := h.load(ctx, key, dirStamp, name, dir)
 	if !ok {
 		dir.Close()
+		h.forget(name)
 		return nil, unknown
 	}
+	h.mu.Lock()
+	h.names[name] = key
+	h.mu.Unlock()
 	return l, nil
 }
 
-// load opens the store of the layout in dir, whose cache entry is key.
-// It reads index.json only when the file's stamp differs from the last
+// forget drops the cache entry name last loaded, once name no longer
+// opens.
+func (h *handler) forget(name string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if key, ok := h.names[name]; ok {
+		delete(h.good, key)
+		delete(h.names, name)
+	}
+}
+
+// load opens the store of the layout in dir, whose cache entry is key
+// and whose own stamp is dirStamp; an entry kept for another dirStamp is
+// dropped first. It reads index.json only when the file's stamp differs from the last
 // good one's. When the file exists and does not read or parse, the last
 // good one serves; when it does not exist, the entry is dropped and the
 // layout is unknown. With no last good one, it reads the file up to
@@ -271,9 +296,13 @@ func (h *handler) open(ctx context.Context, name string) (*layout, error) {
 // usually finds it whole; a cold cache that finds it torn on every try
 // is unknown, which no reader of a file rewritten in place can avoid.
 // index.json is read once per try: the store reads the same bytes.
-func (h *handler) load(ctx context.Context, key, name string, dir *os.Root) (*layout, bool) {
+func (h *handler) load(ctx context.Context, key, dirStamp, name string, dir *os.Root) (*layout, bool) {
 	h.mu.Lock()
 	last, haveLast := h.good[key]
+	if haveLast && last.dir != dirStamp {
+		delete(h.good, key)
+		haveLast = false
+	}
 	h.mu.Unlock()
 	for try := 1; ; try++ {
 		var now stamp
@@ -291,7 +320,7 @@ func (h *handler) load(ctx context.Context, key, name string, dir *os.Root) (*la
 					// Stamped before the read: when the file changed in
 					// between, the next request reads it again.
 					h.mu.Lock()
-					h.good[key] = goodIndex{stamp: now, data: data}
+					h.good[key] = goodIndex{dir: dirStamp, stamp: now, data: data}
 					h.mu.Unlock()
 					return l, true
 				}
