@@ -52,8 +52,6 @@
 
 ### Task 1: the player's view mode (Go)
 
-<!-- spec-tests: planned -->
-
 **Files:** Create `hosts/player/view/{view.go,view_test.go}`; modify `hosts/player/wit/exports/export_wasi_cli_run/run.go`; write `hosts/web/fixtures/*.tree.json`; add `view_mode_publishes_the_tree` and `view_mode_takes_keys` to `hosts/rust/gooey-host/tests/player.rs`.
 
 **Interfaces:** Consumes the generated `gooey_host_view` bindings (Task 0). Produces: player argv `[player, "--view", "/<file>"]`.
