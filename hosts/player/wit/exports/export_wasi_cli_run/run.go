@@ -6,15 +6,12 @@
 package export_wasi_cli_run
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
-	"path"
 	"strings"
 
-	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/host"
 	"github.com/WonderForgeLabs/gooey/hosts/player/load"
 	"github.com/WonderForgeLabs/gooey/hosts/player/view"
@@ -28,10 +25,10 @@ const usage = "usage: player [--check | --view] /<file>"
 // Run takes os.Args as [player, "/<file>"], [player, "--check",
 // "/<file>"] or [player, "--view", "/<file>"], where the path is in the
 // player's file system (the host preopens the document's directory as /).
-// It runs the document, with --check only loads it, and with --view runs
-// it with a view loop (package view) on gooey:host/view when the host
-// has a view attached. It returns Err after printing the error on
-// stderr.
+// It runs the document (view.Run), with --check only loads it, and with
+// --view runs it with a view loop on gooey:host/view when the host has a
+// view attached. It returns Err, the exit code 1, after printing the
+// error on stderr.
 func Run() witTypes.Result[witTypes.Unit, witTypes.Unit] {
 	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "gooey:", err)
@@ -63,26 +60,13 @@ func run(args []string) error {
 	if check {
 		return load.Check(fsys, name)
 	}
-	content, ctx, err := load.Document(fsys, name, nil)
-	if err != nil {
-		return err
-	}
-	app := gooey.NewApp(content)
-	// The App drains its own Dispatcher, so handler results go through
-	// that one. The content is built inside app.Run, after this.
-	ctx.Dispatcher = app.Dispatcher()
-	loopCtx, stop := context.WithCancel(context.Background())
-	defer stop()
+	var link *view.Link
 	if viewed && viewhost.Attached() {
-		// A close event ends the App with Quit, as ctrl+c does, so Run
-		// returns nil and the player exits 0.
-		go view.Loop(loopCtx, app, ctx, path.Base(name), viewhost.Publish, viewhost.TakeInput)
+		link = &view.Link{Publish: viewhost.Publish, Take: viewhost.TakeInput}
 	}
-	err = app.Run(context.Background())
-	if _, ok := errors.AsType[*gooey.SignalError](err); ok {
-		return nil
-	}
-	return err
+	// nil after a close, the App's quit or a signal (exit 0); a document
+	// that fails to load is an error (exit 1).
+	return view.Run(fsys, name, link)
 }
 
 // runProcess is the host.Runner over the host's gooey:host/process

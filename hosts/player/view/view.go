@@ -13,13 +13,19 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"os"
+	"path"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/control"
+	"github.com/WonderForgeLabs/gooey/hosts/player/load"
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
@@ -141,11 +147,22 @@ func mirror(c gooey.Component, id string, names map[gooey.Component]string, fm *
 		r := b.Bounds()
 		n.Bounds = Rect{X: r.X, Y: r.Y, W: r.W, H: r.H}
 	}
-	if tb, ok := c.(*components.TextBox); ok {
-		at := tb.Caret()
+	if ed, ok := c.(editor); ok {
+		at := ed.Caret()
 		n.Caret = &at
-		if lo, hi, ok := tb.Selection(); ok {
+		if lo, hi, ok := ed.Selection(); ok {
 			n.Selection = &[2]int{lo, hi}
+		}
+	}
+	if v, ok := n.Value.(string); ok && s.Role == gooey.RoleField && s.Hints["kind"] == "password" {
+		// The clear text never leaves the player. One bullet per rune
+		// keeps caret and selection, which count runes, in place.
+		n.Value = strings.Repeat("•", utf8.RuneCountInString(v))
+	}
+	if sg, ok := c.(*components.Segmented); ok && s.Role == gooey.RoleChoice && !sg.Vertical && sg.Child == nil {
+		if opts, ok := s.Hints["options"].([]string); ok {
+			n.Hints = maps.Clone(s.Hints)
+			n.Hints["spans"] = optionSpans(n.Bounds, opts)
 		}
 	}
 	n.Style = styleOf(c)
@@ -157,6 +174,33 @@ func mirror(c gooey.Component, id string, names map[gooey.Component]string, fm *
 		}
 	}
 	return n
+}
+
+// editor is a component with a text caret and selection, both in runes:
+// components.TextBox and whatever embeds it.
+type editor interface {
+	Caret() int
+	Selection() (lo, hi int, ok bool)
+}
+
+// optionSpans is where a horizontal Segmented in b draws each option, as
+// [x, w] in cells. It follows the drawing (components/toggle.go
+// Segmented.Render, and segmentAt, its hit test): each option padded by a
+// space each side, render.StringWidth cells of text, and one separator
+// column between two. An option past b's right edge is cut there, to a
+// width of 0 when none of it shows.
+func optionSpans(b Rect, opts []string) [][2]int {
+	spans := make([][2]int, 0, len(opts))
+	x := b.X
+	for i, o := range opts {
+		if i > 0 {
+			x++
+		}
+		w := render.StringWidth(o) + 2
+		spans = append(spans, [2]int{x, max(0, min(w, b.X+b.W-x))})
+		x += w
+	}
+	return spans
 }
 
 // scalar keeps the Value types the message carries (string, number,
@@ -231,6 +275,9 @@ type event struct {
 		X *int `json:"x"`
 		Y *int `json:"y"`
 	} `json:"click"`
+	Paste *struct {
+		Text *string `json:"text"`
+	} `json:"paste"`
 	Close *struct{} `json:"close"`
 }
 
@@ -239,7 +286,7 @@ type event struct {
 // field's included, and the player's stderr is shown to the user and may
 // be kept.
 type DroppedError struct {
-	// Kind is the event's kind ("keys", "click", "close"), "unknown" for
+	// Kind is the event's kind ("keys", "click", "paste", "close"), "unknown" for
 	// an object with no known kind, "unparsed" for one that is not a
 	// JSON object.
 	Kind string
@@ -253,12 +300,14 @@ func (e *DroppedError) Error() string {
 	return fmt.Sprintf("view: dropped an input event (kind %s, %d bytes): %s", e.Kind, e.Len, e.Reason)
 }
 
-// Apply parses one input event and sends it into the app through svc,
-// on the UI goroutine through bridge: keys as SendKeys, a click as a left
-// press and release at its cell. A close event returns ErrClose and
-// changes nothing; an event it cannot parse or send returns a
-// *DroppedError.
-func Apply(svc *control.Service, bridge *control.Bridge, raw []byte) error {
+// Apply parses one input event and sends it into app, on the UI
+// goroutine through bridge: keys as svc.SendKeys, a click as a left press
+// and release at its cell through svc.SendPointer, and a paste as one
+// input.EventPaste to app's composition, what a terminal's bracketed
+// paste delivers, so it reaches the focused component's paste handling
+// and no key binding. A close event returns ErrClose and changes nothing;
+// an event it cannot parse or send returns a *DroppedError.
+func Apply(app control.Host, svc *control.Service, bridge *control.Bridge, raw []byte) error {
 	ev, kind, err := decode(raw)
 	if err != nil {
 		return err
@@ -272,7 +321,21 @@ func Apply(svc *control.Service, bridge *control.Bridge, raw []byte) error {
 			_, err := svc.SendKeys(ev.Keys.Text, ev.Keys.Gestures)
 			return err
 		}))
-	case ev.Click == nil:
+	case ev.Paste != nil:
+		if ev.Paste.Text == nil {
+			return drop("a paste needs text")
+		}
+		text := *ev.Paste.Text
+		return refused(kind, len(raw), bridge.Do(func() error {
+			c := app.Composer()
+			if c == nil {
+				return errNoTree
+			}
+			c.Handle(input.PasteOf(input.PasteEvent{Text: text}))
+			return nil
+		}))
+	}
+	if ev.Click == nil {
 		return drop("its fields do not match the event's")
 	}
 	if ev.Click.X == nil || ev.Click.Y == nil {
@@ -300,16 +363,16 @@ func decode(raw []byte) (event, string, error) {
 		return drop("unparsed", "not one JSON object")
 	}
 	if len(fields) != 1 {
-		return drop("unknown", "names none or several of keys, click and close")
+		return drop("unknown", "names none or several of keys, click, paste and close")
 	}
 	kind := "unknown"
 	for k := range fields {
-		if k == "keys" || k == "click" || k == "close" {
+		if k == "keys" || k == "click" || k == "paste" || k == "close" {
 			kind = k
 		}
 	}
 	if kind == "unknown" {
-		return drop(kind, "names none of keys, click and close")
+		return drop(kind, "names none of keys, click, paste and close")
 	}
 	var ev event
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -369,7 +432,7 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title string, pub
 			}
 		}
 		for _, raw := range batch {
-			switch err := Apply(svc, bridge, []byte(raw)); {
+			switch err := Apply(app, svc, bridge, []byte(raw)); {
 			case errors.Is(err, ErrClose):
 				app.Quit()
 				return
@@ -402,4 +465,41 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title string, pub
 		case <-tick.C:
 		}
 	}
+}
+
+// Link is a view's side of gooey:host/view: where the view loop
+// publishes trees and where it takes input events.
+type Link struct {
+	Publish func(tree string)
+	Take    func() []string
+}
+
+// Run is the player's run of a document: it loads name from fsys
+// (load.Document) and runs it as an App until the App ends. With a link
+// the view loop (Loop) runs beside the App, titled with name's base name.
+// opts go to gooey.NewApp.
+//
+// Run returns nil after a close event, the App's own quit or a signal,
+// the ends the player exits 0 after. Any other end is its error, a
+// document that fails to load among them, which comes back before the
+// App takes its terminal.
+func Run(fsys fs.FS, name string, link *Link, opts ...gooey.Option) error {
+	content, mctx, err := load.Document(fsys, name, nil)
+	if err != nil {
+		return err
+	}
+	app := gooey.NewApp(content, opts...)
+	// The App drains its own Dispatcher, so handler results go through
+	// that one. The content is built inside app.Run, after this.
+	mctx.Dispatcher = app.Dispatcher()
+	if link != nil {
+		ctx, stop := context.WithCancel(context.Background())
+		defer stop()
+		go Loop(ctx, app, mctx, path.Base(name), link.Publish, link.Take)
+	}
+	err = app.Run(context.Background())
+	if _, ok := errors.AsType[*gooey.SignalError](err); ok {
+		return nil
+	}
+	return err
 }

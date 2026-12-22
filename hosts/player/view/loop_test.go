@@ -13,6 +13,7 @@ import (
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/control"
+	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/prop"
 	"github.com/WonderForgeLabs/gooey/render"
 )
@@ -122,7 +123,7 @@ func TestMirrorStopsAtMaxLayoutDepth(t *testing.T) {
 // still apply: the posted closure runs whenever the UI gets to it.
 func TestATimedOutEventMayStillApply(t *testing.T) {
 	h := newFakeHost(func(func()) {}, func() *gooey.Composer { return nil })
-	err := Apply(control.NewService(h, nil), control.NewBridge(h.Post, 10*time.Millisecond), []byte(`{"keys":{"text":"a"}}`))
+	err := Apply(h, control.NewService(h, nil), control.NewBridge(h.Post, 10*time.Millisecond), []byte(`{"keys":{"text":"a"}}`))
 	if d, ok := errors.AsType[*DroppedError](err); !ok || !strings.Contains(d.Reason, "it may still apply") {
 		t.Fatalf("Apply = %v", err)
 	}
@@ -184,5 +185,38 @@ func TestATreeReadErrorIsWrittenOnce(t *testing.T) {
 	<-ended
 	if n := strings.Count(out.String(), "reading the tree"); n != 1 {
 		t.Fatalf("the error was written %d times:\n%s", n, out.String())
+	}
+}
+
+// secret is a TextBox that reports the password kind, as the first
+// component to do so will.
+type secret struct{ *components.TextBox }
+
+func (s secret) Semantics() gooey.Semantics {
+	sem := s.TextBox.Semantics()
+	sem.Hints = map[string]any{"kind": "password"}
+	return sem
+}
+
+// A password field's value is masked rune for rune; its caret and
+// selection are kept.
+func TestPasswordValueIsMasked(t *testing.T) {
+	tb := &components.TextBox{Text: prop.NewSource("hé llo")}
+	tb.SetCaret(4)
+	shiftLeft, err := input.ParseGesture("shift+left")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tb.HandleKey(shiftLeft)
+	n := mirror(secret{tb}, "r", nil, gooey.NewFocusManager(tb), 0)
+	if n.Value != "••••••" {
+		t.Fatalf("value %q, want six bullets", n.Value)
+	}
+	if n.Caret == nil || *n.Caret != 3 || n.Selection == nil || *n.Selection != [2]int{3, 4} {
+		t.Fatalf("caret %v selection %v, want 3 and [3 4]", n.Caret, n.Selection)
+	}
+	// A text field is not masked.
+	if n := mirror(tb, "r", nil, gooey.NewFocusManager(tb), 0); n.Value != "hé llo" {
+		t.Fatalf("a text field's value %q", n.Value)
 	}
 }

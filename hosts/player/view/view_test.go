@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -118,10 +119,20 @@ type running struct {
 // into r.trees and takes what r.send queues.
 func start(t *testing.T, dir, name string) *running {
 	t.Helper()
+	return startWith(t, dir, name, nil)
+}
+
+// startWith is start with values added to the document's own, such as a
+// command a KeyBinding names.
+func startWith(t *testing.T, dir, name string, values map[string]any) *running {
+	t.Helper()
 	p := newPTY(t)
 	content, mctx, err := load.Document(os.DirFS(dir), name, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	for k, v := range values {
+		mctx.Values[k] = v
 	}
 	app := gooey.NewApp(content, gooey.WithTerminal(p.open))
 	mctx.Dispatcher = app.Dispatcher()
@@ -357,15 +368,18 @@ func TestBadEventIsDropped(t *testing.T) {
 		`{"keys":{}}`,
 		`{"keys":{"gestures":["no-such-key"]}}`,
 		`{"click":{"x":1}}`,
+		`{"paste":{}}`,
+		`{"paste":{"text":5}}`,
+		`{"paste":{"text":"a","lines":2}}`,
 		`{"keys":{"text":"a"}} {"close":{}}`,
 	} {
-		if err := Apply(svc, bridge, []byte(ev)); err == nil || err == ErrClose {
+		if err := Apply(r.app, svc, bridge, []byte(ev)); err == nil || err == ErrClose {
 			t.Errorf("Apply(%q) = %v, want an error", ev, err)
 		}
 	}
 	r.send(`not json`, `{"keys":{"text":"X"}}`)
 	r.until(t, "the event after the bad one applied", func(m Message) bool { return heading(m) == "hello, XWORLD" })
-	if err := Apply(svc, bridge, []byte(`{"close":{}}`)); err != ErrClose {
+	if err := Apply(r.app, svc, bridge, []byte(`{"close":{}}`)); err != ErrClose {
 		t.Fatalf("Apply(close) = %v, want ErrClose", err)
 	}
 }
@@ -384,6 +398,7 @@ func TestDroppedEventTextIsNotWritten(t *testing.T) {
 		`{"` + secret + `":1}`,                                             // no known kind
 		`{"keys":{"text":"` + secret + `","` + secret + `":1}}`,            // a field keys lacks
 		`{"keys":{"text":"` + secret + `","gestures":["` + secret + `"]}}`, // a gesture the app refuses
+		`{"paste":{"text":"` + secret + `","` + secret + `":1}}`,           // a field paste lacks
 	}
 	r.send(dropped...)
 	r.send(`{"keys":{"text":"X"}}`)
@@ -395,7 +410,7 @@ func TestDroppedEventTextIsNotWritten(t *testing.T) {
 	if n := strings.Count(got, "dropped an input event"); n != len(dropped) {
 		t.Fatalf("%d events reported dropped, want %d:\n%s", n, len(dropped), got)
 	}
-	for _, want := range []string{"unparsed", "unknown", "keys", strconv.Itoa(len(dropped[0])) + " bytes"} {
+	for _, want := range []string{"unparsed", "unknown", "keys", "kind paste", strconv.Itoa(len(dropped[0])) + " bytes"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("stderr does not name %q:\n%s", want, got)
 		}
@@ -424,5 +439,161 @@ func TestRevGrowsOnlyOnChange(t *testing.T) {
 	case <-r.app.Done():
 	case <-time.After(10 * time.Second):
 		t.Fatal("close did not end the App")
+	}
+}
+
+// spans is a choice node's hints.spans as [x, w] pairs.
+func spans(t *testing.T, n *Node) [][2]int {
+	t.Helper()
+	raw, err := json.Marshal(n.Hints["spans"])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var s [][2]int
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatalf("hints.spans %s: %v", raw, err)
+	}
+	return s
+}
+
+// A choice's spans are where the App draws each option, in cells: an
+// option with a wide character is as wide as its cells, and a click at
+// the middle of each span selects that option.
+func TestChoiceSpansAreCells(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "choice.gooey"), []byte(`<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x">
+  <x:Property Name="Pick" Type="int"/>
+  <VStack>
+    <Text>pick one</Text>
+    <Segmented Options="a | 日本 | ccc" Selected="{{.Pick}}"/>
+  </VStack>
+</Gooey>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := start(t, dir, "choice.gooey")
+	m := parse(t, r.next(t))
+	choice := find(m.Root, byRole("choice"))
+	if choice == nil {
+		t.Fatalf("no choice in %+v", m.Root)
+	}
+	got := spans(t, choice)
+	// " a " │ " 日本 " │ " ccc ": each option padded by a space each side,
+	// a separator column between, 日 and 本 two cells each.
+	x := choice.Bounds.X
+	want := [][2]int{{x, 3}, {x + 4, 6}, {x + 11, 5}}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] || got[2] != want[2] {
+		t.Fatalf("spans %v, want %v", got, want)
+	}
+	for _, i := range []int{1, 2, 0} {
+		cx := got[i][0] + got[i][1]/2
+		cy := choice.Bounds.Y + choice.Bounds.H/2
+		r.send(`{"click":{"x":` + strconv.Itoa(cx) + `,"y":` + strconv.Itoa(cy) + `}}`)
+		r.until(t, "option "+strconv.Itoa(i)+" is selected", func(m Message) bool {
+			c := find(m.Root, byRole("choice"))
+			if c == nil {
+				return false
+			}
+			v, ok := c.Value.(float64)
+			return ok && int(v) == i
+		})
+	}
+}
+
+// Run is the player's view mode. A document that fails to load is Run's
+// error, which the player prints on stderr and exits 1 with
+// (run.go Run), and nothing is published.
+func TestLoadFailureExitsOne(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "bad.gooey"), []byte(`<Gooey><Nope/></Gooey>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	p := newPTY(t)
+	for _, name := range []string{"bad.gooey", "missing.gooey"} {
+		published := 0
+		link := &Link{Publish: func(string) { published++ }, Take: func() []string { return nil }}
+		done := make(chan error, 1)
+		go func() { done <- Run(os.DirFS(dir), name, link, gooey.WithTerminal(p.open)) }()
+		select {
+		case err := <-done:
+			if err == nil {
+				t.Errorf("Run(%s) = nil, want the load error", name)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatalf("Run(%s) did not return", name)
+		}
+		if published != 0 {
+			t.Errorf("Run(%s) published %d trees", name, published)
+		}
+	}
+}
+
+// Run returns nil, the player's exit 0, after a close.
+func TestRunEndsWithNilAfterClose(t *testing.T) {
+	p := newPTY(t)
+	var mu sync.Mutex
+	published := 0
+	link := &Link{
+		Publish: func(string) { mu.Lock(); published++; mu.Unlock() },
+		Take: func() []string {
+			mu.Lock()
+			defer mu.Unlock()
+			if published > 0 {
+				return []string{`{"close":{}}`}
+			}
+			return nil
+		},
+	}
+	done := make(chan error, 1)
+	go func() { done <- Run(os.DirFS("../samples"), "hello.gooey", link, gooey.WithTerminal(p.open)) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run = %v after a close", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not end after a close")
+	}
+}
+
+// A paste reaches the focused field's paste handling as one paste: its
+// newline and tab are not an Enter and a Tab, so the Enter binding does
+// not fire and focus stays. An Enter key does fire the binding.
+func TestPasteIsAPasteNotKeys(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "paste.gooey"), []byte(`<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x">
+  <x:Property Name="Who" Type="string"/>
+  <VStack>
+    <TextBox Prompt="name: " Text="{{.Who}}"/>
+    <Button Content="next"/>
+    <KeyBinding Gesture="enter" Command="{{.Enter}}"/>
+  </VStack>
+</Gooey>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	var entered atomic.Int32
+	r := startWith(t, dir, "paste.gooey", map[string]any{"Enter": gooey.Command(func() { entered.Add(1) })})
+	if f := find(parse(t, r.next(t)).Root, byRole("field")); f == nil || !f.Focused {
+		t.Fatalf("the field does not start focused: %+v", f)
+	}
+	r.send(`{"paste":{"text":"a\tb\nc"}}`)
+	m := r.until(t, "the paste reached the field", func(m Message) bool {
+		f := find(m.Root, byRole("field"))
+		return f != nil && f.Value == "a b c"
+	})
+	if f := find(m.Root, byRole("field")); !f.Focused {
+		t.Fatal("the pasted tab moved focus")
+	}
+	if n := entered.Load(); n != 0 {
+		t.Fatalf("the pasted newline fired the Enter binding %d times", n)
+	}
+	r.send(`{"keys":{"gestures":["enter"]}}`)
+	end := time.Now().Add(10 * time.Second)
+	for entered.Load() == 0 && time.Now().Before(end) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if entered.Load() != 1 {
+		t.Fatal("an Enter key did not fire the binding, so the check above proves nothing")
 	}
 }

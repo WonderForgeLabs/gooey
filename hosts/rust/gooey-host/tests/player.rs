@@ -415,24 +415,39 @@ fn has_label(node: &serde_json::Value, label: &str) -> bool {
             .is_some_and(|c| c.iter().any(|n| has_label(n, label)))
 }
 
-/// Runs the hello sample in view mode, as `gooey --engine web` runs it (a
-/// view attached, 120 x 40, a stdout that keeps nothing and a stdin that
-/// never yields), on a thread of its own. The receiver gets the exit
-/// code. Nothing but a close ends this player, so a test bounds its wait
-/// with [`closed`] instead of joining the thread.
+/// Runs the hello sample in view mode. See [`view_mode_of`].
 fn view_mode(wasm: Vec<u8>, view: Arc<TestView>) -> mpsc::Receiver<i32> {
+    view_mode_of(wasm, view, samples(), "hello.gooey", None)
+}
+
+/// Runs `file` in `dir` in view mode, as `gooey --engine web` runs it
+/// (Surface 1 and 4 of `docs/specs/2026-12-21-gooey-web-engine.md`): a
+/// view attached, exactly the fixed environment, a stdout that keeps
+/// nothing and a stdin that never yields, on a thread of its own. The
+/// receiver gets the exit code. Nothing but a close ends a player whose
+/// document loads, so a test bounds its wait with [`closed`] instead of
+/// joining the thread.
+fn view_mode_of(
+    wasm: Vec<u8>,
+    view: Arc<TestView>,
+    dir: PathBuf,
+    file: &str,
+    stderr: Option<Box<dyn wasmtime_wasi::cli::StdoutStream + Sync>>,
+) -> mpsc::Receiver<i32> {
     let opts = PlayerOptions {
-        args: vec!["player".into(), "--view".into(), "/hello.gooey".into()],
+        args: vec!["player".into(), "--view".into(), format!("/{file}")],
         env: vec![
             ("COLUMNS".into(), "120".into()),
             ("LINES".into(), "40".into()),
+            ("TERM".into(), "xterm-256color".into()),
+            ("COLORTERM".into(), "truecolor".into()),
         ],
-        dir: samples(),
+        dir,
         processes: None,
         view: Some(view),
         stdin: Some(gooey_host::terminal::no_input()),
         stdout: Some(gooey_host::terminal::no_output()),
-        stderr: None,
+        stderr,
     };
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
@@ -501,4 +516,30 @@ fn view_mode_takes_keys() {
         view.trees.lock().unwrap().last()
     );
     assert_eq!(code, 0);
+}
+
+/// A document that fails to load in view mode ends the player with 1 and
+/// the reason on its stderr, and publishes nothing.
+#[test]
+fn view_mode_load_failure_exits_one() {
+    let Some(wasm) = player() else { return };
+    let dir = temp_dir("view-broken");
+    std::fs::write(dir.join("bad.gooey"), "<Gooey><Nope/></Gooey>").unwrap();
+    let err = gooey_host::MemoryOutputPipe::new(1 << 16);
+    let view = Arc::new(TestView::default());
+    let player = view_mode_of(
+        wasm,
+        view.clone(),
+        dir.clone(),
+        "bad.gooey",
+        Some(Box::new(err.clone())),
+    );
+    let code = player
+        .recv_timeout(FIRST_TREE)
+        .unwrap_or_else(|e| panic!("the player did not end: {e}"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    let text = String::from_utf8_lossy(&err.contents()).into_owned();
+    assert_eq!(code, 1, "stderr: {text}");
+    assert!(text.contains("Nope"), "stderr names no reason: {text:?}");
+    assert!(view.trees.lock().unwrap().is_empty());
 }
