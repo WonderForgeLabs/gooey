@@ -1,0 +1,192 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { parseHTML } from "linkedom";
+import { mount, type TreeMessage, type TreeNode } from "../src/main.js";
+
+type Win = Window & typeof globalThis;
+
+function setup() {
+  const { window } = parseHTML("<!doctype html><html><head></head><body></body></html>");
+  const posted: unknown[] = [];
+  (window as unknown as { ipc: object }).ipc = { postMessage: (s: string) => posted.push(JSON.parse(s)) };
+  mount(window as unknown as Win);
+  const g = (window as unknown as { gooey: { tree(m: TreeMessage): void; picker(r: object): void } }).gooey;
+  const doc = window.document;
+  const key = (init: Record<string, unknown>) => {
+    // linkedom has no KeyboardEvent or MouseEvent: a plain Event carries the fields.
+    const e = Object.assign(new window.Event("keydown", { bubbles: true, cancelable: true }), init);
+    doc.dispatchEvent(e);
+    return e;
+  };
+  const click = (target: Element, init: Record<string, unknown> = {}) =>
+    target.dispatchEvent(Object.assign(new window.Event("click", { bubbles: true }), init));
+  return { window, doc, posted, g, key, click };
+}
+
+const msg = (root: TreeNode): TreeMessage => ({ v: 0, rev: 1, cols: 80, rows: 24, title: "t", root });
+const b = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
+
+test("renders every role in hello.tree.json", () => {
+  const { g, doc } = setup();
+  const fixture = JSON.parse(readFileSync(new URL("../../../fixtures/hello.tree.json", import.meta.url), "utf8")) as TreeMessage;
+  g.tree(fixture);
+  assert.ok(doc.querySelector(".field"));
+  assert.ok(doc.querySelector(".check"));
+  assert.ok(doc.querySelector(".choice"));
+  assert.ok(doc.querySelector(".btn"));
+  assert.ok(doc.querySelector(".text"));
+  assert.equal(doc.title, fixture.title);
+});
+
+test("focused node is marked", () => {
+  const { g, doc } = setup();
+  g.tree(msg({ role: "stack", bounds: b(0, 0, 9, 2), children: [
+    { id: "r/0", role: "button", label: "a", bounds: b(0, 0, 9, 1) },
+    { id: "r/1", role: "button", label: "b", focused: true, hovered: true, bounds: b(0, 1, 9, 1) },
+  ] }));
+  const focused = doc.querySelectorAll(".focused");
+  assert.equal(focused.length, 1);
+  assert.equal(focused[0]!.textContent, "b");
+  assert.ok(focused[0]!.classList.contains("hovered"));
+});
+
+test("caret and selection are drawn in a field", () => {
+  const { g, doc } = setup();
+  g.tree(msg({ role: "field", value: "hello", focused: true, caret: 2, bounds: b(0, 0, 9, 1) }));
+  const f = doc.querySelector(".field")!;
+  assert.equal(f.textContent, "hello");
+  assert.equal(f.querySelectorAll(".caret").length, 1);
+  assert.equal(f.children[2]!.className, "caret");
+  g.tree(msg({ role: "field", value: "hello", focused: true, caret: 4, selection: [1, 4], bounds: b(0, 0, 9, 1) }));
+  const f2 = doc.querySelector(".field")!;
+  assert.equal(f2.querySelectorAll(".caret").length, 0);
+  assert.equal([...f2.querySelectorAll(".sel")].map((s) => s.textContent).join(""), "ell");
+});
+
+test("the app's style is applied", () => {
+  const { g, doc } = setup();
+  g.tree(msg({ role: "text", label: "x", bounds: b(0, 0, 1, 1), style: { fg: "#112233", bg: "#445566", bold: true, dim: true, underline: true } }));
+  const t = doc.querySelector(".text") as HTMLElement;
+  assert.equal(t.style.color, "#112233");
+  assert.equal(t.style.background, "#445566");
+  assert.equal(t.style.fontWeight, "700");
+  assert.equal(t.style.opacity, ".65");
+  assert.equal(t.style.textDecoration, "underline");
+  g.tree(msg({ role: "text", label: "x", bounds: b(0, 0, 1, 1), style: { fg: "#112233", bg: "#445566", reverse: true } }));
+  const r = doc.querySelector(".text") as HTMLElement;
+  assert.equal(r.style.color, "#445566");
+  assert.equal(r.style.background, "#112233");
+});
+
+test("check state and choice selection are drawn", () => {
+  const { g, doc } = setup();
+  g.tree(msg({ role: "stack", bounds: b(0, 0, 9, 2), children: [
+    { role: "check", label: "rush", value: false, states: { checked: true }, hints: { switch: false }, bounds: b(0, 0, 9, 1) },
+    { role: "choice", value: 1, hints: { options: ["S", "M", "L"] }, bounds: b(0, 1, 9, 1) },
+  ] }));
+  assert.ok(doc.querySelector(".check.on"));
+  assert.equal(doc.querySelector(".choice .on")!.textContent, "M");
+});
+
+test("a disabled button posts nothing", () => {
+  const { g, doc, posted, click } = setup();
+  g.tree(msg({ role: "button", label: "x", states: { disabled: true }, bounds: b(0, 0, 4, 1) }));
+  click(doc.querySelector(".btn")!);
+  assert.deepEqual(posted, []);
+});
+
+test("typing posts keys.text", () => {
+  const { key, posted } = setup();
+  const e = key({ key: "a" });
+  key({ key: "A", shiftKey: true });
+  key({ key: " " });
+  assert.deepEqual(posted, [{ keys: { text: "a" } }, { keys: { text: "A" } }, { keys: { text: " " } }]);
+  assert.ok(e.defaultPrevented);
+});
+
+test("tab posts keys.gestures and the browser does not act", () => {
+  const { key, posted } = setup();
+  const t = key({ key: "Tab" });
+  key({ key: "Tab", shiftKey: true });
+  key({ key: "Enter" });
+  const bs = key({ key: "Backspace" });
+  key({ key: "ArrowLeft" });
+  key({ key: "n", ctrlKey: true });
+  assert.deepEqual(posted, [
+    { keys: { gestures: ["tab"] } }, { keys: { gestures: ["shift+tab"] } },
+    { keys: { gestures: ["enter"] } }, { keys: { gestures: ["backspace"] } },
+    { keys: { gestures: ["left"] } }, { keys: { gestures: ["ctrl+n"] } },
+  ]);
+  assert.ok(t.defaultPrevented && bs.defaultPrevented);
+});
+
+test("a bare modifier posts nothing", () => {
+  const { key, posted } = setup();
+  key({ key: "Shift", shiftKey: true });
+  key({ key: "Control", ctrlKey: true });
+  assert.deepEqual(posted, []);
+});
+
+test("a click posts the middle of the node's bounds", () => {
+  const { g, doc, posted, click } = setup();
+  g.tree(msg({ role: "button", label: "go", bounds: b(10, 4, 8, 3) }));
+  click(doc.querySelector(".btn")!);
+  assert.deepEqual(posted, [{ click: { x: 14, y: 5 } }]);
+});
+
+test("a choice click posts the middle of that option's cells", () => {
+  const { g, doc, posted, click } = setup();
+  g.tree(msg({ role: "choice", value: 0, hints: { options: ["Small", "Medium"] }, bounds: b(2, 3, 20, 1) }));
+  click(doc.querySelectorAll(".choice span")[1]!);
+  // option 0 takes 5+3 cells; option 1 starts at x=2+8, middle at +1+3
+  assert.deepEqual(posted, [{ click: { x: 14, y: 3 } }]);
+});
+
+test("a bar click posts the fraction along the bar", () => {
+  const { g, doc, posted, click } = setup();
+  g.tree(msg({ role: "color", value: "#ff0000", hints: { r: 255, g: 0, b: 0, channel: 0, labelW: 3, barW: 21 }, bounds: b(5, 10, 40, 4) }));
+  const bars = doc.querySelectorAll(".pbar");
+  (bars[1] as unknown as { getBoundingClientRect(): object }).getBoundingClientRect = () => ({ left: 100, width: 200 });
+  click(bars[1]!, { clientX: 200 });
+  // half of 21 cells: round(0.5 * 20) = 10; row = channel 1
+  assert.deepEqual(posted, [{ click: { x: 5 + 3 + 10, y: 11 } }]);
+});
+
+test("an unknown role folds into its children", () => {
+  const { g, doc } = setup();
+  g.tree(msg({ role: "mystery", bounds: b(0, 0, 9, 1), children: [
+    { role: "", bounds: b(0, 0, 9, 1), children: [{ role: "text", label: "inner", bounds: b(0, 0, 9, 1) }] },
+  ] }));
+  assert.equal(doc.querySelector("#view")!.textContent, "inner");
+});
+
+test("the picker posts pick with always", () => {
+  const { g, doc, posted, click } = setup();
+  g.picker({ file: "hello.gooey", engines: ["console", "web"] });
+  assert.ok(doc.body.textContent!.includes("hello.gooey"));
+  const radios = doc.querySelectorAll<HTMLInputElement>("input[type=radio]");
+  assert.equal(radios.length, 2);
+  assert.equal(radios[0]!.checked, true);
+  radios[0]!.checked = false;
+  radios[1]!.checked = true;
+  (doc.querySelector("input[type=checkbox]") as HTMLInputElement).checked = true;
+  click(doc.querySelector("[data-action=open]")!);
+  assert.deepEqual(posted, [{ pick: { engine: "web", always: true } }]);
+});
+
+test("cancel posts cancel", () => {
+  const { g, doc, posted, click, key } = setup();
+  g.picker({ file: "a.gooey", engines: ["console"] });
+  click(doc.querySelector("[data-action=cancel]")!);
+  key({ key: "Escape" });
+  assert.deepEqual(posted, [{ cancel: {} }, { cancel: {} }]);
+});
+
+test("in the picker keys are not sent to the app", () => {
+  const { g, key, posted } = setup();
+  g.picker({ file: "a.gooey", engines: ["console", "web"] });
+  key({ key: "a" });
+  key({ key: "Tab" });
+  assert.deepEqual(posted, []);
+});
