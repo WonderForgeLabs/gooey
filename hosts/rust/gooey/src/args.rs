@@ -95,7 +95,8 @@ fn in_app_bundle(exe: &Path) -> bool {
 /// `unregister` and `settings` are commands only as the first argument;
 /// `gooey -- register` runs a document named `register`. `--picker` with
 /// no file is valid only when `macos` is true: only macOS hands the
-/// document over after the start.
+/// document over after the start. `--allow-process` applies to the
+/// console engine only: a window run has no processes.
 pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
     if let Some((first, rest)) = argv.split_first() {
         match first.as_str() {
@@ -177,6 +178,11 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
     if picker && allow_process {
         return Err(usage(
             "--picker grants nothing, so --allow-process does not apply",
+        ));
+    }
+    if engine == Some(Engine::Web) && allow_process {
+        return Err(usage(
+            "--allow-process applies to the console engine only, not to --engine web",
         ));
     }
     if picker {
@@ -278,23 +284,39 @@ mod tests {
 
     #[test]
     fn engine_web() {
-        let web = |allow_process| {
-            Ok(Cmd::Run {
-                file: "a.gooey".into(),
-                allow_process,
-                engine: Engine::Web,
-            })
-        };
-        assert_eq!(p(&["--engine", "web", "a.gooey"]), web(false));
-        assert_eq!(p(&["a.gooey", "--engine", "web"]), web(false));
-        assert_eq!(
-            p(&["--engine", "web", "--allow-process", "a.gooey"]),
-            web(true)
-        );
+        let web = Ok(Cmd::Run {
+            file: "a.gooey".into(),
+            allow_process: false,
+            engine: Engine::Web,
+        });
+        assert_eq!(p(&["--engine", "web", "a.gooey"]), web);
+        assert_eq!(p(&["a.gooey", "--engine", "web"]), web);
         assert_eq!(
             p(&["--engine", "console", "a.gooey"]),
             run("a.gooey", false)
         );
+        assert_eq!(
+            p(&["--engine", "console", "--allow-process", "a.gooey"]),
+            Ok(Cmd::Run {
+                file: "a.gooey".into(),
+                allow_process: true,
+                engine: Engine::Console,
+            })
+        );
+    }
+
+    #[test]
+    fn allow_process_with_engine_web_is_usage() {
+        for argv in [
+            &["--engine", "web", "--allow-process", "a.gooey"][..],
+            &["--allow-process", "a.gooey", "--engine", "web"],
+        ] {
+            let e = p(argv).unwrap_err();
+            assert!(
+                e.0.contains("--allow-process applies to the console engine only"),
+                "{argv:?}: {e}"
+            );
+        }
     }
 
     #[test]

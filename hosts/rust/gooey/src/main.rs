@@ -131,6 +131,7 @@ fn web(file: &Path) -> Result<u8, Usage> {
         page: PAGE,
         file: Some(file.to_path_buf()),
         picker: None,
+        preset: None,
     })
 }
 
@@ -142,15 +143,31 @@ fn picker(file: Option<&Path>) -> Result<u8, Usage> {
         page: PAGE,
         file: file.map(Path::to_path_buf),
         picker: Some(vec![Engine::Console, Engine::Web]),
+        preset: None,
     })
 }
 
 /// Runs the event loop: the picker, the window, or both.
 #[cfg(feature = "gui")]
 fn gui(gui: gooey_web::Gui) -> Result<u8, Usage> {
-    gooey_web::run(gui, |_file, _pick| Ok(true), |_file, _view| Ok(0))
-        .map(|code| u8::try_from(code).unwrap_or(1))
-        .map_err(|e| Usage(format!("{e:#}")))
+    gui_exit(gooey_web::run(
+        gui,
+        |_file, _pick| Ok(true),
+        |_file, _view| Ok(0),
+    ))
+}
+
+/// The exit for what `gooey_web::run` returned: a `gooey_web::Usage` is
+/// exit 2 (through [`Usage`]); any other error is printed and is 1.
+#[cfg(feature = "gui")]
+fn gui_exit(result: wasmtime::Result<i32>) -> Result<u8, Usage> {
+    match result {
+        Err(e) => match e.downcast_ref::<gooey_web::Usage>() {
+            Some(usage) => Err(Usage(usage.to_string())),
+            None => Ok(report(Err::<i32, _>(e))),
+        },
+        ok => Ok(report(ok)),
+    }
 }
 
 #[cfg(not(feature = "gui"))]
@@ -189,5 +206,21 @@ fn report<E: std::fmt::Display>(result: Result<i32, E>) -> u8 {
             eprintln!("gooey: {e:#}");
             1
         }
+    }
+}
+
+#[cfg(all(test, feature = "gui"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_gooey_web_usage_is_exit_2() {
+        let usage = gooey_web::Usage("no display".into());
+        assert_eq!(gui_exit(Err(usage.into())), Err(Usage("no display".into())));
+        let other = wasmtime::Error::msg("the webview failed");
+        assert_eq!(gui_exit(Err(other)), Ok(1));
+        assert_eq!(gui_exit(Ok(0)), Ok(0));
+        assert_eq!(gui_exit(Ok(3)), Ok(3));
+        assert_eq!(gui_exit(Ok(-1)), Ok(1));
     }
 }

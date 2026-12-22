@@ -12,7 +12,7 @@ path = "src/main.rs"
 default = ["gui"]
 # The Web engine's window and the engine picker (gooey-web: wry and tao).
 # Without it gooey is console-only, and its build needs no GOOEY_WEB_PAGE.
-gui = ["dep:gooey-web"]
+gui = ["dep:gooey-web", "dep:wasmtime"]
 
 [dependencies]
 dirs.workspace = true
@@ -20,6 +20,9 @@ gooey-host = { path = "../gooey-host" }
 gooey-web = { path = "../gooey-web", optional = true }
 serde.workspace = true
 serde_json.workspace = true
+# For its error type only: gooey_web::run and the closures it takes use
+# wasmtime::Result.
+wasmtime = { workspace = true, optional = true }
 
 # Registration (the HKEY_CURRENT_USER keys, SHChangeNotify) and the console
 # launcher (CREATE_NEW_CONSOLE).
