@@ -219,6 +219,9 @@ pub struct PackHost {
     ticker: Option<Ticker>,
     /// One compile per digest per run (spec §7.2 step 8).
     components: HashMap<String, Component>,
+    /// Every digest compiled this run, whether its load succeeded or
+    /// not: what `packages` bounds besides the loaded packs (Ruling 17).
+    compiled: HashSet<String>,
     /// The loaded packs, by document `Id`.
     packs: HashMap<String, Loaded>,
 }
@@ -235,6 +238,7 @@ impl PackHost {
             linker,
             ticker: None,
             components: HashMap::new(),
+            compiled: HashSet::new(),
             packs: HashMap::new(),
         })
     }
@@ -265,7 +269,10 @@ impl Host for PackHost {
                 "this host does not grant WASM packages".into(),
             ));
         }
-        if self.packs.len() >= limits.packages {
+        let new_component = !self.compiled.contains(&digest);
+        if self.packs.len() >= limits.packages
+            || (new_component && self.compiled.len() >= limits.packages)
+        {
             return Err(LoadError::Invalid(format!(
                 "a document may load at most {} WASM packages",
                 limits.packages
@@ -296,6 +303,7 @@ impl Host for PackHost {
         let component = match self.components.get(&digest) {
             Some(c) => c.clone(),
             None => {
+                self.compiled.insert(digest.clone());
                 let c = Component::from_binary(&self.engine, &bytes).map_err(|e| {
                     LoadError::Invalid(format!("{source} is not a WebAssembly component: {e:#}"))
                 })?;
@@ -452,7 +460,7 @@ fn read_pack(root: &Path, path: &Path, source: &str, limit: u64) -> Result<Vec<u
     if meta.len() > limit {
         return Err(too_large(meta.len()));
     }
-    let file = open_without_blocking(&path).map_err(io)?;
+    let file = open_pack(&root, &path).map_err(io)?;
     // What was opened is what is read: a file swapped in after the check
     // above is checked again here, and must be the file checked, which
     // is inside the root.
@@ -477,16 +485,45 @@ fn read_pack(root: &Path, path: &Path, source: &str, limit: u64) -> Result<Vec<u
     Ok(bytes)
 }
 
-/// Opens `path` for reading. On unix a FIFO swapped in after the
-/// regular-file check does not block the open, and a symlink swapped in
-/// for the file is not followed.
+/// Opens `path`, which is under `root` (both canonical), for reading. On
+/// unix it walks from `root` one component at a time with `openat` and
+/// `O_NOFOLLOW`, so a directory or the file swapped for a symlink after
+/// the containment check is refused, not followed, and a FIFO swapped in
+/// does not block the open. Elsewhere it opens `path` as it is.
 #[cfg(unix)]
-fn open_without_blocking(path: &Path) -> std::io::Result<std::fs::File> {
-    use std::os::unix::fs::OpenOptionsExt;
-    std::fs::OpenOptions::new()
-        .read(true)
-        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
-        .open(path)
+fn open_pack(root: &Path, path: &Path) -> std::io::Result<std::fs::File> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    let rel = path
+        .strip_prefix(root)
+        .map_err(|_| std::io::Error::other("the path is not under the root"))?;
+    let parts: Vec<_> = rel.components().collect();
+    let mut at = std::fs::File::open(root)?;
+    for (i, part) in parts.iter().enumerate() {
+        let name = CString::new(part.as_os_str().as_bytes())?;
+        let last = if i + 1 == parts.len() {
+            libc::O_NONBLOCK
+        } else {
+            libc::O_DIRECTORY
+        };
+        let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | last;
+        // SAFETY: `at` is an open directory and `name` a NUL-terminated
+        // string that outlives the call.
+        let fd = unsafe { libc::openat(at.as_raw_fd(), name.as_ptr(), flags) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `fd` was just opened and nothing else owns it.
+        at = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) });
+    }
+    Ok(at)
+}
+
+#[cfg(not(unix))]
+fn open_pack(_root: &Path, path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
 }
 
 /// Whether `a` and `b` are one file: on unix the same device and inode.
@@ -499,11 +536,6 @@ fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
 #[cfg(not(unix))]
 fn same_file(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
     true
-}
-
-#[cfg(not(unix))]
-fn open_without_blocking(path: &Path) -> std::io::Result<std::fs::File> {
-    std::fs::File::open(path)
 }
 
 /// The pack engine (spec §7.4). The player's engine is separate.
@@ -1463,12 +1495,35 @@ mod tests {
     #[test]
     fn the_open_does_not_follow_a_symlink() {
         let dir = Scratch::new("nofollow");
-        std::fs::write(dir.0.join("target.wasm"), b"x").unwrap();
-        std::os::unix::fs::symlink(dir.0.join("target.wasm"), dir.0.join("link.wasm")).unwrap();
+        let root = dir.0.canonicalize().unwrap();
+        std::fs::write(root.join("target.wasm"), b"x").unwrap();
+        std::os::unix::fs::symlink(root.join("target.wasm"), root.join("link.wasm")).unwrap();
         assert!(
-            open_without_blocking(&dir.0.join("link.wasm")).is_err(),
+            open_pack(&root, &root.join("link.wasm")).is_err(),
             "the open followed a symlink"
         );
+    }
+
+    /// A directory on the way to the component swapped for a symlink
+    /// after the containment check is not followed out of the root.
+    #[cfg(unix)]
+    #[test]
+    fn the_open_does_not_follow_a_symlinked_directory() {
+        let dir = Scratch::new("nofollow-dir");
+        let base = dir.0.canonicalize().unwrap();
+        let (root, outside) = (base.join("root"), base.join("outside"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("p.wasm"), b"x").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("sub")).unwrap();
+        assert!(
+            open_pack(&root, &root.join("sub/p.wasm")).is_err(),
+            "the open followed a symlinked directory out of the root"
+        );
+        // A real directory is walked.
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        std::fs::write(root.join("real/p.wasm"), b"x").unwrap();
+        open_pack(&root, &root.join("real/p.wasm")).unwrap();
     }
 
     #[test]

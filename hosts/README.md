@@ -117,9 +117,11 @@ one the host registered natively.
   deadline per call, a total of call time per run, the memory of one
   instance, the store's instance, memory and table counts, the file's
   size, and the size of a result, message and random read; and per run,
-  the number of packages a document may load. A trap, or a call past its fuel, memory or deadline,
-  renders as `ERROR: <prefix>:<Fn>: <message>` where the value goes, and
-  the next call gets a new instance. After `failures` failing calls, or
+  the number of packages a document may load, which also bounds the
+  components compiled, a failed load's included. A trap, or a call past
+  its fuel, memory or deadline, renders as
+  `ERROR: <prefix>:<Fn>: <message>` where the value goes, and the next
+  call gets a new instance. After `failures` failing calls, or
   past its total call time, the pack is disabled for the run. A load
   error stops the document, as any load error does.
 - **Parity.** The player's `--snapshot COLSxROWS` mode (its argv, not
