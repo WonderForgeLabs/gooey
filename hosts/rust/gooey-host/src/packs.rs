@@ -36,7 +36,7 @@ use crate::player::gooey::host::packs::{
 };
 use crate::player::gooey::pack::types::{Color, Positions};
 use crate::process::host_dir;
-use crate::remote::{Remote, SourceUrl, cache_entry, cache_root, rewrite_error};
+use crate::remote::{Remote, SourceUrl, cache_entry, cache_escape, cache_root, rewrite_error};
 use oci_client::Reference;
 
 /// The pack world's bindings. `with` maps `gooey:pack/types` to the
@@ -296,10 +296,18 @@ impl PackHost {
                 "{source}: there is no user cache directory to keep packs in"
             ))
         })?;
+        if let Some(why) = cache_escape(&root) {
+            return Err(LoadError::Invalid(format!(
+                "{source}: cannot read the pack cache: {why}"
+            )));
+        }
         let entry = cache_entry(&root, digest);
         match read_pack(&root, &entry, source, limit) {
             Ok(bytes) if sha256(&bytes) == digest => return Ok(bytes),
-            // A missing, corrupted or refused entry is fetched again.
+            // Nothing to remove; a concurrent fetch may have just put a
+            // good entry there.
+            Err(LoadError::NotFound(_)) => {}
+            // A corrupted or refused entry is fetched again.
             _ => {
                 let _ = std::fs::remove_file(&entry);
             }

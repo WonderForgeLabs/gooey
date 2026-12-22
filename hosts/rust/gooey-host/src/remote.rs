@@ -49,6 +49,9 @@ pub const MANIFEST_BYTES: usize = 4 << 20;
 pub const REDIRECTS: usize = 5;
 
 const SCHEME: &str = "gooey://";
+/// The longest a fetch waits, after its work ends, for its connection
+/// tasks to close their sockets.
+const DRAIN: Duration = Duration::from_millis(500);
 const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
 const OCI_INDEX: &str = "application/vnd.oci.image.index.v1+json";
 const DOCKER_LIST: &str = "application/vnd.docker.distribution.manifest.list.v2+json";
@@ -315,6 +318,22 @@ pub fn cache_entry(root: &Path, digest: &str) -> PathBuf {
     root.join("sha256").join(hex)
 }
 
+/// Why the cache's `sha256` directory is not inside `root` (a symlink
+/// out), or `None`. A root or directory that does not exist yet is
+/// inside: the fetch creates it.
+pub(crate) fn cache_escape(root: &Path) -> Option<String> {
+    let canonical = root.canonicalize().ok()?;
+    let dir = root.join("sha256");
+    let real = dir.canonicalize().ok()?;
+    (!real.starts_with(&canonical)).then(|| {
+        format!(
+            "{} leads to {}, outside the pack cache",
+            dir.display(),
+            real.display()
+        )
+    })
+}
+
 /// The rewrite row (Ruling 4): `oci-client` sends a `docker.io` host's
 /// requests to `index.docker.io`, so a reference whose resolved registry
 /// is not the source's own is refused before any request.
@@ -434,6 +453,9 @@ impl Remote {
                 "{arg}: there is no user cache directory to keep packs in"
             ));
         };
+        if let Some(why) = cache_escape(&cache) {
+            return Err(format!("{arg}: cannot read the pack cache: {why}"));
+        }
         let time = policy.limits.fetch_time;
         self.run(time, async {
             // By digest, oci-client checks the manifest against the
@@ -459,8 +481,21 @@ impl Remote {
     fn run<T: Send>(&self, time: Duration, work: impl Future<Output = T> + Send) -> Option<T> {
         let runtime = self.runtime.as_ref()?;
         std::thread::scope(|s| {
-            s.spawn(|| runtime.block_on(async { tokio::time::timeout(time, work).await.ok() }))
-                .join()
+            s.spawn(|| {
+                runtime.block_on(async {
+                    let out = tokio::time::timeout(time, work).await.ok();
+                    // The work and its client are dropped; run their
+                    // connection tasks to their end, so no socket stays
+                    // open between fetches.
+                    let end = tokio::time::Instant::now() + DRAIN;
+                    let metrics = tokio::runtime::Handle::current().metrics();
+                    while metrics.num_alive_tasks() > 0 && tokio::time::Instant::now() < end {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    out
+                })
+            })
+            .join()
         })
         .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
     }
@@ -733,8 +768,12 @@ impl Session {
         let client = reqwest::Client::builder()
             .no_proxy()
             .connect_timeout(policy.limits.fetch_connect)
+            // No idle connection outlives the response that used it.
+            .pool_max_idle_per_host(0)
             .redirect(reqwest::redirect::Policy::custom(move |attempt| {
-                if !hops.holds(attempt.url()) {
+                let to = attempt.url();
+                let userinfo = !to.username().is_empty() || to.password().is_some();
+                if userinfo || !hops.holds(to) {
                     let to = attempt.url().to_string();
                     attempt.error(Fault::Redirected(to))
                 } else if attempt.previous().len() > REDIRECTS {
@@ -802,6 +841,11 @@ impl Session {
         let entry = cache_entry(cache, digest);
         let dir = entry.parent().unwrap_or(cache);
         std::fs::create_dir_all(dir).map_err(cannot_write)?;
+        if let Some(why) = cache_escape(cache) {
+            return Err(LoadError::Invalid(format!(
+                "{source}: cannot read the pack cache: {why}"
+            )));
+        }
         let mut part = Part::new(dir, digest);
         let mut file = std::fs::OpenOptions::new()
             .write(true)
@@ -843,18 +887,16 @@ impl Session {
         }
         file.flush().map_err(cannot_write)?;
         drop(file);
-        match std::fs::rename(&part.path, &entry) {
-            Ok(()) => {
-                part.kept = true;
-                Ok(entry)
-            }
-            // Another process holds the entry open (Windows): the entry
-            // stands if it reads back with the digest.
-            Err(e) => match read_pack(cache, &entry, source, limit) {
-                Ok(bytes) if sha256(&bytes) == digest => Ok(entry),
-                _ => Err(cannot_write(e)),
-            },
-        }
+        settle(
+            |from: &Path, to: &Path| std::fs::rename(from, to),
+            &mut part,
+            &entry,
+            cache,
+            source,
+            digest,
+            limit,
+        )?;
+        Ok(entry)
     }
 
     fn blob_error(&self, e: &OciDistributionError, source: &str, digest: &str) -> LoadError {
@@ -948,6 +990,32 @@ impl Session {
                 _ => format!("{arg}: {}", chain(e)),
             },
         }
+    }
+}
+
+/// Moves the part file to `entry` with `rename`. When that fails (on
+/// Windows, another process holding the entry open), the entry stands if
+/// it reads back with `digest`; else it is the cache-write row.
+fn settle(
+    rename: impl FnOnce(&Path, &Path) -> std::io::Result<()>,
+    part: &mut Part,
+    entry: &Path,
+    cache: &Path,
+    source: &str,
+    digest: &str,
+    limit: u64,
+) -> Result<(), LoadError> {
+    match rename(&part.path, entry) {
+        Ok(()) => {
+            part.kept = true;
+            Ok(())
+        }
+        Err(e) => match read_pack(cache, entry, source, limit) {
+            Ok(bytes) if sha256(&bytes) == digest => Ok(()),
+            _ => Err(LoadError::Invalid(format!(
+                "{source}: cannot write the pack cache: {e}"
+            ))),
+        },
     }
 }
 
@@ -1114,5 +1182,73 @@ mod tests {
         let io = std::io::Error::other(BoxError::from(Fault::TooManyRedirects));
         let oci = OciDistributionError::TransportError(Box::new(io));
         assert!(matches!(find::<Fault>(&oci), Some(Fault::TooManyRedirects)));
+    }
+
+    /// A new empty directory, removed when dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let dir = std::env::temp_dir()
+                .join(format!("gooey-host-remote-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(dir.join("sha256")).unwrap();
+            Scratch(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn held_open(_: &Path, _: &Path) -> std::io::Result<()> {
+        Err(std::io::Error::other("the entry is held open"))
+    }
+
+    #[test]
+    fn a_failed_rename_stands_on_an_entry_that_reads_back() {
+        let cache = Scratch::new("settle-good");
+        let digest = sha256(b"a pack");
+        let entry = cache_entry(&cache.0, &digest);
+        std::fs::write(&entry, b"a pack").unwrap();
+        let mut part = Part::new(entry.parent().unwrap(), &digest);
+        std::fs::write(&part.path, b"a pack").unwrap();
+        let path = part.path.clone();
+
+        let got = settle(held_open, &mut part, &entry, &cache.0, "s", &digest, 64);
+        assert!(got.is_ok(), "{got:?}");
+        drop(part);
+        assert!(!path.exists(), "the part file is removed");
+        assert_eq!(std::fs::read(&entry).unwrap(), b"a pack");
+    }
+
+    #[test]
+    fn a_failed_rename_without_a_good_entry_is_the_cache_write_row() {
+        let cache = Scratch::new("settle-bad");
+        let digest = sha256(b"a pack");
+        let entry = cache_entry(&cache.0, &digest);
+        for existing in [None, Some(&b"other bytes"[..])] {
+            if let Some(bytes) = existing {
+                std::fs::write(&entry, bytes).unwrap();
+            }
+            let mut part = Part::new(entry.parent().unwrap(), &digest);
+            std::fs::write(&part.path, b"a pack").unwrap();
+            let path = part.path.clone();
+
+            let got = settle(held_open, &mut part, &entry, &cache.0, "s", &digest, 64);
+            assert_eq!(
+                format!("{got:?}"),
+                format!(
+                    "{:?}",
+                    Err::<(), _>(LoadError::Invalid(
+                        "s: cannot write the pack cache: the entry is held open".into()
+                    ))
+                )
+            );
+            drop(part);
+            assert!(!path.exists(), "the part file is removed");
+        }
     }
 }

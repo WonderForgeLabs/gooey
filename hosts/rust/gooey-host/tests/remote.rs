@@ -14,7 +14,7 @@ use std::time::{Duration, Instant};
 
 use gooey_host::packs::PackHost;
 use gooey_host::player::gooey::host::packs::{DigestMismatch, Host, LoadError};
-use gooey_host::remote::{PACK_MEDIA_TYPES, Pulled, Remote, cache_entry};
+use gooey_host::remote::{PACK_MEDIA_TYPES, Pulled, Remote, SourceUrl, cache_entry};
 use gooey_host::{PackLimits, PackPolicy};
 use support::registry::{Reply, Seen, TestRegistry, blob_path, digest_of, manifest, manifest_path};
 
@@ -944,4 +944,257 @@ fn pull_of_a_manifest_that_asks_for_credentials_fetches_no_token() {
         ))
     );
     assert_eq!(paths(&server.seen()), vec![format!("GET {path}")]);
+}
+
+// ---- the cache's own failures, and the connection ----
+
+/// The cache-write row's start for `source`.
+fn cannot_write(source: &str) -> String {
+    format!("{source}: cannot write the pack cache: ")
+}
+
+/// The names in `dir` that end `.part`.
+fn part_files(dir: &Path) -> Vec<String> {
+    match std::fs::read_dir(dir) {
+        Ok(entries) => entries
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|n| n.ends_with(".part"))
+            .collect(),
+        Err(_) => Vec::new(),
+    }
+}
+
+#[test]
+fn a_failed_rename_is_the_cache_write_row() {
+    let body = b"a pack".to_vec();
+    let digest = digest_of(&body);
+    let server = TestRegistry::start(vec![(blob_path(NAME, &digest), Reply::ok(body))]);
+    let cache = TempDir::new();
+    // The entry is a directory that is not empty, so no rename lands on it.
+    let entry = cache_entry(cache.path(), &digest);
+    std::fs::create_dir_all(entry.join("inside")).unwrap();
+    let source = source(server.port());
+
+    let m = message(load(&policy(cache.path()), &source, &digest));
+    assert!(m.starts_with(&cannot_write(&source)), "{m}");
+    assert_eq!(
+        part_files(&cache.path().join("sha256")),
+        Vec::<String>::new()
+    );
+    assert!(entry.join("inside").is_dir(), "the directory is left alone");
+}
+
+#[test]
+fn a_cache_dir_that_is_a_file_is_the_cache_write_row() {
+    let body = b"a pack".to_vec();
+    let digest = digest_of(&body);
+    let server = TestRegistry::start(vec![(blob_path(NAME, &digest), Reply::ok(body))]);
+    let dir = TempDir::new();
+    let file = dir.path().join("cache");
+    std::fs::write(&file, b"not a directory").unwrap();
+    let source = source(server.port());
+
+    let m = message(load(&policy(&file), &source, &digest));
+    assert!(m.starts_with(&cannot_write(&source)), "{m}");
+    assert_eq!(std::fs::read(&file).unwrap(), b"not a directory");
+}
+
+/// A cache whose `sha256` directory is a symlink out of the cache root:
+/// the load and the pull refuse it before they read, remove or write
+/// anything there, and before any request.
+#[cfg(unix)]
+#[test]
+fn a_cache_that_leads_outside_its_root_is_refused() {
+    let body = b"a pack".to_vec();
+    let digest = digest_of(&body);
+    let m = manifest(&[(PACK_MEDIA_TYPES[0], &digest, body.len())]);
+    let server = TestRegistry::start(vec![
+        (manifest_path(NAME, "v1"), Reply::ok(m)),
+        (blob_path(NAME, &digest), Reply::ok(body)),
+    ]);
+    let cache = TempDir::new();
+    let outside = TempDir::new();
+    let hex = digest.trim_start_matches("sha256:").to_string();
+    std::fs::write(outside.path().join(&hex), b"garbage").unwrap();
+    std::os::unix::fs::symlink(outside.path(), cache.path().join("sha256")).unwrap();
+    let source = source(server.port());
+
+    let m = message(load(&policy(cache.path()), &source, &digest));
+    assert!(
+        m.starts_with(&format!("{source}: cannot read the pack cache: ")),
+        "{m}"
+    );
+    assert!(server.seen().is_empty(), "no request");
+
+    let arg = format!("gooey://127.0.0.1:{}/{NAME}:v1", server.port());
+    let err = pull(cache.path(), &arg).expect_err("the pull is refused");
+    assert!(
+        err.starts_with(&format!("{arg}: cannot read the pack cache: ")),
+        "{err}"
+    );
+
+    assert_eq!(cached(cache.path()), vec![hex.clone()], "nothing added");
+    assert_eq!(
+        std::fs::read(outside.path().join(&hex)).unwrap(),
+        b"garbage",
+        "nothing removed or replaced"
+    );
+}
+
+/// A read that finds no entry removes nothing: a concurrent fetch may
+/// have just renamed a good entry into place. A dangling symlink is an
+/// entry the read finds missing.
+#[cfg(unix)]
+#[test]
+fn a_missing_entry_is_not_removed() {
+    let digest = digest_of(b"a pack");
+    let cache = TempDir::new();
+    let entry = cache_entry(cache.path(), &digest);
+    std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(cache.path().join("nowhere"), &entry).unwrap();
+    let offline = PackPolicy {
+        offline: true,
+        ..policy(cache.path())
+    };
+    let source = "gooey://127.0.0.1:1/acme/fx";
+
+    same(
+        load(&offline, source, &digest),
+        Err(LoadError::NotFound(format!(
+            "{source}: {digest} is not in the pack cache, and gooey is offline"
+        ))),
+    );
+    assert!(
+        std::fs::symlink_metadata(&entry).is_ok(),
+        "the entry was removed"
+    );
+}
+
+#[test]
+fn pull_names_a_layer_whose_bytes_differ() {
+    let declared = digest_of(b"a pack");
+    let served = b"other bytes".to_vec();
+    let m = manifest(&[(PACK_MEDIA_TYPES[0], &declared, 6)]);
+    let server = TestRegistry::start(vec![
+        (manifest_path(NAME, "v1"), Reply::ok(m)),
+        (blob_path(NAME, &declared), Reply::ok(served.clone())),
+    ]);
+    let cache = TempDir::new();
+    let arg = format!("gooey://127.0.0.1:{}/{NAME}:v1", server.port());
+    assert_eq!(
+        pull(cache.path(), &arg),
+        Err(format!(
+            "{arg} has digest {}; the manifest says {declared}",
+            digest_of(&served)
+        ))
+    );
+    assert_eq!(cached(cache.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_redirect_with_credentials_is_refused() {
+    let digest = digest_of(b"a pack");
+    let path = blob_path(NAME, &digest);
+    let port = free_port();
+    for target in [
+        format!("http://u:p@127.0.0.1:{port}/moved"),
+        format!("http://u@127.0.0.1:{port}/moved"),
+        format!("http://:p@127.0.0.1:{port}/moved"),
+    ] {
+        let server = start_on_port(
+            port,
+            vec![
+                (path.clone(), Reply::redirect(&target)),
+                ("/moved".to_string(), Reply::ok(b"a pack")),
+            ],
+        );
+        let cache = TempDir::new();
+        let source = source(port);
+        same(
+            load(&policy(cache.path()), &source, &digest),
+            refused(format!(
+                "{source}: the server redirected to {target}; gooey follows a redirect only to \
+                 http://127.0.0.1:{port}, the Source's own origin"
+            )),
+        );
+        let seen = server.seen();
+        assert_eq!(paths(&seen), vec![format!("GET {path}")], "{target}");
+        no_authorization(&seen);
+    }
+}
+
+/// One keep-alive answer, then whether the client closed the connection
+/// within 3 s.
+#[test]
+fn no_connection_outlives_a_fetch() {
+    let body = b"a pack".to_vec();
+    let digest = digest_of(&body);
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let served = body.clone();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        let mut head = Vec::new();
+        let mut byte = [0u8; 1];
+        while !head.ends_with(b"\r\n\r\n") {
+            if stream.read(&mut byte).unwrap() == 0 {
+                return false;
+            }
+            head.push(byte[0]);
+        }
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+            served.len()
+        )
+        .unwrap();
+        stream.write_all(&served).unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(3)))
+            .unwrap();
+        let mut rest = [0u8; 64];
+        matches!(stream.read(&mut rest), Ok(0))
+    });
+    let cache = TempDir::new();
+    let source = source(port);
+    let url = SourceUrl::parse(&source).unwrap();
+    let remote = Remote::new().unwrap();
+    remote
+        .fetch(&policy(cache.path()), &url, &source, &digest, cache.path())
+        .unwrap_or_else(|e| panic!("fetching: {e:?}"));
+    assert!(
+        server.join().unwrap(),
+        "the connection stayed open after the fetch returned"
+    );
+    drop(remote);
+}
+
+/// On Windows a rename onto an entry another process holds open fails;
+/// the fetch then stands on the entry, which reads back with the digest.
+#[cfg(windows)]
+#[test]
+fn an_entry_held_open_still_fetches() {
+    use std::os::windows::fs::OpenOptionsExt;
+    const FILE_SHARE_READ: u32 = 1;
+
+    let body = b"a pack".to_vec();
+    let digest = digest_of(&body);
+    let server = TestRegistry::start(vec![(blob_path(NAME, &digest), Reply::ok(body.clone()))]);
+    let cache = TempDir::new();
+    let entry = cache_entry(cache.path(), &digest);
+    std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    std::fs::write(&entry, &body).unwrap();
+    let _held = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(&entry)
+        .unwrap();
+    let source = source(server.port());
+    let url = SourceUrl::parse(&source).unwrap();
+    let got = Remote::new()
+        .unwrap()
+        .fetch(&policy(cache.path()), &url, &source, &digest, cache.path())
+        .unwrap_or_else(|e| panic!("fetching: {e:?}"));
+    assert_eq!(got, entry);
+    assert_eq!(part_files(entry.parent().unwrap()), Vec::<String>::new());
 }
