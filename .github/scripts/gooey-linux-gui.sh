@@ -65,7 +65,12 @@ docker run --rm \
     /work/.github/scripts/gooey-desktop-tests.sh
     cargo build --release --locked -p gooey
     # Dynamic by design: the Web engine links WebKitGTK and GTK, so every
-    # library the binary names must be in the image.
+    # library the binary names must be in the image, and WebKitGTK must be
+    # one of them (a gooey built without the window would not name it).
     ldd target/release/gooey | tee /tmp/ldd.txt
     if grep -q "not found" /tmp/ldd.txt; then exit 1; fi
+    if ! grep -q "libwebkit2gtk-4\.1\.so" /tmp/ldd.txt; then
+      echo "::error::the Linux desktop gooey does not link libwebkit2gtk-4.1" >&2
+      exit 1
+    fi
   '

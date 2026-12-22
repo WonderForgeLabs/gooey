@@ -234,8 +234,22 @@ mod x11 {
 /// test's assertions have passed: libc's exit handlers can wait on
 /// threads the stopped loop left behind (spec Surface 4, "Ending the
 /// process after `run`"). A failed assertion panics before this, as usual.
+///
+/// An exit code of 0 is then all the harness reports, so `end` first
+/// writes `GOOEY-DESKTOP-PASS <test name>` on a line of its own, and
+/// `.github/scripts/gooey-desktop-tests.sh` requires that line: a process
+/// that exits 0 without running the test fails there. The line goes to the
+/// process's stdout, not through `println!`, which the harness captures and
+/// `_exit` would drop. The name is the test thread's, which libtest sets.
 fn end() -> ! {
-    let _ = std::io::stdout().flush();
+    let name = std::thread::current()
+        .name()
+        .expect("libtest names the test's thread")
+        .to_owned();
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "\nGOOEY-DESKTOP-PASS {name}");
+    let _ = out.flush();
+    drop(out);
     let _ = std::io::stderr().flush();
     // SAFETY: _exit ends the process at once; nothing after it runs.
     unsafe { libc::_exit(0) }

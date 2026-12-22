@@ -162,7 +162,7 @@ func mirror(c gooey.Component, id string, names map[gooey.Component]string, fm *
 	if sg, ok := c.(*components.Segmented); ok && s.Role == gooey.RoleChoice && !sg.Vertical && sg.Child == nil {
 		if opts, ok := s.Hints["options"].([]string); ok {
 			n.Hints = maps.Clone(s.Hints)
-			n.Hints["spans"] = optionSpans(n.Bounds, opts)
+			n.Hints["spans"] = components.SegmentSpans(sg.Bounds(), opts)
 		}
 	}
 	n.Style = styleOf(c)
@@ -181,26 +181,6 @@ func mirror(c gooey.Component, id string, names map[gooey.Component]string, fm *
 type editor interface {
 	Caret() int
 	Selection() (lo, hi int, ok bool)
-}
-
-// optionSpans is where a horizontal Segmented in b draws each option, as
-// [x, w] in cells. It follows the drawing (components/toggle.go
-// Segmented.Render, and segmentAt, its hit test): each option padded by a
-// space each side, render.StringWidth cells of text, and one separator
-// column between two. An option past b's right edge is cut there, to a
-// width of 0 when none of it shows.
-func optionSpans(b Rect, opts []string) [][2]int {
-	spans := make([][2]int, 0, len(opts))
-	x := b.X
-	for i, o := range opts {
-		if i > 0 {
-			x++
-		}
-		w := render.StringWidth(o) + 2
-		spans = append(spans, [2]int{x, max(0, min(w, b.X+b.W-x))})
-		x += w
-	}
-	return spans
 }
 
 // scalar keeps the Value types the message carries (string, number,
@@ -481,8 +461,11 @@ type Link struct {
 //
 // Run returns nil after a close event, the App's own quit or a signal,
 // the ends the player exits 0 after. Any other end is its error, a
-// document that fails to load among them, which comes back before the
-// App takes its terminal.
+// document that fails to load among them, from one of two places: a
+// document load.Document refuses comes back before the App exists, and
+// content that fails to build comes back from app.Run, which builds it
+// lazily, after starting the App's companions and before taking the
+// App's terminal (App.Run).
 func Run(fsys fs.FS, name string, link *Link, opts ...gooey.Option) error {
 	content, mctx, err := load.Document(fsys, name, nil)
 	if err != nil {

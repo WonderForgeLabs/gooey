@@ -309,6 +309,27 @@ func (s *Segmented) Index() int {
 // side, which is also what makes it a comfortable click target.
 func segWidth(opt string) int { return render.StringWidth(opt) + 2 }
 
+// SegmentSpans is where a horizontal, leaf Segmented with bounds b draws
+// each of opts, as [x, w] in cells: segWidth cells per option and one
+// separator column between two, which belongs to neither. An option past
+// b's right edge is cut there, to a width of 0 when none of it shows.
+// Render draws by it and segmentAt hit-tests by it; a view that reports
+// where the options are (hosts/player/view) reads it from here, so the
+// three cannot drift apart.
+func SegmentSpans(b gooey.Rect, opts []string) [][2]int {
+	spans := make([][2]int, 0, len(opts))
+	x := b.X
+	for i, o := range opts {
+		if i > 0 {
+			x++ // the separator column
+		}
+		w := segWidth(o)
+		spans = append(spans, [2]int{x, max(0, min(w, b.X+b.W-x))})
+		x += w
+	}
+	return spans
+}
+
 func (s *Segmented) Measure(avail gooey.Size) gooey.Size {
 	if s.Child != nil {
 		return gooey.MeasureChild(s.Child, avail)
@@ -373,13 +394,13 @@ func (s *Segmented) Render(f *gooey.Frame) {
 		}
 		total += segWidth(o)
 	}
-	x := b.X
-	for i, o := range opts {
-		if i > 0 {
-			if x < b.X+b.W {
-				f.Cells.Set(x, b.Y, '│', styleDim)
-			}
-			x++
+	for i, sp := range SegmentSpans(b, opts) {
+		x, w := sp[0], sp[1]
+		if i > 0 && x-1 < b.X+b.W {
+			f.Cells.Set(x-1, b.Y, '│', styleDim)
+		}
+		if w == 0 {
+			break
 		}
 		st := base
 		if i == sel {
@@ -392,12 +413,7 @@ func (s *Segmented) Render(f *gooey.Frame) {
 		if focused && i == sel {
 			st.Bold = true
 		}
-		w := segWidth(o)
-		if x >= b.X+b.W {
-			break
-		}
-		f.Cells.SetString(x, b.Y, clipCols(" "+o+" ", b.X+b.W-x), st)
-		x += w
+		f.Cells.SetString(x, b.Y, clipCols(" "+opts[i]+" ", w), st)
 	}
 	// A focused control that is not showing a reverse-video cursor
 	// anywhere would be invisible to a keyboard user; the selected
@@ -646,18 +662,9 @@ func (s *Segmented) segmentAt(x, y int) (int, bool) {
 		}
 		return 0, false
 	}
-	at := b.X
-	for i, o := range s.options() {
-		if i > 0 {
-			if x == at {
-				return 0, false
-			}
-			at++
-		}
-		if w := segWidth(o); x >= at && x < at+w {
+	for i, sp := range SegmentSpans(b, s.options()) {
+		if x >= sp[0] && x < sp[0]+sp[1] {
 			return i, true
-		} else {
-			at += w
 		}
 	}
 	return 0, false

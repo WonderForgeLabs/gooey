@@ -10,6 +10,12 @@
 # summary (the window tests arrive with the window). Once the target exists, a
 # listing with no test in it fails: a window.rs whose tests were all removed or
 # un-ignored must not pass.
+#
+# A desktop test ends its process with _exit(0) after its assertions, so the
+# exit code alone cannot tell a test that ran from a process that never reached
+# it. Each test writes `GOOEY-DESKTOP-PASS <name>` on a line of its own just
+# before that _exit (tests/window.rs `end`); a test passes only with exit 0 AND
+# that line.
 set -euo pipefail
 
 cd "${GOOEY_RUST_DIR:-/work/hosts/rust}"
@@ -50,19 +56,29 @@ dump_stacks() {
 }
 
 # One test, in the background so that the stacks can be taken before `timeout`
-# stops it (TERM at the limit, KILL 5 seconds later).
+# stops it (TERM at the limit, KILL 5 seconds later). Its output goes to a file
+# and is printed when it ends, so that the pass line can be looked for.
 run_test() {
-  local name="$1" pid waited=0
+  local name="$1" pid waited=0 status=0 log
+  log="$(mktemp)"
   timeout -k 5 "$limit" xvfb-run --auto-servernum --server-args="-screen 0 1280x1024x24" \
     dbus-run-session -- \
-    cargo test --locked -p gooey-web --test window -- --ignored --exact "$name" </dev/null &
+    cargo test --locked -p gooey-web --test window -- --ignored --exact "$name" \
+    </dev/null >"$log" 2>&1 &
   pid=$!
   while kill -0 "$pid" 2>/dev/null; do
     waited=$((waited + 1))
     if [ "$waited" -eq $((limit - 2)) ]; then dump_stacks "$pid"; fi
     sleep 1
   done
-  wait "$pid"
+  wait "$pid" || status=$?
+  cat "$log"
+  if [ "$status" -eq 0 ] && ! grep -qxF "GOOEY-DESKTOP-PASS $name" "$log"; then
+    echo "::error::desktop test $name exited 0 without its GOOEY-DESKTOP-PASS line" >&2
+    status=1
+  fi
+  rm -f "$log"
+  return "$status"
 }
 
 # The names come in on fd 3 and each test gets /dev/null as stdin: a command
