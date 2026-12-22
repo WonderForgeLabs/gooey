@@ -280,9 +280,10 @@ fn picker_gui(file: Option<std::path::PathBuf>, remembered: Option<Engine>) -> g
 
 /// Runs the event loop: the picker, the window, or both. A pick of
 /// Console starts a terminal (Surface 6); the window's player runs the
-/// document in view mode.
+/// document in view mode. Then it ends the process through
+/// [`end_after_run`], with the usage error (exit 2) shown first.
 #[cfg(feature = "gui")]
-fn gui(gui: gooey_web::Gui) -> Result<u8, Usage> {
+fn gui(gui: gooey_web::Gui) -> ! {
     use gooey_web::{Engine as Picked, Pick};
     use std::sync::Arc;
 
@@ -331,7 +332,46 @@ fn gui(gui: gooey_web::Gui) -> Result<u8, Usage> {
             code => Err(wasmtime::Error::msg(play_error(code, &tail.contents()))),
         }
     };
-    gui_exit(gooey_web::run(gui, on_pick, play))
+    let code = match gui_exit(gooey_web::run(gui, on_pick, play)) {
+        Ok(code) => code,
+        Err(usage) => {
+            say(&format!("gooey: {usage}"));
+            USAGE_EXIT
+        }
+    };
+    end_after_run(code)
+}
+
+/// Ends the process after `gooey_web::run`, without exit handlers:
+/// libc's `exit()` runs native libraries' handlers, and one (Mesa's
+/// u_queue) joins threads a stopped event loop leaves behind, which can
+/// hang; the player's thread may also still be running (spec Surface 4,
+/// "Ending the process after `run`"). Our own output is flushed first.
+#[cfg(feature = "gui")]
+fn end_after_run(code: u8) -> ! {
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    #[cfg(unix)]
+    {
+        unsafe extern "C" {
+            /// libc's `_exit`: ends the process at once, running no
+            /// `atexit` handler and no destructor.
+            fn _exit(status: std::ffi::c_int) -> !;
+        }
+        // SAFETY: _exit takes any status and does not return.
+        unsafe { _exit(std::ffi::c_int::from(code)) }
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        // SAFETY: the pseudo-handle of this process; TerminateProcess on
+        // it does not return.
+        unsafe { TerminateProcess(GetCurrentProcess(), u32::from(code)) };
+        // Reached only if TerminateProcess failed.
+        std::process::exit(i32::from(code))
+    }
+    #[cfg(not(any(unix, windows)))]
+    std::process::exit(i32::from(code))
 }
 
 /// The exit for what `gooey_web::run` returned: a `gooey_web::Usage` is

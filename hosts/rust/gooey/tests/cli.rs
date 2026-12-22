@@ -380,3 +380,18 @@ fn a_non_utf8_argument_is_a_usage_error() {
     assert!(err.contains("not valid UTF-8"), "{err}");
     assert!(!err.contains("panicked"), "{err}");
 }
+
+/// Every window path ends through gooey's after-`run` exit (spec Surface
+/// 4, "Ending the process after `run`"): the exit code and the message
+/// gooey printed both survive it, the message once.
+#[cfg(feature = "gui")]
+#[test]
+fn a_window_run_ends_with_its_code_and_its_message() {
+    let home = Scratch::new("window-exit");
+    for args in [&["--engine", "web", HELLO][..], &["--picker", HELLO]] {
+        let out = gooey_at(&home.0, args, &[]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{args:?}: {err}");
+        assert_eq!(err.matches("gooey: ").count(), 1, "{args:?}: {err}");
+    }
+}
