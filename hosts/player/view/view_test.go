@@ -31,11 +31,6 @@ import (
 
 var update = flag.Bool("update", false, "rewrite hosts/web/fixtures/*.tree.json from the player's output")
 
-const (
-	cols = 120
-	rows = 40
-)
-
 // pty is a terminal the App runs on. Its output is read and dropped.
 type pty struct {
 	master *os.File
@@ -373,24 +368,6 @@ func TestBadEventIsDropped(t *testing.T) {
 	if err := Apply(svc, bridge, []byte(`{"close":{}}`)); err != ErrClose {
 		t.Fatalf("Apply(close) = %v, want ErrClose", err)
 	}
-}
-
-// lockedBuffer is an errOut a test reads while Loop writes it.
-type lockedBuffer struct {
-	mu sync.Mutex
-	b  bytes.Buffer
-}
-
-func (l *lockedBuffer) Write(p []byte) (int, error) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.Write(p)
-}
-
-func (l *lockedBuffer) String() string {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.b.String()
 }
 
 // What Loop writes about a dropped event names its kind and length and

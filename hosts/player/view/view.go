@@ -118,14 +118,17 @@ func Tree(bridge *control.Bridge, app Host, mctx *markup.Context, title string) 
 			}
 		}
 		m.Cols, m.Rows = app.Size()
-		m.Root = mirror(c.Root(), "r", names, c.Focus())
+		m.Root = mirror(c.Root(), "r", names, c.Focus(), 0)
 		return nil
 	})
 	return m, err
 }
 
-// mirror is the node for c and its subtree. UI goroutine only.
-func mirror(c gooey.Component, id string, names map[gooey.Component]string, fm *gooey.FocusManager) *Node {
+// mirror is the node for c and its subtree, depth levels below the root.
+// It stops at gooey.MaxLayoutDepth, the depth layout itself stops at: a
+// tree that deep is a cycle in practice, and the node there has no
+// children. UI goroutine only.
+func mirror(c gooey.Component, id string, names map[gooey.Component]string, fm *gooey.FocusManager, depth int) *Node {
 	s := gooey.SemanticsOf(c)
 	n := &Node{ID: id, Name: names[c], Role: string(s.Role), Label: s.Name, Value: scalar(s.Value), Hints: s.Hints}
 	if s.States != (gooey.States{}) {
@@ -146,10 +149,10 @@ func mirror(c gooey.Component, id string, names map[gooey.Component]string, fm *
 		}
 	}
 	n.Style = styleOf(c)
-	if ct, ok := c.(gooey.Container); ok {
+	if ct, ok := c.(gooey.Container); ok && depth < gooey.MaxLayoutDepth {
 		for i, ch := range ct.ChildComponents() {
 			if ch != nil {
-				n.Children = append(n.Children, mirror(ch, id+"/"+strconv.Itoa(i), names, fm))
+				n.Children = append(n.Children, mirror(ch, id+"/"+strconv.Itoa(i), names, fm, depth+1))
 			}
 		}
 	}
@@ -180,6 +183,22 @@ func styleOf(c gooey.Component) *Style {
 	case *components.Border:
 		p = x.Style
 	case *components.TextBox:
+		p = x.Style
+	case *components.Gauge:
+		p = x.Style
+	case *components.ProgressBar:
+		p = x.Style
+	case *components.Tabs:
+		p = x.Style
+	case *components.MenuBar:
+		p = x.Style
+	case *components.Sparkline:
+		p = x.Style
+	case *components.Spinner:
+		p = x.Style
+	case *components.Toggle:
+		p = x.Style
+	case *components.Segmented:
 		p = x.Style
 	}
 	if p == nil {
@@ -240,7 +259,42 @@ func (e *DroppedError) Error() string {
 // changes nothing; an event it cannot parse or send returns a
 // *DroppedError.
 func Apply(svc *control.Service, bridge *control.Bridge, raw []byte) error {
-	drop := func(kind, reason string) error { return &DroppedError{Kind: kind, Len: len(raw), Reason: reason} }
+	ev, kind, err := decode(raw)
+	if err != nil {
+		return err
+	}
+	drop := func(reason string) error { return &DroppedError{Kind: kind, Len: len(raw), Reason: reason} }
+	switch {
+	case ev.Close != nil:
+		return ErrClose
+	case ev.Keys != nil:
+		return refused(kind, len(raw), bridge.Do(func() error {
+			_, err := svc.SendKeys(ev.Keys.Text, ev.Keys.Gestures)
+			return err
+		}))
+	case ev.Click == nil:
+		return drop("its fields do not match the event's")
+	}
+	if ev.Click.X == nil || ev.Click.Y == nil {
+		return drop("a click needs x and y")
+	}
+	x, y := *ev.Click.X, *ev.Click.Y
+	return refused(kind, len(raw), bridge.Do(func() error {
+		for _, k := range []control.PointerKind{control.PointerPress, control.PointerRelease} {
+			if _, err := svc.SendPointer(control.Pointer{Kind: k, X: x, Y: y, Button: input.ButtonLeft}); err != nil {
+				return err
+			}
+		}
+		return nil
+	}))
+}
+
+// decode parses one input event and names its kind, or returns a
+// *DroppedError.
+func decode(raw []byte) (event, string, error) {
+	drop := func(kind, reason string) (event, string, error) {
+		return event{}, kind, &DroppedError{Kind: kind, Len: len(raw), Reason: reason}
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &fields); err != nil || fields == nil {
 		return drop("unparsed", "not one JSON object")
@@ -263,29 +317,7 @@ func Apply(svc *control.Service, bridge *control.Bridge, raw []byte) error {
 	if err := dec.Decode(&ev); err != nil {
 		return drop(kind, "its fields do not match the event's")
 	}
-	switch {
-	case ev.Close != nil:
-		return ErrClose
-	case ev.Keys != nil:
-		return refused(kind, len(raw), bridge.Do(func() error {
-			_, err := svc.SendKeys(ev.Keys.Text, ev.Keys.Gestures)
-			return err
-		}))
-	case ev.Click == nil:
-		return drop(kind, "its fields do not match the event's")
-	}
-	if ev.Click.X == nil || ev.Click.Y == nil {
-		return drop(kind, "a click needs x and y")
-	}
-	x, y := *ev.Click.X, *ev.Click.Y
-	return refused(kind, len(raw), bridge.Do(func() error {
-		for _, k := range []control.PointerKind{control.PointerPress, control.PointerRelease} {
-			if _, err := svc.SendPointer(control.Pointer{Kind: k, X: x, Y: y, Button: input.ButtonLeft}); err != nil {
-				return err
-			}
-		}
-		return nil
-	}))
+	return ev, kind, nil
 }
 
 // refused is a *DroppedError for an error sending an event, or nil. The
@@ -297,7 +329,8 @@ func refused(kind string, n int, err error) error {
 	}
 	reason := "the app refused it"
 	if _, ok := errors.AsType[*control.TimeoutError](err); ok {
-		reason = "the app did not answer in time"
+		// The posted closure still runs once the UI goroutine reaches it.
+		reason = "the app did not answer in time; it may still apply"
 	} else if _, ok := errors.AsType[*control.PanicError](err); ok {
 		reason = "the app panicked applying it"
 	}
@@ -314,9 +347,11 @@ var errOut io.Writer = os.Stderr
 // Loop is the view loop. Every pace it applies the events take returns,
 // in order, then reads app's tree and publishes it when its JSON
 // changed, each message's rev one more than the last's, from 1. An event
-// Apply refuses is dropped and written to stderr; a close event ends the
-// App with Quit, as its quit key does. Loop returns when ctx is done or
-// the app has quit.
+// Apply refuses is dropped and written to stderr. A close event ends the
+// App with Quit, as its quit key does, and the events taken with it are
+// not applied: each waits on the UI goroutine, which would hold the close
+// back. A tree read that fails is written to stderr once for each new
+// error. Loop returns when ctx is done or the app has quit.
 func Loop(ctx context.Context, app Host, mctx *markup.Context, title string, publish func(tree string), take func() []string) {
 	svc := control.NewService(app, mctx)
 	bridge := control.NewBridge(app.Post, 0)
@@ -324,8 +359,16 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title string, pub
 	defer tick.Stop()
 	var last []byte
 	rev := 0
+	lastErr := ""
 	for {
-		for _, raw := range take() {
+		batch := take()
+		for _, raw := range batch {
+			if ev, _, err := decode([]byte(raw)); err == nil && ev.Close != nil {
+				app.Quit()
+				return
+			}
+		}
+		for _, raw := range batch {
 			switch err := Apply(svc, bridge, []byte(raw)); {
 			case errors.Is(err, ErrClose):
 				app.Quit()
@@ -337,6 +380,7 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title string, pub
 		m, err := Tree(bridge, app, mctx, title)
 		switch {
 		case err == nil:
+			lastErr = ""
 			if key, err := json.Marshal(m); err != nil {
 				fmt.Fprintln(errOut, "gooey: view:", err)
 			} else if !bytes.Equal(key, last) {
@@ -346,7 +390,8 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title string, pub
 				tree, _ := json.Marshal(m) // marshalled once above
 				publish(string(tree))
 			}
-		case !errors.Is(err, errNoTree):
+		case !errors.Is(err, errNoTree) && err.Error() != lastErr:
+			lastErr = err.Error()
 			fmt.Fprintln(errOut, "gooey: view: reading the tree:", err)
 		}
 		select {

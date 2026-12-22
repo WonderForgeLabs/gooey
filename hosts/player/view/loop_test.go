@@ -1,0 +1,188 @@
+package view
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/components"
+	"github.com/WonderForgeLabs/gooey/control"
+	"github.com/WonderForgeLabs/gooey/prop"
+	"github.com/WonderForgeLabs/gooey/render"
+)
+
+// These tests need no terminal: they drive styleOf, mirror, Apply and
+// Loop against hosts that stand in for an App.
+
+// fakeHost is a Host whose Post and Composer the test chooses.
+type fakeHost struct {
+	post     func(fn func())
+	composer func() *gooey.Composer
+
+	quit sync.Once
+	done chan struct{}
+}
+
+func newFakeHost(post func(fn func()), composer func() *gooey.Composer) *fakeHost {
+	return &fakeHost{post: post, composer: composer, done: make(chan struct{})}
+}
+
+func (h *fakeHost) Post(fn func())            { h.post(fn) }
+func (h *fakeHost) Composer() *gooey.Composer { return h.composer() }
+func (h *fakeHost) Swap(gooey.Component)      {}
+func (h *fakeHost) Size() (int, int)          { return cols, rows }
+func (h *fakeHost) Done() <-chan struct{}     { return h.done }
+func (h *fakeHost) Quit()                     { h.quit.Do(func() { close(h.done) }) }
+
+func (h *fakeHost) quitted() bool {
+	select {
+	case <-h.done:
+		return true
+	default:
+		return false
+	}
+}
+
+// cols and rows are the size the player runs at under a view.
+const (
+	cols = 120
+	rows = 40
+)
+
+// lockedBuffer is an errOut a test reads while Loop writes it.
+type lockedBuffer struct {
+	mu sync.Mutex
+	b  bytes.Buffer
+}
+
+func (l *lockedBuffer) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *lockedBuffer) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
+}
+
+// Every component with a Style property reports it.
+func TestStyleOfEveryStyledComponent(t *testing.T) {
+	st := render.Style{Fg: render.RGB(1, 2, 3), Reverse: true}
+	s := func() *prop.Property[render.Style] { return prop.NewSource(st) }
+	for _, c := range []gooey.Component{
+		&components.Text{Style: s()},
+		&components.Button{Style: s()},
+		&components.Checkbox{Style: s()},
+		&components.Border{Style: s()},
+		&components.TextBox{Style: s()},
+		&components.Gauge{Style: s()},
+		&components.ProgressBar{Style: s()},
+		&components.Tabs{Style: s()},
+		&components.MenuBar{Style: s()},
+		&components.Sparkline{Style: s()},
+		&components.Spinner{Style: s()},
+		&components.Toggle{Style: s()},
+		&components.Segmented{Style: s()},
+	} {
+		got := styleOf(c)
+		if got == nil || *got != (Style{Fg: "#010203", Reverse: true}) {
+			t.Errorf("styleOf(%T) = %+v", c, got)
+		}
+	}
+}
+
+// cycle is a container that is its own child.
+type cycle struct{ *components.Text }
+
+func (c cycle) ChildComponents() []gooey.Component { return []gooey.Component{c} }
+
+// A tree deeper than gooey.MaxLayoutDepth, a cycle in practice, is cut
+// there rather than walked for ever.
+func TestMirrorStopsAtMaxLayoutDepth(t *testing.T) {
+	text := &components.Text{Content: prop.NewSource("x")}
+	n := mirror(cycle{text}, "r", nil, gooey.NewFocusManager(text), 0)
+	depth := 0
+	for ; len(n.Children) > 0; depth++ {
+		n = n.Children[0]
+	}
+	if depth != gooey.MaxLayoutDepth {
+		t.Fatalf("the mirror is %d deep, want %d", depth, gooey.MaxLayoutDepth)
+	}
+}
+
+// An event whose bridge round timed out is reported as one that may
+// still apply: the posted closure runs whenever the UI gets to it.
+func TestATimedOutEventMayStillApply(t *testing.T) {
+	h := newFakeHost(func(func()) {}, func() *gooey.Composer { return nil })
+	err := Apply(control.NewService(h, nil), control.NewBridge(h.Post, 10*time.Millisecond), []byte(`{"keys":{"text":"a"}}`))
+	if d, ok := errors.AsType[*DroppedError](err); !ok || !strings.Contains(d.Reason, "it may still apply") {
+		t.Fatalf("Apply = %v", err)
+	}
+}
+
+// A close in a batch ends the App at once: the events before it are not
+// applied, so a stuck UI goroutine cannot hold the close back.
+func TestCloseInABatchSkipsTheEventsBeforeIt(t *testing.T) {
+	posted := 0
+	var mu sync.Mutex
+	h := newFakeHost(func(func()) { mu.Lock(); posted++; mu.Unlock() }, func() *gooey.Composer { return nil })
+	batch := []string{`{"keys":{"text":"a"}}`, `{"click":{"x":1,"y":1}}`, `{"close":{}}`}
+	taken := false
+	take := func() []string {
+		if taken {
+			return nil
+		}
+		taken = true
+		return batch
+	}
+	ended := make(chan struct{})
+	start := time.Now()
+	go func() {
+		defer close(ended)
+		Loop(context.Background(), h, nil, "t", func(string) {}, take)
+	}()
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Loop did not end on the close")
+	}
+	if !h.quitted() {
+		t.Fatal("the close did not Quit the App")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if posted != 0 {
+		t.Fatalf("%d bridge rounds posted before the close", posted)
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("the close took %v", d)
+	}
+}
+
+// A tree read that keeps failing the same way is reported once.
+func TestATreeReadErrorIsWrittenOnce(t *testing.T) {
+	out := &lockedBuffer{}
+	errOut = out
+	t.Cleanup(func() { errOut = os.Stderr })
+	h := newFakeHost(func(fn func()) { fn() }, func() *gooey.Composer { panic("no composer here") })
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		Loop(ctx, h, nil, "t", func(string) {}, func() []string { return nil })
+	}()
+	time.Sleep(20 * pace)
+	cancel()
+	<-ended
+	if n := strings.Count(out.String(), "reading the tree"); n != 1 {
+		t.Fatalf("the error was written %d times:\n%s", n, out.String())
+	}
+}
