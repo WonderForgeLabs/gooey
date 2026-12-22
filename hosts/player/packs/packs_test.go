@@ -488,9 +488,42 @@ func TestEscapeControlsWritesEachControlAsAnEscape(t *testing.T) {
 	if got := packs.EscapeControls(hostile); got != escaped {
 		t.Fatalf("EscapeControls(%q) = %q, want %q", hostile, got, escaped)
 	}
-	if got := packs.EscapeControls("héllo 日本 �"); got != "héllo 日本 �" {
+	if got := packs.EscapeControls("héllo 日本 \uFFFD"); got != "héllo 日本 \uFFFD" {
 		t.Fatalf("EscapeControls changed text with no control: %q", got)
 	}
+	// A lone 0x9B is CSI on a terminal that does not read UTF-8, so an
+	// invalid byte is escaped like a control.
+	for in, want := range map[string]string{"a\x9bb": `a\x9bb`, "a\xffb": `a\xffb`} {
+		if got := packs.EscapeControls(in); got != want {
+			t.Errorf("EscapeControls(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestRegisterEscapesTheIdAndSourceInItsErrors(t *testing.T) {
+	const id, idEscaped = "acme:\x1bn", `acme:\x1bn`
+	t.Run("a native Id", func(t *testing.T) {
+		markup.RegisterValues(id, markup.ValueFunc(func(*markup.Call) (*prop.Property[string], error) {
+			return prop.NewSource("native"), nil
+		}))
+		t.Cleanup(func() { markup.RegisterValues(id, nil) })
+		_, err := register(t, &fakeHost{}, ".", wasm(id, "n.wasm", digestA))
+		want := `<Package Id="` + idEscaped + `" Mode="wasm">: "` + idEscaped + `" is a native package of this host; a WASM package needs an Id of its own`
+		if err == nil || err.Error() != want {
+			t.Fatalf("Register = %v, want %q", err, want)
+		}
+	})
+	t.Run("a changed package", func(t *testing.T) {
+		h := &fakeHost{}
+		if _, err := register(t, h, ".", wasm(id, "a.wasm", digestA)); err != nil {
+			t.Fatal(err)
+		}
+		_, err := register(t, h, ".", wasm(id, "b.wasm", digestA))
+		want := `<Package Id="` + idEscaped + `" Mode="wasm">: the packages changed since gooey started (Source or Digest differs); restart gooey to load them`
+		if err == nil || err.Error() != want {
+			t.Fatalf("Register = %v, want %q", err, want)
+		}
+	})
 }
 
 func TestPackAndHostTextIsEscapedInMessages(t *testing.T) {

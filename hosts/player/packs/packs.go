@@ -204,10 +204,10 @@ func Register(h Host, dir string, decls []markup.PackageDecl) (map[string]markup
 			continue
 		}
 		if slices.Contains(markup.RegisteredValues(), d.ID) || slices.Contains(markup.RegisteredHandlers(), d.ID) {
-			return nil, fmt.Errorf(`<Package Id="%s" Mode="wasm">: "%s" is a native package of this host; a WASM package needs an Id of its own`, d.ID, d.ID)
+			return nil, fmt.Errorf(`<Package Id="%s" Mode="wasm">: "%s" is a native package of this host; a WASM package needs an Id of its own`, EscapeControls(d.ID), EscapeControls(d.ID))
 		}
 		if prev, ok := run[d.ID]; ok && (prev.decl.Source != d.Source || prev.decl.Digest != d.Digest) {
-			return nil, fmt.Errorf(`<Package Id="%s" Mode="wasm">: the packages changed since gooey started (Source or Digest differs); restart gooey to load them`, d.ID)
+			return nil, fmt.Errorf(`<Package Id="%s" Mode="wasm">: the packages changed since gooey started (Source or Digest differs); restart gooey to load them`, EscapeControls(d.ID))
 		}
 	}
 	for _, d := range decls {
@@ -248,19 +248,22 @@ func loadError(d markup.PackageDecl, source string, err error) error {
 	return errors.New(EscapeControls(fmt.Sprintf(`package "%s" (%s): %s`, d.ID, d.Source, msg)))
 }
 
-// EscapeControls writes each C0 control and DEL in s as \xNN and each
-// C1 control as \u00NN, so text from a pack or the host puts no
-// terminal control on a screen it reaches outside the renderer (a load
-// error, the player's stderr). Escaping twice changes nothing more.
+// EscapeControls writes each C0 control, DEL and byte that is not
+// UTF-8 in s as \xNN and each C1 control as \u00NN, so text from a pack
+// or the host puts no terminal control on a screen it reaches outside
+// the renderer (a load error, the player's stderr). An invalid byte is
+// escaped because a lone 0x9B is CSI on a terminal that does not read
+// UTF-8. Escaping twice changes nothing more.
 func EscapeControls(s string) string {
-	if !strings.ContainsFunc(s, isControl) {
+	if utf8.ValidString(s) && !strings.ContainsFunc(s, isControl) {
 		return s
 	}
 	var b strings.Builder
 	for i := 0; i < len(s); {
-		// An invalid byte decodes as one byte and is copied as it was.
 		r, n := utf8.DecodeRuneInString(s[i:])
 		switch {
+		case r == utf8.RuneError && n == 1:
+			fmt.Fprintf(&b, `\x%02x`, s[i])
 		case r < 0x20 || r == 0x7f:
 			fmt.Fprintf(&b, `\x%02x`, r)
 		case r >= 0x80 && r <= 0x9f:
