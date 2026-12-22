@@ -37,11 +37,8 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
   required; a tag in `Source` is refused.
 - A network fetch from the player or from a pack. Only the host fetches.
 - A server that accepts writes from the network without auth.
-- A document may make `gooey` send one `GET` of `/v2/<name>/blobs/<digest>`
-  (no body, no credentials) to the host its `Source` names: any https host, or a
-  loopback or `GOOEY_INSECURE_REGISTRIES` host over http. Nothing of the answer
-  reaches the document. An embedder that does not want this leaves
-  `PackPolicy::remote` false.
+- A request to a host the document does not name. A redirect off the
+  `Source`'s own origin is a load error, never followed.
 
 ## Approaches considered
 
@@ -82,9 +79,10 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
 - Client: the ORAS project's Rust `oci-client` crate, anonymous only.
 - Transport: `https` by default. `http` only for a loopback host, or for
   a host the user lists in `GOOEY_INSECURE_REGISTRIES` (comma-separated
-  `host[:port]`). Redirects: at most 5, to `https` only (or to the same
-  insecure-listed host), and no credential is resent: the host adds
-  none.
+  `host[:port]`). Redirects (Ruling 3, 2026-12-22): at most 5, and only
+  on the `Source`'s own origin: the same scheme, host and port, a default
+  port filled in. A redirect to any other origin is a load error. No
+  credential is resent: the host adds none.
 - Bounds: the download stops past `component_bytes` (a
   `Content-Length` over it is refused before reading); 10 s to connect,
   60 s in all; the bytes are hashed as they arrive and must equal
@@ -109,7 +107,15 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
 - Load-error rows (§6.2 host table) for: bad URL form, refused scheme or
   insecure host, connect or TLS failure, HTTP status, too large, digest
   mismatch (the existing row), timeout, offline miss, a fetch that cannot
-  start, and a cache that cannot be written or read.
+  start, a redirect to another origin, and a cache that cannot be written
+  or read.
+- What a document can cause: on a cache miss, `gooey` sends a `GET` of
+  `/v2/<name>/blobs/<digest>` (no body, no credentials) to the host its
+  `Source` names: any https host, or a loopback or
+  `GOOEY_INSECURE_REGISTRIES` host over http. That server may redirect it
+  up to 5 times, on the same origin only, so a document reaches only the
+  host it names. Nothing of the answer reaches the document. An embedder
+  that does not want this leaves `PackPolicy::remote` false.
 
 ### `gooey pull`
 
@@ -146,7 +152,8 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
   small Rust test server, or the Go binary started by the test) serves a
   pack; the parity page loads `str` from `gooey://127.0.0.1:<port>/…`
   and renders the same golden; a wrong digest, an oversize blob, a 401,
-  a redirect to `http`, a timeout and an offline miss each give their row.
+  a redirect to another origin, a timeout and an offline miss each give
+  their row.
 - The cache: a corrupted entry is refetched; offline uses a good entry.
 
 ## Calls made for the builder (the controller's, 2026-12-22; correct any)
@@ -158,9 +165,8 @@ setting; `new_with_transport` takes a custom transport), and oras-go v2's
 `oci.ReadOnlyStore` (`NewFromFS`: `Fetch`, `Exists`, `Resolve`, `Tags`).
 
 1. **Transport.** `oci-client` through `new_with_transport`, with a
-   reqwest client whose redirect policy is the rule above (at most 5;
-   `https` only, or the same insecure-listed host; it sees each hop's
-   URL). Used on both the load path and `gooey pull`.
+   reqwest client whose redirect policy is the rule above (at most 5, on
+   the `Source`'s own origin only, Ruling 3; it sees each hop's URL). Used on both the load path and `gooey pull`.
 2. **Size cap.** Host code: refuse a `content_length` over
    `component_bytes` before reading, count bytes while streaming into the
    cache's temporary file, abort past the cap. The descriptor passed to
@@ -185,7 +191,9 @@ setting; `new_with_transport` takes a custom transport), and oras-go v2's
 5. **References.** Built with `Reference::with_digest(registry, repo,
    digest)` from the parsed `gooey://` URL, never by parsing a string, so
    no Docker Hub defaulting applies. IPv6 literals in brackets are
-   allowed and tested once.
+   allowed and tested once. `oci-client`'s `resolve_registry` still sends
+   a `docker.io` host's requests to `index.docker.io`; the transport's
+   origin check compares against that host.
 6. **No credentials.** `auth()` is never called; a 401 or 403 is the
    load error above, and no token is fetched from a `WWW-Authenticate`
    realm. Not calling `auth()` is not enough for that: in `oci-client`
@@ -225,13 +233,13 @@ setting; `new_with_transport` takes a custom transport), and oras-go v2's
     pull from the handler with oras-go. One CI step starts the Go
     `gooey-registry` on a fixture layout and runs the Rust `gooey pull`
     and a `gooey --check` of a page that names it.
-12. **A manifest's digest header** (contract review 1, 2026-12-22; the
-    more secure of the two readings). Only blob responses lose
-    `Docker-Content-Digest`. On `gooey pull`, `oci-client` checks the
-    manifest against the `@sha256:` reference, and for a tag against the
-    server's `Docker-Content-Digest`; either mismatch fails the pull with
-    the one row "the manifest has digest <actual>; the reference says
-    <declared>", `<declared>` being the header's digest for a tag.
+12. **A manifest's digest header** (contract reviews 1 and 2,
+    2026-12-22). Blob responses lose `Docker-Content-Digest`, and so does
+    the manifest response of a pull by digest. On a pull by digest,
+    `oci-client` checks the manifest against the `@sha256:` reference; on
+    a pull by tag, against the server's `Docker-Content-Digest`. A
+    mismatch, or a header that does not parse, fails the pull with
+    `gooey pull`'s manifest-digest rows.
 
 ## Left to the builder
 
