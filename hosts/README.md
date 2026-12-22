@@ -75,7 +75,8 @@ CI builds Linux (musl) and Windows (gnu) binaries of `gooey`
 
 A document can run a pack as a WASM component instead of the host's
 native copy. It names the component in `<Gooey.Packages>` by a path
-beside the document and its sha256 digest, and points its `xmlns` prefix
+beside the document (or by a `gooey://` URL, "Pack registry" below) and
+its sha256 digest, and points its `xmlns` prefix
 at the package's Id; the body does not change
 ([the contract](../docs/specs/2026-12-21-gooey-packs-wasm.md) §6):
 
@@ -137,6 +138,73 @@ one the host registered natively.
   (`load.TestTheParityPageRendersNatively`) and through `str.wasm` and
   `sets.wasm` (`gooey-host/tests/parity.rs`), and both must equal
   `parity-page.txt`.
+
+## Pack registry
+
+A `Source` can also name a pack on a Gooey server:
+`gooey://<host>[:<port>]/<name>`, where `<name>` is an OCI repository
+name ([the design](../docs/specs/2026-12-22-gooey-pack-registry.md); the
+form and its errors are the packs spec's §6.1 and §6.2). The URL holds no
+tag, digest, userinfo, query or fragment. The `Digest` attribute stays
+the pin:
+
+```xml
+<Package Id="gooey.dev/packs/str" Mode="wasm"
+         Source="gooey://packs.lan/gooey/str" Digest="sha256:…"/>
+```
+
+- **The server** is `gooey-registry` (`hosts/registry`, a Go module of
+  its own). It serves a directory that holds one OCI image layout per
+  name, over the read-only OCI distribution API. `-addr` defaults to
+  `127.0.0.1:5000`. Any Go server can mount the same handler,
+  `registry.Handler(root)`, at `/v2/`. It accepts only `GET` and `HEAD`,
+  and sends no CORS headers.
+
+  ```sh
+  (cd hosts/registry && go run ./cmd/gooey-registry -addr 0.0.0.0:5000 /srv/packs)
+  ```
+
+- **Publishing** is `oras push --oci-layout` into that directory, on the
+  server's machine:
+
+  ```sh
+  (cd hosts/packs/target &&
+    oras push --oci-layout /srv/packs/gooey/str:v1 \
+      str.wasm:application/vnd.gooey.pack.v1+wasm)
+  ```
+
+- **`gooey pull gooey://HOST[:PORT]/NAME:TAG`** (or `…/NAME@sha256:<hex>`)
+  reads the manifest, fetches its one pack layer into the cache, and
+  prints the two attributes to declare:
+  `Source="gooey://HOST[:PORT]/NAME" Digest="sha256:…"`. Only a pull reads
+  a tag; a load reads no manifest. A pull always reads the server.
+- **A load** on a cache miss sends one `GET /v2/<name>/blobs/<Digest>`
+  to the host the `Source` names, hashes the bytes as they arrive, and
+  caches them only when they equal `Digest`. It uses `https`, or `http`
+  for a loopback host or a host in `GOOEY_INSECURE_REGISTRIES`
+  (comma-separated `host[:port]`; an entry with no port matches every
+  port). A redirect must stay on the `Source`'s scheme, host and port, at
+  most 5 times. A load error names the `Source`.
+- **`--offline`**, or `GOOEY_OFFLINE` set to a value that is not empty
+  and not `0`, reads the cache only. A miss is a load error:
+  `<source>: <digest> is not in the pack cache, and gooey is offline`.
+  `gooey pull` ignores both.
+- **The cache** is `gooey/packs/sha256/<hex>` under the user cache
+  directory that the `dirs` crate's `cache_dir` gives: `$XDG_CACHE_HOME`
+  or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%`
+  on Windows. Each load checks the entry's digest again, so `gooey`
+  fetches a corrupted entry again and does not run it.
+- **No credentials.** `gooey` sends none. A 401 or 403 is a load error:
+  `<source>: the server asks for credentials; gooey sends none`.
+- **An embedder** opts in: `gooey-host` `PackPolicy::remote` is `false`
+  by default, and the `gooey` binary sets it. `gooey-host` reads no
+  `GOOEY_*` variable; the `gooey` binary fills `offline` and
+  `insecure_registries` from them.
+- **Tests.** `gooey-host/tests/remote.rs` and `gooey/tests/pull.rs` run
+  the fetch, the cache and `gooey pull` against an in-test server, and
+  `gooey-host/tests/parity.rs` renders the parity page from one.
+  `hosts/registry/cross-check.sh` runs the real path: `oras` publishes
+  `str.wasm`, `gooey-registry` serves it, and `gooey` pulls and checks it.
 
 # Running a Gooey app as a WASI module
 

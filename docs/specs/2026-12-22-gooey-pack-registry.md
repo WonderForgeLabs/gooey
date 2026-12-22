@@ -1,6 +1,7 @@
 # Gooey pack registry: pull packs from a Gooey server
 
-Status: design, awaiting the owner's approval.
+Status: built, in [PR #682](https://github.com/WonderForgeLabs/gooey/pull/682)
+(the owner approved the design on 2026-12-22).
 Parent: [packages and WASM functions](2026-12-21-packages-and-wasm-functions.md)
 (identifier forms, "adopted, not built"); builds on
 [packs as WASM packages](2026-12-21-gooey-packs-wasm.md) (milestone 1,
