@@ -9,6 +9,29 @@
 set -eu
 cd "$(dirname "$0")"
 
+# The script goes inside <script> and is pinned by hash: an end tag or an
+# HTML comment opener in it would end or change the element, and a carriage
+# return would change the bytes the hash covers (tsconfig.json sets
+# newLine lf). GOOEY_WEB_CHECK_JS names a file to check and nothing else.
+check_script() {
+  if grep -qi '</script' "$1"; then
+    echo "build.sh: $1 contains '</script', which would end the inlined script" >&2
+    return 1
+  fi
+  if grep -q '<!--' "$1"; then
+    echo "build.sh: $1 contains '<!--', which would change the inlined script" >&2
+    return 1
+  fi
+  if grep -q "$(printf '\r')" "$1"; then
+    echo "build.sh: $1 contains a carriage return; the script's hash would not match" >&2
+    return 1
+  fi
+}
+if [ -n "${GOOEY_WEB_CHECK_JS:-}" ]; then
+  check_script "$GOOEY_WEB_CHECK_JS"
+  exit
+fi
+
 for t in node pnpm; do
   command -v "$t" >/dev/null || {
     echo "build.sh: $t is not on PATH (see the comment at the top of this file)" >&2
@@ -30,31 +53,30 @@ if [ -n "$extra" ]; then
   echo "$extra" >&2
   exit 1
 fi
-# The script goes inside <script>; an end tag in it would end the script.
-if grep -qi '</script' "$js"; then
-  echo "build.sh: $js contains '</script', which would end the inlined script" >&2
-  exit 1
-fi
+check_script "$js"
 
-# The page reaches no network: it loads from gooey://app/ and this policy
-# refuses every fetch but its own inline script and style.
-{
-  cat <<'EOF'
-<!doctype html>
+# The page reaches no network: gooey serves it from gooey://localhost/ (on
+# Windows http://gooey.localhost/) with the same policy as a header, which
+# is the guarantee (spec Surface 3). This meta copy pins the one inline
+# script by its sha256, so no other script runs. The policy is the first
+# element in <head>. Node's crypto hashes the script's exact bytes.
+node - "$js" > dist/page.html <<'EOF_NODE'
+import { createHash } from "node:crypto";
+import { readFileSync } from "node:fs";
+const js = readFileSync(process.argv[2], "utf8");
+const hash = createHash("sha256").update(js, "utf8").digest("base64");
+const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`;
+process.stdout.write(`<!doctype html>
 <html lang="en">
 <head>
+<meta http-equiv="Content-Security-Policy" content="${policy}">
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>gooey</title>
 </head>
 <body>
-<script type="module">
-EOF
-  cat "$js"
-  cat <<'EOF'
-</script>
+<script type="module">${js}</script>
 </body>
 </html>
-EOF
-} > dist/page.html
+`);
+EOF_NODE

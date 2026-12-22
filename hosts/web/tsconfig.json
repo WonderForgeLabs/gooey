@@ -10,6 +10,7 @@
     "noEmitOnError": true,
     "skipLibCheck": true,
     "rootDir": "src",
+    "newLine": "lf",
     "outDir": "dist/js"
   },
   "include": ["src"]
