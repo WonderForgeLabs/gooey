@@ -343,12 +343,24 @@ A document opened by double-click came from anywhere. Following ADR-001
    while it serves its tree; `gooey attach URL`, the console client of
    §4.4, as a runner subcommand; the remote endpoint with its token.
 4. **Double-click on Linux:** `gooey register`, the picker in a webview,
-   the console engine launching the system terminal.
+   the console engine launching the system terminal. Built in #661
+   (spec `docs/specs/2026-12-21-gooey-web-engine.md`, plan
+   `docs/plans/2026-12-21-gooey-web-engine.md`), with the picker and the
+   console launch on Windows and macOS too.
 5. **The Web engine:** the Tauri window and the TypeScript renderer
-   (#600, shared with the web client), a mirror per §4.4.
+   (#600, shared with the web client), a mirror per §4.4. Built in #661
+   as an interim: a `wry` and `tao` window (no Tauri), and `hosts/web`
+   drawing `gooey.view.v0`, a JSON mirror the player pushes through a
+   `gooey:host` `view` import, until `gooey.serve.v1` gains the §4.4
+   fields (step 2) and the runner converges on it.
 6. **The MAUI desktop engine:** `gooey-maui` on Windows and macOS over
    the runner's local gRPC endpoint. Needs the MAUI renderer.
-7. **Windows and macOS registration and packaging.**
+7. **Windows and macOS registration and packaging.** Registration built
+   in #661: `gooey register` writes the current user's `HKEY_CURRENT_USER`
+   keys on Windows and an ad hoc signed `~/Applications/Gooey.app` on
+   macOS. Packaging is one standalone binary per system (Windows: MSVC,
+   static CRT); there is no installer, and the macOS bundle is not
+   notarized.
 
 ## 10. Left to the builder
 
