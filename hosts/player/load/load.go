@@ -13,6 +13,7 @@ import (
 	nethandlers "github.com/WonderForgeLabs/gooey/handlers/net"
 	sethandlers "github.com/WonderForgeLabs/gooey/handlers/sets"
 	strhandlers "github.com/WonderForgeLabs/gooey/handlers/str"
+	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
 	"github.com/WonderForgeLabs/gooey/markup"
 )
 
@@ -40,7 +41,10 @@ import (
 // that uses fs: fails to load without one. A caller whose Dispatcher is
 // made later (gooey.App's) sets the returned Context's Dispatcher before
 // the content is built.
-func Document(fsys fs.FS, name string, disp *gooey.Dispatcher) (gooey.Content, *markup.Context, error) {
+//
+// host is the gooey:host/packs the document's WASM packages load
+// through; nil loads none. Nothing reads it until plan Task 3.
+func Document(fsys fs.FS, name string, disp *gooey.Dispatcher, host packs.Host) (gooey.Content, *markup.Context, error) {
 	src, err := fs.ReadFile(fsys, name)
 	if err != nil {
 		return nil, nil, err
@@ -74,9 +78,10 @@ func Document(fsys fs.FS, name string, disp *gooey.Dispatcher) (gooey.Content, *
 
 // Check builds the document once, with no terminal, and returns the
 // error loading it gives: bad markup, an undeclared or ungranted
-// namespace, a binding to a name the page does not declare.
-func Check(fsys fs.FS, name string) error {
-	content, _, err := Document(fsys, name, gooey.NewDispatcher())
+// namespace, a binding to a name the page does not declare. host is as
+// for Document.
+func Check(fsys fs.FS, name string, host packs.Host) error {
+	content, _, err := Document(fsys, name, gooey.NewDispatcher(), host)
 	if err != nil {
 		return err
 	}

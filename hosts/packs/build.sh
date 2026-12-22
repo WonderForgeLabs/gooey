@@ -1,0 +1,56 @@
+#!/bin/sh
+# Builds the WASM packs, $OUT/{str,sets,fixture}.wasm, and $OUT/digests.txt
+# (OUT defaults to target, relative to this directory), from this module
+# and the gooey:pack world in ../wit
+# (docs/specs/2026-12-21-gooey-packs-wasm.md §8.3).
+#
+# Needs Go 1.27.1 or later and componentize-go v0.5.4 on PATH, as
+# ../player/build.sh does.
+set -eu
+cd "$(dirname "$0")"
+out=${OUT:-target}
+world=gooey:pack/pack@0.1.0
+packs="str sets fixture"
+
+# Before anything is deleted: a missing tool fails here, by name, and
+# leaves the committed bindings in place.
+for t in go gofmt componentize-go sha256sum; do
+  command -v "$t" >/dev/null || {
+    echo "build.sh: $t is not on PATH (see the comment at the top of this file)" >&2
+    exit 1
+  }
+done
+
+# The bindings are regenerated from ../wit on every build, so a change to
+# the world reaches them. wit/exports/export_gooey_pack_functions/functions.go
+# is the export's body, not generated, and stays. --pkg-name keeps
+# go.mod's module path; without it componentize-go rewrites it to
+# wit_component.
+rm -rf wit/imports wit/exports/wit_exports
+componentize-go --ignore-toml-files -d ../wit -w "$world" bindings \
+  --pkg-name github.com/WonderForgeLabs/gooey/hosts/packs/wit -o wit
+
+# Every generated file is WebAssembly-only. The tag keeps a native
+# `go vet ./...` in this module off them; gofmt keeps the tree's gofmt
+# check (ci.yml) clean, which wit-bindgen's output is not.
+find wit/imports wit/exports/wit_exports -type f \( -name '*.go' -o -name '*.s' \) |
+  while IFS= read -r f; do
+    { printf '//go:build wasip1\n\n'; cat "$f"; } > "$f.tmp"
+    mv "$f.tmp" "$f"
+  done
+gofmt -w wit
+
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+# -trimpath keeps absolute module-cache and toolchain paths out of the
+# component (spec §2), so its digest does not depend on where they are.
+GOFLAGS="${GOFLAGS:+$GOFLAGS }-trimpath -buildvcs=false"
+export GOFLAGS
+for p in $packs; do
+  (cd "$p" && componentize-go --ignore-toml-files -d ../../wit -w "$world" build -o "$out/$p.wasm")
+done
+
+: > "$out/digests.txt"
+for p in $packs; do
+  (cd "$out" && printf 'sha256:%s  %s\n' "$(sha256sum "$p.wasm" | cut -d' ' -f1)" "$p.wasm") >> "$out/digests.txt"
+done

@@ -237,6 +237,13 @@ type Context struct {
 	// gets: one document, loaded by the name it was asked for.
 	Variant string
 
+	// LoadedPackages is each WASM package the host loaded this run, keyed
+	// by Id, as its first load declared it
+	// (docs/specs/2026-12-21-gooey-packs-wasm.md §6.1). Nothing reads it
+	// until plan Task 2, whose page build requires every wasm <Package>
+	// entry here with the same Source and Digest.
+	LoadedPackages map[string]PackageDecl
+
 	// fsys is the file system the current document was LOADED from,
 	// installed by Load (and by control instantiation) for the duration
 	// of the build — the same document-scoped save/restore the xmlns

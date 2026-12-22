@@ -1,0 +1,104 @@
+//go:build wasip1
+
+// Command fixture is the host's test pack (prefix fx in the tests): one
+// function per way a pack can behave or misbehave
+// (docs/specs/2026-12-21-gooey-packs-wasm.md §10). Shout is an event
+// function; every other is a value function.
+//
+// The registration is in init, not main: a pack has no wasi:cli/run
+// export, so the host never calls main. The blank import links the
+// export in.
+package main
+
+import (
+	"crypto/rand"
+	"errors"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/WonderForgeLabs/gooey/handlers/pure"
+	"github.com/WonderForgeLabs/gooey/hosts/packs/packrt"
+	_ "github.com/WonderForgeLabs/gooey/hosts/packs/wit/exports/wit_exports"
+)
+
+var (
+	// nilMap is written by Panic: a Go panic, which traps.
+	nilMap map[string]int
+	// hoard keeps what Hungry allocates reachable, so memory only grows.
+	hoard [][]byte
+)
+
+func text(s string) packrt.Value { return packrt.Value{Kind: packrt.KindText, Text: s} }
+
+func check(fn string, args []pure.Arg) error {
+	switch fn {
+	case "Picky":
+		for _, a := range args {
+			if !a.Literal {
+				return errors.New("Picky takes literals only, got ." + a.Path)
+			}
+		}
+	case "Wordy":
+		return errors.New(strings.Repeat("w", 4096))
+	}
+	return nil
+}
+
+func call(fn string, args []string) (packrt.Value, error) {
+	switch fn {
+	case "Echo":
+		return text(strings.Join(args, ",")), nil
+	case "Picky":
+		return text("picky"), nil
+	case "Wordy":
+		return text("wordy"), nil
+	case "Number":
+		return packrt.Value{Kind: packrt.KindInt, Int: 7}, nil
+	case "Big":
+		return text(strings.Repeat("x", 2<<20)), nil
+	case "Mojibake":
+		return text("\xff"), nil
+	case "Shout":
+		if len(args) == 0 {
+			return text(""), nil
+		}
+		return text(strings.ToUpper(args[0])), nil
+	case "Loop":
+		for {
+		}
+	case "Sleep":
+		time.Sleep(time.Hour)
+		return text("slept"), nil
+	case "Panic":
+		nilMap["x"] = 1
+		return text("unreachable"), nil
+	case "Hungry":
+		for {
+			hoard = append(hoard, make([]byte, 1<<20))
+		}
+	case "Exit":
+		os.Exit(3)
+		return text("unreachable"), nil
+	case "Random":
+		b := make([]byte, 1<<20)
+		if _, err := rand.Read(b); err != nil {
+			return packrt.Value{}, err
+		}
+		return text("random"), nil
+	}
+	return packrt.Value{}, errors.New("fixture: no such function " + fn)
+}
+
+var value = []string{"Echo", "Picky", "Wordy", "Number", "Big", "Mojibake", "Loop", "Sleep", "Panic", "Hungry", "Exit", "Random"}
+
+func init() {
+	fns := make([]packrt.Function, 0, len(value)+1)
+	for _, n := range value {
+		fns = append(fns, packrt.Function{Name: n, Value: true})
+	}
+	fns = append(fns, packrt.Function{Name: "Shout", Event: true})
+	packrt.Register(packrt.Impl{Functions: fns, Check: check, Call: call})
+}
+
+func main() {}

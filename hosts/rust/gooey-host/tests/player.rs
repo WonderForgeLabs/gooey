@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gooey_host::player::gooey::host::process::{Host, RunError};
 use gooey_host::process::ProcessHost;
-use gooey_host::{Handoff, PlayerOptions, run_player};
+use gooey_host::{Handoff, PackPolicy, PlayerOptions, run_player};
 
 /// The player component that `hosts/player/build.sh` builds, or `None`
 /// (with a note) when `GOOEY_PLAYER_WASM` does not name one.
@@ -34,6 +34,7 @@ fn check(dir: PathBuf, file: &str) -> PlayerOptions {
         env: Vec::new(),
         dir,
         processes: None,
+        packs: PackPolicy::default(),
         stdin: None,
         stdout: None,
         stderr: None,
@@ -124,6 +125,7 @@ fn a_click_that_reads_a_file_shows_the_file() {
         ],
         dir: dir.clone(),
         processes: None,
+        packs: PackPolicy::default(),
         stdin: Some(wasmtime_wasi::cli::AsyncStdinStream::new(Keys(rx))),
         stdout: Some(Box::new(screen.clone())),
         stderr: None,
@@ -191,6 +193,7 @@ fn a_click_that_fetches_shows_the_net_error() {
         ],
         dir: dir.clone(),
         processes: None,
+        packs: PackPolicy::default(),
         stdin: Some(wasmtime_wasi::cli::AsyncStdinStream::new(Keys(rx))),
         stdout: Some(Box::new(screen.clone())),
         stderr: Some(Box::new(err.clone())),

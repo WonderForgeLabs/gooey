@@ -6,8 +6,12 @@ publish.workspace = true
 
 [dependencies]
 crossterm.workspace = true
+sha2.workspace = true
 wasmtime.workspace = true
 wasmtime-wasi.workspace = true
+# The pack linker links wasi:io/error through wasmtime_wasi_io::bindings,
+# which wasmtime-wasi does not re-export.
+wasmtime-wasi-io.workspace = true
 
 # The pausable stdin reader (src/tty.rs) and the restore on a signal
 # (terminal::restore_on_signal) are unix-only.

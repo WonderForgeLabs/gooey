@@ -33,7 +33,7 @@ func page(body string) fstest.MapFS {
 // built tree with its context.
 func build(t *testing.T, fsys fs.FS, disp *gooey.Dispatcher) (gooey.Component, *markup.Context) {
 	t.Helper()
-	content, ctx, err := load.Document(fsys, "page.gooey", disp)
+	content, ctx, err := load.Document(fsys, "page.gooey", disp, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestUndeclaredNamespaceIsALoadError(t *testing.T) {
 	}
 	for name, fsys := range cases {
 		t.Run(name, func(t *testing.T) {
-			err := load.Check(fsys, "page.gooey")
+			err := load.Check(fsys, "page.gooey", nil)
 			if err == nil || !strings.Contains(err.Error(), "exec") {
 				t.Fatalf("Check = %v, want a load error naming exec", err)
 			}
@@ -101,7 +101,7 @@ func TestNetIsGranted(t *testing.T) {
 	fsys := fstest.MapFS{"page.gooey": {Data: []byte(strings.Replace(head, "<Gooey ", `<Gooey xmlns:net="gooey.dev/handlers/net" `, 1) +
 		`  <x:Property Name="Out" Type="string"/>
   <Button Content="get" Click="{{net:Get ` + "`http://127.0.0.1:1/`" + ` | into .Out}}"/>` + "\n</Gooey>")}}
-	if err := load.Check(fsys, "page.gooey"); err != nil {
+	if err := load.Check(fsys, "page.gooey", nil); err != nil {
 		t.Fatalf("Check = %v, want a page that declares net to load", err)
 	}
 }
@@ -180,10 +180,10 @@ func TestFsReadRefusesAPathOutsideTheRoot(t *testing.T) {
 func TestBadDefaultIsALoadError(t *testing.T) {
 	fsys := page(`  <x:Property Name="Count" Type="int" Default="x"/>
   <Text>{{.Count}}</Text>`)
-	if _, _, err := load.Document(fsys, "page.gooey", gooey.NewDispatcher()); err == nil {
+	if _, _, err := load.Document(fsys, "page.gooey", gooey.NewDispatcher(), nil); err == nil {
 		t.Fatal("Document accepted Type=\"int\" Default=\"x\"")
 	}
-	if err := load.Check(fsys, "page.gooey"); err == nil {
+	if err := load.Check(fsys, "page.gooey", nil); err == nil {
 		t.Fatal("Check accepted Type=\"int\" Default=\"x\"")
 	}
 }
@@ -209,12 +209,12 @@ func TestRequiredDeclarationGetsTheZeroHandle(t *testing.T) {
 
 func TestSampleLoads(t *testing.T) {
 	fsys := os.DirFS("../samples")
-	if err := load.Check(fsys, "hello.gooey"); err != nil {
+	if err := load.Check(fsys, "hello.gooey", nil); err != nil {
 		t.Fatal(err)
 	}
 	// The same page built through markup's own entry point, against the
 	// Context the player gives it, shows its declared defaults.
-	_, ctx, err := load.Document(fsys, "hello.gooey", gooey.NewDispatcher())
+	_, ctx, err := load.Document(fsys, "hello.gooey", gooey.NewDispatcher(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -662,10 +662,12 @@ version = "0.1.0"
 dependencies = [
  "crossterm",
  "libc",
+ "sha2",
  "signal-hook",
  "tokio",
  "wasmtime",
  "wasmtime-wasi",
+ "wasmtime-wasi-io",
 ]
 
 [[package]]

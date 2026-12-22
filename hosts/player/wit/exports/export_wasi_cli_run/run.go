@@ -51,9 +51,9 @@ func run(args []string) error {
 	host.SetRunner(runProcess)
 	fsys := os.DirFS("/")
 	if check {
-		return load.Check(fsys, name)
+		return load.Check(fsys, name, nil)
 	}
-	content, ctx, err := load.Document(fsys, name, nil)
+	content, ctx, err := load.Document(fsys, name, nil, nil)
 	if err != nil {
 		return err
 	}
