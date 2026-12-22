@@ -720,9 +720,9 @@ wasi:clocks/monotonic-clock, wasi:clocks/wall-clock,
 wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
 ```
 
-- **The clock never waits.** The linker shadows
-  `wasi:clocks/monotonic-clock`'s `subscribe-duration` and
-  `subscribe-instant` with functions that return a pollable that is
+- **The clock never waits.** The host links its own
+  `wasi:clocks/monotonic-clock`: `now` and `resolution` are WASI's, and
+  `subscribe-duration` and `subscribe-instant` return a pollable that is
   ready at once (§1).
 - **stderr** goes to a sink of the host's own (not `MemoryOutputPipe`):
   it keeps the first `stderr_bytes` written since the current call began,
@@ -743,9 +743,20 @@ wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
   (`set_hostcall_fuel`) is `4 * result_bytes`, so no string or list a pack
   hands the host (a result, a describe name, a call-error message, an
   import's argument) is decoded or copied past that bound. A result whose
-  lift runs out of it is `result-too-large`, with the same message as a
-  result over `result_bytes` (Ruling 13). Only `utf8` strings are loaded
-  (§6.2), so a UTF-8 result is borrowed, measured, then copied.
+  lift runs out of it is `result-too-large`, with the message of a result
+  over `result_bytes` but `more than <fuel>` in place of its length, which
+  the lift never reached; a describe list past it is the `invalid` row
+  "lists more than <k> functions", and a describe name past it is
+  `invalid("<source>: describe: a name is more than <fuel> bytes; a name
+  may be at most <name_bytes>")`. A pack argument to a host import that
+  runs out of it is reported the same way; `call_time` bounds a pack that
+  repeats it (Ruling 13). Only `utf8` strings are loaded
+  (§6.2), so a UTF-8 result is borrowed, measured, then copied. The load
+  scan reads the string options of `canon lift` and `canon lower` only;
+  the other intrinsics that take them (`task.return`, `stream.*`,
+  `future.*`, `error-context.*`) fail to compile while the engine keeps
+  component-model async and error-context off, so turning either on also
+  extends the scan.
 - **The deadline.** One ticker thread per `PackHost`, started at its first
   `load` (a run with no pack starts none), calls `increment_epoch` every
   10 ms and stops when the `PackHost` drops; each
