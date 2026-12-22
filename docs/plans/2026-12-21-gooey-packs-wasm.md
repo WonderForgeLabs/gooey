@@ -29,9 +29,7 @@ The spec's §10 inputs. Each task owns the rows in its subsection below and make
 
 ### Review Focus rows: Task 2
 
-<!-- spec-tests: planned -->
-
-- A `wasm` entry whose `Id` is under a reserved prefix (`gooey.dev/handlers/str`) is a load error naming it: `TestAWasmPackageUnderAReservedPrefixIsALoadError`. Two entries with one `Id`: `TestADuplicatePackageIdIsALoadError`.
+- A `wasm` entry whose `Id` is under a reserved prefix (`gooey.dev/handlers/str`) is a load error naming it: `markup.TestAWasmPackageUnderAReservedPrefixIsALoadError`. Two entries with one `Id`: `markup.TestADuplicatePackageIdIsALoadError`.
 
 ### Review Focus rows: Task 3
 
@@ -148,8 +146,6 @@ Order: Task 0 first; Tasks 1–5 in parallel (disjoint files; Task 2 edits `mark
 
 ### Task 2: `<Gooey.Packages>` in markup
 
-<!-- spec-tests: planned -->
-
 **Files:**
 - Modify (replace the stub): `markup/packages.go`
 - Modify (after Task 0): `markup/markup.go` (the page's build applies spec §6.1's rules and reads `Context.LoadedPackages`; `parseDocument` serves pages, includes and controls alike, so the page-only rules hang off the page's build)
@@ -162,23 +158,25 @@ Order: Task 0 first; Tasks 1–5 in parallel (disjoint files; Task 2 edits `mark
 - Consumes: Task 0's `PackageDecl`, `Context.LoadedPackages`.
 - Produces: `markup.Packages(src)` applying every spec §6.1 rule that needs no registry (the reserved prefixes among them), and the page's build applying them again, checking each `native` entry against both registries, and refusing a `wasm` entry whose `Id` is not in `Context.LoadedPackages` or whose `Source` or `Digest` differs from it. Every message is spec §6.2's markup table, verbatim.
 
-- [ ] **Step 1: Write the failing tests** (package `markup_test`; pages paint at 80 columns or more):
-  - `TestPackagesReadsEachPackage`: two entries (wasm with Source/Digest, native) → two decls in order, `Mode` `native` when absent.
-  - `TestPackagesRefusesEachBadEntry`: a table with one row per spec §6.2 markup row that needs no registry; each asserts `markup.Packages(src)` and `markup.Build` fail with an error containing that row's message. It includes scheme-like Sources (`data:x`, `a+b:x`), text in either element, and whitespace that is allowed.
-  - `TestADuplicatePackageIdIsALoadError`.
-  - `TestAWasmPackageUnderAReservedPrefixIsALoadError`: `gooey.dev/handlers/str` and `wonderforge.io/gooey/serve` as `wasm` Ids.
-  - `TestAPackageNoNamespaceNamesIsALoadError`.
-  - `TestANativePackageTheHostLacksIsALoadError`: a `native` entry for `acme:none` with no provider.
-  - `TestAWasmPackageTheHostDidNotLoadIsALoadError`: no `LoadedPackages` → the message; with the `Id` in it and a value provider registered for it → the page builds.
-  - `TestANativePackageBuildsAsWithoutTheBlock`: `Mode="native"` for a registered native provider builds and paints the same text as the page without the block.
-  - `TestAControlFileMayNotDeclarePackages`: an include and a UserControl file with the block each fail with its message.
-  - `TestAnIncludeReachesAPageDeclaredPackage`: the page declares `acme:a` (in `LoadedPackages`, a value provider registered); an include with its own `xmlns:a="acme:a"` and no block uses `{{a:F}}` and builds.
-  - `TestAChangedPackageIsALoadError`: `LoadedPackages` holds `acme:a` with `Source` `a.wasm`; a page declaring it with `Source` `b.wasm` (and one with another `Digest`) fails with spec §6.2's "packages changed" message.
-  - `TestAnotherRootPropertyElementNamesBothSlots`: `<Gooey.Nope>` fails with `<Gooey> does not accept the property element <Gooey.Nope>; the root's slots are <Gooey.Resources> and <Gooey.Packages>`.
+- [x] **Step 1: Write the failing tests** (package `markup_test`; pages paint at 80 columns or more):
+  - `markup.TestPackagesReadsEachPackage`: two entries (wasm with Source/Digest, native) → two decls in order, `Mode` `native` when absent.
+  - `markup.TestPackagesRefusesEachBadEntry`: a table with one row per spec §6.2 markup row that needs no registry; each asserts `markup.Packages(src)` and `markup.Build` fail with an error containing that row's message. It includes scheme-like Sources (`data:x`, `a+b:x`), text in either element, and whitespace that is allowed.
+  - `markup.TestADuplicatePackageIdIsALoadError`.
+  - `markup.TestAWasmPackageUnderAReservedPrefixIsALoadError`: `gooey.dev/handlers/str` and `wonderforge.io/gooey/serve` as `wasm` Ids.
+  - `markup.TestAPackageNoNamespaceNamesIsALoadError`.
+  - `markup.TestANativePackageTheHostLacksIsALoadError`: a `native` entry for `acme:none` with no provider.
+  - `markup.TestAWasmPackageTheHostDidNotLoadIsALoadError`: no `LoadedPackages` → the message; with the `Id` in it and a value provider registered for it → the page builds.
+  - `markup.TestANativePackageBuildsAsWithoutTheBlock`: `Mode="native"` for a registered native provider builds and paints the same text as the page without the block.
+  - `markup.TestAControlFileMayNotDeclarePackages`: an include and a UserControl file with the block each fail with its message.
+  - `markup.TestAnIncludeReachesAPageDeclaredPackage`: the page declares `acme:a` (in `LoadedPackages`, a value provider registered); an include with its own `xmlns:a="acme:a"` and no block uses `{{a:F}}` and builds.
+  - `markup.TestAChangedPackageIsALoadError`: `LoadedPackages` holds `acme:a` with `Source` `a.wasm`; a page declaring it with `Source` `b.wasm` (and one with another `Digest`) fails with spec §6.2's "packages changed" message.
+  - `markup.TestTheFirstFaultInRowOrderIsReported` (Ruling 7): one row for each pair of faults that are adjacent in spec §6.2's row order and that one entry, or the block, can hold; each row wants the earlier fault. It includes a control file's block.
+  - `markup.TestAReservedPrefixLookalikeIsALoadError` (Rulings 8 and 9): a wasm Id that contains a reserved prefix anywhere once its case is folded (`Gooey.dev/handlers/str`, `https://gooey.dev/handlers/str`, `https://u@gooey.dev/handlers/x`, `acme:mirror/gooey.dev/handlers/x`, …) is refused with the reserved-prefix message; an Id outside the prefixes still reads.
+  - `markup.TestAnotherRootPropertyElementNamesBothSlots`: `<Gooey.Nope>` fails with `<Gooey> does not accept the property element <Gooey.Nope>; the root's slots are <Gooey.Resources> and <Gooey.Packages>`.
   Run `go test ./markup -run 'Package|RootProperty|ControlFile|Include|ResourceLoadErrors'`: FAIL.
-- [ ] **Step 2: Implement** with the parse `markup.Declarations` uses (`parseDocument`), reading the root's `Packages` slot.
-- [ ] **Step 3: Verify** `go test ./markup/...` and root `go test ./...` PASS (the root suite checks `docs/markup-reference.md`'s citations); `go vet ./...` clean.
-- [ ] **Step 4: Make this section's and its Review Focus rows' citations live** and **commit** `feat(markup): <Gooey.Packages> declares native and wasm packages`.
+- [x] **Step 2: Implement** with the parse `markup.Declarations` uses (`parseDocument`), reading the root's `Packages` slot.
+- [x] **Step 3: Verify** `go test ./markup/...` and root `go test ./...` PASS (the root suite checks `docs/markup-reference.md`'s citations); `go vet ./...` clean.
+- [x] **Step 4: Make this section's and its Review Focus rows' citations live** and **commit** `feat(markup): <Gooey.Packages> declares native and wasm packages`.
 
 ### Task 3: The player's packs provider, the wasip1 import, and `--snapshot`
 
