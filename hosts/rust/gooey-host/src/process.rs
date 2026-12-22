@@ -21,9 +21,14 @@ pub struct ProcessHost {
     /// The host directory that is the guest's `/`.
     pub root: PathBuf,
     /// `Some` grants process launching (a whole-capability grant,
-    /// ADR-001's v0): the guest may run any program on the host, in `root`
-    /// or below it. The handoff gives the terminal to each child and takes
-    /// it back. `None` refuses every call.
+    /// ADR-001's v0): the guest may run any program on the host, with any
+    /// arguments. Nothing contains the child. It runs as this process's
+    /// user, with this process's whole environment (not only the guest's),
+    /// and can reach whatever that user can. The host checks only the
+    /// child's starting directory: an absolute path under `root` with no
+    /// `..`. Symlinks are not resolved, so even that directory can be
+    /// outside `root`. The handoff gives the terminal to each child and
+    /// takes it back. `None` refuses every call.
     pub processes: Option<Arc<dyn Handoff>>,
 }
 

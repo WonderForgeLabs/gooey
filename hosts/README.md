@@ -9,7 +9,7 @@ WASI runtime. Both are here.
 ```sh
 (cd hosts/player && OUT=$PWD/target ./build.sh)   # the player component
 export GOOEY_PLAYER_WASM=$PWD/hosts/player/target/player.wasm
-(cd hosts/rust && cargo build --release -p gooey)
+(cd hosts/rust && cargo build --release --locked -p gooey)
 hosts/rust/target/release/gooey hosts/player/samples/hello.gooey
 ```
 
@@ -23,8 +23,15 @@ is the absolute path of its `player.wasm`.
 depends on is wasmtime-wasi's, in `hosts/wit/deps`.
 
 - `gooey [--allow-process] FILE` runs the document. `--allow-process`
-  grants the `process` import to `host.Run`. It is off by default, and
-  Windows refuses it with a usage error: the terminal cannot be handed
+  grants the `process` import to `host.Run`. It is no sandbox: the player
+  may run any program on this machine with any arguments, and nothing
+  contains the child. The child runs as your user, with `gooey`'s whole
+  environment (not only the player's variables), and can reach any file
+  you can. The host checks only the child's starting directory, a path
+  under the document's directory with no `..`, and does not resolve
+  symlinks, so even that directory can be outside it
+  (`hosts/rust/gooey-host/src/process.rs` `ProcessHost`). It is off by
+  default, and Windows refuses it with a usage error: the terminal cannot be handed
   to a child there, because the host has no stdin reader it can pause
   (`hosts/rust/gooey-host/src/terminal.rs` `process_grant`). No markup
   document in milestone 1 can call `host.Run`, so the flag grants nothing
@@ -138,7 +145,7 @@ runs under any WASI runtime:
 
 ```sh
 GOOS=wasip1 GOARCH=wasm go build -o /tmp/state.wasm ./cmd/state
-(cd hosts/rust && cargo build --release -p gooey-host)
+(cd hosts/rust && cargo build --release --locked -p gooey-host)
 hosts/rust/target/release/gooey-host /tmp/state.wasm cmd/state
 ```
 
@@ -152,11 +159,13 @@ the program that launches the module does that part:
   buffering) before the module starts. `term` does not try on `wasip1`.
 - **Size.** The host passes it in `COLUMNS` and `LINES`. WASI has no
   resize notice, so a resize while the app runs is not seen yet.
-- **Cleanup.** On any exit the host turns off mouse tracking, bracketed
-  paste, the alternate screen and the hidden cursor, then restores the
-  terminal. An app that is killed never runs its own cleanup. On unix,
-  `gooey` and `gooey-host` also do this when SIGTERM, SIGHUP or SIGINT
-  ends them.
+- **Cleanup.** When the app ends, the host turns off mouse tracking,
+  bracketed paste, the alternate screen and the hidden cursor, then
+  restores the terminal. An app that is killed never runs its own
+  cleanup. On unix, `gooey` and `gooey-host` also do this when SIGTERM,
+  SIGHUP or SIGINT ends them, then exit with 128 plus the signal's
+  number (`terminal::restore_on_signal`). SIGKILL leaves the terminal as
+  the app left it.
 - **Files.** The app's own files (for `cmd/state`, `state.gooey`) come
   from a preopened directory mapped to the module's `/`.
 
@@ -169,10 +178,10 @@ every goroutine until a key arrived.
 
 - `rust/` (`gooey-host`, the library and the Preview 1 CLI; `gooey`, the
   standalone runner): the reference host, on the `wasmtime` crate.
-  `gooey-host APP.wasm [DIR]` does the steps above
-  itself: raw mode and the size through `crossterm`, the reset on every
-  exit (a panic and the signals under Cleanup included), DIR read-only as `/`,
-  and only `COLUMNS`, `LINES`, `TERM` (when it is set) and the set
+  `gooey-host APP.wasm [DIR]` does the steps above itself: raw mode and
+  the size through `crossterm`, the reset when the module returns, on a
+  panic and on the signals under Cleanup, DIR read-only as `/`, and only
+  `COLUMNS`, `LINES`, `TERM` (when it is set) and the set
   `terminal::COLOR_ENV` variables in the module's environment.
   - `gooey-host` takes no `--allow-process`: a Preview 1 module has no
     process import. `host.Run` on `wasip1` calls the runner registered
