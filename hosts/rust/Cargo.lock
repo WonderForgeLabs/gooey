@@ -1310,6 +1310,7 @@ version = "0.1.0"
 dependencies = [
  "dirs",
  "gooey-host",
+ "libc",
  "serde",
  "serde_json",
  "tao",

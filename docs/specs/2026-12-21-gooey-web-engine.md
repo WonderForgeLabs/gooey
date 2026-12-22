@@ -150,6 +150,7 @@ the rule binds the first one that does.
 {"keys": {"text": "abc"}}
 {"keys": {"gestures": ["tab", "shift+tab", "enter", "ctrl+n"]}}
 {"click": {"x": 12, "y": 3}}
+{"paste": {"text": "two\nlines"}}
 {"close": {}}
 ```
 
@@ -158,7 +159,12 @@ the rule binds the first one that does.
   printable character the user types is sent as `text`; a named or
   modified key as a gesture, in `input.ParseGesture`'s syntax: the
   modifiers `ctrl+`, `alt+` and `shift+`, and the key names of
-  `input/key.go` `keyNames`. A paste is sent as `keys.text`.
+  `input/key.go` `keyNames`.
+- `paste` carries the clipboard's plain text. The player hands it to the
+  App as one `input.PasteOf(input.PasteEvent{Text: …})`, exactly what a
+  terminal's bracketed paste delivers: it reaches only the focused
+  component's paste handling (a single-line field keeps one line), never
+  key bindings, so a pasted newline or tab is not an Enter or a Tab.
 - `click` is a left press and release at a cell of the App's layout; the
   page computes it from the node's `bounds` (the middle of the element, or
   the same fraction along a bar, as `spike/side-by-side` `web.html`
@@ -363,9 +369,18 @@ a run meets it:
 - **Closing the app window** sends `{"close": {}}` to the player and waits
   up to two seconds for `play` to return: `Ok(code)` returns `Ok(code)`,
   an `Err` returns `Ok(1)`. Past the two seconds `run` returns `Ok(0)` and
-  leaves the player's thread running. The caller must then end the
-  process (return from `main` or `std::process::exit`), without joining
-  or dropping anything that waits on the player.
+  leaves the player's thread running.
+- **Ending the process after `run`.** After any `run` that may have opened
+  a window, the caller flushes its own stdout and stderr and ends the
+  process without running exit handlers: `libc::_exit(code)` on Linux and
+  macOS, `TerminateProcess(GetCurrentProcess(), code)` on Windows. Returning
+  from `main` or `std::process::exit` is not enough: libc `exit()` runs the
+  native libraries' exit handlers, and one joins threads that a stopped loop
+  leaves behind (measured 2026-12-22 in Docker, WebKitGTK 2.54.5 and Mesa
+  25.0.7: Mesa's u_queue handler `pthread_join`s its cache-queue threads
+  inside `exit()`; 2 of about 110 runs of a busy close hung there), and the
+  player's thread may still be running past the two-second wait. A desktop
+  test ends its process the same way after its assertions.
 - **Deadlines.** The GTK loop ignores `ControlFlow::WaitUntil`, so each
   deadline (the five seconds, the two seconds) has its own timer thread
   that wakes the loop through an `EventLoopProxy`.
