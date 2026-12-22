@@ -169,10 +169,14 @@ pub(crate) fn check_source(source: &str) -> Result<SourceUrl, String> {
     })
 }
 
-/// `s` in double quotes as Go's `strconv.Quote` writes it, so a reason
-/// reads as markup's `%q` writes it: `"` and `\` escaped, an ASCII
-/// control or DEL as `\a` to `\v` or `\xNN`, and any other control or
-/// whitespace character but the space as `\uNNNN` or `\UNNNNNNNN`.
+/// `s` in double quotes, as markup's `%q` writes a reason: `"` and `\`
+/// escaped, an ASCII control or DEL as `\a` to `\v` or `\xNN`, any other
+/// control or whitespace character but the space as `\uNNNN` or
+/// `\UNNNNNNNN`, and every other character as it is. That equals Go's
+/// `strconv.Quote` for ASCII, printable Unicode, and control and space
+/// characters (`quoted_writes_what_go_writes`). It differs for the other
+/// characters Go does not print, such as format (U+00AD), private-use
+/// and unassigned ones: Go escapes them, and this writes them as they are.
 fn quoted(s: &str) -> String {
     let mut out = String::from("\"");
     for c in s.chars() {
@@ -1364,6 +1368,22 @@ mod tests {
                 ),
                 Err(got) => assert_eq!(got, reason, "{source}"),
             }
+        }
+    }
+
+    /// Each `want` is what Go 1.27's `strconv.Quote` writes for `s`.
+    #[test]
+    fn quoted_writes_what_go_writes() {
+        for (s, want) in [
+            ("é", r#""é""#),
+            ("日本", r#""日本""#),
+            ("a\"b\\c", r#""a\"b\\c""#),
+            ("a\x01b", r#""a\x01b""#),
+            ("\t\x7f", r#""\t\x7f""#),
+            ("\u{85}", r#""\u0085""#),
+            ("\u{2028}", "\"\\u2028\""),
+        ] {
+            assert_eq!(quoted(s), want, "{s:?}");
         }
     }
 
