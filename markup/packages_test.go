@@ -429,9 +429,9 @@ func TestTheFirstFaultInRowOrderIsReported(t *testing.T) {
 	}
 }
 
-// TestAReservedPrefixLookalikeIsALoadError pins Ruling 8: the reserved
-// prefixes are compared after folding case and removing one leading
-// scheme, so an Id that reads as a trusted pack is refused too.
+// TestAReservedPrefixLookalikeIsALoadError pins Rulings 8 and 9: a wasm
+// Id whose case-folded form contains a reserved prefix anywhere is
+// refused, so an Id that reads as a trusted pack is refused too.
 func TestAReservedPrefixLookalikeIsALoadError(t *testing.T) {
 	for _, id := range []string{
 		"Gooey.dev/handlers/str",
@@ -439,6 +439,10 @@ func TestAReservedPrefixLookalikeIsALoadError(t *testing.T) {
 		"HTTPS://Gooey.Dev/Handlers/str",
 		"WonderForge.io/Gooey/serve",
 		"wasm://wonderforge.io/gooey/serve",
+		"https://https://gooey.dev/handlers/x",
+		"https://u@gooey.dev/handlers/x",
+		"https:gooey.dev/handlers/x",
+		"acme:mirror/gooey.dev/handlers/x",
 	} {
 		t.Run(id, func(t *testing.T) {
 			s := `<Gooey xmlns:p="` + id + `"><Gooey.Packages><Package Id="` + id + `" Mode="wasm" Source="p.wasm" Digest="` + pkgDigest + `"/></Gooey.Packages><Text>x</Text></Gooey>`

@@ -44,12 +44,12 @@ var packageAttrs = map[string]bool{"Id": true, "Mode": true, "Source": true, "Di
 var laterModes = map[string]bool{"http": true, "serve": true, "temporal": true}
 
 // reservedPrefixes are the Id prefixes of this host's native packages: a
-// wasm entry may not claim one (the spec's Ruling 2, static half).
+// wasm Id may not contain one (the spec's Ruling 2, static half; see
+// reserved).
 var reservedPrefixes = []string{"gooey.dev/handlers/", "wonderforge.io/gooey/"}
 
 var (
 	sourceScheme = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
-	idScheme     = regexp.MustCompile(`^[a-z][a-z0-9+.-]*://`)
 	sha256Digest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
@@ -175,17 +175,16 @@ func readPackage(e Element, seen, named map[string]bool) (PackageDecl, error) {
 	return PackageDecl{ID: id, Mode: mode, Source: source, Digest: digest}, nil
 }
 
-// reserved reports whether id starts with a reserved prefix once its case
-// is folded and one leading <scheme>:// is removed (Ruling 8), so that
-// Gooey.dev/handlers/str and https://gooey.dev/handlers/str, which read
-// as a trusted pack, are refused like gooey.dev/handlers/str.
+// reserved reports whether id, with its case folded, contains a reserved
+// prefix anywhere (Rulings 8 and 9). A scheme, a user part or a mirror
+// path in front of a trusted pack's Id still reads as that pack, so
+// Gooey.dev/handlers/str, https://u@gooey.dev/handlers/str and
+// acme:mirror/gooey.dev/handlers/str are refused like
+// gooey.dev/handlers/str.
 func reserved(id string) bool {
 	id = strings.ToLower(id)
-	if loc := idScheme.FindStringIndex(id); loc != nil {
-		id = id[loc[1]:]
-	}
 	for _, p := range reservedPrefixes {
-		if strings.HasPrefix(id, p) {
+		if strings.Contains(id, p) {
 			return true
 		}
 	}
