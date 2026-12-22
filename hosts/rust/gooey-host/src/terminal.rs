@@ -89,6 +89,27 @@ pub fn size() -> Result<(u16, u16)> {
     terminal::size().context("terminal size")
 }
 
+/// A stdin that never yields a byte and never ends, for a player whose
+/// input arrives through a [`View`](crate::View) instead of a terminal.
+/// An inherited stdin is wrong there: from a desktop launch it is at end
+/// of file, which ends the App, and from a shell it takes the shell's keys.
+pub fn no_input() -> AsyncStdinStream {
+    AsyncStdinStream::new(NoInput)
+}
+
+struct NoInput;
+
+impl tokio::io::AsyncRead for NoInput {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        _: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        // Never woken: nothing will ever arrive.
+        std::task::Poll::Pending
+    }
+}
+
 /// The variables besides `TERM` that `term/color.go` `colorDepthFrom`
 /// reads to choose a colour depth: `COLORTERM` and the terminals'
 /// identity variables. Each says what the terminal can draw, none holds a
@@ -246,6 +267,17 @@ mod windows_vt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_input_never_yields_and_never_ends() {
+        use tokio::io::AsyncRead;
+        let mut buf = [0u8; 8];
+        let mut read = tokio::io::ReadBuf::new(&mut buf);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        let polled = std::pin::Pin::new(&mut NoInput).poll_read(&mut cx, &mut read);
+        assert!(polled.is_pending());
+        assert!(read.filled().is_empty());
+    }
 
     #[test]
     fn color_env_names_every_variable_color_go_reads() {

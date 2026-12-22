@@ -6,6 +6,8 @@ publish.workspace = true
 
 [dependencies]
 crossterm.workspace = true
+# terminal::no_input's reader, on every platform; tty.rs's pausable reader too.
+tokio.workspace = true
 wasmtime.workspace = true
 wasmtime-wasi.workspace = true
 
@@ -14,7 +16,6 @@ wasmtime-wasi.workspace = true
 [target.'cfg(unix)'.dependencies]
 libc.workspace = true
 signal-hook.workspace = true
-tokio.workspace = true
 
 # tests/player.rs parses the tree the player publishes to a view.
 [dev-dependencies]
