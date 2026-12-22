@@ -341,6 +341,22 @@ func TestAChangedPackageIsALoadError(t *testing.T) {
 	}
 }
 
+// A provider registered for a package the run loaded as WASM is not a
+// native package: an entry that relabels the Id native is refused even
+// while that provider is still registered.
+func TestANativeEntryMayNotNameAWasmPackage(t *testing.T) {
+	pkgValues(t, "acme:a", "a")
+	loaded := map[string]markup.PackageDecl{
+		"acme:a": {ID: "acme:a", Mode: "wasm", Source: "a.wasm", Digest: pkgDigest},
+	}
+	s := `<Gooey xmlns:a="acme:a"><Gooey.Packages><Package Id="acme:a" Mode="native"/></Gooey.Packages><Text>{{a:F}}</Text></Gooey>`
+	const want = `markup: <Package Id="acme:a" Mode="native">: this host has no native package "acme:a"`
+	_, err := markup.Build([]byte(s), &markup.Context{LoadedPackages: loaded})
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Build: err = %v, want it to contain %q", err, want)
+	}
+}
+
 func TestAnotherRootPropertyElementNamesBothSlots(t *testing.T) {
 	const want = `markup: <Gooey> does not accept the property element <Gooey.Nope>; the root's slots are <Gooey.Resources> and <Gooey.Packages>`
 	_, err := markup.Build([]byte(`<Gooey><Gooey.Nope/><Text>x</Text></Gooey>`), &markup.Context{})

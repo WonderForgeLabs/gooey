@@ -462,7 +462,10 @@ reserved prefixes.
 - When one `<Package>` (or the block) has several faults, the error
   reported is the first in §6.2's row order (Ruling 7).
 - A `native` entry names a package the host registered as a native
-  provider, in either registry; with one, it changes nothing.
+  provider, in either registry; with one, it changes nothing. A provider
+  for an `Id` in `Context.LoadedPackages` is a WASM package's, not a
+  native one, so a `native` entry with that `Id` is refused as one the
+  host has no native provider for.
 - The check that an `Id` is named by an `xmlns:` reads the page only.
   An include or a control reaches a page-declared WASM package through
   its own `xmlns:` declaration: the registries are process-wide.
@@ -956,7 +959,12 @@ func Forget()
   process-wide; the player runs one document, the tests run several);
   (b) registers the natives; (c) reads `markup.Packages` and runs
   `packs.Register`, whose Ruling 2 check runs before any `Load`; (d) sets
-  `Context.LoadedPackages` and builds.
+  `Context.LoadedPackages` and builds. Every build of the content it
+  returns, a hot reload's included, runs (c) and (d) on the page as it
+  then reads, so a reload treats `<Gooey.Packages>` as a fresh load does:
+  an entry it drops loses its providers, an entry it adds loads through
+  the host, and an entry this run loaded keeps Ruling 6's same `Source`
+  and `Digest` rule.
 - **`load.Snapshot(fsys, name, host, cols, rows)`** builds the page,
   composes one frame and returns its rows, each right-trimmed, joined by
   newlines with a final newline. `load.ParseSize(s)` reads `COLSxROWS`,

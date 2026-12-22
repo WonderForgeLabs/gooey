@@ -91,8 +91,9 @@ func TestDocumentForgetsTheLastDocumentsPackages(t *testing.T) {
 	if _, _, err := load.Document(packPage("  <Text>{{fx:Echo `a`}}</Text>"), "page.gooey", nil, h); err != nil {
 		t.Fatal(err)
 	}
-	if !slices.Contains(markup.RegisteredValues(), "acme:a") {
-		t.Fatal("after the first document, acme:a has no value provider; the test cannot show it goes")
+	if !slices.Contains(markup.RegisteredValues(), "acme:a") || !slices.Contains(markup.RegisteredHandlers(), "acme:a") {
+		t.Fatalf("after the first document, acme:a lacks a provider (values %v, handlers %v); the test cannot show they go",
+			markup.RegisteredValues(), markup.RegisteredHandlers())
 	}
 	if _, _, err := load.Document(page("  <Text>plain</Text>"), "page.gooey", nil, h); err != nil {
 		t.Fatal(err)
@@ -100,5 +101,70 @@ func TestDocumentForgetsTheLastDocumentsPackages(t *testing.T) {
 	if slices.Contains(markup.RegisteredValues(), "acme:a") || slices.Contains(markup.RegisteredHandlers(), "acme:a") {
 		t.Fatalf("after a document without it, acme:a still has a provider: values %v, handlers %v",
 			markup.RegisteredValues(), markup.RegisteredHandlers())
+	}
+}
+
+// reload builds the content Document returns, replaces page.gooey in
+// fsys with next, and builds it again, the way gooey.App's watch
+// rebuilds an edited page. It returns the second build's error.
+func reload(t *testing.T, fsys fstest.MapFS, h packs.Host, next string) error {
+	t.Helper()
+	content, _, err := load.Document(fsys, "page.gooey", nil, h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := content.Build(); err != nil {
+		t.Fatal(err)
+	}
+	fsys["page.gooey"] = &fstest.MapFile{Data: []byte(next)}
+	_, err = content.Build()
+	return err
+}
+
+const reloadHead = `<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:fx="acme:a">
+`
+
+// A reload that drops the page's <Package> for a WASM package, but keeps
+// the xmlns that names it, builds as a fresh load of that page does: the
+// pack has no provider, so the page cannot reach it.
+func TestAReloadThatDropsAPackageForgetsIt(t *testing.T) {
+	t.Cleanup(packs.Forget)
+	err := reload(t, packPage("  <Text>{{fx:Echo `a`}}</Text>"), &fakeHost{},
+		reloadHead+"  <Text>{{fx:Echo `a`}}</Text>\n</Gooey>")
+	if err == nil {
+		t.Fatal("the reloaded page reached acme:a, which it no longer declares")
+	}
+	if slices.Contains(markup.RegisteredValues(), "acme:a") || slices.Contains(markup.RegisteredHandlers(), "acme:a") {
+		t.Fatalf("after a reload without it, acme:a still has a provider: values %v, handlers %v",
+			markup.RegisteredValues(), markup.RegisteredHandlers())
+	}
+}
+
+// A reload that adds a <Package> loads it through the host, as a fresh
+// load of the page does.
+func TestAReloadThatAddsAPackageLoadsIt(t *testing.T) {
+	t.Cleanup(packs.Forget)
+	h := &fakeHost{}
+	first := fstest.MapFS{"page.gooey": {Data: []byte(reloadHead + "  <Text>plain</Text>\n</Gooey>")}}
+	next := string(packPage("  <Text>{{fx:Echo `a`}}</Text>")["page.gooey"].Data)
+	if err := reload(t, first, h, next); err != nil {
+		t.Fatalf("the reload that adds acme:a: %v", err)
+	}
+	want := []hostLoad{{"acme:a", "a.wasm", packDigest}}
+	if !slices.Equal(h.loads, want) {
+		t.Fatalf("the host saw loads %v, want %v", h.loads, want)
+	}
+}
+
+// A reload may not relabel an Id the run loaded as WASM as native: the
+// host has no native package by that Id.
+func TestAReloadMayNotRelabelAWasmPackageNative(t *testing.T) {
+	t.Cleanup(packs.Forget)
+	err := reload(t, packPage("  <Text>{{fx:Echo `a`}}</Text>"), &fakeHost{}, reloadHead+
+		"  <Gooey.Packages>\n    <Package Id=\"acme:a\" Mode=\"native\"/>\n  </Gooey.Packages>\n"+
+		"  <Text>{{fx:Echo `a`}}</Text>\n</Gooey>")
+	const want = `markup: <Package Id="acme:a" Mode="native">: this host has no native package "acme:a"`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %v, want it to contain %q", err, want)
 	}
 }

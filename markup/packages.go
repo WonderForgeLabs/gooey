@@ -195,7 +195,9 @@ func reserved(id string) bool {
 // Load run before the page builds: the rules readPackages applies, then
 // each native entry against both provider registries, and each wasm
 // entry against Context.LoadedPackages, which must hold its Id with the
-// same Source and Digest (the spec's Ruling 6).
+// same Source and Digest (the spec's Ruling 6). A provider for an Id in
+// Context.LoadedPackages is a WASM package's, not a native one, so a
+// native entry with that Id is refused.
 func (d *document) checkPagePackages(ctx *Context) error {
 	decls, err := readPackages(d.pkgs, d.ns)
 	if err != nil {
@@ -205,7 +207,8 @@ func (d *document) checkPagePackages(ctx *Context) error {
 		if p.Mode == "native" {
 			_, values := lookupValueProvider(p.ID)
 			_, handlers := lookupProvider(p.ID)
-			if !values && !handlers {
+			_, wasm := ctx.LoadedPackages[p.ID]
+			if wasm || (!values && !handlers) {
 				return fmt.Errorf("markup: <Package Id=%q Mode=\"native\">: this host has no native package %q", p.ID, p.ID)
 			}
 			continue
