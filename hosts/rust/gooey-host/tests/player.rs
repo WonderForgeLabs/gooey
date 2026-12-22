@@ -352,3 +352,131 @@ fn a_run_of_a_broken_document_puts_the_error_in_the_captured_stderr() {
     let text = String::from_utf8_lossy(&err.contents()).into_owned();
     assert!(text.contains("gooey:"), "captured stderr: {text:?}");
 }
+
+/// A view for the player's view mode: it keeps every published tree and
+/// hands out the queued input events.
+#[derive(Default)]
+struct TestView {
+    trees: std::sync::Mutex<Vec<String>>,
+    input: std::sync::Mutex<Vec<String>>,
+}
+
+impl gooey_host::View for TestView {
+    fn publish(&self, tree: String) {
+        self.trees.lock().unwrap().push(tree);
+    }
+    fn take_input(&self) -> Vec<String> {
+        std::mem::take(&mut *self.input.lock().unwrap())
+    }
+}
+
+impl TestView {
+    fn send(&self, event: &str) {
+        self.input.lock().unwrap().push(event.into());
+    }
+
+    /// Waits up to 60 s for a published tree that `ok` accepts, and
+    /// returns it parsed.
+    fn wait_for(&self, ok: impl Fn(&serde_json::Value) -> bool) -> Option<serde_json::Value> {
+        use std::time::{Duration, Instant};
+        let end = Instant::now() + Duration::from_secs(60);
+        while Instant::now() < end {
+            for tree in self.trees.lock().unwrap().iter() {
+                let tree: serde_json::Value = serde_json::from_str(tree)
+                    .unwrap_or_else(|e| panic!("a published tree does not parse: {e}\n{tree}"));
+                if ok(&tree) {
+                    return Some(tree);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        None
+    }
+}
+
+/// Whether `node` or a node under it has the label `label`.
+fn has_label(node: &serde_json::Value, label: &str) -> bool {
+    node["label"] == label
+        || node["children"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|n| has_label(n, label)))
+}
+
+/// The hello sample in view mode, as `gooey --engine web` runs it: a
+/// view attached, 120 x 40, a stdout that keeps nothing and a stdin that
+/// never yields.
+fn view_mode(view: Arc<TestView>) -> PlayerOptions {
+    PlayerOptions {
+        args: vec!["player".into(), "--view".into(), "/hello.gooey".into()],
+        env: vec![
+            ("COLUMNS".into(), "120".into()),
+            ("LINES".into(), "40".into()),
+        ],
+        dir: samples(),
+        processes: None,
+        view: Some(view),
+        stdin: Some(gooey_host::terminal::no_input()),
+        stdout: Some(gooey_host::terminal::no_output()),
+        stderr: None,
+    }
+}
+
+/// The player in view mode publishes a `gooey.view.v0` tree message that
+/// names the sample's button, and a close event ends it with 0.
+#[test]
+fn view_mode_publishes_the_tree() {
+    let Some(wasm) = player() else { return };
+    let view = Arc::new(TestView::default());
+    let opts = view_mode(view.clone());
+    let (code, tree) = std::thread::scope(|s| {
+        let waiter = s.spawn(|| {
+            let tree = view.wait_for(|t| has_label(&t["root"], "read notes.txt"));
+            view.send(r#"{"close":{}}"#);
+            tree
+        });
+        let code = run_player(&wasm, opts).unwrap();
+        (code, waiter.join().unwrap())
+    });
+    let tree = tree.unwrap_or_else(|| {
+        panic!(
+            "no published tree names the button: {:?}",
+            view.trees.lock().unwrap()
+        )
+    });
+    assert_eq!(code, 0);
+    assert_eq!(tree["v"], 0);
+    assert_eq!(tree["rev"], 1);
+    assert_eq!(tree["cols"], 120);
+    assert_eq!(tree["rows"], 40);
+    assert_eq!(tree["title"], "hello.gooey");
+}
+
+/// A `keys` event from the view types into the focused TextBox, and the
+/// heading bound to it changes in a later published tree.
+#[test]
+fn view_mode_takes_keys() {
+    let Some(wasm) = player() else { return };
+    let view = Arc::new(TestView::default());
+    let opts = view_mode(view.clone());
+    let (code, typed) = std::thread::scope(|s| {
+        let waiter = s.spawn(|| {
+            if view
+                .wait_for(|t| has_label(&t["root"], "hello, WORLD"))
+                .is_some()
+            {
+                view.send(r#"{"keys":{"text":"X"}}"#);
+            }
+            let typed = view.wait_for(|t| has_label(&t["root"], "hello, XWORLD"));
+            view.send(r#"{"close":{}}"#);
+            typed
+        });
+        let code = run_player(&wasm, opts).unwrap();
+        (code, waiter.join().unwrap())
+    });
+    assert!(
+        typed.is_some(),
+        "the heading never changed: {:?}",
+        view.trees.lock().unwrap().last()
+    );
+    assert_eq!(code, 0);
+}

@@ -11,21 +11,26 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"path"
 	"strings"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/host"
 	"github.com/WonderForgeLabs/gooey/hosts/player/load"
+	"github.com/WonderForgeLabs/gooey/hosts/player/view"
 	process "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_process"
+	viewhost "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_view"
 	witTypes "go.bytecodealliance.org/pkg/wit/types"
 )
 
-const usage = "usage: player [--check] /<file>"
+const usage = "usage: player [--check | --view] /<file>"
 
-// Run takes os.Args as [player, "/<file>"] or [player, "--check",
-// "/<file>"], where the path is in the player's file system (the host
-// preopens the document's directory as /). It runs the document, or with
-// --check only loads it, and returns Err after printing the error on
+// Run takes os.Args as [player, "/<file>"], [player, "--check",
+// "/<file>"] or [player, "--view", "/<file>"], where the path is in the
+// player's file system (the host preopens the document's directory as /).
+// It runs the document, with --check only loads it, and with --view runs
+// it with a view loop (package view) on gooey:host/view when the host
+// has a view attached. It returns Err after printing the error on
 // stderr.
 func Run() witTypes.Result[witTypes.Unit, witTypes.Unit] {
 	if err := run(os.Args[1:]); err != nil {
@@ -36,9 +41,14 @@ func Run() witTypes.Result[witTypes.Unit, witTypes.Unit] {
 }
 
 func run(args []string) error {
-	check := len(args) > 0 && args[0] == "--check"
-	if check {
-		args = args[1:]
+	var check, viewed bool
+	if len(args) > 0 {
+		switch args[0] {
+		case "--check":
+			check, args = true, args[1:]
+		case "--view":
+			viewed, args = true, args[1:]
+		}
 	}
 	if len(args) != 1 {
 		return errors.New(usage)
@@ -61,6 +71,13 @@ func run(args []string) error {
 	// The App drains its own Dispatcher, so handler results go through
 	// that one. The content is built inside app.Run, after this.
 	ctx.Dispatcher = app.Dispatcher()
+	loopCtx, stop := context.WithCancel(context.Background())
+	defer stop()
+	if viewed && viewhost.Attached() {
+		// A close event ends the App with Quit, as ctrl+c does, so Run
+		// returns nil and the player exits 0.
+		go view.Loop(loopCtx, app, ctx, path.Base(name), viewhost.Publish, viewhost.TakeInput)
+	}
 	err = app.Run(context.Background())
 	if _, ok := errors.AsType[*gooey.SignalError](err); ok {
 		return nil
