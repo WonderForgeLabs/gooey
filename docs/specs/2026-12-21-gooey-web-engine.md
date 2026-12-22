@@ -1,0 +1,247 @@
+# The runner's Web engine, picker and file registration: the surfaces
+
+Status: design, 2026-12-21. It refines `docs/specs/2026-12-21-gooey-runner-design.md`
+(PR #651) §2, §4.4, §6 and §9 steps 4, 5 and 7 for one milestone: a `.gooey`
+document opens in a desktop window, a double-click shows the engine picker,
+and `gooey register` makes the runner the handler for `.gooey` files on
+Linux and Windows. This document fixes the surfaces between the parts, so
+each part can be built and tested on its own.
+
+## Decisions
+
+- **Owner, 2026-12-21:** the next UI is "App in a desktop window" (the
+  runner design's Web engine), plus "register file types on windows".
+- **Owner, 2026-12-21: "Interim JSON, converge later".** The window draws a
+  JSON mirror of the running app (`gooey.view.v0`, below), not
+  `gooey.serve.v1`. `gooey.serve.v1` lacks focus, hover, caret, selection,
+  resolved style, bounds and key and pointer input (runner design §4.4),
+  and its backend (`serve.Open`) accepts only sealed role-set markup, which
+  refuses `<x:Property>` and the handler namespaces a runner document uses.
+  The runner moves to `gooey.serve.v1` when §9 step 2 adds the mirror
+  fields to it.
+- **Owner, 2026-12-21: "MSVC via cargo-xwin".** The Windows `gooey.exe` is
+  built for `x86_64-pc-windows-msvc` with cargo-xwin and `+crt-static`.
+  Only there does `webview2-com-sys` link `WebView2LoaderStatic.lib`; the
+  GNU target imports `WebView2Loader.dll` (`webview2-com-sys` 0.38.2,
+  `src/lib.rs` `link_webview2`; measured 2026-12-21: a `wry` 0.53 probe
+  cross-built for `x86_64-pc-windows-gnu` imports `WebView2Loader.dll`).
+- **Call:** the window and the picker use `wry` and `tao` (runner design
+  §3), one webview for both, behind the `gooey` crate's `gui` feature (on
+  by default). A `--no-default-features` build is console-only.
+- **Call:** the renderer is TypeScript in `hosts/web`, with no framework,
+  compiled to one HTML file that `gooey` embeds. It is not #600's
+  `gooey-react`; the two meet when the runner moves to `gooey.serve.v1`.
+
+## How it runs
+
+```
+gooey --engine web app.gooey
+  main thread: tao event loop, the wry window, the page
+  player thread: run_player(PLAYER, opts with view)   (gooey-host)
+     the player: --view /app.gooey → the App on a sink stdout,
+                 a view loop: publish(tree) and take-input()
+```
+
+The App runs exactly as in the console (layout, focus, bindings,
+handlers), drawing its cells into a sink. A view loop in the player reads
+the App's tree on the UI goroutine, publishes it when it changed, and
+feeds the window's input into the App's one input stream through the
+control plane (`control.Service` `SendKeys` and `SendPointer`, as
+`spike/side-by-side` `cmd/sidebyside/main.go` does). The page draws the
+tree; it holds none of the app's state.
+
+## Surface 1: the WIT interface `gooey:host/view`
+
+In `hosts/wit/world.wit`, beside `process`:
+
+```wit
+/// A view of the running app other than its own console: the Web
+/// engine's window.
+interface view {
+  /// Whether a view is attached. The player runs its view loop only
+  /// when it is.
+  attached: func() -> bool;
+  /// The app's tree, a `gooey.view.v0` tree message as JSON.
+  publish: func(tree: string);
+  /// The input events that arrived since the last call, each a
+  /// `gooey.view.v0` input event as JSON. Never blocks; empty when
+  /// nothing arrived.
+  take-input: func() -> list<string>;
+}
+
+world player {
+  import process;
+  import view;
+  export wasi:cli/run@0.2.12;
+}
+```
+
+Every host links `view`. A console run answers `attached` with false,
+ignores `publish` and returns no input.
+
+## Surface 2: `gooey.view.v0` JSON
+
+**Tree message** (player → host → page):
+
+```json
+{"v": 0, "rev": 7, "cols": 120, "rows": 40, "title": "hello.gooey", "root": {…node…}}
+```
+
+`rev` grows by one for each message the player publishes; the player
+publishes only when the tree's JSON changed.
+
+**Node**, every field but `role` and `bounds` omitted when empty:
+
+| field | type | meaning |
+|---|---|---|
+| `id` | string | position path: `"r"`, then `"r/0"`, `"r/0/2"` … (index among children) |
+| `name` | string | the element's `Name` in markup |
+| `role` | string | `gooey.SemanticsOf(c).Role`; `""` folds into its children |
+| `label` | string | semantics `Name` |
+| `value` | any | semantics `Value` (string, number, bool) |
+| `states` | object | `disabled`, `checked`, `selected`, `busy` (bool), `invalid` (string) |
+| `hints` | object | semantics `Hints` |
+| `focused`, `hovered` | bool | the App's focus manager |
+| `bounds` | `{"x","y","w","h"}` | the element's cell rectangle in the App's layout |
+| `caret` | int | a TextBox's caret, in runes |
+| `selection` | `[lo, hi]` | a TextBox's selection, in runes |
+| `style` | object | the resolved style: `fg`, `bg` (`"#rrggbb"`), `bold`, `dim`, `underline`, `reverse` |
+| `children` | array | child nodes |
+
+**Input events** (page → host → player), one JSON object each:
+
+```json
+{"keys": {"text": "abc"}}
+{"keys": {"gestures": ["tab", "shift+tab", "enter", "ctrl+n"]}}
+{"click": {"x": 12, "y": 3}}
+{"close": {}}
+```
+
+`click` is a left press and release at a cell of the App's layout; the
+page computes it from the node's `bounds` (the middle of the element, or
+the same fraction along a bar, as `spike/side-by-side` `web.html`
+`clickNode` does). `close` ends the App as its own quit does. An event the
+player cannot parse is dropped and written to its stderr.
+
+**Fixtures:** `hosts/web/fixtures/*.tree.json` are tree messages, and
+`*.input.json` arrays of input events. The player's tests produce the
+tree fixtures from the sample documents; the renderer's tests read them.
+
+## Surface 3: page ↔ host
+
+- Host → page: `window.gooey.tree(msg)` with a tree message, through
+  `WebView::evaluate_script`; `window.gooey.picker(req)` with
+  `{"file": "hello.gooey", "engines": ["console", "web"]}`.
+- Page → host: `window.ipc.postMessage(json)` with an input event (the
+  window), or `{"pick": {"engine": "web", "always": true}}` or
+  `{"cancel": {}}` (the picker).
+- The page loads from a custom protocol (`gooey://app/`), never from the
+  network; it has no other origin to reach.
+
+## Surface 4: the Rust APIs
+
+**`gooey-host`** (`hosts/rust/gooey-host`):
+
+```rust
+/// A view of the running app: the host side of `gooey:host/view`.
+pub trait View: Send + Sync {
+    fn publish(&self, tree: String);
+    fn take_input(&self) -> Vec<String>;
+}
+// PlayerOptions gains:
+pub view: Option<Arc<dyn View>>,  // None: attached() is false
+```
+
+**`gooey-web`** (new crate `hosts/rust/gooey-web`, `wry` and `tao`):
+
+```rust
+pub struct WindowOptions { pub title: String, pub page: &'static str }
+/// Opens the window, runs `player` on its own thread with a View wired to
+/// the page, and returns the player's exit code when the window closes or
+/// the player ends.
+pub fn run_window(opts: WindowOptions, player: impl FnOnce(Arc<dyn View>) -> anyhow::Result<i32> + Send + 'static) -> anyhow::Result<i32>;
+pub enum Engine { Console, Web }
+pub struct Pick { pub engine: Engine, pub always: bool }
+/// Shows the picker; None when the user cancels or closes it.
+pub fn pick(file: &str, engines: &[Engine], page: &'static str) -> anyhow::Result<Option<Pick>>;
+```
+
+The error type follows `gooey-host` (`wasmtime::Result` there); `anyhow`
+above stands for whichever the crate uses.
+
+**`gooey`** (the binary), the command line:
+
+```
+gooey [--engine console|web] [--allow-process] FILE.gooey
+gooey --picker FILE.gooey        the file manager's command
+gooey --check FILE.gooey
+gooey register | unregister      for the current user
+gooey settings --forget          clears the remembered engine
+gooey --version
+```
+
+- From a shell, the engine is `console` unless `--engine` says otherwise.
+- `--picker` uses the remembered engine if there is one; else it shows
+  the picker; `always` remembers the choice.
+- The page HTML is embedded with `include_str!(env!("GOOEY_WEB_PAGE"))`,
+  as the player is with `GOOEY_PLAYER_WASM`.
+
+## Surface 5: registration and the remembered engine
+
+**Linux** (runner design §6, for the current user, no root):
+
+- `~/.local/share/mime/packages/gooey.xml`: type `application/x-gooey`,
+  glob `*.gooey`, comment "Gooey document".
+- `~/.local/share/applications/gooey.desktop`: `Type=Application`,
+  `Name=Gooey`, `Exec=<absolute path of gooey> --picker %f`,
+  `MimeType=application/x-gooey;`, `NoDisplay=true`.
+- Then `update-mime-database ~/.local/share/mime`,
+  `update-desktop-database ~/.local/share/applications` and
+  `xdg-mime default gooey.desktop application/x-gooey`; a missing tool is
+  reported and skipped, not fatal.
+- `XDG_DATA_HOME` replaces `~/.local/share` when it is set.
+
+**Windows** (`HKEY_CURRENT_USER`, no admin):
+
+- `Software\Classes\.gooey` default value `Gooey.Document`.
+- `Software\Classes\Gooey.Document` default value `Gooey document`;
+  `\DefaultIcon` = `"<gooey.exe>",0`;
+  `\shell\open\command` = `"<gooey.exe>" --picker "%1"`.
+- Then `SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, null, null)`.
+- `unregister` deletes the two keys it wrote and only those.
+
+**The remembered engine:** one line, `console` or `web`, in
+`<config dir>/gooey/engine`: `$XDG_CONFIG_HOME` or `~/.config` on Linux,
+`%APPDATA%` on Windows.
+
+## Surface 6: the console engine from a double-click
+
+The picker's Console starts a terminal that runs
+`<gooey> FILE.gooey` (the same executable, with the file's absolute
+path):
+
+- **Linux:** the first that exists of `$TERMINAL`, `x-terminal-emulator`,
+  `gnome-terminal`, `konsole`, `xterm`; `gnome-terminal -- <cmd>`, every
+  other one `-e <cmd>`.
+- **Windows:** `wt.exe -- <cmd>` when `wt.exe` is on `PATH`; else `<cmd>`
+  itself with `CREATE_NEW_CONSOLE`.
+
+## Surface 7: builds
+
+| artifact | target | features | built with |
+|---|---|---|---|
+| `gooey-windows-x64` | `x86_64-pc-windows-msvc` | `gui` | `cargo xwin`, `+crt-static` |
+| `gooey-linux-x64` | `x86_64-unknown-linux-gnu` | `gui` | `cargo`, in a container with `libwebkit2gtk-4.1-dev` |
+| `gooey-linux-x64-console` | `x86_64-unknown-linux-musl` | none | `cargo zigbuild`, `+crt-static` |
+
+The Linux desktop build links WebKitGTK and GTK dynamically (runner design
+§3); the console-only build is the static one. `hosts/web/build.sh` writes
+`hosts/web/dist/page.html`, which `GOOEY_WEB_PAGE` names.
+
+## Left to the builders
+
+- How the view loop paces its reads (a tick, or after each frame).
+- The page's look: built with care, readable in light and dark, the app's
+  resolved style applied on top.
+- Window size and resize (`COLUMNS` and `LINES` are fixed per run in v0:
+  120 × 40).
