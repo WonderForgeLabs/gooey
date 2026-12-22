@@ -1,0 +1,6 @@
+[
+  { "keys": { "text": "abc" } },
+  { "keys": { "gestures": ["tab", "shift+tab", "enter", "ctrl+n"] } },
+  { "click": { "x": 60, "y": 4 } },
+  { "close": {} }
+]

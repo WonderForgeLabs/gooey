@@ -1,0 +1,14 @@
+{
+  "name": "gooey-web-page",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@12.6.0",
+  "scripts": {
+    "build": "./build.sh"
+  },
+  "devDependencies": {
+    "@types/node": "24.19.5",
+    "linkedom": "0.18.15",
+    "typescript": "7.1.2"
+  }
+}
