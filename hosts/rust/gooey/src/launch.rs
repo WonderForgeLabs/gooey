@@ -111,13 +111,15 @@ mod linux {
         ("xterm", "-e"),
     ];
 
-    /// The error when no terminal is found: every terminal gooey knows,
-    /// then the `notes` [`terminal_argv`] gave (a skipped `$TERMINAL`).
+    /// The error when no terminal is found: the terminals gooey looks
+    /// for, every one `$TERMINAL` may name, then the `notes`
+    /// [`terminal_argv`] gave (a skipped `$TERMINAL`).
     pub fn no_terminal(notes: &[String]) -> String {
-        let names: Vec<&str> = KNOWN.iter().map(|(n, _)| *n).collect();
+        let known: Vec<&str> = KNOWN.iter().map(|(n, _)| *n).collect();
         let mut msg = format!(
-            "no terminal found: install one of {}, or set $TERMINAL to one of them",
-            names.join(", ")
+            "no terminal found: install one of {}, or set $TERMINAL to one of {}",
+            TERMINALS.join(", "),
+            known.join(", ")
         );
         for n in notes {
             msg.push_str("; ");
@@ -696,18 +698,19 @@ mod tests {
         fn no_terminal_names_every_known_one_and_the_notes() {
             use super::super::linux::no_terminal;
             let msg = no_terminal(&[]);
-            for name in [
-                "gnome-terminal",
-                "ptyxis",
-                "kgx",
-                "xfce4-terminal",
-                "mate-terminal",
-                "tilix",
-                "x-terminal-emulator",
-                "konsole",
-                "xterm",
-            ] {
-                assert!(msg.contains(name), "{name}: {msg}");
+            let (install, set) = msg.split_once("or set $TERMINAL to one of ").unwrap();
+            // Only the terminals gooey looks for are offered to install.
+            for name in TERMINALS {
+                assert!(install.contains(name), "{name}: {msg}");
+            }
+            for name in ["xfce4-terminal", "mate-terminal", "tilix"] {
+                assert!(!install.contains(name), "{name}: {msg}");
+            }
+            for name in TERMINALS
+                .iter()
+                .chain(&["xfce4-terminal", "mate-terminal", "tilix"])
+            {
+                assert!(set.contains(name), "{name}: {msg}");
             }
             let d = bin("noterm", &[]);
             let (argv, notes) = argv_noted(Some("kitty"), &d);

@@ -607,23 +607,40 @@ mod macos_text {
         }
     }
 
-    /// Writes the bundle at `app` around `exe`, then runs `finish` on it
-    /// (sign and register). The Info.plist comes first, so the bundle is
-    /// ours before anything else is in it. When there was no bundle
-    /// before, any failure removes `app` again, so a failed first
-    /// `register` leaves nothing that a later one would refuse.
-    pub fn write_bundle(
-        app: &Path,
-        exe: &Path,
-        finish: impl FnOnce(&Path) -> Result<(), String>,
-    ) -> Result<(), String> {
+    /// What `register` does to a written bundle: sign it, register it
+    /// with LaunchServices, and make it the default handler; and, for a
+    /// rollback, unregister it.
+    pub trait Finish {
+        fn sign(&mut self, app: &Path) -> Result<(), String>;
+        fn register(&mut self, app: &Path) -> Result<(), String>;
+        fn set_default(&mut self) -> Result<(), String>;
+        fn unregister(&mut self, app: &Path) -> Result<(), String>;
+    }
+
+    /// Writes the bundle at `app` around `exe`, then signs, registers and
+    /// sets it as the handler. The Info.plist comes first, so the bundle
+    /// is ours before anything else is in it. When there was no bundle
+    /// before, any failure removes `app` again, unregistering it first
+    /// once registering was tried, so a failed first `register` leaves
+    /// nothing that a later one would refuse, and no stale registration.
+    pub fn write_bundle(app: &Path, exe: &Path, finish: &mut dyn Finish) -> Result<(), String> {
         let fresh = match bundle_at(app) {
             Bundle::Other(why) => return Err(format!("{why}; leaving it alone")),
             Bundle::Ours => false,
             Bundle::Absent | Bundle::Empty => true,
         };
-        let written = fill(app, exe).and_then(|()| finish(app));
+        let mut registered = false;
+        let written = fill(app, exe)
+            .and_then(|()| finish.sign(app))
+            .and_then(|()| {
+                registered = true;
+                finish.register(app)
+            })
+            .and_then(|()| finish.set_default());
         if written.is_err() && fresh {
+            if registered {
+                let _ = finish.unregister(app);
+            }
             let _ = std::fs::remove_dir_all(app);
         }
         written
@@ -664,7 +681,7 @@ mod macos_text {
 /// `~/Applications/Gooey.app` with LaunchServices.
 #[cfg(target_os = "macos")]
 mod bundle {
-    use super::macos_text::{BUNDLE_ID, Bundle, DOCUMENT_TYPE, bundle_at, write_bundle};
+    use super::macos_text::{BUNDLE_ID, Bundle, DOCUMENT_TYPE, Finish, bundle_at, write_bundle};
     use super::*;
     use std::path::PathBuf;
     use std::process::Command;
@@ -708,12 +725,29 @@ mod bundle {
         Ok(())
     }
 
-    pub fn register(exe: &Path) -> Result<(), String> {
-        write_bundle(&app()?, exe, |app| {
-            codesign(app)?;
-            lsregister("-f", app)?;
+    /// The real [`Finish`]: codesign and LaunchServices.
+    struct System;
+
+    impl Finish for System {
+        fn sign(&mut self, app: &Path) -> Result<(), String> {
+            codesign(app)
+        }
+
+        fn register(&mut self, app: &Path) -> Result<(), String> {
+            lsregister("-f", app)
+        }
+
+        fn set_default(&mut self) -> Result<(), String> {
             set_default_handler()
-        })
+        }
+
+        fn unregister(&mut self, app: &Path) -> Result<(), String> {
+            lsregister("-u", app)
+        }
+    }
+
+    pub fn register(exe: &Path) -> Result<(), String> {
+        write_bundle(&app()?, exe, &mut System)
     }
 
     #[allow(deprecated)] // NSWorkspace's replacement needs AppKit (Task 0 report)
@@ -876,6 +910,48 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 
+    /// A [`macos_text::Finish`] that records each step and fails the one
+    /// named.
+    struct FakeFinish {
+        fail: Option<&'static str>,
+        steps: Vec<String>,
+    }
+
+    impl FakeFinish {
+        fn new(fail: Option<&'static str>) -> FakeFinish {
+            FakeFinish {
+                fail,
+                steps: Vec::new(),
+            }
+        }
+
+        fn step(&mut self, name: &'static str, app: Option<&Path>) -> Result<(), String> {
+            // Each step sees the bundle as it is then.
+            let state = app.map(|a| format!(" {:?}", macos_text::bundle_at(a)));
+            self.steps
+                .push(format!("{name}{}", state.unwrap_or_default()));
+            match self.fail {
+                Some(f) if f == name => Err(format!("{name} failed")),
+                _ => Ok(()),
+            }
+        }
+    }
+
+    impl macos_text::Finish for FakeFinish {
+        fn sign(&mut self, app: &Path) -> Result<(), String> {
+            self.step("sign", Some(app))
+        }
+        fn register(&mut self, app: &Path) -> Result<(), String> {
+            self.step("register", Some(app))
+        }
+        fn set_default(&mut self) -> Result<(), String> {
+            self.step("set_default", None)
+        }
+        fn unregister(&mut self, app: &Path) -> Result<(), String> {
+            self.step("unregister", Some(app))
+        }
+    }
+
     #[test]
     fn a_failed_first_register_leaves_no_bundle() {
         use macos_text::{Bundle, bundle_at, write_bundle};
@@ -885,39 +961,66 @@ mod tests {
         let app = root.join("Gooey.app");
         let exe = root.join("gooey-exe");
         std::fs::write(&exe, "binary").unwrap();
-
-        // The copy fails: nothing is left behind.
         let missing = root.join("no such exe");
-        let e = write_bundle(&app, &missing, |_| Ok(())).unwrap_err();
+
+        // The copy fails: nothing ran, and nothing is left behind.
+        let mut f = FakeFinish::new(None);
+        let e = write_bundle(&app, &missing, &mut f).unwrap_err();
         assert!(e.contains("copying"), "{e}");
+        assert!(f.steps.is_empty(), "{:?}", f.steps);
         assert_eq!(bundle_at(&app), Bundle::Absent);
-        // Signing fails after the copy: the same.
-        let e = write_bundle(&app, &exe, |_| Err("codesign failed".into())).unwrap_err();
-        assert_eq!(e, "codesign failed");
+
+        // Signing fails: removed, and nothing to unregister.
+        let mut f = FakeFinish::new(Some("sign"));
+        assert_eq!(write_bundle(&app, &exe, &mut f).unwrap_err(), "sign failed");
+        assert_eq!(f.steps, ["sign Ours"]);
         assert_eq!(bundle_at(&app), Bundle::Absent);
+
+        // After lsregister -f ran (it failed, or a later step did), the
+        // rollback unregisters while the bundle is still there, then
+        // removes it.
+        for fail in ["register", "set_default"] {
+            let mut f = FakeFinish::new(Some(fail));
+            let e = write_bundle(&app, &exe, &mut f).unwrap_err();
+            assert_eq!(e, format!("{fail} failed"));
+            let want: &[&str] = if fail == "register" {
+                &["sign Ours", "register Ours", "unregister Ours"]
+            } else {
+                &[
+                    "sign Ours",
+                    "register Ours",
+                    "set_default",
+                    "unregister Ours",
+                ]
+            };
+            assert_eq!(f.steps, want);
+            assert_eq!(bundle_at(&app), Bundle::Absent);
+        }
+
         // A second register succeeds, with the plist and the copy.
-        let mut finished = false;
-        write_bundle(&app, &exe, |a| {
-            finished = a == app;
-            Ok(())
-        })
-        .unwrap();
-        assert!(finished);
+        let mut f = FakeFinish::new(None);
+        write_bundle(&app, &exe, &mut f).unwrap();
+        assert_eq!(f.steps, ["sign Ours", "register Ours", "set_default"]);
         assert_eq!(bundle_at(&app), Bundle::Ours);
         let copy = app.join("Contents/MacOS/gooey");
         assert_eq!(std::fs::read_to_string(&copy).unwrap(), "binary");
         assert!(!app.join("Contents/MacOS/.gooey.part").exists());
-        // A failure on our existing bundle keeps it.
-        let e = write_bundle(&app, &missing, |_| Ok(())).unwrap_err();
-        assert!(e.contains("copying"), "{e}");
+
+        // A failure on our existing bundle keeps it, and its registration.
+        let mut f = FakeFinish::new(Some("set_default"));
+        assert!(write_bundle(&app, &exe, &mut f).is_err());
+        assert!(!f.steps.iter().any(|s| s.starts_with("unregister")));
         assert_eq!(bundle_at(&app), Bundle::Ours);
+
         // Someone else's bundle is not touched.
         std::fs::write(
             app.join("Contents/Info.plist"),
             "<key>CFBundleIdentifier</key><string>com.example</string>",
         )
         .unwrap();
-        assert!(write_bundle(&app, &exe, |_| Ok(())).is_err());
+        let mut f = FakeFinish::new(None);
+        assert!(write_bundle(&app, &exe, &mut f).is_err());
+        assert!(f.steps.is_empty());
         assert!(app.join("Contents/MacOS/gooey").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
