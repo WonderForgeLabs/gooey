@@ -273,7 +273,10 @@ A document opened by double-click came from anywhere. Following ADR-001
 (host grants, packs ask, v0 whole-capability grants):
 
 - default: the document's own directory, read-only, mapped to `/`;
-  `COLUMNS`, `LINES`, `TERM`; nothing else;
+  `COLUMNS`, `LINES`, `TERM`, and the terminal's colour variables
+  (`COLORTERM` and the identity variables `term/color.go` reads, which
+  hold no secrets; without them a 24-bit terminal draws in 256 colours,
+  measured 2026-12-21); nothing else;
 - no process launching, no network, no secrets by default;
 - `gooey --allow-process app.gooey` (and later named environment
   profiles) from a shell is how a user grants more. The picker shows no
