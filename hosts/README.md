@@ -9,12 +9,19 @@ WASI runtime. Both are here.
 ```sh
 (cd hosts/player && OUT=$PWD/target ./build.sh)   # the player component
 export GOOEY_PLAYER_WASM=$PWD/hosts/player/target/player.wasm
+hosts/web/build.sh                                 # the Web engine's page
+export GOOEY_WEB_PAGE=$PWD/hosts/web/dist/page.html
 (cd hosts/rust && cargo build --release -p gooey)
 hosts/rust/target/release/gooey hosts/player/samples/hello.gooey
 ```
 
-The `gooey` build embeds the player and fails unless `GOOEY_PLAYER_WASM`
-is the absolute path of its `player.wasm`.
+The `gooey` build embeds the player and the page, and fails unless
+`GOOEY_PLAYER_WASM` and `GOOEY_WEB_PAGE` are the absolute paths of
+`player.wasm` and `page.html`. `hosts/web/build.sh` needs Node 24 and
+pnpm. On Linux the build also needs WebKitGTK's development files
+(`libwebkit2gtk-4.1-dev` on Debian and Ubuntu). `cargo build -p gooey
+--no-default-features` builds a console-only `gooey`, which needs
+neither the page nor WebKitGTK.
 
 `gooey` is one standalone binary. It embeds the player, a Go component
 (`hosts/player`) that exports `wasi:cli/run`, and runs it on the
