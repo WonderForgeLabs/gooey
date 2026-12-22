@@ -99,7 +99,7 @@ publishes only when the tree's JSON changed.
 | `name` | string | the element's `Name` in markup |
 | `role` | string | `gooey.SemanticsOf(c).Role`; `""` folds into its children |
 | `label` | string | semantics `Name` |
-| `value` | any | semantics `Value` (string, number, bool) |
+| `value` | any | semantics `Value` (string, number, bool); present whenever the component reports one, `""`, `false` and `0` included |
 | `states` | object | `disabled`, `checked`, `selected`, `busy` (bool), `invalid` (string) |
 | `hints` | object | semantics `Hints` |
 | `focused`, `hovered` | bool | the App's focus manager |
@@ -171,6 +171,9 @@ pub struct Gui {
     pub file: Option<PathBuf>,
     /// Some: show the picker with these engines first. None: open the window at once.
     pub picker: Option<Vec<Engine>>,
+    /// Some: skip the picker and act as if this was picked, once the file is
+    /// known (the remembered engine; on macOS the file arrives as an event).
+    pub preset: Option<Pick>,
 }
 /// Runs the process's one event loop. After a pick, `on_pick` runs on the
 /// main thread: Ok(true) opens the window in this loop, Ok(false) ends it
@@ -184,7 +187,15 @@ pub fn run(
 ) -> Result<i32>;
 ```
 
-`Result` is the crate's error type, the one `gooey-host` uses.
+`Result` is the crate's error type, the one `gooey-host` uses. Two of
+`run`'s errors are the user's to fix, not the program's: no display, and
+no document within five seconds on macOS. `run` returns them as
+`gooey_web::Usage(String)` inside that error type, and `gooey` maps a
+`Usage` to exit 2. An `Err` from `on_pick` (a console that could not
+start) is shown in the window, as a player error before the first tree
+is, and `run` then returns it: a double-clicked document has no stderr
+anyone reads. So every `--picker` path goes through `run`, a remembered
+engine as `preset`.
 
 **`gooey`** (the binary), the command line:
 
@@ -271,10 +282,16 @@ The picker's Console starts a terminal that runs
 path):
 
 - **Linux:** the first that exists of `$TERMINAL`, `x-terminal-emulator`,
-  `gnome-terminal`, `konsole`, `xterm`; `gnome-terminal -- <cmd>`, every
-  other one `-e <cmd>`.
+  `gnome-terminal`, `ptyxis`, `kgx`, `konsole`, `xterm`; by the
+  terminal's name: `gnome-terminal`, `ptyxis` and `kgx` take `-- <cmd>`;
+  `xfce4-terminal`, `mate-terminal` and `tilix` take `-x <cmd>` (their
+  `-e` takes one shell-parsed string); every other one `-e <cmd>`.
 - **Windows:** `wt.exe -- <cmd>` when `wt.exe` is on `PATH`; else `<cmd>`
   itself with `CREATE_NEW_CONSOLE`.
+- On every OS the terminal keeps its window open after a failure: when
+  `<cmd>` exits non-zero, it prints the exit code and waits for Enter
+  (`sh -c` with `read` on Linux and macOS, `cmd /c … || pause` on
+  Windows), so the error can be read. A zero exit closes it.
 - **macOS:** a script `$TMPDIR/gooey-<random>.command` (mode 0700:
   `#!/bin/sh`, `rm -- "$0"`, then `exec <cmd>`, each argument
   shell-quoted), opened with `open -a Terminal`. Terminal runs a
