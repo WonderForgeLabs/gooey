@@ -293,11 +293,6 @@ func docBody(fsys fs.FS, p string) string {
 	return expandControls(string(b))
 }
 
-// docsTabWidth is where an expanded TAB lands. Eight is the terminal's
-// own default stop, so an indented code block reads here the way it
-// reads in a pager.
-const docsTabWidth = 8
-
 // expandControls makes arbitrary file bytes safe to put in a cell.
 //
 // THIS WAS THE FIRST FEATURE IN THE TREE THAT PIPED A FILE INTO THE CELL
@@ -309,8 +304,11 @@ const docsTabWidth = 8
 //
 // The plane now draws every control as a one-column placeholder
 // (render/controls.go, #672), so nothing reaches the terminal — but a
-// TAB would show as ␉ and every CRLF line would end in ␍. This function
-// is what turns them into the tab stop and the nothing a page means.
+// TAB would show as ␉ and every CRLF line would end in ␍.
+// render.ExpandTabs, which components.Text uses too, turns them into the
+// tab stop and the nothing a page means. Its stops are render.TabWidth
+// apart, the terminal's own default, so an indented code block reads
+// here the way it reads in a pager.
 //
 // The clip added by #409 bounds the cell plane, not the hardware cursor
 // — the distinction wysiwyg.gooey's own comment spends a paragraph
@@ -321,47 +319,23 @@ const docsTabWidth = 8
 // diff-based flush considers them clean and nothing repaints them until
 // something else dirties the row.
 //
-// EVERY C0 CONTROL, not only TAB, because the same hole admits whatever
-// a future page picks up and a stray \x1b would be an escape sequence
-// rather than text. \n survives — it is the line separator everything
-// downstream splits on. \r is dropped rather than substituted so a CRLF
-// checkout does not grow a visible mark per line.
+// EVERY C0 CONTROL, not only TAB, because a page means none of them, and
+// render would draw each as its control picture (render/controls.go).
+// The ones render.ExpandTabs leaves become U+FFFD here. \n survives — it
+// is the line separator everything downstream splits on.
 //
 // Found in review of #426.
 func expandControls(s string) string {
+	s = render.ExpandTabs(s)
 	if !strings.ContainsFunc(s, isPaneControl) {
 		return s // the common case: no controls, no copy
 	}
-	var sb strings.Builder
-	sb.Grow(len(s))
-	col := 0
-	for _, r := range s {
-		switch {
-		case r == '\n':
-			sb.WriteRune(r)
-			col = 0
-		case r == '\t':
-			// To the NEXT stop, which is what a tab means. A fixed run
-			// of spaces would drift every stop after the first.
-			n := docsTabWidth - col%docsTabWidth
-			sb.WriteString(strings.Repeat(" ", n))
-			col += n
-		case r == '\r':
-			// CRLF is ordinary in a checked-out tree and means nothing
-			// to a pane that splits on \n.
-		case isPaneControl(r):
-			sb.WriteRune('�')
-			col++
-		default:
-			sb.WriteRune(r)
-			// COLUMNS, not runes. The tab stop is a column position, and
-			// counting runes would put the stops in the wrong place for
-			// any page with a wide glyph in it — the exact rune-versus-
-			// column confusion #358 exists to remove.
-			col += render.StringWidth(string(r))
+	return strings.Map(func(r rune) rune {
+		if isPaneControl(r) {
+			return '�'
 		}
-	}
-	return sb.String()
+		return r
+	}, s)
 }
 
 // isPaneControl is the set expandControls rewrites: C0 and DEL, less the

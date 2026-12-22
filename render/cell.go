@@ -91,8 +91,8 @@ func (c Cell) Width() int {
 	//
 	// Guarded on Cluster being empty as well as on the rune: a cell whose
 	// cluster is "é" holds an ASCII lead and is not what Text()
-	// returns. Control characters and DEL fall through rather than being
-	// assumed, since their width is a terminal's business.
+	// returns. Control characters and DEL fall through to StringWidth,
+	// which counts each as its one-column placeholder (controls.go).
 	if c.Cluster == "" && c.Rune >= 0x20 && c.Rune < 0x7f {
 		return 1
 	}
@@ -220,7 +220,9 @@ func (b *Buffer) SetCell(x, y int, c Cell) {
 	}
 	// A control character is drawn as its placeholder, never sent to the
 	// terminal (#672; controls.go). Before the width test, because the
-	// placeholder's width is the one the cell occupies.
+	// placeholder's width is the one the cell occupies. A cluster that
+	// holds two or more controls would be three or more columns, so it
+	// keeps its first two (drawableCell).
 	c = drawableCell(c)
 	// A WIDE RUNE OWNS TWO COLUMNS, so a write has to place both of them.
 	//

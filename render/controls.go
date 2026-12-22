@@ -24,11 +24,18 @@ import (
 // Each placeholder is one column, and the measures in width.go count a
 // control as one column so that layout reserves the cell it draws in.
 // Text that wants a tab stop or a line break has to expand or split it
-// before it reaches a cell; a raw TAB or LF in a cell is drawn as ␉ or ␊.
+// before it reaches a cell (ExpandTabs, then a split on LF); a raw TAB or
+// LF in a cell is drawn as ␉ or ␊.
 //
 // The replacement is made where a cell is written (SetCell, which Set is,
 // and SetString) so the buffer says what the screen shows, and again in
-// the emitter for a cell assigned into Cells directly.
+// the emitter for a cell assigned into Cells directly. A cell's text is
+// one cluster, but a cluster that holds controls grows a column per
+// control once they are placeholders, so neither place lets it draw
+// wider than its cell: SetCell keeps at most the first two columns, and
+// the emitter draws a cell assigned directly in the columns the buffer
+// gives it (one, or two when a Continuation follows), keeping what fits
+// and drawing U+FFFD when nothing does (fitCols).
 
 // controlPicture is the placeholder for r, and whether r is a control.
 func controlPicture(r rune) (rune, bool) {
@@ -78,15 +85,46 @@ func drawable(s string) string {
 	}, s)
 }
 
-// drawableCell is c with its rune and its cluster made drawable.
+// drawableCell is c with its rune and its cluster made drawable. A
+// cluster that the placeholders make wider than two columns keeps its
+// first two, because SetCell places a cell of one or two columns.
 func drawableCell(c Cell) Cell {
 	if p, ok := controlPicture(c.Rune); ok {
 		c.Rune = p
 	}
-	if c.Cluster != "" {
+	if c.Cluster != "" && hasControl(c.Cluster) {
 		c.Cluster = drawable(c.Cluster)
+		if StringWidth(c.Cluster) > 2 {
+			c.Cluster = fitCols(c.Cluster, 2)
+		}
 	}
 	return c
+}
+
+// fitCols is s drawn in exactly w columns: s itself when it is w wide,
+// else the clusters of s that fit, padded with spaces. When not even its
+// first cluster fits, U+FFFD (one column) stands in for it.
+func fitCols(s string, w int) string {
+	if StringWidth(s) == w {
+		return s
+	}
+	s = ClipCols(s, w)
+	if s == "" {
+		s = string(utf8.RuneError)
+	}
+	if n := w - StringWidth(s); n > 0 {
+		s += strings.Repeat(" ", n)
+	}
+	return s
+}
+
+// cellCols is the number of columns the buffer gives the cell at (x, y):
+// two when a Continuation follows it, else one.
+func cellCols(b *Buffer, x, y int) int {
+	if x+1 < b.W && b.Cells[y*b.W+x+1].Rune == Continuation {
+		return 2
+	}
+	return 1
 }
 
 // controlWidth is the width of a grapheme cluster that uniseg measured
@@ -98,4 +136,48 @@ func controlWidth(cluster string, w int) int {
 		return w
 	}
 	return utf8.RuneCountInString(cluster)
+}
+
+// TabWidth is the distance between the tab stops ExpandTabs expands to,
+// in columns: a terminal's own default.
+const TabWidth = 8
+
+// ExpandTabs is s with each TAB expanded to spaces up to the next tab
+// stop and each CR dropped: text that is drawn as lines split on LF, such
+// as a file or a command's output.
+//
+// The stops are every TabWidth COLUMNS from the start of each line,
+// counted as StringWidth counts them, so a wide glyph moves the stop the
+// way it moves a terminal's cursor. A CR is dropped so that a CRLF line
+// does not end in ␍. Every other control is left in place, for the cell
+// plane to draw as its placeholder. It returns s itself, with no copy,
+// when s holds no TAB and no CR.
+func ExpandTabs(s string) string {
+	if !strings.ContainsAny(s, "\t\r") {
+		return s
+	}
+	var sb strings.Builder
+	sb.Grow(len(s))
+	col := 0
+	for {
+		i := strings.IndexAny(s, "\t\r\n")
+		if i < 0 {
+			sb.WriteString(s)
+			return sb.String()
+		}
+		sb.WriteString(s[:i])
+		col += StringWidth(s[:i])
+		switch s[i] {
+		case '\t':
+			// To the NEXT stop. A fixed run of spaces would move every
+			// stop after the first.
+			n := TabWidth - col%TabWidth
+			sb.WriteString(strings.Repeat(" ", n))
+			col += n
+		case '\n':
+			sb.WriteByte('\n')
+			col = 0
+		}
+		s = s[i+1:]
+	}
 }

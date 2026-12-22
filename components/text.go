@@ -17,8 +17,17 @@ type Text struct {
 	Style   *prop.Property[render.Style]
 }
 
+// lines is the content as the rows it draws: each TAB expanded to its
+// next stop and each CR dropped (render.ExpandTabs), then split on LF.
+// A Text shows files and command output, which hold both, and the cell
+// plane would draw them as ␉ and ␍ (render/controls.go). Measure and
+// Render share it, so layout reserves the columns Render fills.
+func (t *Text) lines() []string {
+	return strings.Split(render.ExpandTabs(getStr(t.Content)), "\n")
+}
+
 func (t *Text) Measure(avail gooey.Size) gooey.Size {
-	lines := strings.Split(getStr(t.Content), "\n")
+	lines := t.lines()
 	w := 0
 	for _, l := range lines {
 		// DISPLAY COLUMNS, not runes. A rune count under-reports any line
@@ -35,7 +44,7 @@ func (t *Text) Measure(avail gooey.Size) gooey.Size {
 
 func (t *Text) Render(f *gooey.Frame) {
 	style := getSty(t.Style)
-	for i, line := range strings.Split(getStr(t.Content), "\n") {
+	for i, line := range t.lines() {
 		if i >= t.Bounds().H {
 			break
 		}

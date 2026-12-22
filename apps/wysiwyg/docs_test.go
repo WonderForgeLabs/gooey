@@ -485,9 +485,13 @@ func TestADocsPageMayHoldAWideGlyph(t *testing.T) {
 // stop, and drew the rest of the line OUTSIDE the pane. The clip bounds
 // the cell plane, not the hardware cursor.
 //
-// render now draws a control as its control picture (#672), so a TAB
-// that expandControls missed reaches the plane as ␉ rather than as
-// itself. The loop below rejects both.
+// render now draws a control as its control picture (#672), and a C1
+// control as U+FFFD. TAB and CR are expanded by render.ExpandTabs, which
+// expandControls and the pane's components.Text both call, so either one
+// keeps ␉ and ␍ off this plane. The other C0 controls are expandControls'
+// alone, and one it misses reaches the plane as its picture. The loop
+// below rejects a raw control and any control picture the page does not
+// quote: a page may quote one, and this fixture does.
 //
 // Worse than a smear: the buffer believes those far columns were never
 // written, so the diff-based flush treats them as clean and nothing
@@ -500,10 +504,10 @@ func TestADocsPageMayHoldAWideGlyph(t *testing.T) {
 func TestNoControlCharacterFromADocsPageReachesTheCellPlane(t *testing.T) {
 	fsys := fakeDocs()
 	// A tab-indented Go block, exactly as docs/learn/01-first-app.md
-	// writes one, plus a control that is not a tab and a CRLF line.
-	fsys["tabs.md"] = &fstest.MapFile{
-		Data: []byte("# Tabs\n\tcontext\n\tfmt\nbell\x07here\r\n"),
-	}
+	// writes one, plus a control that is not a tab, a CRLF line, a C1
+	// control and a line that quotes a control picture.
+	const page = "# Tabs\n\tcontext\n\tfmt\nbell\x07here\r\nnext\u0085line\nquote ␛ here\n"
+	fsys["tabs.md"] = &fstest.MapFile{Data: []byte(page)}
 	ed, c := docsPage(t, fsys)
 	ed.activitySel.Set(4)
 	c.Frame()
@@ -526,25 +530,36 @@ func TestNoControlCharacterFromADocsPageReachesTheCellPlane(t *testing.T) {
 			if r == render.Continuation {
 				continue
 			}
-			if (r < 0x20 && r != 0) || r == 0x7f {
+			if (r < 0x20 && r != 0) || (r >= 0x7f && r < 0xa0) {
 				t.Fatalf("cell (%d,%d) holds control character %q. A docs page put "+
 					"it on the plane past render's own replacement "+
 					"(render/controls.go), so the buffer no longer says what the "+
 					"terminal shows", x, y, r)
 			}
-			if r >= 0x2400 && r <= 0x2421 {
+			if r >= 0x2400 && r <= 0x2421 && !strings.ContainsRune(page, r) {
 				t.Fatalf("cell (%d,%d) holds %q, the control picture render draws "+
-					"for a control it is handed. expandControls let a control "+
-					"through, so the page shows the picture where it means a tab "+
-					"stop or nothing", x, y, r)
+					"for a control it is handed, and the page does not quote it. "+
+					"expandControls let a control through, so the page shows the "+
+					"picture where it means a tab stop or nothing", x, y, r)
 			}
 		}
 	}
 
 	// AND THE TEXT SURVIVED THE REWRITE, or the loop above passes against
 	// an expandControls that simply dropped everything it could not name.
-	if !onScreen(f, "context") {
-		t.Error("the tab-indented word is not on the plane; expanding a TAB " +
-			"must keep the text it was indenting")
+	if !onScreen(f, "        context") {
+		t.Error("the tab-indented word is not on the plane at its tab stop; " +
+			"expanding a TAB must keep the text it was indenting")
+	}
+	if !onScreen(f, "bell\ufffdhere") || onScreen(f, "here\ufffd") {
+		t.Error("BEL is not drawn as U+FFFD, or the CR of a CRLF line was drawn")
+	}
+	// A C1 control is U+FFFD on the plane, never the raw rune.
+	if !onScreen(f, "next\ufffdline") {
+		t.Error("the C1 control is not drawn as U+FFFD")
+	}
+	// The picture a page quotes is text, and reaches the plane as written.
+	if !onScreen(f, "quote ␛ here") {
+		t.Error("the quoted control picture did not reach the plane")
 	}
 }
