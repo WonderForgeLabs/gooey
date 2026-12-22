@@ -491,8 +491,11 @@ register every native pack, so the static prefixes in §6.1 cover the
 rest). For each `wasm` entry it then calls `packs.load(id, source,
 digest)` (or, for an `Id` this run already loaded with the same `Source` and
 `Digest`, reuses its functions without a `load`) and registers a markup
-provider for `Id`: a value provider when
-any function lists `value`, a handler provider when any lists `event`. A
+provider for `Id`: always both a value provider and a handler provider,
+so a site in either position reaches the pack's own rules (a function
+that lists only the other position gets §6.2's player message; an
+unlisted function goes to `check` and gets `unknown-function`), never
+markup's host-facing "no registered provider" error (Ruling 10). A
 call site runs `packs.check` at load; a value site becomes a
 `prop.NewComputed` that reads every argument and runs `packs.call`; an
 event site becomes a command that does the same when the event fires and
@@ -906,12 +909,22 @@ type Host interface {
 // run, as first declared, for Context.LoadedPackages. A nil h loads
 // nothing.
 func Register(h Host, dir string, decls []markup.PackageDecl) (map[string]markup.PackageDecl, error)
+
+// Forget revokes every provider Register registered, so the next
+// document starts with only the natives (load.Document's step (a));
+// Register calls it first too.
+func Forget()
 ```
 
 - **Source.** `Source` is relative to the document's directory; the
   player passes `path.Join(path.Dir(name), Source)` and the host resolves
   that against `/`. They differ for a document below the root
   (`/sub/page.gooey`).
+- **Text that reaches a terminal.** Pack results drawn into cells are
+  made safe by the renderer (gooey#672). Every message built from pack or
+  host text that the player writes outside the renderer (load errors,
+  call failures, its stderr) escapes C0 controls, DEL and C1 controls
+  as `\xNN` / `\u00NN` first.
 - **Arguments.** Each argument is sent as §4 says,
   `strings.ToValidUTF8(Arg.String(), "\uFFFD")`.
 - **The wasip1 `Host`** over the generated `gooey_host_packs` binding is
