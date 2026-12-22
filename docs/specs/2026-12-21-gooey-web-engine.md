@@ -150,6 +150,7 @@ the rule binds the first one that does.
 {"keys": {"text": "abc"}}
 {"keys": {"gestures": ["tab", "shift+tab", "enter", "ctrl+n"]}}
 {"click": {"x": 12, "y": 3}}
+{"paste": {"text": "two\nlines"}}
 {"close": {}}
 ```
 
@@ -158,7 +159,12 @@ the rule binds the first one that does.
   printable character the user types is sent as `text`; a named or
   modified key as a gesture, in `input.ParseGesture`'s syntax: the
   modifiers `ctrl+`, `alt+` and `shift+`, and the key names of
-  `input/key.go` `keyNames`. A paste is sent as `keys.text`.
+  `input/key.go` `keyNames`.
+- `paste` carries the clipboard's plain text. The player hands it to the
+  App as one `input.PasteOf(input.PasteEvent{Text: …})`, exactly what a
+  terminal's bracketed paste delivers: it reaches only the focused
+  component's paste handling (a single-line field keeps one line), never
+  key bindings, so a pasted newline or tab is not an Enter or a Tab.
 - `click` is a left press and release at a cell of the App's layout; the
   page computes it from the node's `bounds` (the middle of the element, or
   the same fraction along a bar, as `spike/side-by-side` `web.html`
