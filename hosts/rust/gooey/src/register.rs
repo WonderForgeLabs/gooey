@@ -490,6 +490,8 @@ mod registry {
 /// The app bundle's `Info.plist` on macOS.
 #[cfg(any(test, target_os = "macos"))]
 mod macos_text {
+    use std::path::Path;
+
     pub const BUNDLE_ID: &str = "io.wonderforge.gooey";
     pub const DOCUMENT_TYPE: &str = "io.wonderforge.gooey.document";
 
@@ -604,12 +606,65 @@ mod macos_text {
             Err(e) => Bundle::Other(format!("cannot read {}: {e}", plist.display())),
         }
     }
+
+    /// Writes the bundle at `app` around `exe`, then runs `finish` on it
+    /// (sign and register). The Info.plist comes first, so the bundle is
+    /// ours before anything else is in it. When there was no bundle
+    /// before, any failure removes `app` again, so a failed first
+    /// `register` leaves nothing that a later one would refuse.
+    pub fn write_bundle(
+        app: &Path,
+        exe: &Path,
+        finish: impl FnOnce(&Path) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let fresh = match bundle_at(app) {
+            Bundle::Other(why) => return Err(format!("{why}; leaving it alone")),
+            Bundle::Ours => false,
+            Bundle::Absent | Bundle::Empty => true,
+        };
+        let written = fill(app, exe).and_then(|()| finish(app));
+        if written.is_err() && fresh {
+            let _ = std::fs::remove_dir_all(app);
+        }
+        written
+    }
+
+    fn fill(app: &Path, exe: &Path) -> Result<(), String> {
+        let contents = app.join("Contents");
+        let macos = contents.join("MacOS");
+        std::fs::create_dir_all(&macos)
+            .map_err(|e| format!("creating {}: {e}", macos.display()))?;
+        let plist = contents.join("Info.plist");
+        std::fs::write(&plist, info_plist())
+            .map_err(|e| format!("writing {}: {e}", plist.display()))?;
+        let target = macos.join("gooey");
+        let same = match (exe.canonicalize(), target.canonicalize()) {
+            (Ok(a), Ok(b)) => a == b,
+            _ => false,
+        };
+        // `gooey register` run from the bundle itself has nothing to copy.
+        if same {
+            return Ok(());
+        }
+        // A copy beside it, then a rename: a running copy keeps its file.
+        let part = macos.join(".gooey.part");
+        let copied = std::fs::copy(exe, &part).and_then(|_| std::fs::rename(&part, &target));
+        if let Err(e) = copied {
+            let _ = std::fs::remove_file(&part);
+            return Err(format!(
+                "copying {} to {}: {e}",
+                exe.display(),
+                target.display()
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// `~/Applications/Gooey.app` with LaunchServices.
 #[cfg(target_os = "macos")]
 mod bundle {
-    use super::macos_text::{BUNDLE_ID, Bundle, DOCUMENT_TYPE, bundle_at, info_plist};
+    use super::macos_text::{BUNDLE_ID, Bundle, DOCUMENT_TYPE, bundle_at, write_bundle};
     use super::*;
     use std::path::PathBuf;
     use std::process::Command;
@@ -654,38 +709,11 @@ mod bundle {
     }
 
     pub fn register(exe: &Path) -> Result<(), String> {
-        let app = app()?;
-        if let Bundle::Other(why) = bundle_at(&app) {
-            return Err(format!("{why}; leaving it alone"));
-        }
-        let macos = app.join("Contents").join("MacOS");
-        std::fs::create_dir_all(&macos)
-            .map_err(|e| format!("creating {}: {e}", macos.display()))?;
-        let target = macos.join("gooey");
-        let same = match (exe.canonicalize(), target.canonicalize()) {
-            (Ok(a), Ok(b)) => a == b,
-            _ => false,
-        };
-        // `gooey register` run from the bundle itself has nothing to copy.
-        if !same {
-            // A copy beside it, then a rename: a running copy keeps its file.
-            let part = macos.join(".gooey.part");
-            let copied = std::fs::copy(exe, &part).and_then(|_| std::fs::rename(&part, &target));
-            if let Err(e) = copied {
-                let _ = std::fs::remove_file(&part);
-                return Err(format!(
-                    "copying {} to {}: {e}",
-                    exe.display(),
-                    target.display()
-                ));
-            }
-        }
-        let plist = app.join("Contents").join("Info.plist");
-        std::fs::write(&plist, info_plist())
-            .map_err(|e| format!("writing {}: {e}", plist.display()))?;
-        codesign(&app)?;
-        lsregister("-f", &app)?;
-        set_default_handler()
+        write_bundle(&app()?, exe, |app| {
+            codesign(app)?;
+            lsregister("-f", app)?;
+            set_default_handler()
+        })
     }
 
     #[allow(deprecated)] // NSWorkspace's replacement needs AppKit (Task 0 report)
@@ -845,6 +873,52 @@ mod tests {
         std::fs::remove_dir_all(&app).unwrap();
         std::fs::write(&app, "x").unwrap();
         assert!(matches!(bundle_at(&app), Bundle::Other(_)));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_failed_first_register_leaves_no_bundle() {
+        use macos_text::{Bundle, bundle_at, write_bundle};
+        let root = std::env::temp_dir().join(format!("gooey-bundle-w-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let app = root.join("Gooey.app");
+        let exe = root.join("gooey-exe");
+        std::fs::write(&exe, "binary").unwrap();
+
+        // The copy fails: nothing is left behind.
+        let missing = root.join("no such exe");
+        let e = write_bundle(&app, &missing, |_| Ok(())).unwrap_err();
+        assert!(e.contains("copying"), "{e}");
+        assert_eq!(bundle_at(&app), Bundle::Absent);
+        // Signing fails after the copy: the same.
+        let e = write_bundle(&app, &exe, |_| Err("codesign failed".into())).unwrap_err();
+        assert_eq!(e, "codesign failed");
+        assert_eq!(bundle_at(&app), Bundle::Absent);
+        // A second register succeeds, with the plist and the copy.
+        let mut finished = false;
+        write_bundle(&app, &exe, |a| {
+            finished = a == app;
+            Ok(())
+        })
+        .unwrap();
+        assert!(finished);
+        assert_eq!(bundle_at(&app), Bundle::Ours);
+        let copy = app.join("Contents/MacOS/gooey");
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), "binary");
+        assert!(!app.join("Contents/MacOS/.gooey.part").exists());
+        // A failure on our existing bundle keeps it.
+        let e = write_bundle(&app, &missing, |_| Ok(())).unwrap_err();
+        assert!(e.contains("copying"), "{e}");
+        assert_eq!(bundle_at(&app), Bundle::Ours);
+        // Someone else's bundle is not touched.
+        std::fs::write(
+            app.join("Contents/Info.plist"),
+            "<key>CFBundleIdentifier</key><string>com.example</string>",
+        )
+        .unwrap();
+        assert!(write_bundle(&app, &exe, |_| Ok(())).is_err());
+        assert!(app.join("Contents/MacOS/gooey").exists());
         std::fs::remove_dir_all(&root).unwrap();
     }
 

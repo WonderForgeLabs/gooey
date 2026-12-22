@@ -364,3 +364,19 @@ fn allow_process_is_for_the_console_engine_only() {
     let err = String::from_utf8_lossy(&out.stderr);
     assert!(err.contains("console engine only"), "{err}");
 }
+
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_argument_is_a_usage_error() {
+    use std::os::unix::ffi::OsStrExt;
+    let out = Command::new(env!("CARGO_BIN_EXE_gooey"))
+        .arg("--check")
+        .arg(std::ffi::OsStr::from_bytes(b"doc\xff.gooey"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("not valid UTF-8"), "{err}");
+    assert!(!err.contains("panicked"), "{err}");
+}

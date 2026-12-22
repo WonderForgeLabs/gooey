@@ -46,14 +46,17 @@ mod imp {
     pub fn console(exe: &Path, file: &Path) -> io::Result<()> {
         let terminal = std::env::var_os("TERMINAL");
         let path = std::env::var_os("PATH");
-        let mut note = |n: String| eprintln!("gooey: {n}");
-        let Some(argv) =
-            super::linux::terminal_argv(terminal.as_deref(), path.as_deref(), exe, file, &mut note)
-        else {
+        let mut notes = Vec::new();
+        let mut note = |n: String| {
+            eprintln!("gooey: {n}");
+            notes.push(n);
+        };
+        let argv =
+            super::linux::terminal_argv(terminal.as_deref(), path.as_deref(), exe, file, &mut note);
+        let Some(argv) = argv else {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                "no terminal found: install one of x-terminal-emulator, gnome-terminal, ptyxis, \
-                 kgx, konsole or xterm",
+                super::linux::no_terminal(&notes),
             ));
         };
         Command::new(&argv[0])
@@ -88,12 +91,39 @@ mod linux {
     /// shell-parsed string and run a hostile file name as shell.
     pub fn command_flag(terminal: &Path) -> Option<&'static str> {
         let name = terminal.file_name().and_then(OsStr::to_str)?;
-        Some(match name {
-            "gnome-terminal" | "ptyxis" | "kgx" => "--",
-            "xfce4-terminal" | "mate-terminal" | "tilix" => "-x",
-            "x-terminal-emulator" | "konsole" | "xterm" => "-e",
-            _ => return None,
-        })
+        KNOWN
+            .iter()
+            .find(|(n, _)| *n == name)
+            .map(|(_, flag)| *flag)
+    }
+
+    /// Every terminal gooey can pass a file to, with the flag before the
+    /// command.
+    const KNOWN: &[(&str, &str)] = &[
+        ("gnome-terminal", "--"),
+        ("ptyxis", "--"),
+        ("kgx", "--"),
+        ("xfce4-terminal", "-x"),
+        ("mate-terminal", "-x"),
+        ("tilix", "-x"),
+        ("x-terminal-emulator", "-e"),
+        ("konsole", "-e"),
+        ("xterm", "-e"),
+    ];
+
+    /// The error when no terminal is found: every terminal gooey knows,
+    /// then the `notes` [`terminal_argv`] gave (a skipped `$TERMINAL`).
+    pub fn no_terminal(notes: &[String]) -> String {
+        let names: Vec<&str> = KNOWN.iter().map(|(n, _)| *n).collect();
+        let mut msg = format!(
+            "no terminal found: install one of {}, or set $TERMINAL to one of them",
+            names.join(", ")
+        );
+        for n in notes {
+            msg.push_str("; ");
+            msg.push_str(n);
+        }
+        msg
     }
 
     /// The command line that opens a terminal running `exe file` through
@@ -213,20 +243,37 @@ mod imp {
     use std::os::windows::process::CommandExt;
     use std::path::Path;
     use std::process::Command;
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, SetStdHandle,
+    };
     use windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE;
 
     pub fn console(exe: &Path, file: &Path) -> io::Result<()> {
         let root = std::env::var_os("SystemRoot")
             .ok_or_else(|| io::Error::other("SystemRoot is not set, so cmd.exe is not found"))?;
         let cmd = super::windows::Console::new(Path::new(&root), exe, file);
-        // No Stdio: with the standard handles null, the child gets its new
-        // console's.
-        Command::new(&cmd.program)
+        let mut command = Command::new(&cmd.program);
+        command
             .raw_arg(cmd.line)
             .envs(cmd.env)
-            .creation_flags(CREATE_NEW_CONSOLE)
-            .spawn()
-            .map(drop)
+            .creation_flags(CREATE_NEW_CONSOLE);
+        // No Stdio, and null standard handles for the spawn: std then sets
+        // no STARTF_USESTDHANDLES, and the child gets its new console's
+        // handles, even when this process shares a shell's console (whose
+        // handles it would otherwise pass on, leaving the window blank).
+        // The shell's handles come back once the child has started.
+        let stds = [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE];
+        // SAFETY: GetStdHandle and SetStdHandle take any of the three ids;
+        // null is "none", and each saved handle is put back unchanged.
+        let saved = stds.map(|std| unsafe { GetStdHandle(std) });
+        for std in stds {
+            unsafe { SetStdHandle(std, std::ptr::null_mut()) };
+        }
+        let spawned = command.spawn();
+        for (std, handle) in stds.into_iter().zip(saved) {
+            unsafe { SetStdHandle(std, handle) };
+        }
+        spawned.map(drop)
     }
 }
 
@@ -643,6 +690,34 @@ mod tests {
                 let path = Path::new("/usr/bin").join(name);
                 assert_eq!(command_flag(&path), flag, "{}", path.display());
             }
+        }
+
+        #[test]
+        fn no_terminal_names_every_known_one_and_the_notes() {
+            use super::super::linux::no_terminal;
+            let msg = no_terminal(&[]);
+            for name in [
+                "gnome-terminal",
+                "ptyxis",
+                "kgx",
+                "xfce4-terminal",
+                "mate-terminal",
+                "tilix",
+                "x-terminal-emulator",
+                "konsole",
+                "xterm",
+            ] {
+                assert!(msg.contains(name), "{name}: {msg}");
+            }
+            let d = bin("noterm", &[]);
+            let (argv, notes) = argv_noted(Some("kitty"), &d);
+            assert!(argv.is_none());
+            let msg = no_terminal(&notes);
+            assert!(
+                msg.contains("$TERMINAL (kitty)") && msg.contains("skipped"),
+                "{msg}"
+            );
+            std::fs::remove_dir_all(&d).unwrap();
         }
 
         #[test]

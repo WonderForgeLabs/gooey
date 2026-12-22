@@ -27,17 +27,33 @@ static PAGE: &str = include_str!(env!("GOOEY_WEB_PAGE"));
 const USAGE_EXIT: u8 = 2;
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
     // An unknown executable path reads as outside an app bundle; the path
     // matters only to a bare launch on macOS.
     let exe = std::env::current_exe().unwrap_or_default();
-    match args::command(&argv, &exe, cfg!(target_os = "macos")).and_then(go) {
+    let cmd = utf8_args(std::env::args_os().skip(1))
+        .and_then(|argv| args::command(&argv, &exe, cfg!(target_os = "macos")));
+    match cmd.and_then(go) {
         Ok(code) => ExitCode::from(code),
         Err(usage) => {
             say(&format!("gooey: {usage}"));
             ExitCode::from(USAGE_EXIT)
         }
     }
+}
+
+/// The arguments as text. One that is not valid UTF-8 is a usage error
+/// rather than a panic: the player names documents by UTF-8 paths.
+fn utf8_args(argv: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Vec<String>, Usage> {
+    argv.into_iter()
+        .map(|a| {
+            a.into_string().map_err(|a| {
+                Usage(format!(
+                    "{} is not valid UTF-8; gooey takes only UTF-8 paths and arguments",
+                    a.to_string_lossy()
+                ))
+            })
+        })
+        .collect()
 }
 
 /// Shows one of gooey's own messages: on stderr, or in a message box once
@@ -384,6 +400,23 @@ fn report<E: std::fmt::Display>(result: Result<i32, E>) -> u8 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn utf8_args_pass_and_others_are_usage() {
+        let ok = utf8_args(["--check".into(), "größe doc.gooey".into()]);
+        assert_eq!(
+            ok,
+            Ok(vec!["--check".to_string(), "größe doc.gooey".into()])
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let bad = std::ffi::OsString::from_vec(b"doc\xff.gooey".to_vec());
+            let e = utf8_args([bad]).unwrap_err();
+            assert!(e.0.contains("not valid UTF-8"), "{e}");
+            assert!(e.0.contains("doc\u{fffd}.gooey"), "{e}");
+        }
+    }
 
     #[test]
     fn view_env_is_fixed() {
