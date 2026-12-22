@@ -171,6 +171,9 @@ pub struct Gui {
     pub file: Option<PathBuf>,
     /// Some: show the picker with these engines first. None: open the window at once.
     pub picker: Option<Vec<Engine>>,
+    /// Some: skip the picker and act as if this was picked, once the file is
+    /// known (the remembered engine; on macOS the file arrives as an event).
+    pub preset: Option<Pick>,
 }
 /// Runs the process's one event loop. After a pick, `on_pick` runs on the
 /// main thread: Ok(true) opens the window in this loop, Ok(false) ends it
@@ -275,6 +278,10 @@ path):
   other one `-e <cmd>`.
 - **Windows:** `wt.exe -- <cmd>` when `wt.exe` is on `PATH`; else `<cmd>`
   itself with `CREATE_NEW_CONSOLE`.
+- On every OS the terminal keeps its window open after a failure: when
+  `<cmd>` exits non-zero, it prints the exit code and waits for Enter
+  (`sh -c` with `read` on Linux and macOS, `cmd /c … || pause` on
+  Windows), so the error can be read. A zero exit closes it.
 - **macOS:** a script `$TMPDIR/gooey-<random>.command` (mode 0700:
   `#!/bin/sh`, `rm -- "$0"`, then `exec <cmd>`, each argument
   shell-quoted), opened with `open -a Terminal`. Terminal runs a
