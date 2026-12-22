@@ -498,7 +498,12 @@ fn pack_engine() -> wasmtime::Result<Engine> {
         .wasm_function_references(false)
         .wasm_threads(false)
         .wasm_stack_switching(false)
+        // These two keep `task.return`, `stream.*`, `future.*` and
+        // `error-context.*` from compiling, so `other_string_encoding` need
+        // not read their string options. Turning either on means extending
+        // that scan.
         .wasm_component_model_async(false)
+        .wasm_component_model_error_context(false)
         .wasm_memory64(false);
     Engine::new(&config)
 }
@@ -1222,6 +1227,10 @@ fn is_hostcall_fuel(e: &wasmtime::Error) -> bool {
 
 /// The first string encoding other than `utf8` that a `canon lift` or
 /// `canon lower` in `bytes` names, nested components and modules included.
+/// The other intrinsics with string options (`task.return`, `stream.*`,
+/// `future.*`, `error-context.*`) are not read: [`pack_engine`] turns
+/// component-model async off, so a component that uses one fails to
+/// compile. Turning async or error-context on means reading them here too.
 fn other_string_encoding(bytes: &[u8]) -> wasmparser::Result<Option<&'static str>> {
     use wasmparser::{CanonicalFunction, CanonicalOption, Payload};
     for payload in wasmparser::Parser::new(0).parse_all(bytes) {

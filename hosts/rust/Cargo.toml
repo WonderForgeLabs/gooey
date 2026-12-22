@@ -13,9 +13,10 @@ serde_json = "1"
 sha2 = "0.10"
 signal-hook = "0.3"
 tokio = { version = "1", features = ["sync"] }
-# wasmparser and wat: the versions wasmtime 52 locks.
-wasmparser = { version = "0.264", default-features = false, features = ["std", "component-model"] }
+# wasmparser and wat are pinned exactly: each must equal the version
+# wasmtime locks in Cargo.lock, so no second copy comes in with a bump.
+wasmparser = { version = "=0.264.0", default-features = false, features = ["std", "component-model"] }
 wasmtime = "52"
 wasmtime-wasi = "52"
 wasmtime-wasi-io = "52"
-wat = "1.264"
+wat = "=1.264.0"

@@ -571,9 +571,13 @@ fn a_sleeping_call_does_not_wait() {
         let r = s.call("Sleep", &[]);
         let _ = done.send((r, start.elapsed()));
     });
-    let (r, took) = got
-        .recv_timeout(Duration::from_secs(10))
-        .unwrap_or_else(|_| panic!("Sleep blocked: the clock shadow did not apply"));
+    let (r, took) = match got.recv_timeout(Duration::from_secs(10)) {
+        Ok(got) => got,
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("the Sleep call panicked"),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            panic!("Sleep blocked: the clock shadow did not apply")
+        }
+    };
     same(r, Err(CallFailure::OutOfFuel));
     assert!(took < Duration::from_secs(1), "Sleep took {took:?}");
 }
@@ -748,6 +752,26 @@ fn a_component_with_other_string_encodings_is_refused() {
                 "p.wasm uses {encoding} strings; a pack must use utf8"
             ))),
         );
+    }
+}
+
+/// `task.return` takes a string option too, but the scan reads only `canon
+/// lift` and `canon lower`: the pack engine, with component-model async
+/// off, refuses the intrinsic when it compiles (`pack_engine`).
+#[test]
+fn a_component_using_an_async_string_intrinsic_is_refused() {
+    let wat = r#"(component
+      (core module $mem (memory (export "memory") 1))
+      (core instance $mi (instantiate $mem))
+      (core func $ret (canon task.return (result string)
+        (memory (core memory $mi "memory")) string-encoding=utf16)))"#;
+    let mut s = setup_bytes(&wat::parse_str(wat).unwrap(), PackPolicy::default());
+    match s.load("fx") {
+        Err(LoadError::Invalid(m)) => assert!(
+            m.starts_with("p.wasm is not a WebAssembly component: "),
+            "{m}"
+        ),
+        other => panic!("want invalid, got {other:?}"),
     }
 }
 
