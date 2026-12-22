@@ -10,7 +10,7 @@ mod launch;
 mod register;
 
 use std::io::{IsTerminal, Write};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::process::ExitCode;
 
 use args::{Cmd, Engine, USAGE, Usage};
@@ -34,10 +34,21 @@ fn main() -> ExitCode {
     match args::command(&argv, &exe, cfg!(target_os = "macos")).and_then(go) {
         Ok(code) => ExitCode::from(code),
         Err(usage) => {
-            eprintln!("gooey: {usage}");
+            say(&format!("gooey: {usage}"));
             ExitCode::from(USAGE_EXIT)
         }
     }
+}
+
+/// Shows one of gooey's own messages: on stderr, or in a message box once
+/// a Windows `--picker` has released Explorer's console.
+fn say(msg: &str) {
+    #[cfg(windows)]
+    if launch::console_freed() {
+        launch::message_box(msg);
+        return;
+    }
+    eprintln!("{msg}");
 }
 
 /// Runs the command and returns the exit code; a `Usage` is exit 2.
@@ -89,9 +100,18 @@ fn console(file: &Path, allow_process: bool) -> Result<u8, Usage> {
         Some(g) => (Some(g.processes), Some(g.stdin)),
         None => (None, None),
     };
+    let mut env = vec![
+        ("COLUMNS".into(), cols.to_string()),
+        ("LINES".into(), rows.to_string()),
+        (
+            "TERM".into(),
+            std::env::var("TERM").unwrap_or_else(|_| "xterm-256color".into()),
+        ),
+    ];
+    env.extend(terminal::color_env(|k| std::env::var(k).ok()));
     let opts = PlayerOptions {
         args: vec!["gooey".into(), guest],
-        env: player_env(cols, rows),
+        env,
         dir,
         processes,
         view: None,
@@ -118,21 +138,6 @@ fn console(file: &Path, allow_process: bool) -> Result<u8, Usage> {
     drop(raw);
     let _ = std::io::stderr().write_all(&err.contents());
     Ok(report(result))
-}
-
-/// The player's environment: its screen size, the terminal type, and the
-/// variables it chooses a colour depth by.
-fn player_env(cols: u16, rows: u16) -> Vec<(String, String)> {
-    let mut env = vec![
-        ("COLUMNS".into(), cols.to_string()),
-        ("LINES".into(), rows.to_string()),
-        (
-            "TERM".into(),
-            std::env::var("TERM").unwrap_or_else(|_| "xterm-256color".into()),
-        ),
-    ];
-    env.extend(terminal::color_env(|k| std::env::var(k).ok()));
-    env
 }
 
 /// `settings --forget`.
@@ -178,91 +183,95 @@ fn registration(_on: bool) -> Result<u8, Usage> {
     ))
 }
 
+/// The player's environment in a window, exactly: none of this process's
+/// variables pass, so a run from a shell and a double-click draw alike.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+fn view_env() -> Vec<(String, String)> {
+    [
+        ("COLUMNS", "120"),
+        ("LINES", "40"),
+        ("TERM", "xterm-256color"),
+        ("COLORTERM", "truecolor"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.into(), v.into()))
+    .collect()
+}
+
+/// The message of a window player's non-zero exit: the tail of its
+/// stderr, decoded lossily, or the code when it wrote nothing.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+fn play_error(code: i32, tail: &[u8]) -> String {
+    let text = String::from_utf8_lossy(tail);
+    let text = text.trim();
+    if text.is_empty() {
+        format!("the document exited with code {code}")
+    } else {
+        text.to_string()
+    }
+}
+
+/// `file` as an absolute path, without touching the file system: a
+/// document that cannot be opened is the window's error to show.
+#[cfg(feature = "gui")]
+fn absolute(file: &Path) -> Result<std::path::PathBuf, Usage> {
+    std::path::absolute(file).map_err(|e| Usage(format!("cannot open {}: {e}", file.display())))
+}
+
 /// `--engine web`: the document in a window.
 #[cfg(feature = "gui")]
 fn web(file: &Path) -> Result<u8, Usage> {
-    // A missing document is a usage error here, before any window.
-    args::document(file)?;
-    desktop()?;
     gui(gooey_web::Gui {
         page: PAGE,
         file: Some(absolute(file)?),
         picker: None,
+        preset: None,
     })
 }
 
-/// `file` as an absolute path, for a process that starts elsewhere.
-#[cfg(feature = "gui")]
-fn absolute(file: &Path) -> Result<PathBuf, Usage> {
-    std::path::absolute(file).map_err(|e| Usage(format!("cannot open {}: {e}", file.display())))
-}
-
-/// Refuses a window where there is no desktop to show it on.
-#[cfg(feature = "gui")]
-fn desktop() -> Result<(), Usage> {
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let set = |k: &str| std::env::var_os(k).is_some_and(|v| !v.is_empty());
-        if !set("DISPLAY") && !set("WAYLAND_DISPLAY") {
-            return Err(Usage(
-                "there is no desktop to open a window on (neither DISPLAY nor WAYLAND_DISPLAY \
-                 is set); run the document in this terminal with --engine console"
-                    .into(),
-            ));
-        }
-    }
-    Ok(())
-}
-
-/// `--picker`: the remembered engine, else the engine picker; then a
-/// terminal for Console, or the window for Web.
+/// `--picker`: always through the event loop, so its errors show in the
+/// window. The remembered engine is the preset (not saved again); else
+/// the picker asks.
 #[cfg(feature = "gui")]
 fn picker(file: Option<&Path>) -> Result<u8, Usage> {
-    use gooey_web::Engine as Offered;
-    #[cfg(windows)]
-    launch::free_explorer_console();
     let file = file.map(absolute).transpose()?;
     let remembered = engine::config_dir().as_deref().and_then(engine::load);
-    let picker = match (remembered, &file) {
-        (Some(Engine::Console), Some(file)) => return Ok(console_window(file)),
-        (Some(Engine::Web), _) => None,
-        // No document yet (macOS hands it over in the loop), so the
-        // terminal cannot start before the loop: the picker, offering
-        // the remembered engine only.
-        (Some(Engine::Console), None) => Some(vec![Offered::Console]),
-        (None, _) => Some(vec![Offered::Console, Offered::Web]),
-    };
-    gui(gooey_web::Gui {
-        page: PAGE,
-        file,
-        picker,
-    })
+    let gui_args = picker_gui(file, remembered);
+    // From here on Explorer's console is gone, and gooey's own messages
+    // show in message boxes.
+    #[cfg(windows)]
+    launch::free_explorer_console();
+    gui(gui_args)
 }
 
-/// Starts a terminal running this executable on `file`: 0, or 1 with the
-/// reason on stderr.
+/// The event loop's arguments for `--picker`.
 #[cfg(feature = "gui")]
-fn console_window(file: &Path) -> u8 {
-    match std::env::current_exe().and_then(|exe| launch::console(&exe, file)) {
-        Ok(()) => 0,
-        Err(e) => {
-            eprintln!("gooey: starting a terminal for {}: {e}", file.display());
-            1
-        }
+fn picker_gui(file: Option<std::path::PathBuf>, remembered: Option<Engine>) -> gooey_web::Gui {
+    use gooey_web::{Engine as Offered, Pick};
+    gooey_web::Gui {
+        page: PAGE,
+        file,
+        picker: Some(vec![Offered::Console, Offered::Web]),
+        preset: remembered.map(|engine| Pick {
+            engine: match engine {
+                Engine::Console => Offered::Console,
+                Engine::Web => Offered::Web,
+            },
+            always: false,
+        }),
     }
 }
 
-/// Runs the event loop: the picker, the window, or both. The window's
-/// player runs the document in view mode on a fixed 120 x 40 screen with
-/// no terminal: its input comes from the window, and its cells go
-/// nowhere.
+/// Runs the event loop: the picker, the window, or both. A pick of
+/// Console starts a terminal (Surface 6); the window's player runs the
+/// document in view mode.
 #[cfg(feature = "gui")]
 fn gui(gui: gooey_web::Gui) -> Result<u8, Usage> {
     use gooey_web::{Engine as Picked, Pick};
     use std::sync::Arc;
 
     let config = engine::config_dir();
-    let on_pick = move |file: &Path, pick: &Pick| {
+    let on_pick = move |file: &Path, pick: &Pick| -> wasmtime::Result<bool> {
         if pick.always
             && let Some(config) = &config
         {
@@ -271,53 +280,57 @@ fn gui(gui: gooey_web::Gui) -> Result<u8, Usage> {
                 Picked::Web => Engine::Web,
             };
             if let Err(e) = engine::save(config, engine) {
-                eprintln!(
+                say(&format!(
                     "gooey: remembering the engine in {}: {e}",
                     engine::file(config).display()
-                );
+                ));
             }
         }
         match pick.engine {
             Picked::Web => Ok(true),
             Picked::Console => {
                 let exe = std::env::current_exe()?;
-                launch::console(&exe, &std::path::absolute(file)?)?;
+                launch::console(&exe, file).map_err(|e| {
+                    wasmtime::Error::msg(format!("starting a terminal for {}: {e}", file.display()))
+                })?;
                 Ok(false)
             }
         }
     };
-    let play = |file: &Path, view: Arc<dyn gooey_host::View>| {
-        let (dir, guest) = args::document(file).map_err(|u| std::io::Error::other(u.0))?;
-        let err = MemoryOutputPipe::new(1 << 20);
+    let play = |file: &Path, view: Arc<dyn gooey_host::View>| -> wasmtime::Result<i32> {
+        let (dir, guest) = args::document(file).map_err(|u| wasmtime::Error::msg(u.0))?;
+        let (stderr, tail) = terminal::stderr_with_tail(16 * 1024);
         let opts = PlayerOptions {
             args: vec!["gooey".into(), "--view".into(), guest],
-            env: player_env(120, 40),
+            env: view_env(),
             dir,
             processes: None,
             view: Some(view),
             stdin: Some(terminal::no_input()),
             stdout: Some(terminal::no_output()),
-            stderr: Some(Box::new(err.clone())),
+            stderr: Some(stderr),
         };
-        let result = run_player(PLAYER, opts);
-        let text = err.contents();
-        let _ = std::io::stderr().write_all(&text);
-        match result {
-            // A load or runtime error: the player's own words, for the
-            // window to show.
-            Ok(code) if code != 0 && !text.is_empty() => {
-                let text = String::from_utf8_lossy(&text);
-                Err(std::io::Error::other(text.trim_end().to_string()).into())
-            }
-            other => other,
+        match run_player(PLAYER, opts)? {
+            0 => Ok(0),
+            code => Err(wasmtime::Error::msg(play_error(code, &tail.contents()))),
         }
     };
-    match gooey_web::run(gui, on_pick, play) {
+    gui_exit(gooey_web::run(gui, on_pick, play))
+}
+
+/// The exit for what `gooey_web::run` returned: a `gooey_web::Usage` is
+/// exit 2 (through [`Usage`]); any other error is shown and is 1.
+#[cfg(feature = "gui")]
+fn gui_exit(result: wasmtime::Result<i32>) -> Result<u8, Usage> {
+    match result {
         Ok(code) => Ok(u8::try_from(code).unwrap_or(1)),
-        Err(e) => {
-            eprintln!("gooey: {e:#}");
-            Ok(1)
-        }
+        Err(e) => match e.downcast_ref::<gooey_web::Usage>() {
+            Some(usage) => Err(Usage(usage.to_string())),
+            None => {
+                say(&format!("gooey: {e:#}"));
+                Ok(1)
+            }
+        },
     }
 }
 
@@ -339,7 +352,7 @@ fn no_gui(what: &str) -> Usage {
     ))
 }
 
-fn check_options(dir: PathBuf, guest: String) -> PlayerOptions {
+fn check_options(dir: std::path::PathBuf, guest: String) -> PlayerOptions {
     PlayerOptions {
         args: vec!["gooey".into(), "--check".into(), guest],
         env: Vec::new(),
@@ -365,5 +378,90 @@ fn report<E: std::fmt::Display>(result: Result<i32, E>) -> u8 {
             eprintln!("gooey: {e:#}");
             1
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn view_env_is_fixed() {
+        let env = view_env();
+        let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (&k[..], &v[..])).collect();
+        assert_eq!(
+            pairs,
+            [
+                ("COLUMNS", "120"),
+                ("LINES", "40"),
+                ("TERM", "xterm-256color"),
+                ("COLORTERM", "truecolor"),
+            ]
+        );
+    }
+
+    #[test]
+    fn play_error_carries_the_stderr_tail() {
+        assert_eq!(
+            play_error(1, b"gooey: open /a.gooey: no such file\n"),
+            "gooey: open /a.gooey: no such file"
+        );
+        // Bytes that are not UTF-8 are decoded lossily, not dropped.
+        assert_eq!(play_error(1, b"bad \xff byte"), "bad \u{fffd} byte");
+        assert_eq!(play_error(3, b""), "the document exited with code 3");
+        assert_eq!(play_error(3, b" \n"), "the document exited with code 3");
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn only_a_gooey_web_usage_is_exit_2() {
+        let usage = gooey_web::Usage("no display".into());
+        assert_eq!(gui_exit(Err(usage.into())), Err(Usage("no display".into())));
+        let other = wasmtime::Error::msg("the webview failed");
+        assert_eq!(gui_exit(Err(other)), Ok(1));
+        assert_eq!(gui_exit(Ok(0)), Ok(0));
+        assert_eq!(gui_exit(Ok(3)), Ok(3));
+        assert_eq!(gui_exit(Ok(-1)), Ok(1));
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn a_remembered_engine_is_the_preset_with_the_full_picker() {
+        use gooey_web::{Engine as Offered, Pick};
+        let all = Some(vec![Offered::Console, Offered::Web]);
+        // macOS: no file yet, Console remembered.
+        let gui = picker_gui(None, Some(Engine::Console));
+        assert_eq!(gui.file, None);
+        assert_eq!(gui.picker, all);
+        assert_eq!(
+            gui.preset,
+            Some(Pick {
+                engine: Offered::Console,
+                always: false
+            })
+        );
+        let doc = std::path::PathBuf::from("/home/zoë/my doc.gooey");
+        let gui = picker_gui(Some(doc.clone()), Some(Engine::Web));
+        assert_eq!(gui.file, Some(doc.clone()));
+        assert_eq!(gui.picker, all);
+        assert_eq!(
+            gui.preset,
+            Some(Pick {
+                engine: Offered::Web,
+                always: false
+            })
+        );
+        // Nothing remembered: the picker asks.
+        let gui = picker_gui(Some(doc), None);
+        assert_eq!(gui.picker, all);
+        assert_eq!(gui.preset, None);
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn a_window_file_is_made_absolute_without_the_file_system() {
+        let abs = absolute(Path::new("no such dir/größe doc.gooey")).unwrap();
+        assert!(abs.is_absolute());
+        assert!(abs.ends_with("no such dir/größe doc.gooey"));
     }
 }

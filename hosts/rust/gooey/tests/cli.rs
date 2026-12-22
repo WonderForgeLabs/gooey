@@ -317,22 +317,6 @@ fn recorder(bin: &std::path::Path, name: &str, out: &std::path::Path) {
     std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
-#[cfg(all(feature = "gui", target_os = "linux"))]
-#[test]
-fn engine_web_without_a_desktop_names_console() {
-    let out = Command::new(env!("CARGO_BIN_EXE_gooey"))
-        .args(["--engine", "web", HELLO])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .env_remove("DISPLAY")
-        .env_remove("WAYLAND_DISPLAY")
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
-    assert_eq!(out.status.code(), Some(2));
-    let err = String::from_utf8_lossy(&out.stderr);
-    assert!(err.contains("--engine console"), "{err}");
-}
-
 /// `register` twice, then `unregister` twice, through the binary, with
 /// the desktop's tools faked on `PATH`.
 #[cfg(all(feature = "gui", target_os = "linux"))]
@@ -373,46 +357,10 @@ fn register_and_unregister_on_linux() {
     assert!(!home.0.join("data/mime/packages/gooey.xml").exists());
 }
 
-/// `--picker` with Console remembered starts the terminal at once, with
-/// this executable and the document's absolute path, spaces and all.
-#[cfg(all(feature = "gui", target_os = "linux"))]
 #[test]
-fn picker_with_console_remembered_starts_a_terminal() {
-    let home = Scratch::new("picker");
-    let config = home.0.join("config").join("gooey");
-    std::fs::create_dir_all(&config).unwrap();
-    std::fs::write(config.join("engine"), "console\n").unwrap();
-    let docs = home.0.join("my docs");
-    std::fs::create_dir_all(&docs).unwrap();
-    let doc = docs.join("größe doc.gooey");
-    std::fs::write(&doc, "<Gooey/>").unwrap();
-    let bin = home.0.join("bin");
-    let log = home.0.join("log");
-    recorder(&bin, "fake-term", &log);
-    let out = Command::new(env!("CARGO_BIN_EXE_gooey"))
-        .args(["--picker", "größe doc.gooey"])
-        .current_dir(&docs)
-        .env("XDG_CONFIG_HOME", home.0.join("config"))
-        .env("TERMINAL", bin.join("fake-term"))
-        .stdin(Stdio::null())
-        .output()
-        .unwrap();
+fn allow_process_is_for_the_console_engine_only() {
+    let out = gooey(&["--engine", "web", "--allow-process", HELLO]);
+    assert_eq!(out.status.code(), Some(2));
     let err = String::from_utf8_lossy(&out.stderr);
-    assert_eq!(out.status.code(), Some(0), "{err}");
-    // The terminal runs on after gooey exits.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-    let logged = loop {
-        let logged = std::fs::read_to_string(&log).unwrap_or_default();
-        if logged.ends_with('\n') || std::time::Instant::now() > deadline {
-            break logged;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(50));
-    };
-    let exe = std::path::Path::new(env!("CARGO_BIN_EXE_gooey"))
-        .canonicalize()
-        .unwrap();
-    assert_eq!(
-        logged,
-        format!("fake-term [-e] [{}] [{}]\n", exe.display(), doc.display())
-    );
+    assert!(err.contains("console engine only"), "{err}");
 }

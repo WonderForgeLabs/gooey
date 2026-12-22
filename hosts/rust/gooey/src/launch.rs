@@ -1,9 +1,11 @@
 //! The console engine from a double-click: a terminal that runs
-//! `<gooey> FILE.gooey` (`docs/specs/2026-12-21-gooey-web-engine.md`,
-//! Surface 6). Each platform's command is built by a plain function, so
-//! every one is tested on Linux.
-// The console-only build (no `gui`) registers nothing and starts no
-// terminal, but keeps this code and its tests.
+//! `<gooey> <file>` and stays open when that run fails
+//! (`docs/specs/2026-12-21-gooey-web-engine.md`, Surface 6), and on
+//! Windows the console Explorer gives `--picker` (Surface 4). Each
+//! platform's command is built by a plain function, so every one is tested
+//! on Linux.
+// The console-only build (no `gui`) starts no terminal, but keeps this
+// code and its tests.
 #![cfg_attr(not(feature = "gui"), allow(dead_code))]
 
 use std::io;
@@ -15,6 +17,26 @@ pub fn console(exe: &Path, file: &Path) -> io::Result<()> {
     imp::console(exe, file)
 }
 
+/// The shell text that keeps a terminal open after a failed run.
+#[cfg(any(test, unix))]
+mod sh {
+    macro_rules! after {
+        () => {
+            r#"c=$?; [ $c -eq 0 ] || { printf '\ngooey exited with code %s. Press Enter to close.\n' "$c"; read _; }; exit $c"#
+        };
+    }
+
+    /// After a command: on a non-zero exit, say so and wait for Enter;
+    /// then exit with the command's code. The macOS script's tail.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub const AFTER: &str = after!();
+
+    /// `sh -c HOLD exe file`: runs `exe file`, the paths as positional
+    /// arguments, never parsed as shell text, then [`AFTER`]. Linux's.
+    #[cfg_attr(not(all(unix, not(target_os = "macos"))), allow(dead_code))]
+    pub const HOLD: &str = concat!(r#""$0" "$1"; "#, after!());
+}
+
 #[cfg(all(unix, not(target_os = "macos")))]
 mod imp {
     use std::io;
@@ -24,12 +46,14 @@ mod imp {
     pub fn console(exe: &Path, file: &Path) -> io::Result<()> {
         let terminal = std::env::var_os("TERMINAL");
         let path = std::env::var_os("PATH");
+        let mut note = |n: String| eprintln!("gooey: {n}");
         let Some(argv) =
-            super::linux::terminal_argv(terminal.as_deref(), path.as_deref(), exe, file)
+            super::linux::terminal_argv(terminal.as_deref(), path.as_deref(), exe, file, &mut note)
         else {
             return Err(io::Error::new(
                 io::ErrorKind::NotFound,
-                "no terminal found: set $TERMINAL, or install x-terminal-emulator, gnome-terminal, konsole or xterm",
+                "no terminal found: install one of x-terminal-emulator, gnome-terminal, ptyxis, \
+                 kgx, konsole or xterm",
             ));
         };
         Command::new(&argv[0])
@@ -50,31 +74,61 @@ mod linux {
     use std::path::{Path, PathBuf};
 
     /// The terminals tried after `$TERMINAL`, in order.
-    pub const TERMINALS: &[&str] = &["x-terminal-emulator", "gnome-terminal", "konsole", "xterm"];
+    pub const TERMINALS: &[&str] = &[
+        "x-terminal-emulator",
+        "gnome-terminal",
+        "ptyxis",
+        "kgx",
+        "konsole",
+        "xterm",
+    ];
 
-    /// The command line that opens a terminal running `exe file`: the
-    /// first that exists of `terminal` (`$TERMINAL`) and [`TERMINALS`] on
-    /// `path`. gnome-terminal takes the command after `--`, every other
-    /// after `-e`. None: no terminal is installed.
+    /// What comes before the command, by the terminal's base name; None
+    /// for a terminal not in the table, whose `-e` might take one
+    /// shell-parsed string and run a hostile file name as shell.
+    pub fn command_flag(terminal: &Path) -> Option<&'static str> {
+        let name = terminal.file_name().and_then(OsStr::to_str)?;
+        Some(match name {
+            "gnome-terminal" | "ptyxis" | "kgx" => "--",
+            "xfce4-terminal" | "mate-terminal" | "tilix" => "-x",
+            "x-terminal-emulator" | "konsole" | "xterm" => "-e",
+            _ => return None,
+        })
+    }
+
+    /// The command line that opens a terminal running `exe file` through
+    /// [`super::sh::HOLD`]: the first that exists of `terminal`
+    /// (`$TERMINAL`, used only when [`command_flag`] knows it; else
+    /// skipped with a `note`) and [`TERMINALS`] on `path`. None: no
+    /// terminal is installed.
     pub fn terminal_argv(
         terminal: Option<&OsStr>,
         path: Option<&OsStr>,
         exe: &Path,
         file: &Path,
+        note: &mut dyn FnMut(String),
     ) -> Option<Vec<OsString>> {
+        let terminal = terminal.filter(|t| !t.is_empty()).filter(|t| {
+            let known = command_flag(Path::new(t)).is_some();
+            if !known {
+                note(format!(
+                    "$TERMINAL ({}) is not a terminal gooey knows how to pass a file to; skipped",
+                    Path::new(t).display()
+                ));
+            }
+            known
+        });
         let found = terminal
-            .filter(|t| !t.is_empty())
             .into_iter()
             .chain(TERMINALS.iter().map(OsStr::new))
             .find_map(|t| find(t, path))?;
-        let flag = if found.file_name().is_some_and(|n| n == "gnome-terminal") {
-            "--"
-        } else {
-            "-e"
-        };
+        let flag = command_flag(&found)?;
         Some(vec![
             found.into_os_string(),
             flag.into(),
+            "sh".into(),
+            "-c".into(),
+            super::sh::HOLD.into(),
             exe.into(),
             file.into(),
         ])
@@ -97,19 +151,60 @@ mod linux {
     }
 }
 
+/// Whether [`free_explorer_console`] released this process's console.
+#[cfg(windows)]
+static FREED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// Releases the console Explorer gave this process, which started it as
 /// a console program; one shared with a shell (more than this process
-/// attached) stays.
+/// attached) stays. The three standard handles are then null: a child
+/// started with them inherited, and no explicit `Stdio`, gets no
+/// `STARTF_USESTDHANDLES`, so a `CREATE_NEW_CONSOLE` child gets its own
+/// console's handles; and writes to them go nowhere.
 #[cfg(windows)]
 pub fn free_explorer_console() {
-    use windows_sys::Win32::System::Console::{FreeConsole, GetConsoleProcessList};
+    use windows_sys::Win32::System::Console::{
+        FreeConsole, GetConsoleProcessList, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+        SetStdHandle,
+    };
     let mut ids = [0u32; 2];
     // SAFETY: ids holds two process ids; the call writes at most that.
     let attached = unsafe { GetConsoleProcessList(ids.as_mut_ptr(), ids.len() as u32) };
-    if attached == 1 {
-        // SAFETY: this process has a console, and nothing holds its handles.
-        unsafe { FreeConsole() };
+    if attached != 1 {
+        return;
     }
+    // SAFETY: the console is this process's alone; a null standard handle
+    // is "none".
+    unsafe {
+        FreeConsole();
+        for std in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+            SetStdHandle(std, std::ptr::null_mut());
+        }
+    }
+    FREED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+/// Whether gooey's own messages must go to [`message_box`].
+#[cfg(windows)]
+pub fn console_freed() -> bool {
+    FREED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+/// `msg` in an error message box captioned Gooey.
+#[cfg(windows)]
+pub fn message_box(msg: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONERROR, MB_OK, MessageBoxW};
+    let wide = |s: &str| -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() };
+    let (text, caption) = (wide(msg), wide("Gooey"));
+    // SAFETY: both strings are NUL-terminated; no owner window.
+    unsafe {
+        MessageBoxW(
+            std::ptr::null_mut(),
+            text.as_ptr(),
+            caption.as_ptr(),
+            MB_OK | MB_ICONERROR,
+        )
+    };
 }
 
 #[cfg(windows)]
@@ -121,35 +216,49 @@ mod imp {
     use windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE;
 
     pub fn console(exe: &Path, file: &Path) -> io::Result<()> {
-        if let (Some(wt), Some(exe_s), Some(file_s)) = (wt(), exe.to_str(), file.to_str()) {
-            return Command::new(wt)
-                .args(super::windows::wt_args(exe_s, file_s))
-                .spawn()
-                .map(drop);
-        }
-        Command::new(exe)
-            .arg(file)
+        let root = std::env::var_os("SystemRoot")
+            .ok_or_else(|| io::Error::other("SystemRoot is not set, so cmd.exe is not found"))?;
+        let cmd = super::windows::Console::new(Path::new(&root), exe, file);
+        // No Stdio: with the standard handles null, the child gets its new
+        // console's.
+        Command::new(&cmd.program)
+            .raw_arg(cmd.line)
+            .envs(cmd.env)
             .creation_flags(CREATE_NEW_CONSOLE)
             .spawn()
             .map(drop)
-    }
-
-    /// `wt.exe` on `PATH`. Windows Terminal's is an app execution alias,
-    /// a reparse point that only `symlink_metadata` opens.
-    fn wt() -> Option<std::path::PathBuf> {
-        std::env::split_paths(&std::env::var_os("PATH")?)
-            .map(|dir| dir.join("wt.exe"))
-            .find(|p| std::fs::symlink_metadata(p).is_ok())
     }
 }
 
 #[cfg(any(test, windows))]
 mod windows {
-    /// `wt.exe`'s arguments for a new tab running `exe file`. wt reads
-    /// `;` as the end of a command, so a `;` in either is `\;`.
-    pub fn wt_args(exe: &str, file: &str) -> [String; 3] {
-        let esc = |s: &str| s.replace(';', r"\;");
-        ["--".into(), esc(exe), esc(file)]
+    use std::ffi::OsString;
+    use std::path::{Path, PathBuf};
+
+    /// `cmd.exe`'s command line: `/d` skips AutoRun, `/s` strips exactly
+    /// the outer quotes, and delayed expansion (`/v:on`, `!VAR!`) puts the
+    /// paths in after the line is parsed, without processing them again,
+    /// so a path holding `!`, `^`, `%` or `&` stays itself. On a non-zero
+    /// exit it says so and waits for a key.
+    pub const LINE: &str = r#"/d /v:on /s /c ""!GOOEY_EXE!" "!GOOEY_FILE!" || (echo gooey exited with code !errorlevel!. & pause)""#;
+
+    /// How the console run starts: `cmd.exe` by absolute path (a bare
+    /// name would be searched for in gooey's own directory first), the
+    /// fixed [`LINE`], and the paths only in the environment.
+    pub struct Console {
+        pub program: PathBuf,
+        pub line: &'static str,
+        pub env: [(&'static str, OsString); 2],
+    }
+
+    impl Console {
+        pub fn new(system_root: &Path, exe: &Path, file: &Path) -> Console {
+            Console {
+                program: system_root.join("System32").join("cmd.exe"),
+                line: LINE,
+                env: [("GOOEY_EXE", exe.into()), ("GOOEY_FILE", file.into())],
+            }
+        }
     }
 }
 
@@ -172,7 +281,10 @@ mod imp {
         };
         let text = super::macos::command_script(&utf8(exe)?, &utf8(file)?);
         let (script, mut out) = create()?;
-        out.write_all(text.as_bytes())?;
+        if let Err(e) = out.write_all(text.as_bytes()) {
+            let _ = std::fs::remove_file(&script);
+            return Err(e);
+        }
         drop(out);
         let status = Command::new("open")
             .args(["-a", "Terminal"])
@@ -219,13 +331,14 @@ mod macos {
         format!("'{}'", s.replace('\'', r"'\''"))
     }
 
-    /// The `.command` script Terminal runs: it removes itself, then
-    /// becomes `exe file`.
+    /// The `.command` script Terminal runs: it removes itself, runs
+    /// `exe file`, and on a non-zero exit says so and waits for Enter.
     pub fn command_script(exe: &str, file: &str) -> String {
         format!(
-            "#!/bin/sh\nrm -- \"$0\"\nexec {} {}\n",
+            "#!/bin/sh\nrm -- \"$0\"\n{} {}; {}\n",
             sh_quote(exe),
-            sh_quote(file)
+            sh_quote(file),
+            super::sh::AFTER
         )
     }
 }
@@ -247,11 +360,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn windows_terminal_escapes_semicolons() {
+    fn windows_console_command_line() {
+        let exe = Path::new(r"C:\Program Files\Gooey\gooey.exe");
+        let file = Path::new(r"C:\Users\zoë\50% off! ^caret & co.gooey");
+        let cmd = windows::Console::new(Path::new(r"C:\Windows"), exe, file);
         assert_eq!(
-            windows::wt_args(r"C:\My Apps\gooey.exe", r"C:\docs\a;b.gooey"),
-            ["--", r"C:\My Apps\gooey.exe", r"C:\docs\a\;b.gooey"]
+            cmd.program,
+            Path::new(r"C:\Windows").join("System32").join("cmd.exe")
         );
+        assert_eq!(
+            cmd.line,
+            r#"/d /v:on /s /c ""!GOOEY_EXE!" "!GOOEY_FILE!" || (echo gooey exited with code !errorlevel!. & pause)""#
+        );
+        // The paths travel only as variables, unchanged, never in the line.
+        assert_eq!(
+            cmd.env,
+            [("GOOEY_EXE", exe.into()), ("GOOEY_FILE", file.into())]
+        );
+        assert!(!cmd.line.contains("zoë"));
     }
 
     #[test]
@@ -262,46 +388,115 @@ mod tests {
         );
         assert_eq!(
             script,
-            "#!/bin/sh\nrm -- \"$0\"\nexec '/Users/zoë/Applications/Gooey.app/Contents/MacOS/gooey' '/Users/zoë/My Docs/it'\\''s $HOME.gooey'\n"
+            concat!(
+                "#!/bin/sh\n",
+                "rm -- \"$0\"\n",
+                "'/Users/zoë/Applications/Gooey.app/Contents/MacOS/gooey' '/Users/zoë/My Docs/it'\\''s $HOME.gooey'; ",
+                "c=$?; [ $c -eq 0 ] || { printf '\\ngooey exited with code %s. Press Enter to close.\\n' \"$c\"; read _; }; exit $c\n",
+            )
         );
     }
+
+    /// A program in a fresh directory that writes each argument in
+    /// brackets to `args` there, then exits with `code`.
+    #[cfg(unix)]
+    fn program(name: &str, code: i32) -> (std::path::PathBuf, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("gooey-launch-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let prog = dir.join("my prog");
+        std::fs::write(
+            &prog,
+            format!(
+                "#!/bin/sh\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done > '{}'\nexit {code}\n",
+                dir.join("args").display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        (dir, prog)
+    }
+
+    /// A file name that a shell would take apart.
+    #[cfg(unix)]
+    const AWKWARD: &str = "/tmp/it's a \"doc\" $(echo x) `x`.gooey";
 
     /// The script, run by `sh`: it is gone afterwards, and the program
     /// got the file as one argument, unchanged.
     #[cfg(unix)]
     #[test]
     fn macos_command_script_runs_under_sh() {
-        use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("gooey-launch-{}-sh", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let out = dir.join("args");
-        let prog = dir.join("my prog");
+        let (dir, prog) = program("script", 0);
+        let script = dir.join("gooey-test.command");
         std::fs::write(
-            &prog,
-            format!(
-                "#!/bin/sh\nfor a in \"$@\"; do printf '[%s]' \"$a\"; done > '{}'\n",
-                out.display()
-            ),
+            &script,
+            macos::command_script(prog.to_str().unwrap(), AWKWARD),
         )
         .unwrap();
-        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let file = "/tmp/it's a \"doc\" $HOME `x`.gooey";
-        let script = dir.join("gooey-test.command");
-        std::fs::write(&script, macos::command_script(prog.to_str().unwrap(), file)).unwrap();
-        let status = std::process::Command::new("sh")
+        let out = std::process::Command::new("sh")
             .arg(&script)
-            .status()
+            .stdin(std::process::Stdio::null())
+            .output()
             .unwrap();
-        assert!(status.success());
+        assert!(out.status.success());
+        assert!(out.stdout.is_empty(), "{:?}", out.stdout);
         assert!(!script.exists(), "the script did not remove itself");
-        assert_eq!(std::fs::read_to_string(&out).unwrap(), format!("[{file}]"));
+        let args = std::fs::read_to_string(dir.join("args")).unwrap();
+        assert_eq!(args, format!("[{AWKWARD}]"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// `sh -c HOLD prog file`, as a terminal runs it: a zero exit ends at
+    /// once and says nothing; a non-zero one prints its code and waits
+    /// for Enter, then exits with that code.
+    #[cfg(unix)]
+    #[test]
+    fn a_failed_console_run_waits_for_enter() {
+        use std::io::Write;
+        use std::process::{Command, Stdio};
+        use std::time::{Duration, Instant};
+        let hold = |prog: &Path| {
+            Command::new("sh")
+                .args(["-c", sh::HOLD])
+                .arg(prog)
+                .arg(AWKWARD)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .spawn()
+                .unwrap()
+        };
+
+        let (dir, prog) = program("ok", 0);
+        // stdin stays open: a read would block, and none happens.
+        let out = hold(&prog).wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(0));
+        assert!(out.stdout.is_empty(), "{:?}", out.stdout);
+        let args = std::fs::read_to_string(dir.join("args")).unwrap();
+        assert_eq!(args, format!("[{AWKWARD}]"));
+        std::fs::remove_dir_all(&dir).unwrap();
+
+        let (dir, prog) = program("fail", 3);
+        let mut child = hold(&prog);
+        let start = Instant::now();
+        while start.elapsed() < Duration::from_millis(500) {
+            assert!(child.try_wait().unwrap().is_none(), "ended without Enter");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        child.stdin.take().unwrap().write_all(b"\n").unwrap();
+        let out = child.wait_with_output().unwrap();
+        assert_eq!(out.status.code(), Some(3));
+        assert_eq!(
+            String::from_utf8_lossy(&out.stdout),
+            "\ngooey exited with code 3. Press Enter to close.\n"
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[cfg(unix)]
     mod terminals {
-        use super::super::linux::{TERMINALS, terminal_argv};
+        use super::super::linux::{TERMINALS, command_flag, terminal_argv};
+        use super::super::sh::HOLD;
         use std::ffi::{OsStr, OsString};
         use std::os::unix::fs::PermissionsExt;
         use std::path::{Path, PathBuf};
@@ -320,13 +515,21 @@ mod tests {
             d
         }
 
-        fn argv(terminal: Option<&str>, bin: &Path) -> Option<Vec<OsString>> {
-            terminal_argv(
+        /// The argument list, and the notes it gave.
+        fn argv_noted(terminal: Option<&str>, bin: &Path) -> (Option<Vec<OsString>>, Vec<String>) {
+            let mut notes = Vec::new();
+            let argv = terminal_argv(
                 terminal.map(OsStr::new),
                 Some(bin.as_os_str()),
                 Path::new("/opt/my apps/gooey"),
                 Path::new("/home/zoë/my doc.gooey"),
-            )
+                &mut |n| notes.push(n),
+            );
+            (argv, notes)
+        }
+
+        fn argv(terminal: Option<&str>, bin: &Path) -> Option<Vec<OsString>> {
+            argv_noted(terminal, bin).0
         }
 
         fn chosen(terminal: Option<&str>, bin: &Path) -> Option<String> {
@@ -341,34 +544,64 @@ mod tests {
 
         #[test]
         fn terminal_choice_order() {
-            let all: Vec<&str> = std::iter::once("myterm")
+            assert_eq!(
+                TERMINALS,
+                [
+                    "x-terminal-emulator",
+                    "gnome-terminal",
+                    "ptyxis",
+                    "kgx",
+                    "konsole",
+                    "xterm"
+                ]
+            );
+            let all: Vec<&str> = std::iter::once("tilix")
                 .chain(TERMINALS.iter().copied())
                 .collect();
             // Remove the first choice each time: the next one is chosen.
             for (i, want) in all.iter().enumerate() {
                 let d = bin(&format!("order{i}"), &all[i..]);
-                assert_eq!(chosen(Some("myterm"), &d).as_deref(), Some(*want));
+                assert_eq!(chosen(Some("tilix"), &d).as_deref(), Some(*want));
                 std::fs::remove_dir_all(&d).unwrap();
             }
             let d = bin("none", &[]);
-            assert_eq!(chosen(Some("myterm"), &d), None);
+            assert_eq!(chosen(Some("tilix"), &d), None);
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+
+        #[test]
+        fn unknown_terminal_is_skipped() {
+            let d = bin("unknown", &["xterm", "kitty"]);
+            let kitty = d.join("kitty");
+            for terminal in ["kitty", kitty.to_str().unwrap()] {
+                let (argv, notes) = argv_noted(Some(terminal), &d);
+                assert_eq!(Path::new(&argv.unwrap()[0]), d.join("xterm"), "{terminal}");
+                assert_eq!(notes.len(), 1, "{notes:?}");
+                assert!(notes[0].contains("skipped"), "{notes:?}");
+            }
+            // Unset or empty: no note.
+            for terminal in [None, Some("")] {
+                let (argv, notes) = argv_noted(terminal, &d);
+                assert!(argv.is_some());
+                assert!(notes.is_empty(), "{notes:?}");
+            }
             std::fs::remove_dir_all(&d).unwrap();
         }
 
         #[test]
         fn terminal_env_may_be_a_path_and_may_be_missing() {
-            let d = bin("env", &["xterm", "kitty"]);
-            let kitty = d.join("kitty");
-            assert_eq!(
-                argv(kitty.to_str(), &d).unwrap()[0],
-                kitty.clone().into_os_string()
-            );
-            assert_eq!(chosen(Some("nosuchterm"), &d).as_deref(), Some("xterm"));
-            assert_eq!(chosen(Some(""), &d).as_deref(), Some("xterm"));
-            assert_eq!(chosen(None, &d).as_deref(), Some("xterm"));
+            let d = bin("env", &["xterm", "xfce4-terminal"]);
+            let xfce = d.join("xfce4-terminal");
+            let argv = argv(xfce.to_str(), &d).unwrap();
+            assert_eq!(argv[0], xfce.clone().into_os_string());
+            assert_eq!(argv[1], "-x");
+            // Known but not installed: the next one, with no note.
+            let (argv, notes) = argv_noted(Some("tilix"), &d);
+            assert_eq!(Path::new(&argv.unwrap()[0]), d.join("xterm"));
+            assert!(notes.is_empty(), "{notes:?}");
             // Not executable: not a terminal.
-            std::fs::set_permissions(&kitty, std::fs::Permissions::from_mode(0o644)).unwrap();
-            assert_eq!(chosen(Some("kitty"), &d).as_deref(), Some("xterm"));
+            std::fs::set_permissions(&xfce, std::fs::Permissions::from_mode(0o644)).unwrap();
+            assert_eq!(chosen(xfce.to_str(), &d).as_deref(), Some("xterm"));
             std::fs::remove_dir_all(&d).unwrap();
         }
 
@@ -379,6 +612,9 @@ mod tests {
             let want = |flag: &str| -> Vec<OsString> {
                 vec![
                     flag.into(),
+                    "sh".into(),
+                    "-c".into(),
+                    HOLD.into(),
                     "/opt/my apps/gooey".into(),
                     "/home/zoë/my doc.gooey".into(),
                 ]
@@ -386,6 +622,35 @@ mod tests {
             assert_eq!(tail(argv(None, &d).unwrap()), want("--"));
             assert_eq!(tail(argv(Some("xterm"), &d).unwrap()), want("-e"));
             std::fs::remove_dir_all(&d).unwrap();
+        }
+
+        #[test]
+        fn each_terminal_gets_its_flag() {
+            for (name, flag) in [
+                ("gnome-terminal", Some("--")),
+                ("ptyxis", Some("--")),
+                ("kgx", Some("--")),
+                ("xfce4-terminal", Some("-x")),
+                ("mate-terminal", Some("-x")),
+                ("tilix", Some("-x")),
+                ("x-terminal-emulator", Some("-e")),
+                ("konsole", Some("-e")),
+                ("xterm", Some("-e")),
+                ("alacritty", None),
+                ("kitty", None),
+            ] {
+                assert_eq!(command_flag(Path::new(name)), flag, "{name}");
+                let path = Path::new("/usr/bin").join(name);
+                assert_eq!(command_flag(&path), flag, "{}", path.display());
+            }
+        }
+
+        #[test]
+        fn hold_is_the_spec_text() {
+            assert_eq!(
+                HOLD,
+                r#""$0" "$1"; c=$?; [ $c -eq 0 ] || { printf '\ngooey exited with code %s. Press Enter to close.\n' "$c"; read _; }; exit $c"#
+            );
         }
     }
 }

@@ -13,3 +13,12 @@ tao.workspace = true
 # gooey-host's does.
 wasmtime.workspace = true
 wry.workspace = true
+
+# The WebView2 data directory, %LOCALAPPDATA%\gooey\WebView2.
+[target.'cfg(windows)'.dependencies]
+dirs.workspace = true
+
+# tests/window.rs closes its window unattended: the WM_DELETE_WINDOW
+# ClientMessage a window manager sends, to the window found by its title.
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+x11rb.workspace = true

@@ -270,16 +270,40 @@ mod windows_text {
     pub fn default_icon(exe: &str) -> String {
         format!("\"{exe}\",0")
     }
+
+    /// What `unregister` does to the `.gooey` key.
+    #[derive(Debug, PartialEq, Eq)]
+    pub struct ExtPlan {
+        /// Clear its default value.
+        pub clear_default: bool,
+        /// Then delete the key.
+        pub delete_key: bool,
+    }
+
+    /// The plan for a `.gooey` key whose default value is `default` (None:
+    /// none, or not a string), with `values` values (the default among
+    /// them) and `subkeys` subkeys. The default value goes only while it
+    /// names our ProgID; the key goes only when nothing else is left in
+    /// it, such as another app's `OpenWithProgids`.
+    pub fn ext_plan(default: Option<&str>, values: u32, subkeys: u32) -> ExtPlan {
+        let clear_default = default == Some(PROG_ID);
+        let left = values.saturating_sub(u32::from(clear_default));
+        ExtPlan {
+            clear_default,
+            delete_key: left == 0 && subkeys == 0,
+        }
+    }
 }
 
 /// The `HKEY_CURRENT_USER\Software\Classes` keys.
 #[cfg(windows)]
 mod registry {
-    use super::windows_text::{PROG_ID, default_icon, open_command};
+    use super::windows_text::{PROG_ID, default_icon, ext_plan, open_command};
     use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_SUCCESS};
     use windows_sys::Win32::System::Registry::{
-        HKEY, HKEY_CURRENT_USER, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey,
-        RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW,
+        HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WRITE, REG_OPTION_NON_VOLATILE, REG_SZ,
+        RRF_RT_REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteKeyValueW, RegDeleteKeyW,
+        RegDeleteTreeW, RegGetValueW, RegOpenKeyExW, RegQueryInfoKeyW, RegSetValueExW,
     };
     use windows_sys::Win32::UI::Shell::{SHCNE_ASSOCCHANGED, SHCNF_IDLIST, SHChangeNotify};
 
@@ -368,8 +392,95 @@ mod registry {
         Ok(())
     }
 
+    /// `key`'s default value, or None when the key or the value is not
+    /// there, or is not a string of at most 255 characters.
+    fn default_value(key: &str) -> Option<String> {
+        let name = wide(key);
+        let mut buf = [0u16; 256];
+        let mut len = (buf.len() * 2) as u32;
+        // SAFETY: name is NUL-terminated; buf holds len bytes.
+        let r = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                name.as_ptr(),
+                std::ptr::null(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut len,
+            )
+        };
+        if r != ERROR_SUCCESS {
+            return None;
+        }
+        let chars = (len as usize / 2).saturating_sub(1); // less the NUL
+        Some(String::from_utf16_lossy(&buf[..chars.min(buf.len())]))
+    }
+
+    /// `key`'s (subkeys, values), or None when the key is not there.
+    fn counts(key: &str) -> Option<(u32, u32)> {
+        let name = wide(key);
+        let mut h: HKEY = std::ptr::null_mut();
+        // SAFETY: name is NUL-terminated; h receives the key.
+        if unsafe { RegOpenKeyExW(HKEY_CURRENT_USER, name.as_ptr(), 0, KEY_READ, &mut h) }
+            != ERROR_SUCCESS
+        {
+            return None;
+        }
+        let (mut subkeys, mut values) = (0u32, 0u32);
+        let null: *mut u32 = std::ptr::null_mut();
+        // SAFETY: h is open; every out-pointer is null or a valid u32.
+        let r = unsafe {
+            RegQueryInfoKeyW(
+                h,
+                null.cast(),
+                null,
+                std::ptr::null(),
+                &mut subkeys,
+                null,
+                null,
+                &mut values,
+                null,
+                null,
+                null,
+                null.cast(),
+            )
+        };
+        // SAFETY: h is open, and closed once.
+        unsafe { RegCloseKey(h) };
+        (r == ERROR_SUCCESS).then_some((subkeys, values))
+    }
+
+    /// Undoes `.gooey` as [`ext_plan`] says.
+    fn unregister_extension() -> Result<(), String> {
+        let Some((subkeys, values)) = counts(EXT_KEY) else {
+            return Ok(());
+        };
+        let plan = ext_plan(default_value(EXT_KEY).as_deref(), values, subkeys);
+        if plan.clear_default {
+            let name = wide(EXT_KEY);
+            // SAFETY: name is NUL-terminated; a null value name is the default.
+            let r =
+                unsafe { RegDeleteKeyValueW(HKEY_CURRENT_USER, name.as_ptr(), std::ptr::null()) };
+            if r != ERROR_SUCCESS && r != ERROR_FILE_NOT_FOUND {
+                return Err(format!(
+                    r"deleting HKEY_CURRENT_USER\{EXT_KEY}'s default value: error {r}"
+                ));
+            }
+        }
+        if plan.delete_key {
+            let name = wide(EXT_KEY);
+            // SAFETY: name is NUL-terminated.
+            let r = unsafe { RegDeleteKeyW(HKEY_CURRENT_USER, name.as_ptr()) };
+            if r != ERROR_SUCCESS && r != ERROR_FILE_NOT_FOUND {
+                return Err(format!(r"deleting HKEY_CURRENT_USER\{EXT_KEY}: error {r}"));
+            }
+        }
+        Ok(())
+    }
+
     pub fn unregister() -> Result<(), String> {
-        delete_tree(EXT_KEY)?;
+        unregister_extension()?;
         delete_tree(&prog_key(""))?;
         notify();
         Ok(())
@@ -446,17 +557,59 @@ mod macos_text {
         )
     }
 
-    /// Whether `plist` is this bundle's: an existing bundle at the path
-    /// that is someone else's is left alone.
-    pub fn is_ours(plist: &str) -> bool {
-        plist.contains(&format!("<string>{BUNDLE_ID}</string>"))
+    /// The `CFBundleIdentifier` an XML `Info.plist` names: the string
+    /// right after that key, exactly as written.
+    pub fn bundle_identifier(plist: &str) -> Option<&str> {
+        let (_, after) = plist.split_once("<key>CFBundleIdentifier</key>")?;
+        let value = after.trim_start().strip_prefix("<string>")?;
+        let (id, _) = value.split_once("</string>")?;
+        Some(id)
+    }
+
+    /// What is at the bundle's path.
+    #[derive(Debug, PartialEq)]
+    pub enum Bundle {
+        /// Nothing.
+        Absent,
+        /// An empty directory.
+        Empty,
+        /// This bundle: its Info.plist names [`BUNDLE_ID`].
+        Ours,
+        /// Something else, which `register` and `unregister` leave alone;
+        /// the reason.
+        Other(String),
+    }
+
+    pub fn bundle_at(app: &std::path::Path) -> Bundle {
+        let Ok(mut entries) = std::fs::read_dir(app) else {
+            return if app.exists() {
+                Bundle::Other(format!("{} is not a directory", app.display()))
+            } else {
+                Bundle::Absent
+            };
+        };
+        if entries.next().is_none() {
+            return Bundle::Empty;
+        }
+        let plist = app.join("Contents").join("Info.plist");
+        match std::fs::read_to_string(&plist) {
+            Ok(text) => match bundle_identifier(&text) {
+                Some(BUNDLE_ID) => Bundle::Ours,
+                Some(other) => Bundle::Other(format!(
+                    "{} is another app's bundle ({other})",
+                    app.display()
+                )),
+                None => Bundle::Other(format!("{} names no CFBundleIdentifier", plist.display())),
+            },
+            Err(e) => Bundle::Other(format!("cannot read {}: {e}", plist.display())),
+        }
     }
 }
 
 /// `~/Applications/Gooey.app` with LaunchServices.
 #[cfg(target_os = "macos")]
 mod bundle {
-    use super::macos_text::{BUNDLE_ID, DOCUMENT_TYPE, info_plist, is_ours};
+    use super::macos_text::{BUNDLE_ID, Bundle, DOCUMENT_TYPE, bundle_at, info_plist};
     use super::*;
     use std::path::PathBuf;
     use std::process::Command;
@@ -466,18 +619,6 @@ mod bundle {
     fn app() -> Result<PathBuf, String> {
         let home = dirs::home_dir().ok_or("no home directory: $HOME is not set")?;
         Ok(home.join("Applications").join("Gooey.app"))
-    }
-
-    /// Refuses a bundle at the path that is not ours.
-    fn check_ours(app: &Path) -> Result<(), String> {
-        let plist = app.join("Contents").join("Info.plist");
-        match std::fs::read_to_string(&plist) {
-            Ok(text) if !is_ours(&text) => Err(format!(
-                "{} is another app's bundle (its Info.plist does not name {BUNDLE_ID}); leaving it alone",
-                app.display()
-            )),
-            _ => Ok(()),
-        }
     }
 
     fn lsregister(flag: &str, app: &Path) -> Result<(), String> {
@@ -495,9 +636,28 @@ mod bundle {
         Ok(())
     }
 
+    /// Signs the bundle ad hoc: one signature over the copied executable
+    /// and the Info.plist written beside it.
+    fn codesign(app: &Path) -> Result<(), String> {
+        let status = Command::new("/usr/bin/codesign")
+            .args(["--force", "--sign", "-"])
+            .arg(app)
+            .status()
+            .map_err(|e| format!("running codesign: {e}"))?;
+        if !status.success() {
+            return Err(format!(
+                "codesign --force --sign - {} failed ({status})",
+                app.display()
+            ));
+        }
+        Ok(())
+    }
+
     pub fn register(exe: &Path) -> Result<(), String> {
         let app = app()?;
-        check_ours(&app)?;
+        if let Bundle::Other(why) = bundle_at(&app) {
+            return Err(format!("{why}; leaving it alone"));
+        }
         let macos = app.join("Contents").join("MacOS");
         std::fs::create_dir_all(&macos)
             .map_err(|e| format!("creating {}: {e}", macos.display()))?;
@@ -510,13 +670,20 @@ mod bundle {
         if !same {
             // A copy beside it, then a rename: a running copy keeps its file.
             let part = macos.join(".gooey.part");
-            std::fs::copy(exe, &part)
-                .and_then(|_| std::fs::rename(&part, &target))
-                .map_err(|e| format!("copying {} to {}: {e}", exe.display(), target.display()))?;
+            let copied = std::fs::copy(exe, &part).and_then(|_| std::fs::rename(&part, &target));
+            if let Err(e) = copied {
+                let _ = std::fs::remove_file(&part);
+                return Err(format!(
+                    "copying {} to {}: {e}",
+                    exe.display(),
+                    target.display()
+                ));
+            }
         }
         let plist = app.join("Contents").join("Info.plist");
         std::fs::write(&plist, info_plist())
             .map_err(|e| format!("writing {}: {e}", plist.display()))?;
+        codesign(&app)?;
         lsregister("-f", &app)?;
         set_default_handler()
     }
@@ -539,10 +706,17 @@ mod bundle {
 
     pub fn unregister(warn: &mut dyn FnMut(String)) -> Result<(), String> {
         let app = app()?;
-        if !app.exists() {
-            return Ok(());
+        match bundle_at(&app) {
+            Bundle::Absent => return Ok(()),
+            Bundle::Ours => {}
+            Bundle::Empty => {
+                return Err(format!(
+                    "{} is an empty directory, not this bundle; leaving it alone",
+                    app.display()
+                ));
+            }
+            Bundle::Other(why) => return Err(format!("{why}; leaving it alone")),
         }
-        check_ours(&app)?;
         if let Err(e) = lsregister("-u", &app) {
             warn(e);
         }
@@ -622,8 +796,79 @@ mod tests {
         ] {
             assert!(plist.contains(want), "{want}\nnot in\n{plist}");
         }
-        assert!(macos_text::is_ours(&plist));
-        assert!(!macos_text::is_ours("<string>com.example.other</string>"));
+        assert_eq!(
+            macos_text::bundle_identifier(&plist),
+            Some("io.wonderforge.gooey")
+        );
+    }
+
+    #[test]
+    fn macos_bundle_ownership_is_strict() {
+        use macos_text::{Bundle, bundle_at, bundle_identifier};
+        // The identifier must be the key's own string, exactly.
+        let plist = |id: &str| {
+            format!("<dict>\n\t<key>CFBundleIdentifier</key>\n\t<string>{id}</string>\n</dict>")
+        };
+        assert_eq!(
+            bundle_identifier(&plist("io.wonderforge.gooey")),
+            Some("io.wonderforge.gooey")
+        );
+        assert_eq!(
+            bundle_identifier(&plist("io.wonderforge.gooey.x")),
+            Some("io.wonderforge.gooey.x")
+        );
+        assert_eq!(
+            bundle_identifier(&plist(" io.wonderforge.gooey")),
+            Some(" io.wonderforge.gooey")
+        );
+        // Our identifier elsewhere in the file does not make it ours.
+        let elsewhere = "<key>CFBundleName</key><string>io.wonderforge.gooey</string>";
+        assert_eq!(bundle_identifier(elsewhere), None);
+
+        let root = std::env::temp_dir().join(format!("gooey-bundle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let app = root.join("Gooey.app");
+        assert_eq!(bundle_at(&app), Bundle::Absent);
+        std::fs::create_dir_all(&app).unwrap();
+        assert_eq!(bundle_at(&app), Bundle::Empty);
+        // Not empty, and no readable Info.plist: someone else's.
+        std::fs::create_dir_all(app.join("Contents")).unwrap();
+        assert!(matches!(bundle_at(&app), Bundle::Other(_)));
+        let info = app.join("Contents").join("Info.plist");
+        std::fs::write(&info, plist("com.example.gooey")).unwrap();
+        assert!(matches!(bundle_at(&app), Bundle::Other(why) if why.contains("com.example.gooey")));
+        std::fs::write(&info, "<dict/>").unwrap();
+        assert!(matches!(bundle_at(&app), Bundle::Other(_)));
+        std::fs::write(&info, macos_text::info_plist()).unwrap();
+        assert_eq!(bundle_at(&app), Bundle::Ours);
+        // A file where the bundle should be.
+        std::fs::remove_dir_all(&app).unwrap();
+        std::fs::write(&app, "x").unwrap();
+        assert!(matches!(bundle_at(&app), Bundle::Other(_)));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn windows_unregister_plan_keeps_other_values() {
+        use windows_text::{ExtPlan, ext_plan};
+        let plan = |clear_default, delete_key| ExtPlan {
+            clear_default,
+            delete_key,
+        };
+        // Only our default value: clear it, and the key goes.
+        assert_eq!(ext_plan(Some("Gooey.Document"), 1, 0), plan(true, true));
+        // Our default plus another value (OpenWithProgids is a subkey; a
+        // Content Type value is a value): clear ours, keep the key.
+        assert_eq!(ext_plan(Some("Gooey.Document"), 2, 0), plan(true, false));
+        assert_eq!(ext_plan(Some("Gooey.Document"), 1, 1), plan(true, false));
+        // Another app's default: touch nothing.
+        assert_eq!(ext_plan(Some("Other.Doc"), 1, 0), plan(false, false));
+        assert_eq!(ext_plan(Some("gooey.document"), 1, 0), plan(false, false));
+        // No default value, or not a string: the values stay.
+        assert_eq!(ext_plan(None, 1, 0), plan(false, false));
+        assert_eq!(ext_plan(None, 0, 1), plan(false, false));
+        // An empty key is ours to remove.
+        assert_eq!(ext_plan(None, 0, 0), plan(false, true));
     }
 
     /// The XDG registration with its tools faked on `PATH`.
