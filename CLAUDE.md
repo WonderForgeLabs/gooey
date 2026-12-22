@@ -174,17 +174,24 @@ The Rust host (`hosts/rust`, [ADR-001](docs/ADR/001-wasm-core-and-rust-host.md))
 is a Cargo workspace, not a Go module, so neither `./...` nor the discovery
 below reaches it. `gooey` and the host's tests embed the Go player
 component (`hosts/player`), so build that first: `GOOEY_PLAYER_WASM` names
-the file, and the `gooey` crate does not build without it. `build.sh`
-needs componentize-go on `PATH` and Go 1.27.1 or later, which the whole
+the file, and the `gooey` crate does not build without it. The host's pack
+tests (`gooey-host/tests/packs.rs`, `parity.rs`) load the WASM packs
+`hosts/packs/build.sh` builds from the directory `GOOEY_PACKS_DIR` names
+(`hosts/README.md`, "WASM packs"). Both `build.sh` scripts need
+componentize-go on `PATH` and Go 1.27.1 or later, which the whole
 workspace needs (ADR-001, Consequences). Verify it on its own, as
 `ci.yml`'s `rust` job does, from the repo root:
 
 ```sh
 (cd hosts/player && OUT=$PWD/target ./build.sh)
 git diff --exit-code hosts/player/wit   # build.sh regenerates the committed bindings
+(cd hosts/packs && OUT=$PWD/target ./build.sh)
+git diff --exit-code hosts/packs/wit    # and so does this one
 export GOOEY_PLAYER_WASM=$PWD/hosts/player/target/player.wasm
+export GOOEY_PACKS_DIR=$PWD/hosts/packs/target
 (export GOOS=wasip1 GOARCH=wasm && go build -o "$(mktemp -d)/" ./... &&
-  go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/))
+  go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/) \
+    $(go list ./hosts/packs/... | grep -v -e /wit/imports/ -e /wit/exports/wit_exports))
 cd hosts/rust
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -193,10 +200,12 @@ CI=true cargo test --workspace --locked
 
 The wasip1-only Go code is invisible to the native `go vet` and `go test`
 above. The `GOOS=wasip1` subshell compiles and vets it (vet skips the
-generated imports, whose `unsafe.Pointer` use trips its `unsafeptr`
-check), and `gooey-host/tests/go_wasip1.rs` runs the `host` package's
-wasip1 tests under `gooey-host`'s Preview 1 host. `CI=true` makes a test
-that builds Go fail, not skip, when `go` is missing.
+generated imports and the packs' generated `wit/exports/wit_exports`,
+whose `unsafe.Pointer` use trips its `unsafeptr` check), and
+`gooey-host/tests/go_wasip1.rs` runs the `host` package's wasip1 tests
+under `gooey-host`'s Preview 1 host. `CI=true` makes a test
+that builds Go fail, not skip, when `go` is missing, and a test that needs
+`GOOEY_PACKS_DIR` fail, not skip, when it is unset.
 
 `./...` stops at the module boundary, and every nested module it skips has
 to be run on its own. **Discover them — never enumerate them.** A written

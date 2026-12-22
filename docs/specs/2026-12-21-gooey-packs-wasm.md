@@ -1,7 +1,7 @@
 # Packs as WASM packages, milestone 1: `str` and `sets`
 
-Date: 2026-12-21. Status: contract, round 3 (after contract reviews 1 and 2), for
-the owner's approval. Epic: #633. Stacked on the `gooey` runner (PR #659).
+Date: 2026-12-21. Status: built, in PRs #668, #669, #670, #671, #675 and #680,
+from the contract of round 3 (after contract reviews 1 and 2). Epic: #633. Stacked on the `gooey` runner (PR #659).
 The design it builds on is
 `docs/specs/2026-12-21-packages-and-wasm-functions.md` (§3 the document,
 §5–§6 packs are components and the host keeps every rule, §7 policy, §12

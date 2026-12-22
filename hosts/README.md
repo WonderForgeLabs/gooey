@@ -19,7 +19,7 @@ is the absolute path of its `player.wasm`.
 `gooey` is one standalone binary. It embeds the player, a Go component
 (`hosts/player`) that exports `wasi:cli/run`, and runs it on the
 `wasmtime` crate. The host protocol is the WIT world `gooey:host` in
-`hosts/wit` (world `player`: it imports `process`). The WASI WIT it
+`hosts/wit` (world `player`: it imports `process` and `packs`). The WASI WIT it
 depends on is wasmtime-wasi's, in `hosts/wit/deps`.
 
 - `gooey [--allow-process] FILE` runs the document. `--allow-process`
@@ -63,6 +63,69 @@ later, which every build in this Go workspace needs
 ([ADR-001](../docs/ADR/001-wasm-core-and-rust-host.md), Consequences).
 CI builds Linux (musl) and Windows (gnu) binaries of `gooey`
 (`.github/workflows/ci.yml`, job `gooey-binaries`).
+
+## WASM packs
+
+A document can run a pack as a WASM component instead of the host's
+native copy. It names the component in `<Gooey.Packages>` by a path
+beside the document and its sha256 digest, and points its `xmlns` prefix
+at the package's Id; the body does not change
+([the contract](../docs/specs/2026-12-21-gooey-packs-wasm.md) §6):
+
+```xml
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:str="gooey.dev/packs/str">
+  <Gooey.Packages>
+    <Package Id="gooey.dev/packs/str" Mode="wasm"
+             Source="str.wasm" Digest="sha256:…"/>
+  </Gooey.Packages>
+  <Text>{{str:Upper `hi`}}</Text>
+</Gooey>
+```
+
+A `wasm` Id may not name a native package: an Id holding
+`gooey.dev/handlers/` or `wonderforge.io/gooey/` is refused, and so is
+one the host registered natively.
+
+- **The pack module** is `hosts/packs`, a Go module of its own (as
+  `hosts/player` is). Each pack's logic is the pure Go core its native
+  provider wraps (`handlers/str/strcore`, `handlers/sets/setscore`), so
+  the two builds give the same results; `packrt` turns a core into the
+  `gooey:pack/functions@0.1.0` export (`hosts/wit/deps/gooey-pack`).
+  `fixture/` is the tests' pack, one function per way a pack can fail.
+- **`build.sh`** builds `str.wasm`, `sets.wasm`, `fixture.wasm` and
+  `digests.txt` into `$OUT` (default `target/`), and regenerates the
+  committed bindings in `hosts/packs/wit` first. It needs what
+  `hosts/player/build.sh` needs:
+
+  ```sh
+  (cd hosts/packs && OUT=$PWD/target ./build.sh)
+  cat hosts/packs/target/digests.txt   # the Digest values to declare
+  ```
+
+- **What a pack may import:** the type-only `gooey:pack/types@0.1.0`
+  and the WASI interfaces Go's runtime imports, `gooey-host`
+  `packs::RUNTIME_IMPORTS`, at any `0.2` version. Any other import is a
+  load error naming it (`packs::check_imports`). Those interfaces reach
+  nothing: no arguments, environment, preopened directory or network,
+  an empty stdin, stdout discarded, and a clock that never waits, so
+  `time.Sleep` runs the call out of fuel instead of blocking. Only
+  `utf8` string encodings load.
+- **The limits** are `gooey-host` `PackLimits::default`, per pack: fuel
+  per call, a wall-clock deadline per call, a total of call time per
+  run, the memory of one instance, the store's instance, memory and
+  table counts, the file's size, and the size of a result, message and
+  random read. A trap, or a call past its fuel, memory or deadline,
+  renders as `ERROR: <prefix>:<Fn>: <message>` where the value goes, and
+  the next call gets a new instance. After `failures` failing calls, or
+  past its total call time, the pack is disabled for the run. A load
+  error stops the document, as any load error does.
+- **Parity.** The player's `--snapshot COLSxROWS` mode (its argv, not
+  `gooey`'s) prints a document's first frame on stdout.
+  `hosts/packs/testdata/parity-page.gooey` is rendered that way natively
+  (`load.TestTheParityPageRendersNatively`) and through `str.wasm` and
+  `sets.wasm` (`gooey-host/tests/parity.rs`), and both must equal
+  `parity-page.txt`.
 
 # Running a Gooey app as a WASI module
 
@@ -118,7 +181,7 @@ every goroutine until a key arrived.
   It does the same steps from C#. .NET's console writes its own
   keypad-mode sequences at start and exit; they are harmless to Gooey.
 
-The Rust host is where the rest of Gooey's own imports (packs, the
+The Rust host is where the rest of Gooey's own imports (the
 network, `$HOME`, a process whose output is captured) and terminal resize
 land (#634).
 

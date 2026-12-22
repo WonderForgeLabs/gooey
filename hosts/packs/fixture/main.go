@@ -73,6 +73,10 @@ func call(fn string, args []string) (packrt.Value, error) {
 	case "Panic":
 		nilMap["x"] = 1
 		return text("unreachable"), nil
+	case "PanicControls":
+		// A panic whose message would clear a terminal and overwrite its
+		// line, if a host or the player printed it unescaped.
+		panic("\x1b[2J\rforged")
 	case "Hungry":
 		for {
 			hoard = append(hoard, make([]byte, 1<<20))
@@ -90,7 +94,7 @@ func call(fn string, args []string) (packrt.Value, error) {
 	return packrt.Value{}, errors.New("fixture: no such function " + fn)
 }
 
-var value = []string{"Echo", "Picky", "Wordy", "Number", "Big", "Mojibake", "Loop", "Sleep", "Panic", "Hungry", "Exit", "Random"}
+var value = []string{"Echo", "Picky", "Wordy", "Number", "Big", "Mojibake", "Loop", "Sleep", "Panic", "PanicControls", "Hungry", "Exit", "Random"}
 
 func init() {
 	fns := make([]packrt.Function, 0, len(value)+1)
