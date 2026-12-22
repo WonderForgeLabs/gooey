@@ -187,7 +187,15 @@ pub fn run(
 ) -> Result<i32>;
 ```
 
-`Result` is the crate's error type, the one `gooey-host` uses.
+`Result` is the crate's error type, the one `gooey-host` uses. Two of
+`run`'s errors are the user's to fix, not the program's: no display, and
+no document within five seconds on macOS. `run` returns them as
+`gooey_web::Usage(String)` inside that error type, and `gooey` maps a
+`Usage` to exit 2. An `Err` from `on_pick` (a console that could not
+start) is shown in the window, as a player error before the first tree
+is, and `run` then returns it: a double-clicked document has no stderr
+anyone reads. So every `--picker` path goes through `run`, a remembered
+engine as `preset`.
 
 **`gooey`** (the binary), the command line:
 
@@ -274,8 +282,10 @@ The picker's Console starts a terminal that runs
 path):
 
 - **Linux:** the first that exists of `$TERMINAL`, `x-terminal-emulator`,
-  `gnome-terminal`, `konsole`, `xterm`; `gnome-terminal -- <cmd>`, every
-  other one `-e <cmd>`.
+  `gnome-terminal`, `ptyxis`, `kgx`, `konsole`, `xterm`; by the
+  terminal's name: `gnome-terminal`, `ptyxis` and `kgx` take `-- <cmd>`;
+  `xfce4-terminal`, `mate-terminal` and `tilix` take `-x <cmd>` (their
+  `-e` takes one shell-parsed string); every other one `-e <cmd>`.
 - **Windows:** `wt.exe -- <cmd>` when `wt.exe` is on `PATH`; else `<cmd>`
   itself with `CREATE_NEW_CONSOLE`.
 - On every OS the terminal keeps its window open after a failure: when
