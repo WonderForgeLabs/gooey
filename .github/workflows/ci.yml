@@ -1060,6 +1060,32 @@ jobs:
       - name: Test
         run: cargo test --workspace --locked
 
+      # The tarball holds the oras binary and its LICENSE.
+      - name: Install oras v1.5.0
+        working-directory: .
+        env:
+          ORAS_SHA256: a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/oras"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/oras.tar.gz" \
+            https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz
+          echo "$ORAS_SHA256  $dir/oras.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/oras.tar.gz" -C "$dir" oras
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Build gooey
+        run: cargo build --locked -p gooey
+
+      # Publishes str.wasm with oras, serves it with gooey-registry, then
+      # runs `gooey pull` and `gooey --check` against it, online and offline.
+      - name: Pull a pack from gooey-registry
+        working-directory: .
+        env:
+          GOOEY_BIN: hosts/rust/target/debug/gooey
+        run: hosts/registry/cross-check.sh
+
   # The standalone `gooey` binaries (hosts/rust/gooey): the host with the
   # player embedded, one static executable per platform, cross-built on the
   # Linux runner with Zig as the linker (cargo-zigbuild). Zig and
