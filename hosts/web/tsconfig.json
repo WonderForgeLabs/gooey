@@ -1,16 +1,16 @@
 {
   "compilerOptions": {
     "target": "es2023",
-    "module": "esnext",
-    "moduleResolution": "bundler",
+    "module": "nodenext",
+    "moduleResolution": "nodenext",
     "moduleDetection": "force",
     "lib": ["es2023", "dom", "dom.iterable"],
-    "types": ["node"],
+    "types": [],
     "strict": true,
     "noEmitOnError": true,
     "skipLibCheck": true,
-    "rootDir": ".",
+    "rootDir": "src",
     "outDir": "dist/js"
   },
-  "include": ["src", "test"]
+  "include": ["src"]
 }
