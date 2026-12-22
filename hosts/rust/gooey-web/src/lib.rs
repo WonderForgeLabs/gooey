@@ -3,8 +3,6 @@
 //! the window draws the running app's `gooey.view.v0` tree and sends its
 //! input back (`docs/specs/2026-12-21-gooey-web-engine.md`, Surfaces 2
 //! to 4).
-//!
-//! [`run`] returns an error "not built yet" until the window is.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -12,7 +10,21 @@ use std::sync::Arc;
 use gooey_host::View;
 use wasmtime::{Result, bail};
 
+#[cfg(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+))]
+mod display;
+mod ipc;
+mod machine;
+mod page;
+mod script;
 mod usage;
+mod view;
+mod window;
 pub use usage::Usage;
 
 /// What the event loop shows.
@@ -76,8 +88,13 @@ pub fn run(
     on_pick: impl FnMut(&Path, &Pick) -> Result<bool> + 'static,
     play: impl Fn(&Path, Arc<dyn View>) -> Result<i32> + Send + Sync + 'static,
 ) -> Result<i32> {
-    let _ = (gui, on_pick, play);
-    bail!("the Web engine's window and picker are not built yet")
+    if gui.file.is_none() && !cfg!(target_os = "macos") {
+        bail!("no document: only macOS hands one over after the start");
+    }
+    if gui.picker.as_ref().is_some_and(Vec::is_empty) {
+        bail!("the picker has no engine to offer");
+    }
+    window::run(gui, on_pick, play)
 }
 
 /// An engine the picker offers.
