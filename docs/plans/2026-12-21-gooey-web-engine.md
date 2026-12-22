@@ -84,7 +84,7 @@
 - [ ] **Step 1: Failing tests** for the parts that need no display: `input_queue_drains_in_order`, `tree_script_escapes_the_message` (the `evaluate_script` text for a tree containing `</script>`, quotes and U+2028 is valid JS that passes the same object), `pick_message_parses` and `cancel_message_parses`, `unknown_ipc_is_ignored`.
 - [ ] **Step 2:** Implement: one tao event loop on the main thread, the picker and then the window in it; with `file: None`, wait for `Event::Opened` (macOS); the player on its own thread; `View::publish` sends the tree through an `EventLoopProxy` to `evaluate_script`; IPC messages go to a queue `take_input` drains; window close sends `{"close":{}}`, waits up to two seconds for the player, then returns (Review Focus 1); a player error before the first tree shows the error in the page (Review Focus 2); no display gives an error the caller maps to exit 2 (Review Focus 5). The page is served from `gooey://app/`.
 - [ ] **Step 3:** A by-hand run on Linux in a container with WebKitGTK and `xvfb-run` (screenshot path in the report).
-- [ ] **Step 4: Verify** fmt, clippy, tests; `cargo check -p gooey-web --target x86_64-pc-windows-gnu`. Commit.
+- [ ] **Step 4: Verify** fmt, clippy, tests; `cargo zigbuild check -p gooey-web --target x86_64-pc-windows-gnu` and `--target aarch64-apple-darwin`. Commit.
 
 ### Task 4: the command line, registration and the console launcher (Rust, `gooey`)
 
@@ -92,9 +92,9 @@
 
 **Interfaces:** Consumes Task 0's `Cmd` and `gooey_web::{Gui, run, Engine, Pick}` signatures.
 
-- [ ] **Step 1: Failing tests:** `remembered_engine_round_trips` and `forget_removes_it` (a temp config dir); `linux_register_writes_mime_and_desktop` (temp `XDG_DATA_HOME`, fake `update-mime-database`, `update-desktop-database`, `xdg-mime` on `PATH` that record their argv), `register_twice_is_idempotent`, `unregister_without_register_is_ok`, `exec_line_quotes_spaces` (Review Focus 3 and 4); `terminal_choice_order` and `gnome_terminal_uses_double_dash` (fake terminals on `PATH`); `windows_command_quotes_the_path` (pure string test of the `shell\open\command` value); `macos_info_plist_declares_the_type` (the plist text names the UTI, the extension, `Viewer` and `Owner`), `macos_command_script_quotes_and_removes_itself` and `bundle_launch_means_picker` (an executable path inside `X.app/Contents/MacOS` with no arguments).
+- [ ] **Step 1: Failing tests:** `remembered_engine_round_trips` and `forget_removes_it` (a temp config dir); `linux_register_writes_mime_and_desktop` (temp `XDG_DATA_HOME`, fake `update-mime-database`, `update-desktop-database`, `xdg-mime` on `PATH` that record their argv), `register_twice_is_idempotent`, `unregister_without_register_is_ok`, `exec_line_quotes_spaces` (Review Focus 3 and 4); `terminal_choice_order` and `gnome_terminal_uses_double_dash` (fake terminals on `PATH`); `windows_command_quotes_the_path` (pure string test of the `shell\open\command` value); `macos_info_plist_declares_the_type` (the plist text names the UTI, the extension, `Viewer` and `Owner`) and `macos_command_script_quotes_and_removes_itself` (the bundle-launch rule is Task 0's, in `args.rs`).
 - [ ] **Step 2:** Implement Surfaces 5 and 6: `register`/`unregister` for Linux, Windows (`windows-sys` registry calls, `SHChangeNotify`) and macOS (the bundle, `lsregister`, `LSSetDefaultRoleHandlerForContentType`), the remembered engine, the console launchers, `--engine web` through `gooey_web::run` with the player in `--view` mode, and `--picker` (remembered engine, else the picker, then console launch or the window).
-- [ ] **Step 3: Verify** fmt, clippy, tests; `cargo check -p gooey --target x86_64-pc-windows-gnu` and `--target aarch64-apple-darwin` (`check` needs no linker). Commit.
+- [ ] **Step 3: Verify** fmt, clippy, tests; `cargo zigbuild check -p gooey --target x86_64-pc-windows-gnu` and `--target aarch64-apple-darwin` (`zstd-sys` and `objc2-exception-helper` compile C, so a plain `cargo check` needs a cross C compiler). Commit.
 
 ### Task 5: the builds (CI)
 

@@ -104,7 +104,7 @@ publishes only when the tree's JSON changed.
 | `hints` | object | semantics `Hints` |
 | `focused`, `hovered` | bool | the App's focus manager |
 | `bounds` | `{"x","y","w","h"}` | the element's cell rectangle in the App's layout |
-| `caret` | int | a TextBox's caret, in runes |
+| `caret` | int | a TextBox's caret, in runes; present on every field, 0 included |
 | `selection` | `[lo, hi]` | a TextBox's selection, in runes |
 | `style` | object | the resolved style: `fg`, `bg` (`"#rrggbb"`), `bold`, `dim`, `underline`, `reverse` |
 | `children` | array | child nodes |
@@ -201,7 +201,15 @@ gooey --version
 - From a shell, the engine is `console` unless `--engine` says otherwise.
 - On macOS, `gooey` started with no arguments from inside an app bundle
   (`…/X.app/Contents/MacOS/gooey`) is `gooey --picker` with no file: a
-  bundle's executable gets no arguments from Finder.
+  bundle's executable gets no arguments from Finder. A `-psn_…` argument,
+  which macOS can pass to a bundle's first launch, is ignored there.
+- `--picker` with no file is macOS-only; elsewhere it is a usage error. If
+  no document arrives within five seconds (the user opened `Gooey.app`
+  itself), `gooey` exits 2 with a message naming `gooey FILE.gooey`.
+- On Windows, `gooey` started by Explorer (`--picker`) owns a console it
+  did not ask for; it releases it (`FreeConsole`) before the picker
+  shows, unless the console is shared with a shell
+  (`GetConsoleProcessList` names more than this process).
 - `--picker` uses the remembered engine if there is one; else it shows
   the picker; `always` remembers the choice.
 - The page HTML is embedded with `include_str!(env!("GOOEY_WEB_PAGE"))`,
