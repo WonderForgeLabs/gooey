@@ -666,9 +666,11 @@ dependencies = [
  "sha2",
  "signal-hook",
  "tokio",
+ "wasmparser",
  "wasmtime",
  "wasmtime-wasi",
  "wasmtime-wasi-io",
+ "wat",
 ]
 
 [[package]]

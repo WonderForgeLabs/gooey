@@ -7,6 +7,8 @@ publish.workspace = true
 [dependencies]
 crossterm.workspace = true
 sha2.workspace = true
+# The load-time check that a pack's canonical options use utf8 strings.
+wasmparser.workspace = true
 wasmtime.workspace = true
 wasmtime-wasi.workspace = true
 # The pack linker links wasi:io/error through wasmtime_wasi_io::bindings,
@@ -24,3 +26,5 @@ tokio.workspace = true
 # handlers/*/testdata/parity.json.
 [dev-dependencies]
 serde_json.workspace = true
+# Hand-written components for the pack tests (tests/packs.rs).
+wat.workspace = true
