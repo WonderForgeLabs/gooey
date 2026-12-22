@@ -435,6 +435,7 @@ Both forms satisfy `gooey.Action`, which is what every event field is typed as, 
 |---|---|
 | `Src` | Required. A literal is a **file path resolved in the same `fs.FS` the page was loaded from** (`markup.Load`'s FS; inside a UserControl or markup-only control, the control's own FS) and decoded at build time — a missing or undecodable file is a load error naming the path and format, wrapping `*imaging.Error`. A binding shares the viewmodel's `*prop.Property[image.Image]` handle. |
 | `Cols`, `Rows` | Required size in cells: a positive int literal, or a binding to an int property. The literal is the **house int rule** — a negative, a zero, a leading `+`, a leading zero or an empty value is a load error, not a silent 0; surrounding whitespace is trimmed, as it is everywhere else. Until [#470](https://github.com/WonderForgeLabs/gooey/pull/470) these two read their value with a bare `strconv.Atoi`, so `Cols="007"` loaded and meant 7 while `Gap="007"` was refused — the same second grammar the `Validate` rules had, in the one pair of attributes a sweep over `Kind` cannot see (they are declared `KindBinding`, and the int is in their `GoType`). |
+| `Ref` | Optional name for semantic clients, such as `photo.png`: a literal or a binding to a string property. It is never painted. The semantic tree reports it with a media type taken from its extension. |
 
 Literal `Src` decodes through the `imaging` registry: **png, jpeg, gif, bmp, ico** in core (GIF shows its first frame — animation is a player's job, see the browser demo's gifplay, and an animated player is [#105](https://github.com/WonderForgeLabs/gooey/issues/105); ICO decodes its largest entry). **SVG** needs the nested module — blank-import `github.com/WonderForgeLabs/gooey/imagefmt/svg` and `.svg` paths rasterize at their intrinsic size (capped at 1024 px). Formats are sniffed by content, not extension.
 
@@ -603,7 +604,7 @@ It paints nothing of its own, and has no `Background`. A container's bounds encl
 |---|---|
 | `Gap` | Cells between members. A bar with a `Separator` forces at least 3, since the rule needs air either side. Anything else — an empty value, a negative, `8px`, a binding — is a load error, not a silent 0. |
 | `Uniform` | `"true"` gives every member the width of the widest one. Only `"true"` or `"false"`, written literally; anything else, an empty value included, is a load error rather than a silent `"false"`. |
-| `Separator` | The rune drawn between members; absent draws none. |
+| `Separator` | The rune drawn between members; absent draws none. Written literally — a binding is a load error, not a stray `{` painted between members. |
 
 ```xml
 <ButtonBar Gap="3" Uniform="true" Separator="│">
@@ -855,7 +856,7 @@ The vocabulary is .NET's `DataAnnotations` set. Every rule passes empty input ex
 |---|---|---|---|
 | `Required` | bool | `[Required]` | `required` |
 | `MinLen` / `MaxLen` | int | `[StringLength]`, `[MinLength]`, `[MaxLength]` | `at least N characters` / `at most N characters` / `must be N–M characters` |
-| `Pattern` | regex | `[RegularExpression]` | `invalid format` |
+| `Pattern` | regex, literal — a value the loader would read as an expression (wholly one `{{.Path}}`, `{{ns:Func …}}` or conditional) is a load error; any other braces, such as `{{.*}}`, are regex | `[RegularExpression]` | `invalid format` |
 | `EmailAddress` | bool | `[EmailAddress]` | `not a valid email address` |
 | `Url` | bool | `[Url]` | `not a valid URL` |
 | `Phone` | bool | `[Phone]` | `not a valid phone number` |
@@ -864,7 +865,7 @@ The vocabulary is .NET's `DataAnnotations` set. Every rule passes empty input ex
 | `Integer` | bool | — (numeric-string guard) | `must be a whole number` |
 | `MinValue` / `MaxValue` | number | `[Range]` over a text field | `must be at least N` / `must be at most N` / `must be between N and M` |
 | `Compare` | field path | `[Compare]` | `does not match` |
-| `Message` | string | `ErrorMessage` | — (overrides every rule on this behavior) |
+| `Message` | string, literal — a value the loader would read as an expression (wholly one `{{.Path}}`, `{{ns:Func …}}` or conditional) is a load error; other braces are text | `ErrorMessage` | — (overrides every rule on this behavior) |
 | `Into` | name | — | — |
 
 **The `Type` column is the grammar, and it is the house one.** A `bool` rule
@@ -955,6 +956,7 @@ The marker is persistent: it lives in the layer for as long as it is attached, s
 | Attribute | Meaning |
 |---|---|
 | `Items` | **Required.** Binding to a `*prop.Property[components.ItemSource]` — build one with `components.Items` (below). |
+| `Key` | Optional literal: the item field whose value identifies a row, so a row keeps its identity when the list reorders. Empty means a row is keyed by its index. A literal only; a `{{...}}` value is a load error. `ItemsView.RowKey(i)` returns the key of item `i` as a string, and falls back to the index when the item has no such field. |
 | `Selected` | Optional binding to a `*prop.Property[int]`, shared with the viewmodel: the view Sets it on navigation and reads it to scroll and highlight. Absent means the list is not selectable. |
 | `SelectionChanged` | Optional command, resolved like `Click`. Runs after the **view** moves the selection — a key, a click, the wheel — not when the viewmodel Sets `Selected` itself, and not when a gesture clamps to the row already selected: it reports change, not intent. `handlers/temporal/cmd/temporalops` binds it to a describe call so the detail pane follows the selection. |
 | `Focusable` | `"false"` takes the view out of the tab order. For lists that are display surfaces for a selection some *other* component drives — finder's results pane, whose query line owns the keyboard fzf-style. A click still selects by hit-test. Anything other than `"true"`/`"false"` is a load error — **including an empty value**, which loaded and meant `"false"` until [#470](https://github.com/WonderForgeLabs/gooey/pull/470). There is no empty bool, so `Focusable=""` is a typo; asking for the default already has a spelling, which is to omit the attribute. |
@@ -977,6 +979,8 @@ The exception that is worth stating in prose is the load-time cycle ancestry, be
 ```
 
 The map's keys are what the template's bindings resolve against; its values become property handles the view Sets as the item changes. `string`, `bool`, `int`, `float64`, `render.Style`, `render.Color`, `[]int` and `image.Image` become live handles; anything else crosses as a fixed literal for the life of the row (useful for a `gooey.Command`, not for anything that changes).
+
+A list that arrives as data, a `*prop.Property[[]map[string]any]` such as a `records` handle, needs no projection: `components.RecordsSource(rows)` makes each record map the row's values as they are.
 
 A picture may be projected either way, and both follow the record when rows are reused — the reuse bug behind that rule is [#217](https://github.com/WonderForgeLabs/gooey/issues/217), fixed in [PR #274](https://github.com/WonderForgeLabs/gooey/pull/274). Project the `image.Image` itself for a picture the record already holds; project a `*prop.Property[image.Image]` — `components.Img(...)`, or a handle the app keeps — when the app wants to fill it in **after** the row exists, as an async thumbnail does. A handle the app owns and Sets later reaches the row without the collection re-projecting at all.
 
@@ -1008,7 +1012,7 @@ rows := prop.NewComputed(func() components.ItemSource {
 
 | Attribute | Meaning |
 | --- | --- |
-| `Key` | **Required.** Which projected item value to match. A projection is a `map[string]any` and, with no reflection anywhere, nothing else can say which entry is the label. |
+| `Key` | **Required.** Which projected item value to match. A projection is a `map[string]any` and, with no reflection anywhere, nothing else can say which entry is the label. Written literally — a binding is a load error, not a search on a field named after the template. |
 | `Search` | Binding to a `string`: the live buffer. |
 | `NoMatch` | Binding to a `bool`: the last keystroke matched nothing. |
 | `Timeout` | Idle reset, any `time.ParseDuration` string; absent = 1s. Empty, unparseable, or non-positive is a load error. |
@@ -1133,7 +1137,7 @@ An `embed.FS` reports a constant zero `ModTime` for every file, so a watcher ove
 | `Name` | **Required.** The companion's label in errors, and the element's `Name=` identity for `markup.Find` and tree snapshots. |
 | `Path` | **Required.** The executable. A bare name (`python3`) is resolved on `PATH` **at load time**; a path containing a separator resolves against the PAGE's directory (`Context.Dir`). Either way the result is made **absolute**, because `exec.Cmd` resolves a relative `Path` against `Dir` — so a relative one would silently mean two different files depending on whether `Dir` was also set. A binary that is not installed is a load error, not a start failure behind a screen that is already up. |
 | `Dir` | Working directory, resolved against the PAGE's directory (`Context.Dir`). Must exist at load time. |
-| `Log` | Output file, resolved against the PAGE's directory (`Context.Dir`). Truncated and opened when the child starts, closed after it stops. **Absent means `os.DevNull`.** The file need not exist at load time, but its directory must — and the path itself must not already *be* a directory. |
+| `Log` | Output file, resolved against the PAGE's directory (`Context.Dir`). Truncated and opened when the child starts, closed after it stops. **Absent means `os.DevNull`.** The file need not exist at load time, but its directory must — and the path itself must not already *be* a directory. Written literally — a binding is a load error. |
 | `KillDelay` | `time.ParseDuration`; the grace between the stop signal and `SIGKILL`. Default 5s. Empty, unparseable, or non-positive is a load error. |
 | `StopTimeout` | `time.ParseDuration`; how long stopping waits for the child after cancelling it. Default 10s; past it `Leaked()` reports that the wait gave up. Empty, unparseable, or non-positive is a load error. |
 | `CleanEnv` | Starts the child from an **empty** environment. `"true"` or `"false"`, and nothing else — `CleanEnv="1"` is a **load error**, as it is on every other literal bool. This row documented the `strconv.ParseBool` spellings (`1`, `TRUE`, `T`) until [#460](https://github.com/WonderForgeLabs/gooey/issues/460): on a security switch the laxer grammar is the worse one, because a value that quietly fell back to "inherit" would hand the child every secret in the launching shell, and five spellings of "yes" is five chances for a near-miss. Default is inherit-and-override. |
@@ -1335,7 +1339,7 @@ markup.RegisterHandlers(nethandlers.URI, nethandlers.New())
 markup.RegisterHandlers(temporalhandlers.URI, temporalhandlers.New(client, "gooey-demo"))
 ```
 
-**Registration is the capability grant.** Markup can only invoke namespaces the host app registered; drop a registration and the same document stops loading, naming the URI it wanted. That is what makes markup loaded from an untrusted `fs.FS` safe to run *for handlers*: a handler URI reaches exactly the capabilities its host chose to hand it, and nothing else — no markup syntax registers a provider or widens a handler grant.
+**Registration is the capability grant.** Markup can only invoke namespaces the host app registered; drop a registration and the same document stops loading, naming the URI it wanted. That is what makes markup loaded from an untrusted `fs.FS` safe to run *for handlers*: a handler URI reaches exactly the capabilities its host chose to hand it, and nothing else — no markup syntax registers a provider or widens a handler grant. A host that serves many documents in one process can grant a namespace to one context alone with `markup.Context.Providers`, which is consulted before the global registry and is inherited by the controls that context loads (`TestContextProviderDoesNotLeakToAnotherContext`).
 
 > **`<Companion>` is the exception, and it is not covered by this grant.** It names a binary directly rather than a registered namespace, so a document that declares one expands what the process does without any Go-side registration. It is enabled by default; `GOOEY_MARKUP_COMPANIONS=0` is the only thing that takes it away, process-wide. "Untrusted `fs.FS` is safe to run" holds for handlers, not for a build that allows companions — see [Companion](#companion). The full doctrine (pack taxonomy, module boundaries, grant scopes) is [docs/specs/2026-08-10-pack-distribution.md](specs/2026-08-10-pack-distribution.md).
 
@@ -1537,7 +1541,7 @@ A palette was the one thing a designer edits and the one thing markup could not 
 </Gooey>
 ```
 
-`<Gooey.Resources>` is the root's only property element. `<Resource>` declares a typed value; `<Style>` declares a `render.Style` recipe, either as attributes or as `<Setter>` children that can themselves reference a `Resource` by key.
+`<Gooey.Resources>` is the root's only property element. `<Resource>` declares a typed value; `<Style>` declares a `render.Style` recipe, either as attributes or as `<Setter>` children that can themselves reference a `Resource` by key. A resource block holds a **list** — any number of `<Resource>` and `<Style>` declarations — unlike `<ItemsView.ItemTemplate>`, which takes exactly one child; how many children a property element may hold is each slot's own rule.
 
 Three properties, all inherited from how the rest of this page already works (see `docs/specs/2026-08-10-styles-and-resources.md`):
 
@@ -1644,7 +1648,7 @@ Context isolation is the contract: `setup(e, parent)` returns the instance's own
 - `parent.Command(e.Attrs["Open"])` resolves an event attribute the same way `Click` does; the control can then hand the command to a component or expose it in its own context (storylist puts `Open` in its context so its markup can attach it to a `<KeyBinding>`).
 - Literal attributes arrive as plain strings (`Title="stories"`).
 
-Everything a page registers inherits from the parent context when the child leaves it unset — `Styles`, `Components`, `Elements`, `Handlers`, `Rules`, `Declared`, `Includes`, `Dispatcher`, `Dir` and `Variant`. What does NOT cross is `Values` and `Named`: values arrive only through the declared surface, which is what makes a control a contract rather than a macro, and `Named` is scoped per instance (like `x:Name` in templates). That partition is not maintained by hand — `markup.boundaryPartition` (in `markup/boundaryfields_test.go`, which is where both partitions and their guard live) carries a row per field with the reason, and a test fails if `Context` grows a field the partition does not account for ([#314](https://github.com/WonderForgeLabs/gooey/issues/314) is what happens when a list like the one this sentence used to be goes stale: it named four of the ten). Layout attributes on the instance element apply to the instance and are not passed through.
+Everything a page registers inherits from the parent context when the child leaves it unset — `Styles`, `Components`, `Elements`, `Handlers`, `Rules`, `Providers`, `Declared`, `Includes`, `Dispatcher`, `Dir` and `Variant`. What does NOT cross is `Values` and `Named`: values arrive only through the declared surface, which is what makes a control a contract rather than a macro, and `Named` is scoped per instance (like `x:Name` in templates). That partition is not maintained by hand — `markup.boundaryPartition` (in `markup/boundaryfields_test.go`, which is where both partitions and their guard live) carries a row per field with the reason, and a test fails if `Context` grows a field the partition does not account for ([#314](https://github.com/WonderForgeLabs/gooey/issues/314) is what happens when a list like the one this sentence used to be goes stale: it named four of the ten). Layout attributes on the instance element apply to the instance and are not passed through.
 
 `Elements` inheriting has a cost, and it is a document that used to load and now does not. A control whose setup registers `Components["Meter"]` privately, on a page that declares `Elements["Meter"]`, is a name present in both maps — one of the two is unreachable, and which one won would depend on the order of the arms that read them, so the loader refuses it rather than picking. The refusal names the control, because at this seam the two registrations have two authors and neither wrote a duplicate. Two ways out: stop registering the private builder and let the declared element through, or declare the control's own under a different name.
 
@@ -1716,13 +1720,13 @@ A control file can declare its own property surface. Declarations are direct chi
 | Attribute | Meaning |
 |---|---|
 | `Name` | Required. The attribute callers set, and the path the control's own markup binds (`{{.Title}}`). Cannot be `Name`, `Tooltip`, or a layout attribute — those belong to the element. |
-| `Type` | Required. One of `string`, `int`, `bool`, `float`, `duration`, `color`, `any` — or one of the **bind-only** kinds `style`, `image`, `series`, which accept a `{{...}}` handle and refuse a literal. |
+| `Type` | Required. One of `string`, `int`, `bool`, `float`, `duration`, `color`, `any` — or one of the **bind-only** kinds `style`, `image`, `series`, `records`, which accept a `{{...}}` handle and refuse a literal. |
 | `Default` | The literal used when the attribute is absent, coerced by `Type`. A bad default fails the load of the *control*, not of the page. |
 | `Required` | `true` makes an absent attribute a load error. Exclusive with `Default` — a default is what makes an attribute optional. |
 
 Literal syntax per type is the obvious one: `strconv` for `int`/`bool`/`float`, `time.ParseDuration` for `duration` (`600ms`), `#rgb`/`#rrggbb` for `color`. `any` is the escape hatch for app types that have no markup literal; it accepts whatever handle the parent holds, unchecked, and takes no `Default`.
 
-The three **bind-only** kinds refuse a literal for one shared reason: `Declarations()` is a pure function of the control's bytes — it doubles as the wire schema — so it has no page context to resolve one against. A `style` literal is a name looked up in `Context.Styles`, an `image` literal is a path resolved against the instantiating page's `fs.FS`, and a `series` literal would let a declared property accept text the `<Sparkline Values>` it feeds refuses. Half a literal — one checked on whichever page happens to omit the attribute — is worse than none, and passing the handle loses nothing. They take no `Default`; the zero handle is the empty state.
+The **bind-only** kinds refuse a literal for one shared reason: `Declarations()` is a pure function of the control's bytes — it doubles as the wire schema — so it has no page context to resolve one against. A `style` literal is a name looked up in `Context.Styles`, an `image` literal is a path resolved against the instantiating page's `fs.FS`, a `series` literal would let a declared property accept text the `<Sparkline Values>` it feeds refuses, and a `records` value (`[]map[string]any`, a list of rows of field name to value) is data a host supplies, with no text form. `components.RecordsSource` wraps a `records` handle as the `Items` of an `<ItemsView>`. Half a literal — one checked on whichever page happens to omit the attribute — is worse than none, and passing the handle loses nothing. They take no `Default`; the zero handle is the empty state.
 
 ### What happens at the instantiation site
 

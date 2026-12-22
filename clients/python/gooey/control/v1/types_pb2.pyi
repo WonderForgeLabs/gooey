@@ -21,6 +21,7 @@ class ValueKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     VALUE_KIND_COLOR: _ClassVar[ValueKind]
     VALUE_KIND_ANY: _ClassVar[ValueKind]
     VALUE_KIND_IMAGE: _ClassVar[ValueKind]
+    VALUE_KIND_RECORDS: _ClassVar[ValueKind]
 
 class EntryKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -69,6 +70,7 @@ VALUE_KIND_DURATION: ValueKind
 VALUE_KIND_COLOR: ValueKind
 VALUE_KIND_ANY: ValueKind
 VALUE_KIND_IMAGE: ValueKind
+VALUE_KIND_RECORDS: ValueKind
 ENTRY_KIND_UNSPECIFIED: EntryKind
 ENTRY_KIND_PROPERTY: EntryKind
 ENTRY_KIND_COMMAND: EntryKind
@@ -95,7 +97,7 @@ MOUSE_BUTTON_RIGHT: MouseButton
 MOUSE_BUTTON_NONE: MouseButton
 
 class TypedValue(_message.Message):
-    __slots__ = ("string_value", "int_value", "bool_value", "float_value", "duration_value", "color_value", "any_json", "image_bytes")
+    __slots__ = ("string_value", "int_value", "bool_value", "float_value", "duration_value", "color_value", "any_json", "image_bytes", "records_value")
     STRING_VALUE_FIELD_NUMBER: _ClassVar[int]
     INT_VALUE_FIELD_NUMBER: _ClassVar[int]
     BOOL_VALUE_FIELD_NUMBER: _ClassVar[int]
@@ -104,6 +106,7 @@ class TypedValue(_message.Message):
     COLOR_VALUE_FIELD_NUMBER: _ClassVar[int]
     ANY_JSON_FIELD_NUMBER: _ClassVar[int]
     IMAGE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    RECORDS_VALUE_FIELD_NUMBER: _ClassVar[int]
     string_value: str
     int_value: int
     bool_value: bool
@@ -112,7 +115,27 @@ class TypedValue(_message.Message):
     color_value: Color
     any_json: bytes
     image_bytes: bytes
-    def __init__(self, string_value: _Optional[str] = ..., int_value: _Optional[int] = ..., bool_value: _Optional[bool] = ..., float_value: _Optional[float] = ..., duration_value: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., color_value: _Optional[_Union[Color, _Mapping]] = ..., any_json: _Optional[bytes] = ..., image_bytes: _Optional[bytes] = ...) -> None: ...
+    records_value: Records
+    def __init__(self, string_value: _Optional[str] = ..., int_value: _Optional[int] = ..., bool_value: _Optional[bool] = ..., float_value: _Optional[float] = ..., duration_value: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., color_value: _Optional[_Union[Color, _Mapping]] = ..., any_json: _Optional[bytes] = ..., image_bytes: _Optional[bytes] = ..., records_value: _Optional[_Union[Records, _Mapping]] = ...) -> None: ...
+
+class Records(_message.Message):
+    __slots__ = ("rows",)
+    ROWS_FIELD_NUMBER: _ClassVar[int]
+    rows: _containers.RepeatedCompositeFieldContainer[Record]
+    def __init__(self, rows: _Optional[_Iterable[_Union[Record, _Mapping]]] = ...) -> None: ...
+
+class Record(_message.Message):
+    __slots__ = ("fields",)
+    class FieldsEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: TypedValue
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[_Union[TypedValue, _Mapping]] = ...) -> None: ...
+    FIELDS_FIELD_NUMBER: _ClassVar[int]
+    fields: _containers.MessageMap[str, TypedValue]
+    def __init__(self, fields: _Optional[_Mapping[str, TypedValue]] = ...) -> None: ...
 
 class Color(_message.Message):
     __slots__ = ("set", "red", "green", "blue")
@@ -230,8 +253,22 @@ class Layout(_message.Message):
     canvas_top: int
     def __init__(self, width: _Optional[int] = ..., height: _Optional[int] = ..., margin: _Optional[_Union[Margin, _Mapping]] = ..., h_align: _Optional[_Union[Align, str]] = ..., v_align: _Optional[_Union[Align, str]] = ..., visibility: _Optional[_Union[Visibility, str]] = ..., grid_row: _Optional[int] = ..., grid_col: _Optional[int] = ..., grid_row_span: _Optional[int] = ..., grid_col_span: _Optional[int] = ..., canvas_left: _Optional[int] = ..., canvas_top: _Optional[int] = ...) -> None: ...
 
+class SemanticStates(_message.Message):
+    __slots__ = ("disabled", "checked", "selected", "busy", "invalid")
+    DISABLED_FIELD_NUMBER: _ClassVar[int]
+    CHECKED_FIELD_NUMBER: _ClassVar[int]
+    SELECTED_FIELD_NUMBER: _ClassVar[int]
+    BUSY_FIELD_NUMBER: _ClassVar[int]
+    INVALID_FIELD_NUMBER: _ClassVar[int]
+    disabled: bool
+    checked: bool
+    selected: bool
+    busy: bool
+    invalid: str
+    def __init__(self, disabled: _Optional[bool] = ..., checked: _Optional[bool] = ..., selected: _Optional[bool] = ..., busy: _Optional[bool] = ..., invalid: _Optional[str] = ...) -> None: ...
+
 class TreeNode(_message.Message):
-    __slots__ = ("type", "name", "bounds", "layout", "focusable", "focused", "hovered", "props", "attached", "children", "children_elided", "declared", "control")
+    __slots__ = ("type", "name", "bounds", "layout", "focusable", "focused", "hovered", "props", "attached", "children", "children_elided", "role", "accessible_name", "states", "semantic_value", "declared", "control")
     class PropsEntry(_message.Message):
         __slots__ = ("key", "value")
         KEY_FIELD_NUMBER: _ClassVar[int]
@@ -250,6 +287,10 @@ class TreeNode(_message.Message):
     ATTACHED_FIELD_NUMBER: _ClassVar[int]
     CHILDREN_FIELD_NUMBER: _ClassVar[int]
     CHILDREN_ELIDED_FIELD_NUMBER: _ClassVar[int]
+    ROLE_FIELD_NUMBER: _ClassVar[int]
+    ACCESSIBLE_NAME_FIELD_NUMBER: _ClassVar[int]
+    STATES_FIELD_NUMBER: _ClassVar[int]
+    SEMANTIC_VALUE_FIELD_NUMBER: _ClassVar[int]
     DECLARED_FIELD_NUMBER: _ClassVar[int]
     CONTROL_FIELD_NUMBER: _ClassVar[int]
     type: str
@@ -263,9 +304,13 @@ class TreeNode(_message.Message):
     attached: _containers.RepeatedCompositeFieldContainer[TreeNode]
     children: _containers.RepeatedCompositeFieldContainer[TreeNode]
     children_elided: int
+    role: str
+    accessible_name: str
+    states: SemanticStates
+    semantic_value: TypedValue
     declared: _containers.RepeatedCompositeFieldContainer[DeclaredValue]
     control: str
-    def __init__(self, type: _Optional[str] = ..., name: _Optional[str] = ..., bounds: _Optional[_Union[Rect, _Mapping]] = ..., layout: _Optional[_Union[Layout, _Mapping]] = ..., focusable: _Optional[bool] = ..., focused: _Optional[bool] = ..., hovered: _Optional[bool] = ..., props: _Optional[_Mapping[str, TypedValue]] = ..., attached: _Optional[_Iterable[_Union[TreeNode, _Mapping]]] = ..., children: _Optional[_Iterable[_Union[TreeNode, _Mapping]]] = ..., children_elided: _Optional[int] = ..., declared: _Optional[_Iterable[_Union[DeclaredValue, _Mapping]]] = ..., control: _Optional[str] = ...) -> None: ...
+    def __init__(self, type: _Optional[str] = ..., name: _Optional[str] = ..., bounds: _Optional[_Union[Rect, _Mapping]] = ..., layout: _Optional[_Union[Layout, _Mapping]] = ..., focusable: _Optional[bool] = ..., focused: _Optional[bool] = ..., hovered: _Optional[bool] = ..., props: _Optional[_Mapping[str, TypedValue]] = ..., attached: _Optional[_Iterable[_Union[TreeNode, _Mapping]]] = ..., children: _Optional[_Iterable[_Union[TreeNode, _Mapping]]] = ..., children_elided: _Optional[int] = ..., role: _Optional[str] = ..., accessible_name: _Optional[str] = ..., states: _Optional[_Union[SemanticStates, _Mapping]] = ..., semantic_value: _Optional[_Union[TypedValue, _Mapping]] = ..., declared: _Optional[_Iterable[_Union[DeclaredValue, _Mapping]]] = ..., control: _Optional[str] = ...) -> None: ...
 
 class DeclaredValue(_message.Message):
     __slots__ = ("name", "type", "value", "go_type")

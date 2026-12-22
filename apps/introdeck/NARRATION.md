@@ -21,10 +21,11 @@ see. So for the first half, Claude writes files and *asks Elan to run them*.
 Six lines into Part 4, that stops being true. Do not lose that — the demo is a
 capability arriving, not a feature being toured.
 
-**Before a run.** Several beats host a real program that has to exist as a
-binary first, because each is in its own module and `go run ../x` cannot cross
-that boundary. If one is missing the island says so in red — visible, on screen,
-before the take rather than during it:
+**Before a run.** Several beats host a real program, each in its own module,
+run with `go run`. If one does not build, the island says so in red — so
+build them all before the take. That also compiles every package, so no
+beat compiles on stage; the first run of each guest still links, which
+is short:
 
 ```sh
 sh guests.sh
@@ -249,9 +250,9 @@ agreed on was text.
        per frame, which is pinned by a damage-count test rather than
        claimed in a comment.
 
-       Build it first:  sh guests.sh -->
+       Warm it first:  sh guests.sh -->
   <Border Grid.Row="1" Title="scene · a gooey app, hosted inside a gooey app" Style="island">
-    <Terminal Cmd="cd ../scene &amp;&amp; ./scene -fps 24"/>
+    <Terminal Cmd="cd ../scene  &amp;&amp; go run . -fps 24"/>
   </Border>
 
   <Text Grid.Row="2" Style="dim">every cell is one character · ▀ · top half is the foreground colour, bottom half is the background · click the island to drive it, ctrl+alt+any key to release</Text>
@@ -297,9 +298,9 @@ presenting from. We'll get to that.
        on a terminal with sixel, halfblocks on one without, no branch in
        the program.
 
-       Build it first:  sh guests.sh -->
+       Warm it first:  sh guests.sh -->
   <Border Grid.Row="1" Title="soundboard · a gooey app, hosted" Style="island">
-    <Terminal Cmd="cd ../soundboard &amp;&amp; ./soundboard -bpm 124"/>
+    <Terminal Cmd="cd ../soundboard &amp;&amp; go run . -bpm 124"/>
   </Border>
 
   <Text Grid.Row="2" Style="dim">the grid is drawn as characters · the waveform under it is drawn as pixels · same frame, chosen by what the data is</Text>
@@ -343,12 +344,12 @@ half-blocks. The program doesn't know which.
        real FFT of the samples going to the speaker, not an animation
        of one.
 
-       Build it first:  sh guests.sh
+       Warm it first:  sh guests.sh
 
        Click the island to capture input, then z through m play;
        ctrl+alt+any key gives the keyboard back to the deck. -->
   <Border Grid.Row="1" Title="synth · click it, then play it" Style="island">
-    <Terminal Cmd="cd ../synth &amp;&amp; ./synth"/>
+    <Terminal Cmd="cd ../synth &amp;&amp; go run ."/>
   </Border>
 
   <Text Grid.Row="2" Style="dim">a 48 kHz audio thread · one property change per frame · the bars and the border are the same tree</Text>
@@ -844,10 +845,9 @@ on it.
 
            git checkout apps/intro/main.go
 
-       Nothing needs prebuilding here — watchgo.sh builds on entry — but
-       `apps/intro` is in the ROOT module and this deck is not, so
-       the build has to run in that directory rather than through
-       `go run ../intro`, which cannot cross the boundary. -->
+       Nothing needs prebuilding here — watchgo.sh builds on entry, in
+       apps/intro's own directory, because rebuilding on every save is
+       the point of the beat. -->
   <Grid Grid.Row="1" Cols="*,*">
 
     <Border Grid.Col="0" Title="apps/intro/main.go — all of it" Style="island">
@@ -1429,7 +1429,7 @@ from here.
   <Grid Grid.Row="1" Cols="*,*">
 
     <Border Grid.Col="0" Title="introtarget — an app with nothing in it" Style="island">
-      <Terminal Cmd="../introtarget/introtarget -mcp 127.0.0.1:7900"/>
+      <Terminal Cmd="go run ../introtarget -mcp 127.0.0.1:7900"/>
     </Border>
 
     <Border Grid.Col="1" Title="the door · MCP on 127.0.0.1:7900" Style="island">
@@ -1496,7 +1496,7 @@ with any of this in mind.
   <Grid Grid.Row="1" Cols="*,*">
 
     <Border Grid.Col="0" Title="introtarget — an app with nothing in it" Style="island">
-      <Terminal Cmd="../introtarget/introtarget -mcp 127.0.0.1:7900"/>
+      <Terminal Cmd="go run ../introtarget -mcp 127.0.0.1:7900"/>
     </Border>
 
     <Border Grid.Col="1" Title="the door · MCP on 127.0.0.1:7900" Style="island">
@@ -1561,7 +1561,7 @@ And I'd rather be told no like that than be trusted more than I've earned.
   <Grid Grid.Row="1" Cols="*,*">
 
     <Border Grid.Col="0" Title="introtarget — an app with nothing in it" Style="island">
-      <Terminal Cmd="../introtarget/introtarget -mcp 127.0.0.1:7900"/>
+      <Terminal Cmd="go run ../introtarget -mcp 127.0.0.1:7900"/>
     </Border>
 
     <Border Grid.Col="1" Title="the door · MCP on 127.0.0.1:7900" Style="island">

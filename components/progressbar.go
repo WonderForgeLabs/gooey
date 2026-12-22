@@ -164,3 +164,16 @@ func (p *ProgressBar) renderBusy(f *gooey.Frame, x, y, w int) {
 		}
 	}
 }
+
+// Semantics reports progress: Value is the clamped percent, and an
+// indeterminate bar is Busy with no Value.
+func (p *ProgressBar) Semantics() gooey.Semantics {
+	indet := p.Indeterminate != nil && p.Indeterminate.Get()
+	s := gooey.Semantics{Role: gooey.RoleProgress, Name: getStr(p.Label),
+		States: gooey.States{Busy: indet},
+		Hints:  map[string]any{"determinate": !indet, "min": 0, "max": 100}}
+	if !indet {
+		s.Value = meterValue(p.Value)
+	}
+	return s
+}

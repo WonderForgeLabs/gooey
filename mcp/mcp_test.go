@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"image"
 	"io"
 	"net"
 	"net/http"
@@ -621,6 +622,15 @@ func TestTreeSnapshot(t *testing.T) {
 	if got := byName["Flag"]["props"].(map[string]any)["checked"]; got != false {
 		t.Errorf("Flag checked = %v", got)
 	}
+	if byName["Inc"]["role"] != "button" || byName["Inc"]["accessibleName"] != "add one" {
+		t.Errorf("Inc semantics = %v %v", byName["Inc"]["role"], byName["Inc"]["accessibleName"])
+	}
+	if _, ok := byName["Inc"]["states"]; ok {
+		t.Errorf("an enabled button reports states: %v", byName["Inc"]["states"])
+	}
+	if byName["Flag"]["role"] != "check" || byName["Flag"]["semanticValue"] != false {
+		t.Errorf("Flag semantics = %v %v", byName["Flag"]["role"], byName["Flag"]["semanticValue"])
+	}
 	// Focus is framework state, not markup state: the first focus stop
 	// holds it, and the snapshot has to say so.
 	if byName["Inc"]["focused"] != true {
@@ -641,6 +651,40 @@ func TestTreeSnapshot(t *testing.T) {
 	}
 	if got := kb["props"].(map[string]any)["gesture"]; got != "ctrl+r" {
 		t.Errorf("KeyBinding gesture = %v", got)
+	}
+}
+
+func TestTreeSnapshotCarriesStatesAndImageValue(t *testing.T) {
+	_, values := newVM()
+	values["Locked"] = gooey.NewCommand(func() {}).When(prop.NewSource(false))
+	values["Err"] = prop.NewSource("too short")
+	values["Logo"] = prop.NewSource[image.Image](image.NewRGBA(image.Rect(0, 0, 1, 1)))
+	app := newTestApp(t, `<Gooey>
+  <VStack>
+    <Button Name="Locked" Content="Save" Click="{{.Locked}}"/>
+    <TextBox Name="Bad" Text="{{.Note}}" Error="{{.Err}}"/>
+    <Image Name="Pic" Src="{{.Logo}}" Cols="2" Rows="1" Ref="photo.png"/>
+  </VStack>
+</Gooey>`, values)
+	s, err := New(app, Options{Context: app.ctx, Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	out := newClient(t, s).json("tree_snapshot", nil)
+	byName := map[string]map[string]any{}
+	for _, ch := range out["tree"].(map[string]any)["children"].([]any) {
+		m := ch.(map[string]any)
+		byName[m["name"].(string)] = m
+	}
+	if st, _ := byName["Locked"]["states"].(map[string]any); st["disabled"] != true {
+		t.Errorf("Locked states = %v", byName["Locked"]["states"])
+	}
+	if st, _ := byName["Bad"]["states"].(map[string]any); st["invalid"] != "too short" {
+		t.Errorf("Bad states = %v", byName["Bad"]["states"])
+	}
+	img, _ := byName["Pic"]["semanticValue"].(map[string]any)
+	if img["name"] != "photo.png" || img["mediaType"] != "image/png" {
+		t.Errorf("Pic semanticValue = %v", byName["Pic"]["semanticValue"])
 	}
 }
 

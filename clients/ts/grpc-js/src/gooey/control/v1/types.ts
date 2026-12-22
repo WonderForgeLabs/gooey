@@ -103,7 +103,41 @@ export interface TypedValue {
          */
         imageBytes: Uint8Array;
     } | {
+        oneofKind: "recordsValue";
+        /**
+         * A list of rows: the wire spelling of propKinds' `records`. A
+         * field's value is itself a TypedValue, so a row can carry any kind,
+         * records included.
+         *
+         * @generated from protobuf field: gooey.control.v1.Records records_value = 9
+         */
+        recordsValue: Records;
+    } | {
         oneofKind: undefined;
+    };
+}
+/**
+ * Records is a list of rows, in order.
+ *
+ * @generated from protobuf message gooey.control.v1.Records
+ */
+export interface Records {
+    /**
+     * @generated from protobuf field: repeated gooey.control.v1.Record rows = 1
+     */
+    rows: Record[];
+}
+/**
+ * Record is one row: field name to value.
+ *
+ * @generated from protobuf message gooey.control.v1.Record
+ */
+export interface Record {
+    /**
+     * @generated from protobuf field: map<string, gooey.control.v1.TypedValue> fields = 1
+     */
+    fields: {
+        [key: string]: TypedValue;
     };
 }
 /**
@@ -360,6 +394,35 @@ export interface Layout {
     canvasTop: number;
 }
 /**
+ * SemanticStates are the flags a semantic client shows or announces.
+ *
+ * @generated from protobuf message gooey.control.v1.SemanticStates
+ */
+export interface SemanticStates {
+    /**
+     * @generated from protobuf field: bool disabled = 1
+     */
+    disabled: boolean;
+    /**
+     * @generated from protobuf field: bool checked = 2
+     */
+    checked: boolean;
+    /**
+     * @generated from protobuf field: bool selected = 3
+     */
+    selected: boolean;
+    /**
+     * @generated from protobuf field: bool busy = 4
+     */
+    busy: boolean;
+    /**
+     * The validation message; empty means valid.
+     *
+     * @generated from protobuf field: string invalid = 5
+     */
+    invalid: string;
+}
+/**
  * TreeNode is one component in the live tree, as the MCP tree_snapshot
  * serializes it today: identity, geometry, layout, focus state, and
  * the type-switched interesting properties of known component kinds.
@@ -425,6 +488,33 @@ export interface TreeNode {
      * @generated from protobuf field: int32 children_elided = 11
      */
     childrenElided: number;
+    /**
+     * The semantic tree (issue #101): what the component is for, apart
+     * from how it is drawn. `role` is a gooey.Role string ("button",
+     * "check", "field", ...) and empty for a component with no semantics.
+     *
+     * @generated from protobuf field: string role = 12
+     */
+    role: string;
+    /**
+     * The name a client shows or announces.
+     *
+     * @generated from protobuf field: string accessible_name = 13
+     */
+    accessibleName: string;
+    /**
+     * @generated from protobuf field: gooey.control.v1.SemanticStates states = 14
+     */
+    states?: SemanticStates;
+    /**
+     * The component's current value (a field's text, a checkbox's state,
+     * a progress bar's position). An Image's value is `any_json` of
+     * {name, mediaType}: a blob reference, never bytes. Unset when the
+     * semantics carry no value.
+     *
+     * @generated from protobuf field: gooey.control.v1.TypedValue semantic_value = 15
+     */
+    semanticValue?: TypedValue;
     /**
      * The markup-declared (<x:Property>) property surface of the control
      * instance rooted at this node, with current values (issue #117).
@@ -647,12 +737,20 @@ export enum ValueKind {
      * has no file system, so <Image Src="logo.png"> cannot resolve, and
      * before this there was no property type to bind Src to instead.
      *
-     * 9–15 are earmarked (not reserved) for future propKinds rows, so
-     * ValueKind and the TypedValue oneof can grow in lockstep.
-     *
      * @generated from protobuf enum value: VALUE_KIND_IMAGE = 8;
      */
-    IMAGE = 8
+    IMAGE = 8,
+    /**
+     * A list of rows, each a map of field name to TypedValue
+     * (TypedValue.records_value). The wire form of propKinds' bind-only
+     * `records` row, Go type []map[string]any.
+     *
+     * 10–15 are earmarked (not reserved) for future propKinds rows, so
+     * ValueKind and the TypedValue oneof can grow in lockstep.
+     *
+     * @generated from protobuf enum value: VALUE_KIND_RECORDS = 9;
+     */
+    RECORDS = 9
 }
 /**
  * EntryKind classifies one name in the binding context, matching the
@@ -805,7 +903,8 @@ class TypedValue$Type extends MessageType<TypedValue> {
             { no: 5, name: "duration_value", kind: "message", oneof: "kind", T: () => Duration },
             { no: 6, name: "color_value", kind: "message", oneof: "kind", T: () => Color },
             { no: 7, name: "any_json", kind: "scalar", oneof: "kind", T: 12 /*ScalarType.BYTES*/ },
-            { no: 8, name: "image_bytes", kind: "scalar", oneof: "kind", T: 12 /*ScalarType.BYTES*/ }
+            { no: 8, name: "image_bytes", kind: "scalar", oneof: "kind", T: 12 /*ScalarType.BYTES*/ },
+            { no: 9, name: "records_value", kind: "message", oneof: "kind", T: () => Records }
         ]);
     }
     create(value?: PartialMessage<TypedValue>): TypedValue {
@@ -868,6 +967,12 @@ class TypedValue$Type extends MessageType<TypedValue> {
                         imageBytes: reader.bytes()
                     };
                     break;
+                case /* gooey.control.v1.Records records_value */ 9:
+                    message.kind = {
+                        oneofKind: "recordsValue",
+                        recordsValue: Records.internalBinaryRead(reader, reader.uint32(), options, (message.kind as any).recordsValue)
+                    };
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -904,6 +1009,9 @@ class TypedValue$Type extends MessageType<TypedValue> {
         /* bytes image_bytes = 8; */
         if (message.kind.oneofKind === "imageBytes")
             writer.tag(8, WireType.LengthDelimited).bytes(message.kind.imageBytes);
+        /* gooey.control.v1.Records records_value = 9; */
+        if (message.kind.oneofKind === "recordsValue")
+            Records.internalBinaryWrite(message.kind.recordsValue, writer.tag(9, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -914,6 +1022,120 @@ class TypedValue$Type extends MessageType<TypedValue> {
  * @generated MessageType for protobuf message gooey.control.v1.TypedValue
  */
 export const TypedValue = new TypedValue$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class Records$Type extends MessageType<Records> {
+    constructor() {
+        super("gooey.control.v1.Records", [
+            { no: 1, name: "rows", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => Record }
+        ]);
+    }
+    create(value?: PartialMessage<Records>): Records {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.rows = [];
+        if (value !== undefined)
+            reflectionMergePartial<Records>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: Records): Records {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* repeated gooey.control.v1.Record rows */ 1:
+                    message.rows.push(Record.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: Records, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* repeated gooey.control.v1.Record rows = 1; */
+        for (let i = 0; i < message.rows.length; i++)
+            Record.internalBinaryWrite(message.rows[i], writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message gooey.control.v1.Records
+ */
+export const Records = new Records$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class Record$Type extends MessageType<Record> {
+    constructor() {
+        super("gooey.control.v1.Record", [
+            { no: 1, name: "fields", kind: "map", K: 9 /*ScalarType.STRING*/, V: { kind: "message", T: () => TypedValue } }
+        ]);
+    }
+    create(value?: PartialMessage<Record>): Record {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.fields = {};
+        if (value !== undefined)
+            reflectionMergePartial<Record>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: Record): Record {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* map<string, gooey.control.v1.TypedValue> fields */ 1:
+                    this.binaryReadMap1(message.fields, reader, options);
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    private binaryReadMap1(map: Record["fields"], reader: IBinaryReader, options: BinaryReadOptions): void {
+        let len = reader.uint32(), end = reader.pos + len, key: keyof Record["fields"] | undefined, val: Record["fields"][any] | undefined;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case 1:
+                    key = reader.string();
+                    break;
+                case 2:
+                    val = TypedValue.internalBinaryRead(reader, reader.uint32(), options);
+                    break;
+                default: throw new globalThis.Error("unknown map entry field for gooey.control.v1.Record.fields");
+            }
+        }
+        map[key ?? ""] = val ?? TypedValue.create();
+    }
+    internalBinaryWrite(message: Record, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* map<string, gooey.control.v1.TypedValue> fields = 1; */
+        for (let k of globalThis.Object.keys(message.fields)) {
+            writer.tag(1, WireType.LengthDelimited).fork().tag(1, WireType.LengthDelimited).string(k);
+            writer.tag(2, WireType.LengthDelimited).fork();
+            TypedValue.internalBinaryWrite(message.fields[k], writer, options);
+            writer.join().join();
+        }
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message gooey.control.v1.Record
+ */
+export const Record = new Record$Type();
 // @generated message type with reflection information, may provide speed optimized methods
 class Color$Type extends MessageType<Color> {
     constructor() {
@@ -1582,6 +1804,85 @@ class Layout$Type extends MessageType<Layout> {
  */
 export const Layout = new Layout$Type();
 // @generated message type with reflection information, may provide speed optimized methods
+class SemanticStates$Type extends MessageType<SemanticStates> {
+    constructor() {
+        super("gooey.control.v1.SemanticStates", [
+            { no: 1, name: "disabled", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 2, name: "checked", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 3, name: "selected", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 4, name: "busy", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
+            { no: 5, name: "invalid", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
+        ]);
+    }
+    create(value?: PartialMessage<SemanticStates>): SemanticStates {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.disabled = false;
+        message.checked = false;
+        message.selected = false;
+        message.busy = false;
+        message.invalid = "";
+        if (value !== undefined)
+            reflectionMergePartial<SemanticStates>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: SemanticStates): SemanticStates {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* bool disabled */ 1:
+                    message.disabled = reader.bool();
+                    break;
+                case /* bool checked */ 2:
+                    message.checked = reader.bool();
+                    break;
+                case /* bool selected */ 3:
+                    message.selected = reader.bool();
+                    break;
+                case /* bool busy */ 4:
+                    message.busy = reader.bool();
+                    break;
+                case /* string invalid */ 5:
+                    message.invalid = reader.string();
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: SemanticStates, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* bool disabled = 1; */
+        if (message.disabled !== false)
+            writer.tag(1, WireType.Varint).bool(message.disabled);
+        /* bool checked = 2; */
+        if (message.checked !== false)
+            writer.tag(2, WireType.Varint).bool(message.checked);
+        /* bool selected = 3; */
+        if (message.selected !== false)
+            writer.tag(3, WireType.Varint).bool(message.selected);
+        /* bool busy = 4; */
+        if (message.busy !== false)
+            writer.tag(4, WireType.Varint).bool(message.busy);
+        /* string invalid = 5; */
+        if (message.invalid !== "")
+            writer.tag(5, WireType.LengthDelimited).string(message.invalid);
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message gooey.control.v1.SemanticStates
+ */
+export const SemanticStates = new SemanticStates$Type();
+// @generated message type with reflection information, may provide speed optimized methods
 class TreeNode$Type extends MessageType<TreeNode> {
     constructor() {
         super("gooey.control.v1.TreeNode", [
@@ -1596,6 +1897,10 @@ class TreeNode$Type extends MessageType<TreeNode> {
             { no: 9, name: "attached", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => TreeNode },
             { no: 10, name: "children", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => TreeNode },
             { no: 11, name: "children_elided", kind: "scalar", T: 5 /*ScalarType.INT32*/ },
+            { no: 12, name: "role", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 13, name: "accessible_name", kind: "scalar", T: 9 /*ScalarType.STRING*/ },
+            { no: 14, name: "states", kind: "message", T: () => SemanticStates },
+            { no: 15, name: "semantic_value", kind: "message", T: () => TypedValue },
             { no: 16, name: "declared", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => DeclaredValue },
             { no: 17, name: "control", kind: "scalar", T: 9 /*ScalarType.STRING*/ }
         ]);
@@ -1611,6 +1916,8 @@ class TreeNode$Type extends MessageType<TreeNode> {
         message.attached = [];
         message.children = [];
         message.childrenElided = 0;
+        message.role = "";
+        message.accessibleName = "";
         message.declared = [];
         message.control = "";
         if (value !== undefined)
@@ -1654,6 +1961,18 @@ class TreeNode$Type extends MessageType<TreeNode> {
                     break;
                 case /* int32 children_elided */ 11:
                     message.childrenElided = reader.int32();
+                    break;
+                case /* string role */ 12:
+                    message.role = reader.string();
+                    break;
+                case /* string accessible_name */ 13:
+                    message.accessibleName = reader.string();
+                    break;
+                case /* gooey.control.v1.SemanticStates states */ 14:
+                    message.states = SemanticStates.internalBinaryRead(reader, reader.uint32(), options, message.states);
+                    break;
+                case /* gooey.control.v1.TypedValue semantic_value */ 15:
+                    message.semanticValue = TypedValue.internalBinaryRead(reader, reader.uint32(), options, message.semanticValue);
                     break;
                 case /* repeated gooey.control.v1.DeclaredValue declared */ 16:
                     message.declared.push(DeclaredValue.internalBinaryRead(reader, reader.uint32(), options));
@@ -1726,6 +2045,18 @@ class TreeNode$Type extends MessageType<TreeNode> {
         /* int32 children_elided = 11; */
         if (message.childrenElided !== 0)
             writer.tag(11, WireType.Varint).int32(message.childrenElided);
+        /* string role = 12; */
+        if (message.role !== "")
+            writer.tag(12, WireType.LengthDelimited).string(message.role);
+        /* string accessible_name = 13; */
+        if (message.accessibleName !== "")
+            writer.tag(13, WireType.LengthDelimited).string(message.accessibleName);
+        /* gooey.control.v1.SemanticStates states = 14; */
+        if (message.states)
+            SemanticStates.internalBinaryWrite(message.states, writer.tag(14, WireType.LengthDelimited).fork(), options).join();
+        /* gooey.control.v1.TypedValue semantic_value = 15; */
+        if (message.semanticValue)
+            TypedValue.internalBinaryWrite(message.semanticValue, writer.tag(15, WireType.LengthDelimited).fork(), options).join();
         /* repeated gooey.control.v1.DeclaredValue declared = 16; */
         for (let i = 0; i < message.declared.length; i++)
             DeclaredValue.internalBinaryWrite(message.declared[i], writer.tag(16, WireType.LengthDelimited).fork(), options).join();

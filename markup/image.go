@@ -54,7 +54,13 @@ func buildImage(e Element, ctx *Context) (gooey.Component, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &components.Image{Src: src, Cols: cols, Rows: rows}, nil
+	im := &components.Image{Src: src, Cols: cols, Rows: rows}
+	if _, ok := e.Attrs["Ref"]; ok {
+		if im.Ref, err = BoundText(e, ctx, "Ref"); err != nil {
+			return nil, err
+		}
+	}
+	return im, nil
 }
 
 // cellCount reads a required size-in-cells attribute: a positive int

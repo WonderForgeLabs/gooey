@@ -1,8 +1,10 @@
 package components
 
 import (
+	"fmt"
 	"image"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/WonderForgeLabs/gooey"
@@ -63,6 +65,9 @@ type ItemsView struct {
 	// the already-selected row. It is an Action, so a command with a When
 	// condition simply does not fire while the condition is false.
 	Activate gooey.Action
+	// Key names the record field whose value identifies a row (markup
+	// attribute Key). Empty means a row is keyed by its index. See RowKey.
+	Key string
 	// Template builds one row's subtree from that row's value handles.
 	Template ItemFactory
 	// Highlight adds the house selection visual: the selected row's cells
@@ -148,6 +153,14 @@ func Items[T any](p *prop.Property[[]T], project func(T) map[string]any) *prop.P
 	})
 }
 
+// RecordsSource adapts a bound list of records to an ItemSource
+// property: each row is its record map, field name to value, with no
+// projection. A field of a type the row handles know becomes a live
+// handle, as in Items.
+func RecordsSource(p *prop.Property[[]map[string]any]) *prop.Property[ItemSource] {
+	return Items(p, func(m map[string]any) map[string]any { return m })
+}
+
 // ItemsOf is the inner half of Items: a slice and a projection, with no
 // property around them. It is for a viewmodel that must build the source
 // inside its OWN computed, which is what you need the moment a
@@ -181,6 +194,50 @@ func (s *sliceSource[T]) At(i int) map[string]any {
 		return nil
 	}
 	return s.project(s.items[i])
+}
+
+// RowKey is the stable identity of item i: the string form of its Key
+// field, so a row keeps its key when the list reorders. It is the index
+// when Key is empty, and also when item i is past the end or has no
+// value for the field. A tree walker reads it to name a row. Keys are
+// not checked for uniqueness: that is the caller's job, and an index
+// fallback can equal a real key. RowKeyOK tells the two apart.
+func (v *ItemsView) RowKey(i int) string {
+	if k, ok := v.RowKeyOK(i); ok {
+		return k
+	}
+	return strconv.Itoa(i)
+}
+
+// RowKeyOK is RowKey that reports where the key came from: ok is true
+// when it is the string form of item i's Key field, and false, with an
+// empty key, when Key is empty, i is out of range or the field is
+// absent. Keys are not checked for uniqueness: that is the caller's job.
+func (v *ItemsView) RowKeyOK(i int) (key string, ok bool) {
+	if v.Key == "" {
+		return "", false
+	}
+	src := v.source()
+	if src == nil || i < 0 || i >= src.Len() {
+		return "", false
+	}
+	f, found := src.At(i)[v.Key]
+	if !found {
+		return "", false
+	}
+	switch x := f.(type) {
+	case string:
+		return x, true
+	case int:
+		return strconv.Itoa(x), true
+	case int64:
+		return strconv.FormatInt(x, 10), true
+	case bool:
+		return strconv.FormatBool(x), true
+	case float64:
+		return strconv.FormatFloat(x, 'g', -1, 64), true
+	}
+	return fmt.Sprint(f), true
 }
 
 // AcceptsFocus shadows the FocusState mixin so NoFocus can take the view
@@ -932,4 +989,13 @@ func (h *rowHighlight) apply(f *gooey.Frame, on bool) {
 			f.Cells.SetCell(x, y, c)
 		}
 	}
+}
+
+// Semantics reports a list; Value is the selected index when selectable.
+func (v *ItemsView) Semantics() gooey.Semantics {
+	s := gooey.Semantics{Role: gooey.RoleList}
+	if v.Selected != nil {
+		s.Value = v.Selected.Get()
+	}
+	return s
 }

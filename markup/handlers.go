@@ -170,6 +170,18 @@ func RegisteredHandlers() []string {
 	return uris
 }
 
+// providerFor resolves a namespace URI: the context's own grant first,
+// then the process-global registry. A nil ctx consults only the
+// registry.
+func (ctx *Context) providerFor(uri string) (HandlerProvider, bool) {
+	if ctx != nil {
+		if p, ok := ctx.Providers[uri]; ok && p != nil {
+			return p, true
+		}
+	}
+	return lookupProvider(uri)
+}
+
 func lookupProvider(uri string) (HandlerProvider, bool) {
 	providersMu.RLock()
 	defer providersMu.RUnlock()
@@ -194,7 +206,7 @@ func (ctx *Context) handlerCommand(x *handlerExpr) (gooey.Command, error) {
 		// of #501.
 		return nil, fmt.Errorf("markup: undeclared namespace prefix %q — add xmlns:%s=\"…\" to an element of this document", x.Prefix, x.Prefix)
 	}
-	p, ok := lookupProvider(uri)
+	p, ok := ctx.providerFor(uri)
 	if !ok {
 		return nil, fmt.Errorf("markup: namespace %q (prefix %q) has no registered handler provider; the host app must call markup.RegisterHandlers(%q, …). Granted: %v",
 			uri, x.Prefix, uri, RegisteredHandlers())
