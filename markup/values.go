@@ -124,7 +124,7 @@ func (ctx *Context) valueHandle(x *handlerExpr) (*prop.Property[string], error) 
 		// The most common way to get here is reaching for a namespace
 		// that exists but is event-only, so say which half is missing
 		// rather than only which half was asked for.
-		if _, isHandler := lookupProvider(uri); isHandler {
+		if _, isHandler := ctx.providerFor(uri); isHandler {
 			return nil, fmt.Errorf("markup: {{%s:%s …}} is in a value position, but %q is registered as a HANDLER namespace (event-only): invoke it from an event attribute, as Click=\"{{%s:%s … | into .Target}}\"",
 				x.Prefix, x.Fn, uri, x.Prefix, x.Fn)
 		}
