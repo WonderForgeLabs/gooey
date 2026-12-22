@@ -715,3 +715,36 @@ func TestSeedingDeclaredDefaultsBuildsTheDefiningDocument(t *testing.T) {
 		t.Errorf("Text = %q, want the declared Default %q", got, "hi")
 	}
 }
+
+// A declared records property crosses a control boundary as the parent's
+// own live handle, a wrong handle is refused at the <Card>, and a literal
+// is refused because the row is bind-only.
+func TestRecordsKindBindsAList(t *testing.T) {
+	decl := `  <x:Property Name="Rows" Type="records" Required="true"/>`
+	body := `<Text>x</Text>`
+	rows := prop.NewSource([]map[string]any{{"Name": "a"}, {"Name": "b"}})
+	ctx := &Context{
+		Values: map[string]any{"Rows": rows, "Title": prop.NewSource("t")},
+		Named:  map[string]gooey.Component{},
+	}
+	if _, err := loadPage(t, cardFS(decl, body), `<Gooey><Card Name="c" Rows="{{.Rows}}"/></Gooey>`, ctx); err != nil {
+		t.Fatal(err)
+	}
+	if got := declaredHandle(t, ctx, "c", "Rows"); got != any(rows) {
+		t.Fatalf("Rows handle is %T; want the parent's own node", got)
+	}
+
+	// A control is cached on its Context, so each declaration gets its own.
+	fresh := func() *Context {
+		return &Context{Values: map[string]any{"Title": prop.NewSource("t")}}
+	}
+	_, err := loadPage(t, cardFS(decl, body), `<Gooey><Card Rows="{{.Title}}"/></Gooey>`, fresh())
+	assertErrContains(t, err, `dependency property "Rows"`, "*prop.Property[string]",
+		`Type="records"`, "*prop.Property[[]map[string]interface {}]")
+
+	_, err = loadPage(t, cardFS(`  <x:Property Name="Rows" Type="records"/>`, body), `<Gooey><Card Rows="a,b"/></Gooey>`, fresh())
+	assertErrContains(t, err, `Type="records" has no literal syntax`)
+
+	_, err = loadPage(t, cardFS(`  <x:Property Name="Rows" Type="records" Default="x"/>`, body), `<Gooey><Card/></Gooey>`, fresh())
+	assertErrContains(t, err, `Type="records" has no literal syntax, so it takes no Default`)
+}

@@ -71,3 +71,9 @@ func (b *Border) Render(f *gooey.Frame) {
 	// no room for a title writes not even the pad spaces.
 	DrawBoxTitle(f.Cells, r, getStr(b.Title), style)
 }
+
+// Semantics reports a titled group.
+func (b *Border) Semantics() gooey.Semantics {
+	title := getStr(b.Title)
+	return gooey.Semantics{Role: gooey.RoleGroup, Name: title, Hints: map[string]any{"title": title}}
+}

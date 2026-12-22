@@ -42,6 +42,18 @@ func renderNode(n *control.Node) map[string]any {
 	if n.Hovered {
 		m["hovered"] = true
 	}
+	if n.Role != "" {
+		m["role"] = n.Role
+	}
+	if n.AccessibleName != "" {
+		m["accessibleName"] = n.AccessibleName
+	}
+	if st := renderStates(n.States); len(st) > 0 {
+		m["states"] = st
+	}
+	if n.SemanticValue.Kind != control.KindUnspecified {
+		m["semanticValue"] = valueAny(n.SemanticValue)
+	}
 	if len(n.Props) > 0 {
 		props := make(map[string]any, len(n.Props))
 		for k, v := range n.Props {
@@ -73,6 +85,27 @@ func renderNode(n *control.Node) map[string]any {
 	return m
 }
 
+// renderStates reports only the semantic flags that are set.
+func renderStates(st gooey.States) map[string]any {
+	m := map[string]any{}
+	if st.Disabled {
+		m["disabled"] = true
+	}
+	if st.Checked {
+		m["checked"] = true
+	}
+	if st.Selected {
+		m["selected"] = true
+	}
+	if st.Busy {
+		m["busy"] = true
+	}
+	if st.Invalid != "" {
+		m["invalid"] = st.Invalid
+	}
+	return m
+}
+
 // valueAny turns a typed control.Value into the JSON-native form this
 // surface renders: durations as their String() form, colors as #rrggbb,
 // everything else as itself.
@@ -92,6 +125,16 @@ func valueAny(v control.Value) any {
 		return hexColor(v.Color)
 	case control.KindAny:
 		return json.RawMessage(v.JSON)
+	case control.KindRecords:
+		rows := make([]map[string]any, len(v.Records))
+		for i, row := range v.Records {
+			m := make(map[string]any, len(row))
+			for k, f := range row {
+				m[k] = valueAny(f)
+			}
+			rows[i] = m
+		}
+		return rows
 	}
 	return nil
 }

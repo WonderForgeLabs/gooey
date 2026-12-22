@@ -3,6 +3,8 @@ package components
 import (
 	"image"
 	"io/fs"
+	"mime"
+	"path"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/graphics"
@@ -27,6 +29,9 @@ type Image struct {
 	gooey.Base
 	Src        *prop.Property[image.Image]
 	Cols, Rows *prop.Property[int] // requested size in cells
+	// Ref names the image for semantic clients (a file name such as
+	// "photo.png"). It is never painted.
+	Ref *prop.Property[string]
 }
 
 // Img wraps an image as a source property, the way Str and Sty wrap a
@@ -92,4 +97,16 @@ func (im *Image) Render(f *gooey.Frame) {
 		return
 	}
 	graphics.DrawHalfblock(f.Cells, src, r.X, r.Y, r.W, r.H)
+}
+
+// Semantics reports an image. Value is {name, mediaType} from Ref, with
+// the media type taken from Ref's extension ("" when unknown), and nil
+// when Ref is unset or empty. Pixels never cross.
+func (i *Image) Semantics() gooey.Semantics {
+	ref := getStr(i.Ref)
+	if ref == "" {
+		return gooey.Semantics{Role: gooey.RoleImage}
+	}
+	return gooey.Semantics{Role: gooey.RoleImage, Value: map[string]any{
+		"name": ref, "mediaType": mime.TypeByExtension(path.Ext(ref))}}
 }
