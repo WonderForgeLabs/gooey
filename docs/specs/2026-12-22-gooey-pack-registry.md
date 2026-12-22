@@ -128,6 +128,29 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
 - A pull always reads the server: `GOOEY_OFFLINE` does not apply to it.
   It takes `GOOEY_INSECURE_REGISTRIES` as a load does.
 
+`gooey pull`'s errors go to stderr as `gooey: <message>`, and it exits
+1. `<arg>` is the reference as given. The fetch rows of the packs spec's
+§6.2 host table apply with `<source>` = `<arg>`
+([packs spec](2026-12-21-gooey-packs-wasm.md) §6.2), and a status row on
+the manifest request ends `for <tag or digest>`. Its own rows:
+
+| Input | Message |
+|---|---|
+| The pack layer's bytes differ from its digest | `<arg> has digest <actual>; the manifest says <declared>` |
+| oci-client's `validate_digest` fails against the `@sha256:` reference or against `Docker-Content-Digest` (`oci_client::errors::DigestError::VerificationError { expected, actual }`; for a tag, `<declared>` is the server's `Docker-Content-Digest`, call 12) | `<arg>: the manifest has digest <actual>; the reference says <declared>` |
+| Any other `oci_client::errors::DigestError` from the manifest response | `<arg>: the server's Docker-Content-Digest for <tag> does not parse: <error>` |
+| A manifest over `MANIFEST_BYTES` | `<arg>: the manifest is more than 4194304 bytes` |
+| A manifest that is not JSON of an image manifest | `<arg>: the manifest does not parse: <error>` |
+| An image index: a `mediaType` of `application/vnd.oci.image.index.v1+json` or `application/vnd.docker.distribution.manifest.list.v2+json`, or a `manifests` member | `<arg>: the manifest is an image index; gooey pull takes a manifest with one pack layer` |
+| No layer of either pack media type | `<arg>: the manifest has no layer of type application/vnd.gooey.pack.v1+wasm or application/wasm; its layers are: <media types joined by ", ", or none>` |
+| More than one pack layer | `<arg>: the manifest has <n> pack layers; gooey pull takes one` |
+| The pack layer's digest is not sha256 | `<arg>: the pack layer's digest <d> is not sha256: and 64 lowercase hex digits` |
+
+A malformed reference is a usage error, and `gooey pull` exits 2:
+`<arg> is not gooey://<host>[:<port>]/<name>:<tag> or gooey://<host>[:<port>]/<name>@sha256:<hex>`.
+The host and name are as in "The document"; a tag is
+`[A-Za-z0-9_][A-Za-z0-9._-]{0,127}`.
+
 ### The server (Go)
 
 - A Go `http.Handler`, `registry.Handler(root string)`, that serves the

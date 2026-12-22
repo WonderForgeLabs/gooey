@@ -9,6 +9,7 @@
 pub mod packs;
 pub mod player;
 pub mod process;
+pub mod remote;
 pub mod terminal;
 #[cfg(unix)]
 pub mod tty;

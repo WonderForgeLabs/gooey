@@ -17,6 +17,7 @@ use (
 	./handlers/temporal
 	./hosts/packs
 	./hosts/player
+	./hosts/registry
 	./imagefmt/svg
 	./mcp
 	./packs/temporal-batch

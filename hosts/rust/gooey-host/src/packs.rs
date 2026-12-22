@@ -86,6 +86,11 @@ pub struct PackLimits {
     /// Failing calls (trapped, out of fuel, out of memory, timed out)
     /// after which the host disables a pack for the run.
     pub failures: u32,
+    /// The time to connect to a pack server
+    /// (`docs/specs/2026-12-22-gooey-pack-registry.md`).
+    pub fetch_connect: Duration,
+    /// The time one whole fetch of a pack may take.
+    pub fetch_time: Duration,
 }
 
 impl Default for PackLimits {
@@ -109,6 +114,8 @@ impl Default for PackLimits {
             random_bytes: 4096,
             stderr_bytes: 4096,
             failures: 3,
+            fetch_connect: Duration::from_secs(10),
+            fetch_time: Duration::from_secs(60),
         }
     }
 }
@@ -121,6 +128,18 @@ pub struct PackPolicy {
     /// `false` refuses every load with `load-error::refused`.
     pub wasm: bool,
     pub limits: PackLimits,
+    /// `false` refuses every `gooey://` source with `load-error::refused`
+    /// (`docs/specs/2026-12-22-gooey-pack-registry.md`).
+    pub remote: bool,
+    /// Read the pack cache only: a miss is `load-error::not-found`.
+    pub offline: bool,
+    /// The registries fetched over http: `host` or `host:port`, as
+    /// [`crate::remote::SourceUrl::registry`] writes them; one without a
+    /// port matches any port.
+    pub insecure_registries: Vec<String>,
+    /// The pack cache's root; `None` asks
+    /// [`crate::remote::default_cache_dir`].
+    pub cache_dir: Option<PathBuf>,
 }
 
 impl Default for PackPolicy {
@@ -128,6 +147,10 @@ impl Default for PackPolicy {
         PackPolicy {
             wasm: true,
             limits: PackLimits::default(),
+            remote: false,
+            offline: false,
+            insecure_registries: Vec::new(),
+            cache_dir: None,
         }
     }
 }
