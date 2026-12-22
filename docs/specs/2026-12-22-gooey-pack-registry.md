@@ -107,8 +107,8 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
 - Load-error rows (§6.2 host table) for: bad URL form, refused scheme or
   insecure host, connect or TLS failure, HTTP status, too large, digest
   mismatch (the existing row), timeout, offline miss, a fetch that cannot
-  start, a redirect to another origin, and a cache that cannot be written
-  or read.
+  start, a redirect to another origin, a host the client would rewrite
+  (call 5), and a cache that cannot be written or read.
 - What a document can cause: on a cache miss, `gooey` sends a `GET` of
   `/v2/<name>/blobs/<digest>` (no body, no credentials) to the host its
   `Source` names: any https host, or a loopback or
@@ -191,9 +191,12 @@ setting; `new_with_transport` takes a custom transport), and oras-go v2's
 5. **References.** Built with `Reference::with_digest(registry, repo,
    digest)` from the parsed `gooey://` URL, never by parsing a string, so
    no Docker Hub defaulting applies. IPv6 literals in brackets are
-   allowed and tested once. `oci-client`'s `resolve_registry` still sends
-   a `docker.io` host's requests to `index.docker.io`; the transport's
-   origin check compares against that host.
+   allowed and tested once. `oci-client`'s `resolve_registry` would send
+   a `docker.io` host's requests to `index.docker.io`, so the host refuses
+   a `Source` whose `resolve_registry()` differs from its `host[:port]`,
+   before any cache read or request (Ruling 4, 2026-12-22). The resolved
+   host then always equals the `Source`'s, and the transport's origin
+   check and the redirect row's `<origin>` name that host.
 6. **No credentials.** `auth()` is never called; a 401 or 403 is the
    load error above, and no token is fetched from a `WWW-Authenticate`
    realm. Not calling `auth()` is not enough for that: in `oci-client`
