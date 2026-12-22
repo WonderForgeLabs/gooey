@@ -546,6 +546,7 @@ wraps each as §5 says):
 | The sha256 differs | `digest-mismatch({declared, actual})` |
 | Not a component | `invalid("<source> is not a WebAssembly component: <error>")` |
 | Needs a feature the pack engine turns off (§7.4) | `invalid("<source> is not a WebAssembly component: <error>")` (wasmtime's error names the feature) |
+| A `canon lift` or `canon lower` uses a string encoding other than `utf8` | `invalid("<source> uses <encoding> strings; a pack must use utf8")` |
 | Imports a `gooey:pack/…` interface at a version other than 0.1.0 | `invalid("<source> is built for gooey:pack@<v>; this host runs gooey:pack@0.1.0")` |
 | Imports anything else outside §7.3's set (a `gooey:pack/…@0.1.0` interface other than `types` included) | `forbidden-import("<interface name with version>")`, the first in the component's import order |
 | Linking fails (an import whose type does not match the host's) | `invalid("<source> cannot be linked: <error>")` |
@@ -738,6 +739,13 @@ wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
   §6.2). Its `max_wasm_stack` is wasmtime's default, 512 KiB; with the
   player's 8 MiB it fits the player's 16 MiB thread. The player's engine
   does not change.
+- **Strings and lists the host lifts.** Each store's hostcall fuel
+  (`set_hostcall_fuel`) is `4 * result_bytes`, so no string or list a pack
+  hands the host (a result, a describe name, a call-error message, an
+  import's argument) is decoded or copied past that bound. A result whose
+  lift runs out of it is `result-too-large`, with the same message as a
+  result over `result_bytes` (Ruling 13). Only `utf8` strings are loaded
+  (§6.2), so a UTF-8 result is borrowed, measured, then copied.
 - **The deadline.** One ticker thread per `PackHost`, started at its first
   `load` (a run with no pack starts none), calls `increment_epoch` every
   10 ms and stops when the `PackHost` drops; each
