@@ -30,8 +30,14 @@ tao = "0.38"
 tokio = { version = "1", features = ["sync"] }
 wasmtime = "52"
 wasmtime-wasi = "52"
+# Registration (registry keys; RegCreateKeyExW takes Win32_Security's
+# SECURITY_ATTRIBUTES, SHChangeNotify), the console launcher
+# (CREATE_NEW_CONSOLE), and freeing Explorer's console (FreeConsole,
+# GetConsoleProcessList).
 windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
+  "Win32_Security",
+  "Win32_System_Console",
   "Win32_System_Registry",
   "Win32_System_Threading",
   "Win32_UI_Shell",

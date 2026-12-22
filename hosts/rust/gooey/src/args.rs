@@ -60,15 +60,24 @@ fn usage(msg: impl Into<String>) -> Usage {
 }
 
 /// The command for this launch: `exe` is this executable's path, and
-/// `macos` whether this is macOS. There, a launch with no arguments from
-/// inside an app bundle (`…/Name.app/Contents/MacOS/gooey`) is the OS
-/// opening the app for a document: `--picker` with no file. Every other
-/// launch is [`parse`] of `argv`.
+/// `macos` whether this is macOS. There, inside an app bundle
+/// (`…/Name.app/Contents/MacOS/gooey`), a `-psn_…` argument (which macOS
+/// can pass to a bundle's first launch) is dropped, and a launch with no
+/// other arguments is the OS opening the app for a document: `--picker`
+/// with no file. Every other launch is [`parse`] of `argv`.
 pub fn command(argv: &[String], exe: &Path, macos: bool) -> Result<Cmd, Usage> {
-    if argv.is_empty() && macos && in_app_bundle(exe) {
+    if !(macos && in_app_bundle(exe)) {
+        return parse(argv, macos);
+    }
+    let argv: Vec<String> = argv
+        .iter()
+        .filter(|a| !a.starts_with("-psn_"))
+        .cloned()
+        .collect();
+    if argv.is_empty() {
         return Ok(Cmd::Picker { file: None });
     }
-    parse(argv)
+    parse(&argv, macos)
 }
 
 /// Whether `exe` is an app bundle's executable, `….app/Contents/MacOS/X`.
@@ -84,8 +93,10 @@ fn in_app_bundle(exe: &Path) -> bool {
 
 /// Parses the arguments after the program name. `register`,
 /// `unregister` and `settings` are commands only as the first argument;
-/// `gooey -- register` runs a document named `register`.
-pub fn parse(argv: &[String]) -> Result<Cmd, Usage> {
+/// `gooey -- register` runs a document named `register`. `--picker` with
+/// no file is valid only when `macos` is true: only macOS hands the
+/// document over after the start.
+pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
     if let Some((first, rest)) = argv.split_first() {
         match first.as_str() {
             "register" | "unregister" => {
@@ -169,6 +180,11 @@ pub fn parse(argv: &[String]) -> Result<Cmd, Usage> {
         ));
     }
     if picker {
+        if file.is_none() && !macos {
+            return Err(usage(
+                "--picker needs a file; only macOS hands one over after the start",
+            ));
+        }
         return Ok(Cmd::Picker { file });
     }
     let Some(file) = file else {
@@ -215,8 +231,18 @@ pub fn document(path: &Path) -> Result<(PathBuf, String), Usage> {
 mod tests {
     use super::*;
 
+    fn argv(a: &[&str]) -> Vec<String> {
+        a.iter().map(|s| s.to_string()).collect()
+    }
+
+    /// Parses as on Linux and Windows.
     fn p(a: &[&str]) -> Result<Cmd, Usage> {
-        parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>())
+        parse(&argv(a), false)
+    }
+
+    /// Parses as on macOS.
+    fn p_mac(a: &[&str]) -> Result<Cmd, Usage> {
+        parse(&argv(a), true)
     }
 
     fn run(file: &str, allow_process: bool) -> Result<Cmd, Usage> {
@@ -297,12 +323,41 @@ mod tests {
     }
 
     #[test]
-    fn picker_alone_waits_for_the_os() {
-        assert_eq!(p(&["--picker"]), Ok(Cmd::Picker { file: None }));
-        let e = p(&["--picker", "--allow-process"]).unwrap_err();
+    fn picker_without_a_file_is_macos_only() {
+        // macOS: the document arrives as an open-documents event.
+        assert_eq!(p_mac(&["--picker"]), Ok(Cmd::Picker { file: None }));
+        let e = p_mac(&["--picker", "--allow-process"]).unwrap_err();
         assert!(e.0.contains("--allow-process does not apply"), "{e}");
-        let e = p(&["--picker", "--engine", "web"]).unwrap_err();
+        let e = p_mac(&["--picker", "--engine", "web"]).unwrap_err();
         assert!(e.0.contains("--engine does not apply"), "{e}");
+        // Elsewhere nothing hands one over.
+        let e = p(&["--picker"]).unwrap_err();
+        assert!(e.0.contains("--picker needs a file"), "{e}");
+        // A file works on both.
+        let picker = Ok(Cmd::Picker {
+            file: Some("a.gooey".into()),
+        });
+        assert_eq!(p(&["--picker", "a.gooey"]), picker);
+        assert_eq!(p_mac(&["--picker", "a.gooey"]), picker);
+    }
+
+    #[test]
+    fn a_mac_app_bundle_ignores_a_psn_argument() {
+        let bundled = Path::new("/Applications/Gooey.app/Contents/MacOS/gooey");
+        assert_eq!(
+            command(&argv(&["-psn_0_1234567"]), bundled, true),
+            Ok(Cmd::Picker { file: None })
+        );
+        assert_eq!(
+            command(&argv(&["-psn_0_1234567", "a.gooey"]), bundled, true),
+            run("a.gooey", false)
+        );
+        // Outside a bundle, or off macOS, it is an unknown option.
+        let plain = Path::new("/usr/local/bin/gooey");
+        let e = command(&argv(&["-psn_0_1234567"]), plain, true).unwrap_err();
+        assert!(e.0.contains("unknown option -psn_0_1234567"), "{e}");
+        let e = command(&argv(&["-psn_0_1234567"]), bundled, false).unwrap_err();
+        assert!(e.0.contains("unknown option -psn_0_1234567"), "{e}");
     }
 
     #[test]

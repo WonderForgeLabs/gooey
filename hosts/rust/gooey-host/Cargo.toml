@@ -15,3 +15,7 @@ wasmtime-wasi.workspace = true
 libc.workspace = true
 signal-hook.workspace = true
 tokio.workspace = true
+
+# tests/player.rs parses the tree the player publishes to a view.
+[dev-dependencies]
+serde_json.workspace = true
