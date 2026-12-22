@@ -36,7 +36,6 @@ Inputs the spec implies and no test above them pins, most likely to bite first. 
 
 ### Review Focus rows: Task 2
 
-
 - An author pastes `gooey://packs.lan/acme/str:v1` (a tag) or `…/acme/Str/`: the page fails at load with the shared case's reason, before any fetch: the `:v1`, `Acme` and trailing-slash rows of `markup.TestRemoteSourcesMatchTheSharedCases`.
 
 ### Review Focus rows: Task 3
@@ -164,7 +163,6 @@ Order: Task 0 first; Tasks 1–5 in parallel (disjoint files); Task 6 last. Task
 - [ ] **Step 4: Make this section's and its Review Focus rows' citations live** (delete the two marker lines) and **commit** `feat(registry): a read-only OCI distribution handler over oras layouts, and gooey-registry`; the message says that `vendor/` was re-vendored after `deps_test.go` went.
 
 ### Task 2: The `gooey://` Source in markup and the player
-
 
 **Files:**
 - Modify: `markup/packages.go`, `markup/packages_test.go`, `docs/markup-reference.md` (the `<Gooey.Packages>` paragraph: `Source` is a path, or `gooey://<host>[:<port>]/<name>` with no tag or digest, linking the registry spec)

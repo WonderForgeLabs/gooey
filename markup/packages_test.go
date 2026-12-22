@@ -7,8 +7,10 @@ package markup_test
 
 import (
 	"encoding/json"
+	"html"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -499,7 +501,7 @@ func TestRemoteSourcesMatchTheSharedCases(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.Source, func(t *testing.T) {
-			src := pkgPage(`<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="`+c.Source+`" Digest="`+pkgDigest+`"/></Gooey.Packages>`, `<Text>x</Text>`)
+			src := pkgPage(`<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="`+html.EscapeString(c.Source)+`" Digest="`+pkgDigest+`"/></Gooey.Packages>`, `<Text>x</Text>`)
 			if c.Reason == "" {
 				decls, err := markup.Packages([]byte(src))
 				if err != nil || len(decls) != 1 || decls[0].Source != c.Source {
@@ -507,7 +509,7 @@ func TestRemoteSourcesMatchTheSharedCases(t *testing.T) {
 				}
 				return
 			}
-			want := `Source "` + c.Source + `": a gooey:// Source is gooey://<host>[:<port>]/<name>: ` + c.Reason
+			want := `Source ` + strconv.Quote(c.Source) + `: a gooey:// Source is gooey://<host>[:<port>]/<name>: ` + c.Reason
 			pkgRefused(t, src, want, nil)
 		})
 	}
