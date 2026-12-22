@@ -6,8 +6,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -553,6 +555,52 @@ func TestRunEndsWithNilAfterClose(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("Run did not end after a close")
+	}
+}
+
+// Run returns the App's *gooey.SignalError when a signal ends it, so the
+// player exits 128 plus the signal's number, not 0. The signal is a real
+// SIGTERM to the test process. It is sent only after a tree is
+// published, which proves Run's App is running with its handlers, and a
+// Notify of the test's own keeps a late delivery from killing the test.
+func TestRunReturnsTheSignalErrorAfterASignal(t *testing.T) {
+	guard := make(chan os.Signal, 8)
+	signal.Notify(guard, syscall.SIGTERM)
+	t.Cleanup(func() { signal.Stop(guard) })
+	p := newPTY(t)
+	published := make(chan struct{}, 1)
+	link := &Link{
+		Publish: func(string) {
+			select {
+			case published <- struct{}{}:
+			default:
+			}
+		},
+		Take: func() []string { return nil },
+	}
+	done := make(chan error, 1)
+	go func() { done <- Run(os.DirFS("../samples"), "hello.gooey", link, gooey.WithTerminal(p.open)) }()
+	select {
+	case <-published:
+	case err := <-done:
+		t.Fatalf("Run = %v before a tree was published", err)
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run published no tree")
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		se, ok := errors.AsType[*gooey.SignalError](err)
+		if !ok {
+			t.Fatalf("Run = %v after SIGTERM, want a *gooey.SignalError", err)
+		}
+		if se.ExitCode() != 128+int(syscall.SIGTERM) {
+			t.Errorf("exit code %d, want %d (128+SIGTERM)", se.ExitCode(), 128+int(syscall.SIGTERM))
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not end after SIGTERM")
 	}
 }
 
