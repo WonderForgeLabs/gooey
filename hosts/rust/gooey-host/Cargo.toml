@@ -38,5 +38,7 @@ libc.workspace = true
 signal-hook.workspace = true
 
 [dev-dependencies]
+# The self-signed certificate of the https test (tests/remote.rs).
+rcgen.workspace = true
 # Hand-written components for the pack tests (tests/packs.rs).
 wat.workspace = true

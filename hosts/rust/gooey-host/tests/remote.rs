@@ -601,15 +601,19 @@ fn a_closed_port_cannot_be_reached() {
     );
 }
 
-/// A TLS server on loopback that answers one handshake with the
-/// self-signed certificate in `tests/support/self-signed-cert.der`
-/// (P-256, end-entity, IP 0.0.0.0 and localhost, valid to 2126). It
-/// returns the port, and a handle giving the first byte the client sent
-/// and whether the handshake failed; it gives up on a client after 30 s.
+/// A TLS server on loopback that answers one handshake with a
+/// certificate made for it here: self-signed by rcgen, an end-entity
+/// P-256 one for 0.0.0.0 and localhost. It returns the port, and a
+/// handle giving the first byte the client sent and whether the
+/// handshake failed; it gives up on a client after 30 s.
 #[cfg(target_os = "linux")]
 fn self_signed_tls_server() -> (u16, std::thread::JoinHandle<(Option<u8>, bool)>) {
     use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
+    let made = rcgen::generate_simple_self_signed(["0.0.0.0".to_string(), "localhost".into()])
+        .expect("making a self-signed certificate");
+    let cert = CertificateDer::from(made.cert.der().to_vec());
+    let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(made.signing_key.serialize_der()));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     listener.set_nonblocking(true).unwrap();
@@ -640,14 +644,7 @@ fn self_signed_tls_server() -> (u16, std::thread::JoinHandle<(Option<u8>, bool)>
             .with_safe_default_protocol_versions()
             .unwrap()
             .with_no_client_auth()
-            .with_single_cert(
-                vec![CertificateDer::from(
-                    include_bytes!("support/self-signed-cert.der").to_vec(),
-                )],
-                PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
-                    include_bytes!("support/self-signed-key.der").to_vec(),
-                )),
-            )
+            .with_single_cert(vec![cert], key)
             .unwrap();
         let mut conn = rustls::ServerConnection::new(std::sync::Arc::new(config)).unwrap();
         let mut failed = false;
