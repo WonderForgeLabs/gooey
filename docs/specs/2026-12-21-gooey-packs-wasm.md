@@ -743,8 +743,12 @@ wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
   (`set_hostcall_fuel`) is `4 * result_bytes`, so no string or list a pack
   hands the host (a result, a describe name, a call-error message, an
   import's argument) is decoded or copied past that bound. A result whose
-  lift runs out of it is `result-too-large`, with the same message as a
-  result over `result_bytes` (Ruling 13). Only `utf8` strings are loaded
+  lift runs out of it is `result-too-large`, with the message of a result
+  over `result_bytes` but `more than <fuel>` in place of its length, which
+  the lift never reached; a describe list past it is the `invalid` row
+  "lists more than <k> functions". A pack argument to a host import that
+  runs out of it is reported the same way; `call_time` bounds a pack that
+  repeats it (Ruling 13). Only `utf8` strings are loaded
   (§6.2), so a UTF-8 result is borrowed, measured, then copied.
 - **The deadline.** One ticker thread per `PackHost`, started at its first
   `load` (a run with no pack starts none), calls `increment_epoch` every
