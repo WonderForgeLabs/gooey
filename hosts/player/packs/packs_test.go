@@ -211,6 +211,25 @@ func TestSourceIsJoinedToTheDocumentsDirectory(t *testing.T) {
 	}
 }
 
+func TestARemoteSourceReachesTheHostUnchanged(t *testing.T) {
+	const url = "gooey://h/acme/str"
+	h := &fakeHost{}
+	if _, err := register(t, h, "sub", wasm("acme:a", url, digestA)); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.loads) != 1 || h.loads[0].source != url {
+		t.Fatalf("Load calls = %v, want one with source %q", h.loads, url)
+	}
+	h = &fakeHost{load: func(string, string, string) ([]packs.Function, error) {
+		return nil, &packs.LoadError{Kind: packs.LoadDigestMismatch, Declared: digestA, Actual: digestB}
+	}}
+	_, err := register(t, h, "sub", wasm("acme:a", url, digestA))
+	want := `package "acme:a" (` + url + `): ` + url + ` has digest ` + digestB + `; the document says ` + digestA
+	if err == nil || err.Error() != want {
+		t.Fatalf("Register = %v, want %q", err, want)
+	}
+}
+
 func TestAWasmPackageWithANativeIdIsALoadError(t *testing.T) {
 	markup.RegisterValues("acme:native", markup.ValueFunc(func(*markup.Call) (*prop.Property[string], error) {
 		return prop.NewSource("native"), nil

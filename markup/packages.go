@@ -3,8 +3,10 @@ package markup
 import (
 	"fmt"
 	"io/fs"
+	"net/netip"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -15,8 +17,8 @@ type PackageDecl struct {
 	ID string
 	// Mode is "native" or "wasm"; "native" when the entry omits it.
 	Mode string
-	// Source and Digest are a wasm entry's file and its sha256; empty
-	// for a native entry.
+	// Source and Digest are a wasm entry's file, or its gooey:// URL as
+	// written, and its sha256; empty for a native entry.
 	Source, Digest string
 }
 
@@ -51,7 +53,15 @@ var reservedPrefixes = []string{"gooey.dev/handlers/", "wonderforge.io/gooey/"}
 var (
 	sourceScheme = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
 	sha256Digest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+
+	dnsLabel   = regexp.MustCompile(`^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$`)
+	portNumber = regexp.MustCompile(`^[1-9][0-9]{0,4}$`)
+	repository = regexp.MustCompile(`^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`)
+	ipv4Label  = regexp.MustCompile(`^(0|[1-9][0-9]{0,2})$`)
+	ipv4Like   = regexp.MustCompile(`^([0-9]+|0[xX][0-9a-fA-F]*)$`)
 )
+
+const remoteScheme = "gooey://"
 
 // readPackages applies the rules of spec §6.1 that need no registry to
 // the root's Packages slot. The zero Element, a page with no block, gives
@@ -163,8 +173,17 @@ func readPackage(e Element, seen, named map[string]bool) (PackageDecl, error) {
 	if reserved(id) {
 		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=\"wasm\">: %q is a native package of this host; a WASM package needs an Id of its own", id, id)
 	}
+	if rest, ok := strings.CutPrefix(source, remoteScheme); ok {
+		if reason := remoteSourceReason(rest); reason != "" {
+			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q>: Source %q: a gooey:// Source is gooey://<host>[:<port>]/<name>: %s", id, source, reason)
+		}
+		if !sha256Digest.MatchString(digest) {
+			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q>: Digest %q must be sha256: and 64 lowercase hex digits", id, digest)
+		}
+		return PackageDecl{ID: id, Mode: mode, Source: source, Digest: digest}, nil
+	}
 	if sourceScheme.MatchString(source) {
-		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q>: Source %q: only a file beside the document is supported in this version", id, source)
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q>: Source %q: only a file beside the document or a gooey:// URL is supported in this version", id, source)
 	}
 	if !fs.ValidPath(source) || source == "." {
 		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q>: Source %q must be a path relative to the document's directory, with no \"..\"", id, source)
@@ -173,6 +192,74 @@ func readPackage(e Element, seen, named map[string]bool) (PackageDecl, error) {
 		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q>: Digest %q must be sha256: and 64 lowercase hex digits", id, digest)
 	}
 	return PackageDecl{ID: id, Mode: mode, Source: source, Digest: digest}, nil
+}
+
+// remoteSourceReason checks the text after gooey:// against the first
+// applicable rule of docs/specs/2026-12-21-gooey-packs-wasm.md §6.2's
+// gooey:// row, in that order, and returns its reason; empty when the
+// text is good. markup/testdata/gooey-sources.json holds the cases.
+func remoteSourceReason(rest string) string {
+	authority, path, _ := strings.Cut(rest, "/")
+	if strings.ContainsAny(rest, "?#") || strings.Contains(authority, "@") {
+		return "it takes no user, query or fragment"
+	}
+	host, tail, bracketed := authority, "", false
+	if strings.HasPrefix(authority, "[") {
+		if i := strings.IndexByte(authority, ']'); i >= 0 && (i+1 == len(authority) || authority[i+1] == ':') {
+			host, tail, bracketed = authority[:i+1], authority[i+1:], true
+		}
+	} else if i := strings.IndexByte(authority, ':'); i >= 0 {
+		host, tail = authority[:i], authority[i:]
+	}
+	if !goodRemoteHost(host, bracketed) {
+		return fmt.Sprintf("host %q is not a lowercase DNS name or an IP address", host)
+	}
+	if tail != "" {
+		port := tail[1:]
+		if n, _ := strconv.Atoi(port); !portNumber.MatchString(port) || n > 65535 {
+			return fmt.Sprintf("port %q is not a number from 1 to 65535", port)
+		}
+	}
+	if strings.ContainsAny(path, "@:") {
+		return "it takes no tag or digest; the Digest attribute pins the pack"
+	}
+	if !repository.MatchString(path) {
+		return fmt.Sprintf(`repository %q is not lowercase segments of letters and digits joined by "/", with ".", "_" or "-" inside a segment`, path)
+	}
+	return ""
+}
+
+// goodRemoteHost reports whether host, brackets included when
+// bracketed, is a lowercase DNS name of at most 253 bytes or a bracketed
+// IPv6 address with no zone. A DNS name a URL parser would read as an
+// IPv4 address (its last label all digits, or 0x and hex digits) must be
+// a canonical dotted quad (Ruling 6).
+func goodRemoteHost(host string, bracketed bool) bool {
+	if bracketed {
+		a, err := netip.ParseAddr(host[1 : len(host)-1])
+		return err == nil && a.Is6() && a.Zone() == ""
+	}
+	if host == "" || len(host) > 253 {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	for _, l := range labels {
+		if !dnsLabel.MatchString(l) {
+			return false
+		}
+	}
+	if !ipv4Like.MatchString(labels[len(labels)-1]) {
+		return true
+	}
+	if len(labels) != 4 {
+		return false
+	}
+	for _, l := range labels {
+		if n, _ := strconv.Atoi(l); !ipv4Label.MatchString(l) || n > 255 {
+			return false
+		}
+	}
+	return true
 }
 
 // reserved reports whether id, with its case folded, contains a reserved

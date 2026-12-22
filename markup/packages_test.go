@@ -6,6 +6,8 @@ package markup_test
 // the code's wording fails a test instead of following it.
 
 import (
+	"encoding/json"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -148,11 +150,11 @@ func TestPackagesRefusesEachBadEntry(t *testing.T) {
 		{"native with Digest", `<Gooey.Packages><Package Id="acme:t/n" Mode="native" Digest="` + pkgDigest + `"/></Gooey.Packages>`,
 			`<Package Id="acme:t/n" Mode="native"> takes no Source or Digest: a native package is the host's own`},
 		{"a data: Source", wasm(src("data:x")),
-			`<Package Id="acme:t/a">: Source "data:x": only a file beside the document is supported in this version`},
+			`<Package Id="acme:t/a">: Source "data:x": only a file beside the document or a gooey:// URL is supported in this version`},
 		{"a scheme with a plus", wasm(src("a+b:x")),
-			`<Package Id="acme:t/a">: Source "a+b:x": only a file beside the document is supported in this version`},
+			`<Package Id="acme:t/a">: Source "a+b:x": only a file beside the document or a gooey:// URL is supported in this version`},
 		{"an https Source", wasm(src("https://example.com/a.wasm")),
-			`<Package Id="acme:t/a">: Source "https://example.com/a.wasm": only a file beside the document is supported in this version`},
+			`<Package Id="acme:t/a">: Source "https://example.com/a.wasm": only a file beside the document or a gooey:// URL is supported in this version`},
 		{"an absolute Source", wasm(src("/packs/a.wasm")),
 			`<Package Id="acme:t/a">: Source "/packs/a.wasm" must be a path relative to the document's directory, with no ".."`},
 		{"a Source that climbs", wasm(src("../a.wasm")),
@@ -410,7 +412,11 @@ func TestTheFirstFaultInRowOrderIsReported(t *testing.T) {
 		{"a reserved Id, then a bad Source", `<Gooey.Packages><Package Id="gooey.dev/handlers/str" Mode="wasm" Source="../x" Digest="` + pkgDigest + `"/></Gooey.Packages>`,
 			`<Package Id="gooey.dev/handlers/str" Mode="wasm">: "gooey.dev/handlers/str" is a native package of this host`},
 		{"a scheme Source, then a bad Source", `<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="http://x/../y" Digest="` + pkgDigest + `"/></Gooey.Packages>`,
-			`<Package Id="acme:t/a">: Source "http://x/../y": only a file beside the document`},
+			`<Package Id="acme:t/a">: Source "http://x/../y": only a file beside the document or a gooey:// URL`},
+		{"a reserved Id, then a bad gooey:// Source", `<Gooey.Packages><Package Id="gooey.dev/handlers/str" Mode="wasm" Source="gooey://h/Bad" Digest="` + pkgDigest + `"/></Gooey.Packages>`,
+			`<Package Id="gooey.dev/handlers/str" Mode="wasm">: "gooey.dev/handlers/str" is a native package of this host`},
+		{"a bad gooey:// Source, then a bad Digest", `<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="gooey://h/Bad" Digest="md5:x"/></Gooey.Packages>`,
+			`<Package Id="acme:t/a">: Source "gooey://h/Bad": a gooey:// Source is gooey://<host>[:<port>]/<name>: repository "Bad"`},
 		{"a bad Source, then a bad Digest", `<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="../x" Digest="md5:x"/></Gooey.Packages>`,
 			`<Package Id="acme:t/a">: Source "../x" must be a path relative`},
 		{"a bad Digest, then a package the host did not load", `<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="a.wasm" Digest="md5:x"/></Gooey.Packages>`,
@@ -472,5 +478,44 @@ func TestAReservedPrefixLookalikeIsALoadError(t *testing.T) {
 		if _, err := markup.Packages([]byte(s)); err != nil {
 			t.Errorf("%s: Packages: %v", id, err)
 		}
+	}
+}
+
+// TestRemoteSourcesMatchTheSharedCases runs every case of
+// testdata/gooey-sources.json, which the registry client's tests read
+// too: a good Source is kept as written, a bad one fails with the case's
+// reason.
+func TestRemoteSourcesMatchTheSharedCases(t *testing.T) {
+	data, err := os.ReadFile("testdata/gooey-sources.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cases []struct{ Source, Reason string }
+	if err := json.Unmarshal(data, &cases); err != nil {
+		t.Fatal(err)
+	}
+	if len(cases) == 0 {
+		t.Fatal("no cases")
+	}
+	for _, c := range cases {
+		t.Run(c.Source, func(t *testing.T) {
+			src := pkgPage(`<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="`+c.Source+`" Digest="`+pkgDigest+`"/></Gooey.Packages>`, `<Text>x</Text>`)
+			if c.Reason == "" {
+				decls, err := markup.Packages([]byte(src))
+				if err != nil || len(decls) != 1 || decls[0].Source != c.Source {
+					t.Fatalf("Packages = %v, %v; want Source %q", decls, err, c.Source)
+				}
+				return
+			}
+			want := `Source "` + c.Source + `": a gooey:// Source is gooey://<host>[:<port>]/<name>: ` + c.Reason
+			pkgRefused(t, src, want, nil)
+		})
+	}
+}
+
+func TestAnotherSchemeNamesBothForms(t *testing.T) {
+	for _, s := range []string{"https://h/a", "data:x", "a+b:x"} {
+		src := pkgPage(`<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="`+s+`" Digest="`+pkgDigest+`"/></Gooey.Packages>`, `<Text>x</Text>`)
+		pkgRefused(t, src, `Source "`+s+`": only a file beside the document or a gooey:// URL is supported in this version`, nil)
 	}
 }
