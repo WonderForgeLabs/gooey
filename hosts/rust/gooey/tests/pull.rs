@@ -101,6 +101,49 @@ fn gooey_pull_of_a_missing_tag_exits_one() {
     );
 }
 
+/// A server whose `acme/fx:v1` manifest answers with `header` as its
+/// `Docker-Content-Digest`, and the manifest's own digest.
+fn server_with_header(header: &str) -> (TestRegistry, String) {
+    let blob = b"a pack";
+    let digest = digest_of(blob);
+    let m = manifest(&[(PACK_TYPE, &digest, blob.len())]);
+    let routes = vec![
+        (
+            manifest_path(NAME, "v1"),
+            Reply::ok(m.clone())
+                .header("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+                .header("Docker-Content-Digest", header),
+        ),
+        (blob_path(NAME, &digest), Reply::ok(blob.to_vec())),
+    ];
+    (TestRegistry::start(routes), digest_of(&m))
+}
+
+#[test]
+fn gooey_pull_of_a_tag_whose_header_disagrees_exits_one() {
+    let other = digest_of(b"other");
+    let (server, actual) = server_with_header(&other);
+    let cache = TempDir::new();
+    let arg = format!("gooey://127.0.0.1:{}/{NAME}:v1", server.port());
+    let out = gooey(&cache.0, &[], &["pull", &arg]);
+    assert_eq!(out.status.code(), Some(1));
+    assert_eq!(
+        stderr(&out),
+        format!("gooey: {arg}: the manifest has digest {actual}; the reference says {other}\n")
+    );
+}
+
+#[test]
+fn gooey_pull_of_a_tag_with_a_malformed_header_exits_one() {
+    let (server, _) = server_with_header("not-a-digest");
+    let cache = TempDir::new();
+    let arg = format!("gooey://127.0.0.1:{}/{NAME}:v1", server.port());
+    let out = gooey(&cache.0, &[], &["pull", &arg]);
+    assert_eq!(out.status.code(), Some(1));
+    let want = format!("gooey: {arg}: the server's Docker-Content-Digest for v1 does not parse: ");
+    assert!(stderr(&out).starts_with(&want), "{}", stderr(&out));
+}
+
 #[test]
 fn a_bad_pull_reference_exits_two() {
     let cache = TempDir::new();
