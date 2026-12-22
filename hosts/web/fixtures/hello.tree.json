@@ -7,22 +7,42 @@
   "root": {
     "id": "r",
     "role": "stack",
-    "hints": { "axis": "vertical", "gap": 0 },
-    "bounds": { "x": 0, "y": 0, "w": 120, "h": 40 },
+    "hints": {
+      "axis": "vertical",
+      "gap": 0
+    },
+    "bounds": {
+      "x": 0,
+      "y": 0,
+      "w": 120,
+      "h": 40
+    },
     "children": [
       {
         "id": "r/0",
         "role": "text",
         "label": "hello, WORLD",
-        "bounds": { "x": 0, "y": 0, "w": 120, "h": 1 }
+        "bounds": {
+          "x": 0,
+          "y": 0,
+          "w": 120,
+          "h": 1
+        }
       },
       {
         "id": "r/1",
         "role": "field",
         "value": "world",
-        "hints": { "kind": "text" },
+        "hints": {
+          "kind": "text"
+        },
         "focused": true,
-        "bounds": { "x": 0, "y": 1, "w": 120, "h": 1 },
+        "bounds": {
+          "x": 0,
+          "y": 1,
+          "w": 120,
+          "h": 1
+        },
         "caret": 0
       },
       {
@@ -30,33 +50,80 @@
         "role": "check",
         "label": "rush",
         "value": false,
-        "hints": { "switch": false },
-        "bounds": { "x": 0, "y": 2, "w": 120, "h": 1 }
+        "hints": {
+          "switch": false
+        },
+        "bounds": {
+          "x": 0,
+          "y": 2,
+          "w": 120,
+          "h": 1
+        }
       },
       {
         "id": "r/3",
         "role": "choice",
         "value": 1,
-        "hints": { "options": ["Small", "Medium", "Large"] },
-        "bounds": { "x": 0, "y": 3, "w": 120, "h": 1 }
+        "hints": {
+          "options": [
+            "Small",
+            "Medium",
+            "Large"
+          ],
+          "spans": [
+            [
+              0,
+              7
+            ],
+            [
+              8,
+              8
+            ],
+            [
+              17,
+              7
+            ]
+          ]
+        },
+        "bounds": {
+          "x": 0,
+          "y": 3,
+          "w": 120,
+          "h": 1
+        }
       },
       {
         "id": "r/4",
         "role": "button",
         "label": "read notes.txt",
-        "bounds": { "x": 0, "y": 4, "w": 120, "h": 1 }
+        "bounds": {
+          "x": 0,
+          "y": 4,
+          "w": 120,
+          "h": 1
+        }
       },
       {
         "id": "r/5",
         "role": "text",
         "label": "press the button to read notes.txt",
-        "bounds": { "x": 0, "y": 5, "w": 120, "h": 1 }
+        "bounds": {
+          "x": 0,
+          "y": 5,
+          "w": 120,
+          "h": 1
+        }
       },
       {
         "id": "r/6",
         "role": "text",
         "label": "tab moves focus · ctrl+c quits",
-        "bounds": { "x": 0, "y": 6, "w": 120, "h": 1 }
+        "bounds": {
+          "x": 0,
+          "y": 6,
+          "w": 120,
+          "h": 1
+        }
       }
     ]
   }
