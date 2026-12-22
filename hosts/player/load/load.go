@@ -5,7 +5,11 @@
 package load
 
 import (
+	"fmt"
 	"io/fs"
+	"path"
+	"strconv"
+	"strings"
 
 	"github.com/WonderForgeLabs/gooey"
 	envhandlers "github.com/WonderForgeLabs/gooey/handlers/env"
@@ -15,6 +19,7 @@ import (
 	strhandlers "github.com/WonderForgeLabs/gooey/handlers/str"
 	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
 	"github.com/WonderForgeLabs/gooey/markup"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // Document reads name from fsys and returns it as an app's content, with
@@ -43,8 +48,14 @@ import (
 // the content is built.
 //
 // host is the gooey:host/packs the document's WASM packages load
-// through; nil loads none. Nothing reads it until plan Task 3.
+// through; nil loads none. In order (docs/specs/2026-12-21-gooey-packs-wasm.md
+// §8.4), Document removes the providers the previous call registered for
+// WASM packages, registers the natives, reads the page's
+// <Gooey.Packages> and runs packs.Register, whose refusal of a native Id
+// comes before any load, and puts what the host loaded this run in
+// Context.LoadedPackages.
 func Document(fsys fs.FS, name string, disp *gooey.Dispatcher, host packs.Host) (gooey.Content, *markup.Context, error) {
+	packs.Forget()
 	src, err := fs.ReadFile(fsys, name)
 	if err != nil {
 		return nil, nil, err
@@ -72,8 +83,61 @@ func Document(fsys fs.FS, name string, disp *gooey.Dispatcher, host packs.Host) 
 	markup.RegisterHandlers(fshandlers.URI, fshandlers.New(fsys))
 	markup.RegisterHandlers(nethandlers.URI, nethandlers.New())
 
-	ctx := &markup.Context{Values: values, Dispatcher: disp}
+	pkgs, err := markup.Packages(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	loaded, err := packs.Register(host, path.Dir(name), pkgs)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	ctx := &markup.Context{Values: values, Dispatcher: disp, LoadedPackages: loaded}
 	return markup.Page(fsys, name, ctx), ctx, nil
+}
+
+// Snapshot builds the document, composes one cols×rows frame and returns
+// its rows, each right-trimmed, joined by newlines with a final newline.
+// host is as for Document. It is what the player's --snapshot prints, so
+// a page through WASM can be compared with the same page natively.
+func Snapshot(fsys fs.FS, name string, host packs.Host, cols, rows int) (string, error) {
+	content, _, err := Document(fsys, name, gooey.NewDispatcher(), host)
+	if err != nil {
+		return "", err
+	}
+	root, err := content.Build()
+	if err != nil {
+		return "", err
+	}
+	comp := gooey.NewComposer(root, cols, rows)
+	comp.Frame()
+	var b strings.Builder
+	for y := range rows {
+		b.WriteString(strings.TrimRight(render.RowText(comp.Cells(), y), " "))
+		b.WriteByte('\n')
+	}
+	return b.String(), nil
+}
+
+// ParseSize reads --snapshot's COLSxROWS, each from 1 to 1000.
+func ParseSize(s string) (cols, rows int, err error) {
+	c, r, ok := strings.Cut(s, "x")
+	cols, okc := sizePart(c)
+	rows, okr := sizePart(r)
+	if !ok || !okc || !okr {
+		return 0, 0, fmt.Errorf("--snapshot %q: want COLSxROWS, each from 1 to 1000", s)
+	}
+	return cols, rows, nil
+}
+
+// sizePart reads one side of COLSxROWS: decimal digits only, from 1 to
+// 1000.
+func sizePart(s string) (int, bool) {
+	if s == "" || strings.Trim(s, "0123456789") != "" {
+		return 0, false
+	}
+	n, err := strconv.Atoi(s)
+	return n, err == nil && n >= 1 && n <= 1000
 }
 
 // Check builds the document once, with no terminal, and returns the

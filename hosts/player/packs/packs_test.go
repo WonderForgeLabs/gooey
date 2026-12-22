@@ -1,0 +1,415 @@
+package packs_test
+
+import (
+	"errors"
+	"maps"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/components"
+	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
+	"github.com/WonderForgeLabs/gooey/markup"
+	"github.com/WonderForgeLabs/gooey/prop"
+	"github.com/WonderForgeLabs/gooey/render"
+)
+
+type loadCall struct{ id, source, digest string }
+
+type checkCall struct {
+	id, fn string
+	args   []packs.Shape
+}
+
+type callCall struct {
+	id, fn string
+	args   []packs.Value
+}
+
+// fakeHost is a packs.Host whose answers are Go closures, recording
+// every call. A nil closure answers as the fixture pack would: Load
+// lists fxFunctions, Check passes, Call joins its arguments with ",".
+type fakeHost struct {
+	load  func(id, source, digest string) ([]packs.Function, error)
+	check func(id, fn string, args []packs.Shape) error
+	call  func(id, fn string, args []packs.Value) (packs.Value, error)
+
+	loads  []loadCall
+	checks []checkCall
+	calls  []callCall
+}
+
+var fxFunctions = []packs.Function{
+	{Name: "Echo", Positions: packs.ValuePosition},
+	{Name: "Picky", Positions: packs.ValuePosition},
+	{Name: "Number", Positions: packs.ValuePosition},
+	{Name: "Loop", Positions: packs.ValuePosition},
+	{Name: "Shout", Positions: packs.EventPosition},
+}
+
+func (f *fakeHost) Load(id, source, digest string) ([]packs.Function, error) {
+	f.loads = append(f.loads, loadCall{id, source, digest})
+	if f.load != nil {
+		return f.load(id, source, digest)
+	}
+	return fxFunctions, nil
+}
+
+func (f *fakeHost) Check(id, fn string, args []packs.Shape) error {
+	f.checks = append(f.checks, checkCall{id, fn, args})
+	if f.check != nil {
+		return f.check(id, fn, args)
+	}
+	return nil
+}
+
+func (f *fakeHost) Call(id, fn string, args []packs.Value) (packs.Value, error) {
+	f.calls = append(f.calls, callCall{id, fn, args})
+	if f.call != nil {
+		return f.call(id, fn, args)
+	}
+	texts := make([]string, len(args))
+	for i, a := range args {
+		texts[i] = a.Text
+	}
+	return packs.Value{Kind: packs.KindText, Text: strings.Join(texts, ",")}, nil
+}
+
+const digestA = "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+const digestB = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+
+func wasm(id, source, digest string) markup.PackageDecl {
+	return markup.PackageDecl{ID: id, Mode: "wasm", Source: source, Digest: digest}
+}
+
+// register runs packs.Register and removes every provider it registered
+// when the test ends: the registries are process-wide.
+func register(t *testing.T, h packs.Host, dir string, decls ...markup.PackageDecl) (map[string]markup.PackageDecl, error) {
+	t.Helper()
+	t.Cleanup(packs.Forget)
+	return packs.Register(h, dir, decls)
+}
+
+// mustRegister registers acme:a (a.wasm, digestA) through h.
+func mustRegister(t *testing.T, h packs.Host) {
+	t.Helper()
+	if _, err := register(t, h, ".", wasm("acme:a", "a.wasm", digestA)); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// page is a document reaching acme:a through the prefix fx.
+func page(body string) []byte {
+	return []byte(`<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:fx="acme:a">` + body + `</Gooey>`)
+}
+
+type built struct {
+	comp *gooey.Composer
+	ctx  *markup.Context
+	disp *gooey.Dispatcher
+}
+
+func build(t *testing.T, body string, values map[string]any) (*built, error) {
+	t.Helper()
+	disp := gooey.NewDispatcher()
+	ctx := &markup.Context{Values: values, Dispatcher: disp}
+	root, err := markup.Build(page(body), ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &built{comp: gooey.NewComposer(root, 80, 1), ctx: ctx, disp: disp}, nil
+}
+
+func mustBuild(t *testing.T, body string, values map[string]any) *built {
+	t.Helper()
+	b, err := build(t, body, values)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// row composes a frame and returns its first row, right-trimmed.
+func (b *built) row() string {
+	b.comp.Frame()
+	return strings.TrimRight(render.RowText(b.comp.Cells(), 0), " ")
+}
+
+func TestRegisterLoadsEachWasmPackage(t *testing.T) {
+	h := &fakeHost{}
+	got, err := register(t, h, ".",
+		wasm("acme:a", "a.wasm", digestA),
+		markup.PackageDecl{ID: "acme:b", Mode: "native"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []loadCall{{"acme:a", "a.wasm", digestA}}; !slices.Equal(h.loads, want) {
+		t.Fatalf("Load calls = %v, want %v", h.loads, want)
+	}
+	if want := map[string]markup.PackageDecl{"acme:a": wasm("acme:a", "a.wasm", digestA)}; !maps.Equal(got, want) {
+		t.Fatalf("Register returned %v, want %v", got, want)
+	}
+}
+
+func TestRegisterReusesAPackageThisRunLoaded(t *testing.T) {
+	h := &fakeHost{}
+	mustRegister(t, h)
+	// As load.Document does before each document: the providers go, the
+	// host's loaded pack stays.
+	packs.Forget()
+	got, err := register(t, h, ".", wasm("acme:a", "a.wasm", digestA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.loads) != 1 {
+		t.Fatalf("Load calls = %v, want the first Register's only", h.loads)
+	}
+	if _, ok := got["acme:a"]; !ok {
+		t.Fatalf("Register returned %v, want acme:a in it", got)
+	}
+	b := mustBuild(t, "<Text>{{fx:Echo `x` `y`}}</Text>", nil)
+	if got := b.row(); got != "x,y" {
+		t.Fatalf("screen reads %q, want %q", got, "x,y")
+	}
+}
+
+func TestRegisterRefusesAChangedPackage(t *testing.T) {
+	h := &fakeHost{}
+	mustRegister(t, h)
+	const want = `<Package Id="acme:a" Mode="wasm">: the packages changed since gooey started (Source or Digest differs); restart gooey to load them`
+	for name, d := range map[string]markup.PackageDecl{
+		"another Source": wasm("acme:a", "b.wasm", digestA),
+		"another Digest": wasm("acme:a", "a.wasm", digestB),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := register(t, h, ".", d)
+			if err == nil || err.Error() != want {
+				t.Fatalf("Register = %v, want %q", err, want)
+			}
+		})
+	}
+	if len(h.loads) != 1 {
+		t.Fatalf("Load calls = %v, want the first Register's only", h.loads)
+	}
+}
+
+func TestSourceIsJoinedToTheDocumentsDirectory(t *testing.T) {
+	for dir, want := range map[string]string{
+		"sub": "sub/packs/a.wasm",
+		".":   "packs/a.wasm",
+	} {
+		t.Run(dir, func(t *testing.T) {
+			h := &fakeHost{}
+			if _, err := register(t, h, dir, wasm("acme:a", "packs/a.wasm", digestA)); err != nil {
+				t.Fatal(err)
+			}
+			if len(h.loads) != 1 || h.loads[0].source != want {
+				t.Fatalf("Load calls = %v, want one with source %q", h.loads, want)
+			}
+		})
+	}
+}
+
+func TestAWasmPackageWithANativeIdIsALoadError(t *testing.T) {
+	markup.RegisterValues("acme:native", markup.ValueFunc(func(*markup.Call) (*prop.Property[string], error) {
+		return prop.NewSource("native"), nil
+	}))
+	t.Cleanup(func() { markup.RegisterValues("acme:native", nil) })
+	h := &fakeHost{}
+	_, err := register(t, h, ".",
+		wasm("acme:a", "a.wasm", digestA),
+		wasm("acme:native", "n.wasm", digestB))
+	const want = `<Package Id="acme:native" Mode="wasm">: "acme:native" is a native package of this host; a WASM package needs an Id of its own`
+	if err == nil || err.Error() != want {
+		t.Fatalf("Register = %v, want %q", err, want)
+	}
+	if len(h.loads) != 0 {
+		t.Fatalf("Load calls = %v, want none: the check runs before any Load", h.loads)
+	}
+}
+
+func TestALoadErrorNamesThePackage(t *testing.T) {
+	cases := []struct {
+		name string
+		dir  string
+		err  *packs.LoadError
+		want string
+	}{
+		{"refused", ".", &packs.LoadError{Kind: packs.LoadRefused, Message: "this host does not grant WASM packages"},
+			`package "acme:a" (a.wasm): this host does not grant WASM packages`},
+		{"not found", ".", &packs.LoadError{Kind: packs.LoadNotFound, Message: "a.wasm: no such file in the document's root"},
+			`package "acme:a" (a.wasm): a.wasm: no such file in the document's root`},
+		{"invalid", ".", &packs.LoadError{Kind: packs.LoadInvalid, Message: "a.wasm is not a regular file"},
+			`package "acme:a" (a.wasm): a.wasm is not a regular file`},
+		{"digest mismatch", ".", &packs.LoadError{Kind: packs.LoadDigestMismatch, Declared: digestA, Actual: digestB},
+			`package "acme:a" (a.wasm): a.wasm has digest ` + digestB + `; the document says ` + digestA},
+		{"digest mismatch below the root", "sub", &packs.LoadError{Kind: packs.LoadDigestMismatch, Declared: digestA, Actual: digestB},
+			`package "acme:a" (a.wasm): sub/a.wasm has digest ` + digestB + `; the document says ` + digestA},
+		{"forbidden import", ".", &packs.LoadError{Kind: packs.LoadForbiddenImport, Message: "wasi:sockets/tcp@0.2.12"},
+			`package "acme:a" (a.wasm): a.wasm imports wasi:sockets/tcp@0.2.12, which this host does not grant a pack`},
+		{"trapped", ".", &packs.LoadError{Kind: packs.LoadTrapped, Message: "wasm trap: wasm `unreachable` instruction executed"},
+			"package \"acme:a\" (a.wasm): the pack trapped while starting: wasm trap: wasm `unreachable` instruction executed"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			h := &fakeHost{load: func(string, string, string) ([]packs.Function, error) { return nil, c.err }}
+			_, err := register(t, h, c.dir, wasm("acme:a", "a.wasm", digestA))
+			if err == nil || err.Error() != c.want {
+				t.Fatalf("Register = %v, want %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestCheckRunsAtLoad(t *testing.T) {
+	h := &fakeHost{check: func(string, string, []packs.Shape) error {
+		return &packs.Failure{Kind: packs.FailPack, Message: "Picky takes literals only, got .X"}
+	}}
+	mustRegister(t, h)
+	_, err := build(t, "<Text>{{fx:Picky .X}}</Text>", map[string]any{"X": prop.NewSource("x")})
+	const want = "markup: {{fx:Picky …}}: Picky takes literals only, got .X"
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Build = %v, want an error containing %q", err, want)
+	}
+	want0 := []packs.Shape{{Literal: false, Text: "X"}}
+	if len(h.checks) != 1 || h.checks[0].id != "acme:a" || h.checks[0].fn != "Picky" || !slices.Equal(h.checks[0].args, want0) {
+		t.Fatalf("Check calls = %v, want one: acme:a Picky %v", h.checks, want0)
+	}
+
+	// Spec §4's "At load" column, row by row.
+	rows := []struct {
+		f    *packs.Failure
+		want string
+	}{
+		{&packs.Failure{Kind: packs.FailPack, Message: "m"}, "m"},
+		{&packs.Failure{Kind: packs.FailTrapped, Message: "m"}, `package "acme:a": the pack trapped: m`},
+		{&packs.Failure{Kind: packs.FailOutOfFuel}, `package "acme:a": the pack ran past its fuel limit`},
+		{&packs.Failure{Kind: packs.FailOutOfMemory}, `package "acme:a": the pack ran past its memory limit`},
+		{&packs.Failure{Kind: packs.FailTimedOut}, `package "acme:a": the pack ran past its time limit`},
+		{&packs.Failure{Kind: packs.FailDisabled, Message: "m"}, "m"},
+		{&packs.Failure{Kind: packs.FailNotLoaded, Message: "acme:a"}, `package "acme:a" is not loaded`},
+	}
+	for _, r := range rows {
+		t.Run(r.want, func(t *testing.T) {
+			h.check = func(string, string, []packs.Shape) error { return r.f }
+			_, err := build(t, "<Text>{{fx:Echo `x`}}</Text>", nil)
+			if want := "markup: {{fx:Echo …}}: " + r.want; err == nil || err.Error() != want {
+				t.Fatalf("Build = %v, want %q", err, want)
+			}
+		})
+	}
+}
+
+func TestValueCallsAreComputedOverEveryArgument(t *testing.T) {
+	h := &fakeHost{}
+	mustRegister(t, h)
+	a, bsrc := prop.NewSource("1"), prop.NewSource("2")
+	b := mustBuild(t, "<Text>{{fx:Echo .A .B}}</Text>", map[string]any{"A": a, "B": bsrc})
+	if got := b.row(); got != "1,2" {
+		t.Fatalf("screen reads %q, want %q", got, "1,2")
+	}
+	bsrc.Set("3")
+	if got := b.row(); got != "1,3" {
+		t.Fatalf("after B.Set(\"3\") the screen reads %q, want %q", got, "1,3")
+	}
+	last := h.calls[len(h.calls)-1]
+	want := []packs.Value{{Kind: packs.KindText, Text: "1"}, {Kind: packs.KindText, Text: "3"}}
+	if last.id != "acme:a" || last.fn != "Echo" || !slices.Equal(last.args, want) {
+		t.Fatalf("last Call = %+v, want acme:a Echo %v", last, want)
+	}
+}
+
+func TestAnInvalidUTF8ArgumentIsSentAsValidText(t *testing.T) {
+	h := &fakeHost{}
+	mustRegister(t, h)
+	b := mustBuild(t, "<Text>{{fx:Echo .A}}</Text>", map[string]any{"A": prop.NewSource("a\xffb")})
+	b.row()
+	if len(h.calls) == 0 {
+		t.Fatal("no Call reached the host")
+	}
+	if got := h.calls[0].args[0].Text; got != "a�b" {
+		t.Fatalf("Call got %q, want %q", got, "a�b")
+	}
+}
+
+func TestAFailedCallRendersAsAnError(t *testing.T) {
+	rows := []struct {
+		name string
+		f    *packs.Failure
+		want string
+	}{
+		{"pack", &packs.Failure{Kind: packs.FailPack, Message: "the pack said no"}, "the pack said no"},
+		{"trapped", &packs.Failure{Kind: packs.FailTrapped, Message: "wasm trap"}, "the pack trapped: wasm trap"},
+		{"out of fuel", &packs.Failure{Kind: packs.FailOutOfFuel}, "the pack ran past its fuel limit"},
+		{"out of memory", &packs.Failure{Kind: packs.FailOutOfMemory}, "the pack ran past its memory limit"},
+		{"timed out", &packs.Failure{Kind: packs.FailTimedOut}, "the pack ran past its time limit"},
+		{"result too large", &packs.Failure{Kind: packs.FailResultTooLarge, Message: "the pack returned 9 bytes; a result may be at most 8"},
+			"the pack returned 9 bytes; a result may be at most 8"},
+		{"disabled", &packs.Failure{Kind: packs.FailDisabled, Message: `package "acme:a" failed 3 times and is disabled for this run`},
+			`package "acme:a" failed 3 times and is disabled for this run`},
+		{"not loaded", &packs.Failure{Kind: packs.FailNotLoaded, Message: "acme:a"}, `package "acme:a" is not loaded`},
+	}
+	for _, r := range rows {
+		t.Run(r.name, func(t *testing.T) {
+			h := &fakeHost{call: func(string, string, []packs.Value) (packs.Value, error) { return packs.Value{}, r.f }}
+			mustRegister(t, h)
+			b := mustBuild(t, "<Text>{{fx:Loop}}</Text>", nil)
+			if got, want := b.row(), "ERROR: fx:Loop: "+r.want; got != want {
+				t.Fatalf("screen reads %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+func TestANonTextResultRendersAsAnError(t *testing.T) {
+	h := &fakeHost{call: func(string, string, []packs.Value) (packs.Value, error) {
+		return packs.Value{Kind: packs.KindInt}, nil
+	}}
+	mustRegister(t, h)
+	b := mustBuild(t, "<Text>{{fx:Number}}</Text>", nil)
+	if got, want := b.row(), "ERROR: fx:Number: the pack returned int; markup takes text"; got != want {
+		t.Fatalf("screen reads %q, want %q", got, want)
+	}
+}
+
+func TestAnEventFunctionDeliversItsResult(t *testing.T) {
+	h := &fakeHost{call: func(_, fn string, args []packs.Value) (packs.Value, error) {
+		if fn != "Shout" || len(args) != 1 {
+			return packs.Value{}, errors.New("unexpected call")
+		}
+		return packs.Value{Kind: packs.KindText, Text: strings.ToUpper(args[0].Text)}, nil
+	}}
+	mustRegister(t, h)
+	out := prop.NewSource("")
+	b := mustBuild(t, `<Button Name="go" Content="go" Click="{{fx:Shout .A | into .Out}}"/>`,
+		map[string]any{"A": prop.NewSource("hey"), "Out": out})
+	btn, err := markup.Find[*components.Button](b.ctx, "go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	btn.Click.Run()
+	b.disp.Drain()
+	if got := out.Get(); got != "HEY" {
+		t.Fatalf("Out = %q, want %q", got, "HEY")
+	}
+}
+
+func TestAValueSiteOfAnEventFunctionIsALoadError(t *testing.T) {
+	mustRegister(t, &fakeHost{})
+	_, err := build(t, "<Text>{{fx:Shout `x`}}</Text>", nil)
+	const want = `{{fx:Shout …}} is in a value position, but Shout is an event function of package "acme:a": invoke it from an event attribute`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Build = %v, want an error containing %q", err, want)
+	}
+}
+
+func TestAnEventSiteOfAValueFunctionIsALoadError(t *testing.T) {
+	mustRegister(t, &fakeHost{})
+	_, err := build(t, `<Button Content="go" Click="{{fx:Echo .A | into .Out}}"/>`,
+		map[string]any{"A": prop.NewSource(""), "Out": prop.NewSource("")})
+	const want = `Echo is a value function of package "acme:a": write {{fx:Echo …}} where a binding goes`
+	if err == nil || !strings.Contains(err.Error(), want) {
+		t.Fatalf("Build = %v, want an error containing %q", err, want)
+	}
+}

@@ -8,6 +8,9 @@ package packs
 
 import (
 	"errors"
+	"fmt"
+	"path"
+	"slices"
 
 	"github.com/WonderForgeLabs/gooey/markup"
 )
@@ -148,20 +151,94 @@ type Host interface {
 	Call(id, fn string, args []Value) (Value, error)    // *Failure
 }
 
-var errNotBuilt = errors.New("packs: not built (plan Task 3)")
+// loadedPack is one package a host loaded, as its first load declared
+// it, with the functions it listed.
+type loadedPack struct {
+	decl markup.PackageDecl
+	fns  []Function
+}
 
-// Register loads each wasm entry of decls through h and registers its
-// markup providers, and returns every package loaded this run, as first
-// declared, for Context.LoadedPackages. dir is path.Dir of the document's
-// name; a nil h loads nothing.
+var (
+	// runs is each host's record of the packages it loaded this run,
+	// keyed by Id. It is per host because the host is what holds them:
+	// the player has one (witHost), and each test's fake starts empty.
+	runs = map[Host]map[string]loadedPack{}
+	// registered is the Ids whose markup providers Register registered
+	// and Forget has not yet removed.
+	registered = map[string]bool{}
+)
+
+// Register refuses, before any Load, a wasm entry whose Id has a
+// provider in either registry (Ruling 2) or that this run loaded with
+// another Source or Digest (Ruling 6). It then loads each wasm entry
+// through h with source path.Join(dir, Source), reusing the functions of
+// an Id this run already loaded, and registers its providers. dir is
+// path.Dir of the document's name. It returns every package loaded this
+// run, as first declared, for Context.LoadedPackages. A nil h loads
+// nothing.
 //
-// Until plan Task 3 it registers nothing: decls with no wasm entry give
-// an empty map, and any wasm entry is an error.
+// h must be comparable: it keys the run's record.
 func Register(h Host, dir string, decls []markup.PackageDecl) (map[string]markup.PackageDecl, error) {
+	if h == nil {
+		return map[string]markup.PackageDecl{}, nil
+	}
+	run := runs[h]
 	for _, d := range decls {
-		if d.Mode == "wasm" {
-			return nil, errNotBuilt
+		if d.Mode != "wasm" {
+			continue
+		}
+		if !registered[d.ID] && (slices.Contains(markup.RegisteredValues(), d.ID) || slices.Contains(markup.RegisteredHandlers(), d.ID)) {
+			return nil, fmt.Errorf(`<Package Id="%s" Mode="wasm">: "%s" is a native package of this host; a WASM package needs an Id of its own`, d.ID, d.ID)
+		}
+		if prev, ok := run[d.ID]; ok && (prev.decl.Source != d.Source || prev.decl.Digest != d.Digest) {
+			return nil, fmt.Errorf(`<Package Id="%s" Mode="wasm">: the packages changed since gooey started (Source or Digest differs); restart gooey to load them`, d.ID)
 		}
 	}
-	return map[string]markup.PackageDecl{}, nil
+	for _, d := range decls {
+		if d.Mode != "wasm" {
+			continue
+		}
+		p, ok := run[d.ID]
+		if !ok {
+			source := path.Join(dir, d.Source)
+			fns, err := h.Load(d.ID, source, d.Digest)
+			if err != nil {
+				return nil, loadError(d, source, err)
+			}
+			p = loadedPack{decl: d, fns: fns}
+			if run == nil {
+				run = map[string]loadedPack{}
+				runs[h] = run
+			}
+			run[d.ID] = p
+		}
+		registerProviders(h, d.ID, p.fns)
+	}
+	out := make(map[string]markup.PackageDecl, len(run))
+	for id, p := range run {
+		out[id] = p.decl
+	}
+	return out, nil
+}
+
+// loadError is the spec's §5 player load error, `package "<id>"
+// (<Source>): <message>`, where <message> opens with the path the player
+// passed to Load for the two kinds whose LoadError.Error leaves it out.
+func loadError(d markup.PackageDecl, source string, err error) error {
+	msg := err.Error()
+	if le, ok := errors.AsType[*LoadError](err); ok && (le.Kind == LoadDigestMismatch || le.Kind == LoadForbiddenImport) {
+		msg = source + " " + msg
+	}
+	return fmt.Errorf(`package "%s" (%s): %s`, d.ID, d.Source, msg)
+}
+
+// Forget removes every markup provider Register registered. The run's
+// record of loaded packages stays, because the host still holds them:
+// a later Register of the same Id reuses its functions without a Load.
+func Forget() {
+	for id := range registered {
+		markup.RegisterValues(id, nil)
+		markup.RegisterHandlers(id, nil)
+		delete(registered, id)
+	}
 }
