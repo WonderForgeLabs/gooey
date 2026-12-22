@@ -483,8 +483,8 @@ struct Screen {
 }
 
 /// Runs the player on `/page.gooey` in `dir` on a 100x6 terminal. Once
-/// the terminal shows `first` it sends `keys`, and once it shows `last`
-/// it quits with ctrl+c.
+/// the terminal shows `first` it sends `keys`, again every 5 s until the
+/// terminal shows `last`, and then it quits with ctrl+c.
 #[cfg(unix)]
 fn run_page(wasm: &[u8], dir: &Path, first: &str, keys: &[u8], last: &str) -> Screen {
     use std::time::{Duration, Instant};
@@ -493,8 +493,8 @@ fn run_page(wasm: &[u8], dir: &Path, first: &str, keys: &[u8], last: &str) -> Sc
     let err = MemoryOutputPipe::new(1 << 16);
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let shown = |s: &str| String::from_utf8_lossy(&screen.contents()).contains(s);
-    let wait_for = |s: &str| {
-        let end = Instant::now() + Duration::from_secs(60);
+    let wait_for = |s: &str, d: Duration| {
+        let end = Instant::now() + d;
         while !shown(s) && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));
         }
@@ -515,11 +515,19 @@ fn run_page(wasm: &[u8], dir: &Path, first: &str, keys: &[u8], last: &str) -> Sc
     let code = std::thread::scope(|s| {
         // The thread owns `tx`, so its end is the end of input too.
         s.spawn(move || {
-            wait_for(first);
+            let minute = Duration::from_secs(60);
+            wait_for(first, minute);
             if !keys.is_empty() {
-                tx.send(keys.to_vec()).unwrap();
+                // Under load, keys sent as the first frame appears were
+                // seen to have no effect; keys the player did not act on
+                // are sent again.
+                let end = Instant::now() + minute;
+                while !shown(last) && Instant::now() < end {
+                    tx.send(keys.to_vec()).unwrap();
+                    wait_for(last, Duration::from_secs(5));
+                }
             }
-            wait_for(last);
+            wait_for(last, minute);
             tx.send(b"\x03".to_vec()).unwrap(); // ctrl+c quits
         });
         run_player(wasm, opts).unwrap()
