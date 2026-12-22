@@ -1,0 +1,15 @@
+[package]
+name = "gooey-web"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+gooey-host = { path = "../gooey-host" }
+serde.workspace = true
+serde_json.workspace = true
+tao.workspace = true
+# For its error type only: gooey-web's API returns wasmtime::Result, as
+# gooey-host's does.
+wasmtime.workspace = true
+wry.workspace = true

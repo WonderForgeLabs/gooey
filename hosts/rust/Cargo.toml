@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["gooey", "gooey-host"]
+members = ["gooey", "gooey-host", "gooey-web"]
 
 [workspace.package]
 edition = "2024"
@@ -8,8 +8,32 @@ publish = false
 
 [workspace.dependencies]
 crossterm = "0.29"
+dirs = "7"
 libc = "0.2"
+# macOS registration: LaunchServices' LSRegisterURL and
+# LSSetDefaultRoleHandlerForContentType, over CFURL and CFString.
+objc2-core-foundation = { version = "0.3", default-features = false, features = [
+  "std",
+  "CFString",
+  "CFURL",
+] }
+objc2-core-services = { version = "0.3", default-features = false, features = [
+  "std",
+  "LaunchServices",
+  "LSConstants",
+  "LSInfo",
+] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
 signal-hook = "0.3"
+tao = "0.38"
 tokio = { version = "1", features = ["sync"] }
 wasmtime = "52"
 wasmtime-wasi = "52"
+windows-sys = { version = "0.101", features = [
+  "Win32_Foundation",
+  "Win32_System_Registry",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+] }
+wry = "0.58"

@@ -8,8 +8,29 @@ publish.workspace = true
 name = "gooey"
 path = "src/main.rs"
 
+[features]
+default = ["gui"]
+# The Web engine's window and the engine picker (gooey-web: wry and tao).
+# Without it gooey is console-only, and its build needs no GOOEY_WEB_PAGE.
+gui = ["dep:gooey-web"]
+
 [dependencies]
+dirs.workspace = true
 gooey-host = { path = "../gooey-host" }
+gooey-web = { path = "../gooey-web", optional = true }
+serde.workspace = true
+serde_json.workspace = true
+
+# Registration (the HKEY_CURRENT_USER keys, SHChangeNotify) and the console
+# launcher (CREATE_NEW_CONSOLE).
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+# Registration: the app bundle with LaunchServices, and the default
+# handler for the .gooey content type.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation.workspace = true
+objc2-core-services.workspace = true
 
 # tests/cli.rs runs gooey on a pty.
 [target.'cfg(unix)'.dev-dependencies]
