@@ -334,7 +334,7 @@ error's top-level message (an invalid UTF-8 string from the pack is such
 an error); the pack engine has `wasm_backtrace(false)`, so neither holds
 a backtrace. When the pack wrote to stderr during that call, `; stderr: `
 and the first non-empty line it wrote follow (a Go panic's `panic: …`
-line). A pack that calls `exit` is `trapped("exited with code <n>")`.
+line). A pack that calls `exit` is `trapped("exited with code <n>")`, where `<n>` is the code that reaches the host: `wasi:cli/exit@0.2` has only `exit(result)`, so a Go `os.Exit(3)` arrives as code 1 (measured on wasmtime-wasi 52 by Task 4).
 Every message the host passes on (a pack's `call-error` text, a trap
 message, a stderr line) is cut to at most `message_bytes` bytes at a
 UTF-8 boundary, with `…` appended when cut.
@@ -1013,7 +1013,7 @@ functions are listed in the plan's Task 0; the tests name its prefix
 - **A pack that traps** (`Panic`, a nil-map write): `trapped`, with
   `; stderr: panic: assignment to entry in nil map`, through the host and
   through the player, which keeps running. `Exit` is `trapped("exited
-  with code 3")`; `Hungry` is `out-of-memory`; `Mojibake` (invalid
+  with code 1")`; `Hungry` is `out-of-memory`; `Mojibake` (invalid
   UTF-8) is `trapped`; `Big` is `result-too-large`.
 - **A pack that returns the wrong type** (`Number` returns `int(7)` in a
   value position): `ERROR: fx:Number: the pack returned int; markup takes
