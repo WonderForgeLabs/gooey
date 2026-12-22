@@ -431,6 +431,7 @@ fn a_panic_message_with_controls_reaches_the_screen_escaped() {
 /// The fixture's `Controls` result: OSC 52 (set the clipboard), an 8-bit
 /// CSI (clear the screen) and a CR before `forged`. Each is a piece of it
 /// that no frame the renderer writes holds on its own.
+#[cfg(unix)]
 const CONTROLS: [&str; 4] = ["\x1b]52;", "\x07", "\u{9b}", "\rforged"];
 
 #[test]
