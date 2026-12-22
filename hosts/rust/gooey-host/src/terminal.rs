@@ -97,6 +97,14 @@ pub fn no_input() -> AsyncStdinStream {
     AsyncStdinStream::new(NoInput)
 }
 
+/// A stdout that takes every write and keeps none, for a player that
+/// draws to a [`View`](crate::View) instead of a terminal: its App still
+/// draws cells, and a fixed buffer such as a memory pipe fills with
+/// redraws and then fails the guest's writes.
+pub fn no_output() -> Box<dyn wasmtime_wasi::cli::StdoutStream + Sync> {
+    Box::new(wasmtime_wasi::p2::pipe::SinkOutputStream)
+}
+
 struct NoInput;
 
 impl tokio::io::AsyncRead for NoInput {
@@ -267,6 +275,14 @@ mod windows_vt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_output_is_a_sink_not_a_terminal() {
+        let out = no_output();
+        assert!(!out.is_terminal());
+        // A sink always has room; a memory pipe reports its remaining capacity.
+        assert!(out.p2_stream().check_write().unwrap() > 0);
+    }
 
     #[test]
     fn no_input_never_yields_and_never_ends() {
