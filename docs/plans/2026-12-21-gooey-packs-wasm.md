@@ -127,8 +127,6 @@ Order: Task 0 first; Tasks 1–5 in parallel (disjoint files; Task 2 edits `mark
 
 ### Task 1: The pure cores of `str` and `sets`, and the native adapter
 
-<!-- spec-tests: planned -->
-
 **Files:**
 - Create: `handlers/pure/purenative/purenative.go`, `handlers/pure/purenative/purenative_test.go`, `handlers/str/strcore/strcore_test.go`, `handlers/sets/setscore/setscore_test.go`
 - Modify (replace the stubs): `handlers/str/strcore/strcore.go`, `handlers/sets/setscore/setscore.go`
@@ -139,14 +137,14 @@ Order: Task 0 first; Tasks 1–5 in parallel (disjoint files; Task 2 edits `mark
 - Consumes: Task 0's `pure.Arg`, `pure.Pack`; the parity cases and native legs.
 - Produces: `strcore.Pack`, `setscore.Pack` (spec §8.1); `func Values(p pure.Pack) markup.ValueProvider` in `purenative` (spec §8.2). `strcore` exports the `Name…` constants, `AllNames()`, `Ellipsis`, `Check`, `Eval`; `setscore` the `Name…` constants, `AllNames()`, `Split`, `Canonical`, `GroupNames`, `Check`, `Eval`. `handlers/str` and `handlers/sets` keep every exported name they have today, forwarding to these.
 
-- [ ] **Step 1: Write the failing tests.**
-  - `purenative_test.go`: `TestValuesReturnsCheckErrorsAtLoad` (a `Pack` whose `Check` fails → `markup.Build` fails with that text); `TestValuesReadsEveryArgumentBeforeEval` (an `Eval` that returns `args[0]` only; set the SECOND argument's source, and the computed re-evaluates — count `Eval` calls, want 2 after one `Set`); `TestValuesRendersAnEvalErrorAsText` (an `Eval` error `boom` under prefix `x`, function `F` → the text `ERROR: x:F: boom`); `TestValuesPassesLiteralsAndPaths` (`Check` sees `pure.Arg{Literal: true, Text: "6"}` and `pure.Arg{Path: "Name"}`).
-  - `strcore_test.go`: `TestStrcoreNamesAreTheInventory` (`Pack.Names` equals `AllNames()` and `strhandlers.AllNames()`); `TestStrcoreEvalIsTotalAfterCheck` (for every parity case with `want`, `Check` passes and `Eval` of the argument texts gives `want`).
-  - `setscore_test.go`: `TestSetscoreNamesAreTheInventory`, `TestSetscoreEvalIsTotalAfterCheck`, same shape.
+- [x] **Step 1: Write the failing tests.**
+  - `purenative_test.go`: `purenative.TestValuesReturnsCheckErrorsAtLoad` (a `Pack` whose `Check` fails → `markup.Build` fails with that text); `purenative.TestValuesReadsEveryArgumentBeforeEval` (an `Eval` that returns `args[0]` only; set the SECOND argument's source, and the computed re-evaluates — count `Eval` calls, want 2 after one `Set`); `purenative.TestValuesRendersAnEvalErrorAsText` (an `Eval` error `boom` under prefix `x`, function `F` → the text `ERROR: x:F: boom`); `purenative.TestValuesPassesLiteralsAndPaths` (`Check` sees `pure.Arg{Literal: true, Text: "6"}` and `pure.Arg{Path: "Name"}`).
+  - `strcore_test.go`: `strcore.TestStrcoreNamesAreTheInventory` (`Pack.Names` equals `AllNames()` and `strhandlers.AllNames()`); `strcore.TestStrcoreEvalIsTotalAfterCheck` (for every parity case with `want`, `Check` passes and `Eval` of the argument texts gives `want`).
+  - `setscore_test.go`: `setscore.TestSetscoreNamesAreTheInventory`, `setscore.TestSetscoreEvalIsTotalAfterCheck`, same shape.
   Run `go test ./handlers/...`: FAIL (stub errors, missing `Values`).
-- [ ] **Step 2: Implement.** Move each function's logic and its error text unchanged into `Check` (arity, literal-only width, the width parse, a literal group name, unknown functions with the inventory list) and `Eval` (the body that ran inside the computed; `Pad`/`Truncate` re-parse the width). `strcore` imports `render`; `setscore` imports the root `gooey` package. Then `strhandlers.Provider.NewValue` and `sethandlers.Provider.NewValue` return `purenative.Values(…Pack).NewValue(c)`.
-- [ ] **Step 3: Verify.** `go test ./handlers/... ./markup/...` PASS, the existing str and sets suites and both native parity legs among them; `go vet ./...` clean; `cd hosts/packs && OUT=$PWD/target ./build.sh` still builds; root `go test .` PASS.
-- [ ] **Step 4: Make this section's citations live** and **commit** `refactor(handlers): str and sets as pure cores; the native providers wrap them`.
+- [x] **Step 2: Implement.** Move each function's logic and its error text unchanged into `Check` (arity, literal-only width, the width parse, a literal group name, unknown functions with the inventory list) and `Eval` (the body that ran inside the computed; `Pad`/`Truncate` re-parse the width). `strcore` imports `render`; `setscore` imports the root `gooey` package. Then `strhandlers.Provider.NewValue` and `sethandlers.Provider.NewValue` return `purenative.Values(…Pack).NewValue(c)`.
+- [x] **Step 3: Verify.** `go test ./handlers/... ./markup/...` PASS, the existing str and sets suites and both native parity legs among them; `go vet ./...` clean; `cd hosts/packs && OUT=$PWD/target ./build.sh` still builds; root `go test .` PASS.
+- [x] **Step 4: Make this section's citations live** and **commit** `refactor(handlers): str and sets as pure cores; the native providers wrap them`.
 
 ### Task 2: `<Gooey.Packages>` in markup
 
