@@ -11,28 +11,48 @@ use std::time::{Duration, Instant};
 /// What `terminal.rs` writes on the way out.
 const RESET: &[u8] = b"\x1b[?1000l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1049l\x1b[?25h\x1b[0m";
 
-/// A guest that hides the cursor and turns on mouse reporting, over and
-/// over, until something ends it.
-const FLOOD: &str = r#"(module
+/// What the guest writes, over and over: hide the cursor, turn on mouse
+/// reporting and the alternate screen.
+const FLOOD_BYTES: &[u8] = b"\x1b[?25l\x1b[?1003h\x1b[?1049h";
+
+/// A guest that writes [`FLOOD_BYTES`] to file descriptor `fd` until
+/// something ends it.
+fn flood(fd: u32) -> String {
+    format!(
+        r#"(module
   (import "wasi_snapshot_preview1" "fd_write"
     (func $write (param i32 i32 i32 i32) (result i32)))
   (memory (export "memory") 1)
-  (data (i32.const 0) "\08\00\00\00\0e\00\00\00")
-  (data (i32.const 8) "\1b[?25l\1b[?1003h")
+  (data (i32.const 0) "\08\00\00\00\16\00\00\00")
+  (data (i32.const 8) "\1b[?25l\1b[?1003h\1b[?1049h")
   (func (export "_start")
     (loop $again
-      (drop (call $write (i32.const 1) (i32.const 0) (i32.const 1) (i32.const 64)))
-      (br $again))))"#;
+      (drop (call $write (i32.const {fd}) (i32.const 0) (i32.const 1) (i32.const 64)))
+      (br $again))))"#
+    )
+}
 
-/// SIGTERM ends `gooey-host` while its guest is writing, and the reset
-/// is the last thing that reaches the terminal: nothing the guest wrote
-/// after it can leave the cursor hidden or mouse reporting on.
+/// SIGTERM ends `gooey-host` while its guest is writing to stdout, and
+/// the reset is the last thing that reaches the terminal: nothing the
+/// guest wrote after it can leave the cursor hidden, mouse reporting on
+/// or the alternate screen up.
 #[test]
-fn after_a_signal_the_reset_is_the_last_thing_written() {
-    let dir = std::env::temp_dir().join(format!("gooey-host-signal-{}", std::process::id()));
+fn after_a_signal_the_reset_follows_the_guests_stdout() {
+    reset_is_last_after_a_signal(1);
+}
+
+/// As [`after_a_signal_the_reset_follows_the_guests_stdout`], for a guest
+/// that writes to stderr, which is the same terminal.
+#[test]
+fn after_a_signal_the_reset_follows_the_guests_stderr() {
+    reset_is_last_after_a_signal(2);
+}
+
+fn reset_is_last_after_a_signal(fd: u32) {
+    let dir = std::env::temp_dir().join(format!("gooey-host-signal-{fd}-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let wat = dir.join("flood.wat");
-    std::fs::write(&wat, FLOOD).unwrap();
+    std::fs::write(&wat, flood(fd)).unwrap();
 
     let (mut master, mut slave) = (-1, -1);
     let mut size = libc::winsize {
@@ -81,7 +101,7 @@ fn after_a_signal_the_reset_is_the_last_thing_written() {
         .spawn()
         .unwrap();
 
-    let flooding = b"\x1b[?25l\x1b[?1003h\x1b[?25l";
+    let flooding = [FLOOD_BYTES, FLOOD_BYTES].concat();
     let end = Instant::now() + Duration::from_secs(60);
     while !screen
         .lock()
