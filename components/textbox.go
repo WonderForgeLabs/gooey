@@ -2048,3 +2048,10 @@ func widestWhole(segs []seg) int {
 	}
 	return w
 }
+
+// Semantics reports a text field. Error becomes States.Invalid. A TextBox
+// has no label property, so Name is empty.
+func (t *TextBox) Semantics() gooey.Semantics {
+	return gooey.Semantics{Role: gooey.RoleField, Value: getStr(t.Text),
+		States: gooey.States{Invalid: getStr(t.Error)}, Hints: map[string]any{"kind": "text"}}
+}

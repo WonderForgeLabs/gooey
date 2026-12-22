@@ -216,6 +216,16 @@ message Layout {
   int32 canvas_top = 12;
 }
 
+// SemanticStates are the flags a semantic client shows or announces.
+message SemanticStates {
+  bool disabled = 1;
+  bool checked = 2;
+  bool selected = 3;
+  bool busy = 4;
+  // The validation message; empty means valid.
+  string invalid = 5;
+}
+
 // TreeNode is one component in the live tree, as the MCP tree_snapshot
 // serializes it today: identity, geometry, layout, focus state, and
 // the type-switched interesting properties of known component kinds.
@@ -238,10 +248,18 @@ message TreeNode {
   repeated TreeNode children = 10;
   // When a depth limit elided this node's children, how many there were.
   int32 children_elided = 11;
-  // Seat held for the semantic tree (issue #101): role, accessible
-  // name, states. Deliberately reserved — un-reserving them is the
-  // visible act of landing #101, and nothing can squat them meanwhile.
-  reserved 12 to 15;
+  // The semantic tree (issue #101): what the component is for, apart
+  // from how it is drawn. `role` is a gooey.Role string ("button",
+  // "check", "field", ...) and empty for a component with no semantics.
+  string role = 12;
+  // The name a client shows or announces.
+  string accessible_name = 13;
+  SemanticStates states = 14;
+  // The component's current value (a field's text, a checkbox's state,
+  // a progress bar's position). An Image's value is `any_json` of
+  // {name, mediaType}: a blob reference, never bytes. Unset when the
+  // semantics carry no value.
+  TypedValue semantic_value = 15;
   // The markup-declared (<x:Property>) property surface of the control
   // instance rooted at this node, with current values (issue #117).
   // Present only on control roots that declare; an arbitrary Go

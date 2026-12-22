@@ -234,6 +234,20 @@ func nodeToProto(n *control.Node) *controlv1.TreeNode {
 		Hovered:        n.Hovered,
 		ChildrenElided: int32(n.ChildrenElided),
 		Control:        n.Control,
+		Role:           n.Role,
+		AccessibleName: n.AccessibleName,
+	}
+	if n.States != (gooey.States{}) {
+		tn.States = &controlv1.SemanticStates{
+			Disabled: n.States.Disabled,
+			Checked:  n.States.Checked,
+			Selected: n.States.Selected,
+			Busy:     n.States.Busy,
+			Invalid:  n.States.Invalid,
+		}
+	}
+	if n.SemanticValue.Kind != control.KindUnspecified {
+		tn.SemanticValue = valueToProto(n.SemanticValue)
 	}
 	if n.Bounds != nil {
 		tn.Bounds = rectToProto(*n.Bounds)

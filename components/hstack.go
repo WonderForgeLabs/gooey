@@ -81,3 +81,8 @@ func (h *HStack) Arrange(b gooey.Rect) {
 }
 
 func (h *HStack) Render(f *gooey.Frame) {}
+
+// Semantics reports a horizontal stack.
+func (h *HStack) Semantics() gooey.Semantics {
+	return gooey.Semantics{Role: gooey.RoleStack, Hints: map[string]any{"axis": "horizontal", "gap": h.Gap}}
+}

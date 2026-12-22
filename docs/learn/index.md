@@ -33,8 +33,9 @@ Work through these in order — each builds on the last.
 | 8 | [Drive your app from outside — MCP and gRPC](08-remote-control.md) | 30 min | A Kanban board driven from another shell: snapshot the tree, press buttons, swap the whole page over the wire |
 | 9 | [Temporal end-to-end](09-temporal.md) | 40 min | A button that is a durable activity, an ops dashboard whose every call is markup, and a terminal a workflow draws |
 | 10 | [Scope resources and theme with styles](10-resources-and-styles.md) | 20 min | A page-level `<Resource>` two sibling panes both read through a `<Style>`, one subtree that shadows it with its own, and a runtime `Set` that repaints only the panel still holding that handle |
+| 11 | [Read what your app means — the semantic tree](11-semantic-tree.md) | 15 min | A snapshot that reports each component's role, accessible name, states and value, read in process and over MCP and gRPC |
 
-Tutorials 1-6 are the core sequence; 7-10 are what you reach for when the
+Tutorials 1-6 are the core sequence; 7-11 are what you reach for when the
 app grows chrome, a wire surface, a durable backend, or a theme. Tutorials
 8 and 9 run demos that live in nested modules (`mcp/`, `apps/kanban`,
 `handlers/temporal`), so they are run from those directories rather than

@@ -42,3 +42,8 @@ func (t *Text) Render(f *gooey.Frame) {
 		f.Cells.SetString(t.Bounds().X, t.Bounds().Y+i, clipCols(line, t.Bounds().W), style)
 	}
 }
+
+// Semantics reports the text as the Name.
+func (t *Text) Semantics() gooey.Semantics {
+	return gooey.Semantics{Role: gooey.RoleText, Name: getStr(t.Content)}
+}

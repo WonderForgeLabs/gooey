@@ -26,7 +26,7 @@ import type { Message } from "@bufbuild/protobuf";
  * Describes the file gooey/control/v1/types.proto.
  */
 export const file_gooey_control_v1_types: GenFile = /*@__PURE__*/
-  fileDesc("Chxnb29leS9jb250cm9sL3YxL3R5cGVzLnByb3RvEhBnb29leS5jb250cm9sLnYxIv4BCgpUeXBlZFZhbHVlEhYKDHN0cmluZ192YWx1ZRgBIAEoCUgAEhMKCWludF92YWx1ZRgCIAEoEkgAEhQKCmJvb2xfdmFsdWUYAyABKAhIABIVCgtmbG9hdF92YWx1ZRgEIAEoAUgAEjMKDmR1cmF0aW9uX3ZhbHVlGAUgASgLMhkuZ29vZ2xlLnByb3RvYnVmLkR1cmF0aW9uSAASLgoLY29sb3JfdmFsdWUYBiABKAsyFy5nb29leS5jb250cm9sLnYxLkNvbG9ySAASEgoIYW55X2pzb24YByABKAxIABIVCgtpbWFnZV9ieXRlcxgIIAEoDEgAQgYKBGtpbmQiPgoFQ29sb3ISCwoDc2V0GAEgASgIEgsKA3JlZBgCIAEoDRINCgVncmVlbhgDIAEoDRIMCgRibHVlGAQgASgNInkKE1Byb3BlcnR5RGVjbGFyYXRpb24SDAoEbmFtZRgBIAEoCRIpCgR0eXBlGAIgASgOMhsuZ29vZXkuY29udHJvbC52MS5WYWx1ZUtpbmQSFwoPZGVmYXVsdF9saXRlcmFsGAMgASgJEhAKCHJlcXVpcmVkGAQgASgIIlsKDUNvbnRyb2xTY2hlbWESDwoHY29udHJvbBgBIAEoCRI5Cgpwcm9wZXJ0aWVzGAIgAygLMiUuZ29vZXkuY29udHJvbC52MS5Qcm9wZXJ0eURlY2xhcmF0aW9uIn4KFFByb3BlcnR5UmVnaXN0cmF0aW9uEgwKBG5hbWUYASABKAkSKQoEa2luZBgCIAEoDjIbLmdvb2V5LmNvbnRyb2wudjEuVmFsdWVLaW5kEi0KB2luaXRpYWwYAyABKAsyHC5nb29leS5jb250cm9sLnYxLlR5cGVkVmFsdWUirQEKCVZhbHVlSW5mbxIMCgRuYW1lGAEgASgJEikKBGtpbmQYAiABKA4yGy5nb29leS5jb250cm9sLnYxLkVudHJ5S2luZBIpCgR0eXBlGAMgASgOMhsuZ29vZXkuY29udHJvbC52MS5WYWx1ZUtpbmQSKwoFdmFsdWUYBCABKAsyHC5nb29leS5jb250cm9sLnYxLlR5cGVkVmFsdWUSDwoHZ29fdHlwZRgFIAEoCSJLCg5Qcm9wZXJ0eUNoYW5nZRIMCgRuYW1lGAEgASgJEisKBXZhbHVlGAIgASgLMhwuZ29vZXkuY29udHJvbC52MS5UeXBlZFZhbHVlIjsKBFJlY3QSCQoBeBgBIAEoBRIJCgF5GAIgASgFEg0KBXdpZHRoGAMgASgFEg4KBmhlaWdodBgEIAEoBSJCCgZNYXJnaW4SDAoEbGVmdBgBIAEoBRILCgN0b3AYAiABKAUSDQoFcmlnaHQYAyABKAUSDgoGYm90dG9tGAQgASgFItICCgZMYXlvdXQSDQoFd2lkdGgYASABKAUSDgoGaGVpZ2h0GAIgASgFEigKBm1hcmdpbhgDIAEoCzIYLmdvb2V5LmNvbnRyb2wudjEuTWFyZ2luEigKB2hfYWxpZ24YBCABKA4yFy5nb29leS5jb250cm9sLnYxLkFsaWduEigKB3ZfYWxpZ24YBSABKA4yFy5nb29leS5jb250cm9sLnYxLkFsaWduEjAKCnZpc2liaWxpdHkYBiABKA4yHC5nb29leS5jb250cm9sLnYxLlZpc2liaWxpdHkSEAoIZ3JpZF9yb3cYByABKAUSEAoIZ3JpZF9jb2wYCCABKAUSFQoNZ3JpZF9yb3dfc3BhbhgJIAEoBRIVCg1ncmlkX2NvbF9zcGFuGAogASgFEhMKC2NhbnZhc19sZWZ0GAsgASgFEhIKCmNhbnZhc190b3AYDCABKAUi7gMKCFRyZWVOb2RlEgwKBHR5cGUYASABKAkSDAoEbmFtZRgCIAEoCRImCgZib3VuZHMYAyABKAsyFi5nb29leS5jb250cm9sLnYxLlJlY3QSKAoGbGF5b3V0GAQgASgLMhguZ29vZXkuY29udHJvbC52MS5MYXlvdXQSEQoJZm9jdXNhYmxlGAUgASgIEg8KB2ZvY3VzZWQYBiABKAgSDwoHaG92ZXJlZBgHIAEoCBI0CgVwcm9wcxgIIAMoCzIlLmdvb2V5LmNvbnRyb2wudjEuVHJlZU5vZGUuUHJvcHNFbnRyeRIsCghhdHRhY2hlZBgJIAMoCzIaLmdvb2V5LmNvbnRyb2wudjEuVHJlZU5vZGUSLAoIY2hpbGRyZW4YCiADKAsyGi5nb29leS5jb250cm9sLnYxLlRyZWVOb2RlEhcKD2NoaWxkcmVuX2VsaWRlZBgLIAEoBRIxCghkZWNsYXJlZBgQIAMoCzIfLmdvb2V5LmNvbnRyb2wudjEuRGVjbGFyZWRWYWx1ZRIPCgdjb250cm9sGBEgASgJGkoKClByb3BzRW50cnkSCwoDa2V5GAEgASgJEisKBXZhbHVlGAIgASgLMhwuZ29vZXkuY29udHJvbC52MS5UeXBlZFZhbHVlOgI4AUoECAwQECKGAQoNRGVjbGFyZWRWYWx1ZRIMCgRuYW1lGAEgASgJEikKBHR5cGUYAiABKA4yGy5nb29leS5jb250cm9sLnYxLlZhbHVlS2luZBIrCgV2YWx1ZRgDIAEoCzIcLmdvb2V5LmNvbnRyb2wudjEuVHlwZWRWYWx1ZRIPCgdnb190eXBlGAQgASgJIqIBCglTdHlsZUluZm8SDAoEbmFtZRgBIAEoCRIjCgJmZxgCIAEoCzIXLmdvb2V5LmNvbnRyb2wudjEuQ29sb3ISIwoCYmcYAyABKAsyFy5nb29leS5jb250cm9sLnYxLkNvbG9yEgwKBGJvbGQYBCABKAgSCwoDZGltGAUgASgIEhEKCXVuZGVybGluZRgGIAEoCBIPCgdyZXZlcnNlGAcgASgIIoABCgxQb2ludGVyRXZlbnQSKwoEa2luZBgBIAEoDjIdLmdvb2V5LmNvbnRyb2wudjEuUG9pbnRlcktpbmQSCQoBeBgCIAEoBRIJCgF5GAMgASgFEi0KBmJ1dHRvbhgEIAEoDjIdLmdvb2V5LmNvbnRyb2wudjEuTW91c2VCdXR0b24iGwoIS2V5RXZlbnQSDwoHZ2VzdHVyZRgBIAEoCSJzCgpJbnB1dEV2ZW50EikKA2tleRgBIAEoCzIaLmdvb2V5LmNvbnRyb2wudjEuS2V5RXZlbnRIABIxCgdwb2ludGVyGAIgASgLMh4uZ29vZXkuY29udHJvbC52MS5Qb2ludGVyRXZlbnRIAEIHCgVldmVudCrWAQoJVmFsdWVLaW5kEhoKFlZBTFVFX0tJTkRfVU5TUEVDSUZJRUQQABIVChFWQUxVRV9LSU5EX1NUUklORxABEhIKDlZBTFVFX0tJTkRfSU5UEAISEwoPVkFMVUVfS0lORF9CT09MEAMSFAoQVkFMVUVfS0lORF9GTE9BVBAEEhcKE1ZBTFVFX0tJTkRfRFVSQVRJT04QBRIUChBWQUxVRV9LSU5EX0NPTE9SEAYSEgoOVkFMVUVfS0lORF9BTlkQBxIUChBWQUxVRV9LSU5EX0lNQUdFEAgqhgEKCUVudHJ5S2luZBIaChZFTlRSWV9LSU5EX1VOU1BFQ0lGSUVEEAASFwoTRU5UUllfS0lORF9QUk9QRVJUWRABEhYKEkVOVFJZX0tJTkRfQ09NTUFORBACEhYKEkVOVFJZX0tJTkRfTElURVJBTBADEhQKEEVOVFJZX0tJTkRfT1RIRVIQBCpQCgVBbGlnbhIVChFBTElHTl9VTlNQRUNJRklFRBAAEg8KC0FMSUdOX1NUQVJUEAESEAoMQUxJR05fQ0VOVEVSEAISDQoJQUxJR05fRU5EEAMqWQoKVmlzaWJpbGl0eRIaChZWSVNJQklMSVRZX1VOU1BFQ0lGSUVEEAASFQoRVklTSUJJTElUWV9ISURERU4QARIYChRWSVNJQklMSVRZX0NPTExBUFNFRBACKsQBCgtQb2ludGVyS2luZBIcChhQT0lOVEVSX0tJTkRfVU5TUEVDSUZJRUQQABIWChJQT0lOVEVSX0tJTkRfQ0xJQ0sQARIWChJQT0lOVEVSX0tJTkRfUFJFU1MQAhIYChRQT0lOVEVSX0tJTkRfUkVMRUFTRRADEhUKEVBPSU5URVJfS0lORF9NT1ZFEAQSGQoVUE9JTlRFUl9LSU5EX1dIRUVMX1VQEAUSGwoXUE9JTlRFUl9LSU5EX1dIRUVMX0RPV04QBiqKAQoLTW91c2VCdXR0b24SHAoYTU9VU0VfQlVUVE9OX1VOU1BFQ0lGSUVEEAASFQoRTU9VU0VfQlVUVE9OX0xFRlQQARIXChNNT1VTRV9CVVRUT05fTUlERExFEAISFgoSTU9VU0VfQlVUVE9OX1JJR0hUEAMSFQoRTU9VU0VfQlVUVE9OX05PTkUQBEJGWkRnaXRodWIuY29tL1dvbmRlckZvcmdlTGFicy9nb29leS9ncnBjL2dlbi9nb29leS9jb250cm9sL3YxO2NvbnRyb2x2MWIGcHJvdG8z", [file_google_protobuf_duration]);
+  fileDesc("Chxnb29leS9jb250cm9sL3YxL3R5cGVzLnByb3RvEhBnb29leS5jb250cm9sLnYxIv4BCgpUeXBlZFZhbHVlEhYKDHN0cmluZ192YWx1ZRgBIAEoCUgAEhMKCWludF92YWx1ZRgCIAEoEkgAEhQKCmJvb2xfdmFsdWUYAyABKAhIABIVCgtmbG9hdF92YWx1ZRgEIAEoAUgAEjMKDmR1cmF0aW9uX3ZhbHVlGAUgASgLMhkuZ29vZ2xlLnByb3RvYnVmLkR1cmF0aW9uSAASLgoLY29sb3JfdmFsdWUYBiABKAsyFy5nb29leS5jb250cm9sLnYxLkNvbG9ySAASEgoIYW55X2pzb24YByABKAxIABIVCgtpbWFnZV9ieXRlcxgIIAEoDEgAQgYKBGtpbmQiPgoFQ29sb3ISCwoDc2V0GAEgASgIEgsKA3JlZBgCIAEoDRINCgVncmVlbhgDIAEoDRIMCgRibHVlGAQgASgNInkKE1Byb3BlcnR5RGVjbGFyYXRpb24SDAoEbmFtZRgBIAEoCRIpCgR0eXBlGAIgASgOMhsuZ29vZXkuY29udHJvbC52MS5WYWx1ZUtpbmQSFwoPZGVmYXVsdF9saXRlcmFsGAMgASgJEhAKCHJlcXVpcmVkGAQgASgIIlsKDUNvbnRyb2xTY2hlbWESDwoHY29udHJvbBgBIAEoCRI5Cgpwcm9wZXJ0aWVzGAIgAygLMiUuZ29vZXkuY29udHJvbC52MS5Qcm9wZXJ0eURlY2xhcmF0aW9uIn4KFFByb3BlcnR5UmVnaXN0cmF0aW9uEgwKBG5hbWUYASABKAkSKQoEa2luZBgCIAEoDjIbLmdvb2V5LmNvbnRyb2wudjEuVmFsdWVLaW5kEi0KB2luaXRpYWwYAyABKAsyHC5nb29leS5jb250cm9sLnYxLlR5cGVkVmFsdWUirQEKCVZhbHVlSW5mbxIMCgRuYW1lGAEgASgJEikKBGtpbmQYAiABKA4yGy5nb29leS5jb250cm9sLnYxLkVudHJ5S2luZBIpCgR0eXBlGAMgASgOMhsuZ29vZXkuY29udHJvbC52MS5WYWx1ZUtpbmQSKwoFdmFsdWUYBCABKAsyHC5nb29leS5jb250cm9sLnYxLlR5cGVkVmFsdWUSDwoHZ29fdHlwZRgFIAEoCSJLCg5Qcm9wZXJ0eUNoYW5nZRIMCgRuYW1lGAEgASgJEisKBXZhbHVlGAIgASgLMhwuZ29vZXkuY29udHJvbC52MS5UeXBlZFZhbHVlIjsKBFJlY3QSCQoBeBgBIAEoBRIJCgF5GAIgASgFEg0KBXdpZHRoGAMgASgFEg4KBmhlaWdodBgEIAEoBSJCCgZNYXJnaW4SDAoEbGVmdBgBIAEoBRILCgN0b3AYAiABKAUSDQoFcmlnaHQYAyABKAUSDgoGYm90dG9tGAQgASgFItICCgZMYXlvdXQSDQoFd2lkdGgYASABKAUSDgoGaGVpZ2h0GAIgASgFEigKBm1hcmdpbhgDIAEoCzIYLmdvb2V5LmNvbnRyb2wudjEuTWFyZ2luEigKB2hfYWxpZ24YBCABKA4yFy5nb29leS5jb250cm9sLnYxLkFsaWduEigKB3ZfYWxpZ24YBSABKA4yFy5nb29leS5jb250cm9sLnYxLkFsaWduEjAKCnZpc2liaWxpdHkYBiABKA4yHC5nb29leS5jb250cm9sLnYxLlZpc2liaWxpdHkSEAoIZ3JpZF9yb3cYByABKAUSEAoIZ3JpZF9jb2wYCCABKAUSFQoNZ3JpZF9yb3dfc3BhbhgJIAEoBRIVCg1ncmlkX2NvbF9zcGFuGAogASgFEhMKC2NhbnZhc19sZWZ0GAsgASgFEhIKCmNhbnZhc190b3AYDCABKAUiZAoOU2VtYW50aWNTdGF0ZXMSEAoIZGlzYWJsZWQYASABKAgSDwoHY2hlY2tlZBgCIAEoCBIQCghzZWxlY3RlZBgDIAEoCBIMCgRidXN5GAQgASgIEg8KB2ludmFsaWQYBSABKAki9wQKCFRyZWVOb2RlEgwKBHR5cGUYASABKAkSDAoEbmFtZRgCIAEoCRImCgZib3VuZHMYAyABKAsyFi5nb29leS5jb250cm9sLnYxLlJlY3QSKAoGbGF5b3V0GAQgASgLMhguZ29vZXkuY29udHJvbC52MS5MYXlvdXQSEQoJZm9jdXNhYmxlGAUgASgIEg8KB2ZvY3VzZWQYBiABKAgSDwoHaG92ZXJlZBgHIAEoCBI0CgVwcm9wcxgIIAMoCzIlLmdvb2V5LmNvbnRyb2wudjEuVHJlZU5vZGUuUHJvcHNFbnRyeRIsCghhdHRhY2hlZBgJIAMoCzIaLmdvb2V5LmNvbnRyb2wudjEuVHJlZU5vZGUSLAoIY2hpbGRyZW4YCiADKAsyGi5nb29leS5jb250cm9sLnYxLlRyZWVOb2RlEhcKD2NoaWxkcmVuX2VsaWRlZBgLIAEoBRIMCgRyb2xlGAwgASgJEhcKD2FjY2Vzc2libGVfbmFtZRgNIAEoCRIwCgZzdGF0ZXMYDiABKAsyIC5nb29leS5jb250cm9sLnYxLlNlbWFudGljU3RhdGVzEjQKDnNlbWFudGljX3ZhbHVlGA8gASgLMhwuZ29vZXkuY29udHJvbC52MS5UeXBlZFZhbHVlEjEKCGRlY2xhcmVkGBAgAygLMh8uZ29vZXkuY29udHJvbC52MS5EZWNsYXJlZFZhbHVlEg8KB2NvbnRyb2wYESABKAkaSgoKUHJvcHNFbnRyeRILCgNrZXkYASABKAkSKwoFdmFsdWUYAiABKAsyHC5nb29leS5jb250cm9sLnYxLlR5cGVkVmFsdWU6AjgBIoYBCg1EZWNsYXJlZFZhbHVlEgwKBG5hbWUYASABKAkSKQoEdHlwZRgCIAEoDjIbLmdvb2V5LmNvbnRyb2wudjEuVmFsdWVLaW5kEisKBXZhbHVlGAMgASgLMhwuZ29vZXkuY29udHJvbC52MS5UeXBlZFZhbHVlEg8KB2dvX3R5cGUYBCABKAkiogEKCVN0eWxlSW5mbxIMCgRuYW1lGAEgASgJEiMKAmZnGAIgASgLMhcuZ29vZXkuY29udHJvbC52MS5Db2xvchIjCgJiZxgDIAEoCzIXLmdvb2V5LmNvbnRyb2wudjEuQ29sb3ISDAoEYm9sZBgEIAEoCBILCgNkaW0YBSABKAgSEQoJdW5kZXJsaW5lGAYgASgIEg8KB3JldmVyc2UYByABKAgigAEKDFBvaW50ZXJFdmVudBIrCgRraW5kGAEgASgOMh0uZ29vZXkuY29udHJvbC52MS5Qb2ludGVyS2luZBIJCgF4GAIgASgFEgkKAXkYAyABKAUSLQoGYnV0dG9uGAQgASgOMh0uZ29vZXkuY29udHJvbC52MS5Nb3VzZUJ1dHRvbiIbCghLZXlFdmVudBIPCgdnZXN0dXJlGAEgASgJInMKCklucHV0RXZlbnQSKQoDa2V5GAEgASgLMhouZ29vZXkuY29udHJvbC52MS5LZXlFdmVudEgAEjEKB3BvaW50ZXIYAiABKAsyHi5nb29leS5jb250cm9sLnYxLlBvaW50ZXJFdmVudEgAQgcKBWV2ZW50KtYBCglWYWx1ZUtpbmQSGgoWVkFMVUVfS0lORF9VTlNQRUNJRklFRBAAEhUKEVZBTFVFX0tJTkRfU1RSSU5HEAESEgoOVkFMVUVfS0lORF9JTlQQAhITCg9WQUxVRV9LSU5EX0JPT0wQAxIUChBWQUxVRV9LSU5EX0ZMT0FUEAQSFwoTVkFMVUVfS0lORF9EVVJBVElPThAFEhQKEFZBTFVFX0tJTkRfQ09MT1IQBhISCg5WQUxVRV9LSU5EX0FOWRAHEhQKEFZBTFVFX0tJTkRfSU1BR0UQCCqGAQoJRW50cnlLaW5kEhoKFkVOVFJZX0tJTkRfVU5TUEVDSUZJRUQQABIXChNFTlRSWV9LSU5EX1BST1BFUlRZEAESFgoSRU5UUllfS0lORF9DT01NQU5EEAISFgoSRU5UUllfS0lORF9MSVRFUkFMEAMSFAoQRU5UUllfS0lORF9PVEhFUhAEKlAKBUFsaWduEhUKEUFMSUdOX1VOU1BFQ0lGSUVEEAASDwoLQUxJR05fU1RBUlQQARIQCgxBTElHTl9DRU5URVIQAhINCglBTElHTl9FTkQQAypZCgpWaXNpYmlsaXR5EhoKFlZJU0lCSUxJVFlfVU5TUEVDSUZJRUQQABIVChFWSVNJQklMSVRZX0hJRERFThABEhgKFFZJU0lCSUxJVFlfQ09MTEFQU0VEEAIqxAEKC1BvaW50ZXJLaW5kEhwKGFBPSU5URVJfS0lORF9VTlNQRUNJRklFRBAAEhYKElBPSU5URVJfS0lORF9DTElDSxABEhYKElBPSU5URVJfS0lORF9QUkVTUxACEhgKFFBPSU5URVJfS0lORF9SRUxFQVNFEAMSFQoRUE9JTlRFUl9LSU5EX01PVkUQBBIZChVQT0lOVEVSX0tJTkRfV0hFRUxfVVAQBRIbChdQT0lOVEVSX0tJTkRfV0hFRUxfRE9XThAGKooBCgtNb3VzZUJ1dHRvbhIcChhNT1VTRV9CVVRUT05fVU5TUEVDSUZJRUQQABIVChFNT1VTRV9CVVRUT05fTEVGVBABEhcKE01PVVNFX0JVVFRPTl9NSURETEUQAhIWChJNT1VTRV9CVVRUT05fUklHSFQQAxIVChFNT1VTRV9CVVRUT05fTk9ORRAEQkZaRGdpdGh1Yi5jb20vV29uZGVyRm9yZ2VMYWJzL2dvb2V5L2dycGMvZ2VuL2dvb2V5L2NvbnRyb2wvdjE7Y29udHJvbHYxYgZwcm90bzM", [file_google_protobuf_duration]);
 
 /**
  * TypedValue carries one value of a propKinds type. The oneof is the
@@ -471,6 +471,47 @@ export const LayoutSchema: GenMessage<Layout> = /*@__PURE__*/
   messageDesc(file_gooey_control_v1_types, 9);
 
 /**
+ * SemanticStates are the flags a semantic client shows or announces.
+ *
+ * @generated from message gooey.control.v1.SemanticStates
+ */
+export type SemanticStates = Message<"gooey.control.v1.SemanticStates"> & {
+  /**
+   * @generated from field: bool disabled = 1;
+   */
+  disabled: boolean;
+
+  /**
+   * @generated from field: bool checked = 2;
+   */
+  checked: boolean;
+
+  /**
+   * @generated from field: bool selected = 3;
+   */
+  selected: boolean;
+
+  /**
+   * @generated from field: bool busy = 4;
+   */
+  busy: boolean;
+
+  /**
+   * The validation message; empty means valid.
+   *
+   * @generated from field: string invalid = 5;
+   */
+  invalid: string;
+};
+
+/**
+ * Describes the message gooey.control.v1.SemanticStates.
+ * Use `create(SemanticStatesSchema)` to create a new message.
+ */
+export const SemanticStatesSchema: GenMessage<SemanticStates> = /*@__PURE__*/
+  messageDesc(file_gooey_control_v1_types, 10);
+
+/**
  * TreeNode is one component in the live tree, as the MCP tree_snapshot
  * serializes it today: identity, geometry, layout, focus state, and
  * the type-switched interesting properties of known component kinds.
@@ -546,6 +587,37 @@ export type TreeNode = Message<"gooey.control.v1.TreeNode"> & {
   childrenElided: number;
 
   /**
+   * The semantic tree (issue #101): what the component is for, apart
+   * from how it is drawn. `role` is a gooey.Role string ("button",
+   * "check", "field", ...) and empty for a component with no semantics.
+   *
+   * @generated from field: string role = 12;
+   */
+  role: string;
+
+  /**
+   * The name a client shows or announces.
+   *
+   * @generated from field: string accessible_name = 13;
+   */
+  accessibleName: string;
+
+  /**
+   * @generated from field: gooey.control.v1.SemanticStates states = 14;
+   */
+  states?: SemanticStates | undefined;
+
+  /**
+   * The component's current value (a field's text, a checkbox's state,
+   * a progress bar's position). An Image's value is `any_json` of
+   * {name, mediaType}: a blob reference, never bytes. Unset when the
+   * semantics carry no value.
+   *
+   * @generated from field: gooey.control.v1.TypedValue semantic_value = 15;
+   */
+  semanticValue?: TypedValue | undefined;
+
+  /**
    * The markup-declared (<x:Property>) property surface of the control
    * instance rooted at this node, with current values (issue #117).
    * Present only on control roots that declare; an arbitrary Go
@@ -570,7 +642,7 @@ export type TreeNode = Message<"gooey.control.v1.TreeNode"> & {
  * Use `create(TreeNodeSchema)` to create a new message.
  */
 export const TreeNodeSchema: GenMessage<TreeNode> = /*@__PURE__*/
-  messageDesc(file_gooey_control_v1_types, 10);
+  messageDesc(file_gooey_control_v1_types, 11);
 
 /**
  * DeclaredValue is one markup-declared dependency property
@@ -614,7 +686,7 @@ export type DeclaredValue = Message<"gooey.control.v1.DeclaredValue"> & {
  * Use `create(DeclaredValueSchema)` to create a new message.
  */
 export const DeclaredValueSchema: GenMessage<DeclaredValue> = /*@__PURE__*/
-  messageDesc(file_gooey_control_v1_types, 11);
+  messageDesc(file_gooey_control_v1_types, 12);
 
 /**
  * StyleInfo is one named entry in the markup context's style table —
@@ -667,7 +739,7 @@ export type StyleInfo = Message<"gooey.control.v1.StyleInfo"> & {
  * Use `create(StyleInfoSchema)` to create a new message.
  */
 export const StyleInfoSchema: GenMessage<StyleInfo> = /*@__PURE__*/
-  messageDesc(file_gooey_control_v1_types, 12);
+  messageDesc(file_gooey_control_v1_types, 13);
 
 /**
  * PointerEvent is one pointer action at a cell coordinate.
@@ -701,7 +773,7 @@ export type PointerEvent = Message<"gooey.control.v1.PointerEvent"> & {
  * Use `create(PointerEventSchema)` to create a new message.
  */
 export const PointerEventSchema: GenMessage<PointerEvent> = /*@__PURE__*/
-  messageDesc(file_gooey_control_v1_types, 13);
+  messageDesc(file_gooey_control_v1_types, 14);
 
 /**
  * KeyEvent is one key gesture in markup's gesture syntax — "ctrl+s",
@@ -729,7 +801,7 @@ export type KeyEvent = Message<"gooey.control.v1.KeyEvent"> & {
  * Use `create(KeyEventSchema)` to create a new message.
  */
 export const KeyEventSchema: GenMessage<KeyEvent> = /*@__PURE__*/
-  messageDesc(file_gooey_control_v1_types, 14);
+  messageDesc(file_gooey_control_v1_types, 15);
 
 /**
  * InputEvent is one event on the app's single ordered input stream —
@@ -762,7 +834,7 @@ export type InputEvent = Message<"gooey.control.v1.InputEvent"> & {
  * Use `create(InputEventSchema)` to create a new message.
  */
 export const InputEventSchema: GenMessage<InputEvent> = /*@__PURE__*/
-  messageDesc(file_gooey_control_v1_types, 15);
+  messageDesc(file_gooey_control_v1_types, 16);
 
 /**
  * ValueKind names one row of markup's propKinds table. It is used

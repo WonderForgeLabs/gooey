@@ -42,6 +42,18 @@ func renderNode(n *control.Node) map[string]any {
 	if n.Hovered {
 		m["hovered"] = true
 	}
+	if n.Role != "" {
+		m["role"] = n.Role
+	}
+	if n.AccessibleName != "" {
+		m["accessibleName"] = n.AccessibleName
+	}
+	if st := renderStates(n.States); len(st) > 0 {
+		m["states"] = st
+	}
+	if n.SemanticValue.Kind != control.KindUnspecified {
+		m["semanticValue"] = valueAny(n.SemanticValue)
+	}
 	if len(n.Props) > 0 {
 		props := make(map[string]any, len(n.Props))
 		for k, v := range n.Props {
@@ -69,6 +81,27 @@ func renderNode(n *control.Node) map[string]any {
 			kids = append(kids, renderNode(ch))
 		}
 		m["children"] = kids
+	}
+	return m
+}
+
+// renderStates reports only the semantic flags that are set.
+func renderStates(st gooey.States) map[string]any {
+	m := map[string]any{}
+	if st.Disabled {
+		m["disabled"] = true
+	}
+	if st.Checked {
+		m["checked"] = true
+	}
+	if st.Selected {
+		m["selected"] = true
+	}
+	if st.Busy {
+		m["busy"] = true
+	}
+	if st.Invalid != "" {
+		m["invalid"] = st.Invalid
 	}
 	return m
 }

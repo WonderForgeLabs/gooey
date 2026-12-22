@@ -1149,7 +1149,7 @@ var defToggle = &ElementDef{
 var defSegmented = &ElementDef{
 	Name:  "Segmented",
 	Icon:  "list-selection",
-	Seed:  "<Segmented Options=\"One,Two\" Selected=\"{{.Selected}}\"/>",
+	Seed:  "<Segmented Options=\"One|Two\" Selected=\"{{.Selected}}\"/>",
 	Proto: &components.Segmented{},
 	Known: true,
 	Attrs: []AttrSpec{
@@ -1165,7 +1165,8 @@ var defSegmented = &ElementDef{
 		// discard every write.
 		{Name: "Hovered", Kind: KindBinding, Binds: BindsBinding, GoType: "int", Origin: OriginBuiltin,
 			Doc: "The segment index under the pointer, -1 when outside. Written by the control."},
-		{Name: "Options", Kind: KindBinding, Binds: BindsEither, GoType: "[]string", Required: true, Origin: OriginBuiltin},
+		{Name: "Options", Kind: KindBinding, Binds: BindsEither, GoType: "[]string", Required: true, Origin: OriginBuiltin,
+			Doc: "A literal pipe-separated list (Day|Week|Month; each item is trimmed) or a binding to a []string. A comma is not a separator."},
 		{Name: "Selected", Kind: KindBinding, Binds: BindsBinding, GoType: "int", Required: true, Origin: OriginBuiltin},
 		{Name: "Style", Kind: KindStyle, Binds: BindsEither, Origin: OriginBuiltin},
 		// NO DECLARED DEFAULT, deliberately, even though the effective
@@ -2094,6 +2095,7 @@ var defImage = &ElementDef{
 	Known: true,
 	Attrs: []AttrSpec{
 		{Name: "Cols", Kind: KindBinding, Binds: BindsEither, GoType: "int", Required: true, Origin: OriginBuiltin},
+		{Name: "Ref", Kind: KindText, Binds: BindsEither, Origin: OriginBuiltin},
 		{Name: "Rows", Kind: KindBinding, Binds: BindsEither, GoType: "int", Required: true, Origin: OriginBuiltin},
 		{Name: "Src", Kind: KindBinding, Binds: BindsEither, GoType: "image.Image", Required: true, Origin: OriginBuiltin},
 	},

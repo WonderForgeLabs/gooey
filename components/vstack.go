@@ -102,3 +102,8 @@ func (v *VStack) Arrange(b gooey.Rect) {
 }
 
 func (v *VStack) Render(f *gooey.Frame) {} // containers paint nothing themselves
+
+// Semantics reports a vertical stack.
+func (v *VStack) Semantics() gooey.Semantics {
+	return gooey.Semantics{Role: gooey.RoleStack, Hints: map[string]any{"axis": "vertical", "gap": v.Gap}}
+}
