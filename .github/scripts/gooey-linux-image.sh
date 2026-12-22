@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # gooey-linux-image.sh TAG: builds the image the Linux desktop gooey is built in:
 # the rust image (the version rust-toolchain.toml pins, by digest), WebKitGTK's
-# development files for the Web engine's window (wry), the toolchain's rustfmt and
+# development files for the Web engine's window (wry), Xvfb, xauth and dbus for
+# the window tests (gooey-desktop-tests.sh), the toolchain's rustfmt and
 # clippy (installed here, as root: the container runs as the caller and cannot
 # write RUSTUP_HOME), and Go for the tests that
 # build Go (hosts/rust/gooey-host/tests/go_wasip1.rs). Go's tarball is pinned by
@@ -45,7 +46,7 @@ ARG GO_SHA256
 RUN set -eux; \
     rustup toolchain install "${RUST_CHANNEL}" --profile minimal --component rustfmt --component clippy --no-self-update; \
     apt-get update; \
-    apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev; \
+    apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev xvfb xauth dbus; \
     rm -rf /var/lib/apt/lists/*; \
     curl -fsSL -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"; \
     echo "${GO_SHA256}  /tmp/go.tar.gz" | sha256sum -c -; \

@@ -1040,7 +1040,9 @@ jobs:
         run: cargo test --workspace --exclude gooey-web --no-default-features --locked
 
   # The Linux desktop `gooey` (the Web engine on): the whole hosts/rust
-  # workspace checked with `gui` on (fmt, clippy, tests), then built in release.
+  # workspace checked with `gui` on (fmt, clippy, tests, then each gooey-web
+  # window test in its own process under Xvfb and a D-Bus session, which fails
+  # when no such test is listed), then built in release.
   # It links WebKitGTK and GTK dynamically (runner design §3), so it is built
   # where their development files are: a container, not the runner image,
   # which `rust` and `gooey-binaries` do not assume holds them.
