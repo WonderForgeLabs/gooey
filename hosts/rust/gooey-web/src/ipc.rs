@@ -28,6 +28,7 @@ enum Message {
     Cancel(IgnoredAny),
     Keys(IgnoredAny),
     Click(IgnoredAny),
+    Paste(IgnoredAny),
 }
 
 #[derive(Deserialize)]
@@ -49,7 +50,7 @@ pub(crate) fn parse(text: &str) -> Ipc {
             None => Ipc::Ignored,
         },
         Ok(Message::Cancel(_)) => Ipc::Cancel,
-        Ok(Message::Keys(_) | Message::Click(_)) => Ipc::Input(text.to_owned()),
+        Ok(Message::Keys(_) | Message::Click(_) | Message::Paste(_)) => Ipc::Input(text.to_owned()),
         Err(_) => Ipc::Ignored,
     }
 }
@@ -95,6 +96,7 @@ mod tests {
             r#"{"keys":{"text":"abc"}}"#,
             r#"{"keys":{"gestures":["tab","ctrl+n"]}}"#,
             r#"{"click":{"x":12,"y":3}}"#,
+            r#"{"paste":{"text":"two\nlines"}}"#,
         ] {
             assert_eq!(parse(event), Ipc::Input(event.to_owned()), "{event}");
         }

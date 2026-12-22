@@ -10,7 +10,9 @@ use std::time::Duration;
 use gooey_host::View;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
-use tao::event_loop::{ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy};
+use tao::event_loop::{
+    ControlFlow, EventLoop, EventLoopBuilder, EventLoopProxy, EventLoopWindowTarget,
+};
 use tao::platform::run_return::EventLoopExtRunReturn;
 use tao::window::{Window, WindowBuilder};
 use wasmtime::{Result, format_err};
@@ -48,14 +50,6 @@ where
     // `event_loop` is safe only then.
     let mut event_loop = event_loop()?;
     let proxy = event_loop.create_proxy();
-    let window = WindowBuilder::new()
-        .with_title("gooey")
-        .with_inner_size(LogicalSize::new(1000.0, 720.0))
-        .with_visible(false)
-        .build(&event_loop)
-        .map_err(|e| format_err!("could not open a window: {e}"))?;
-    let mut context = web_context()?;
-    let webview = webview(&window, gui.page, proxy.clone(), &mut context)?;
 
     let publish = Mutex::new(proxy.clone());
     let view = Arc::new(PageView::new(move |tree| {
@@ -65,17 +59,22 @@ where
     }));
     let mut machine = Machine::new(gui.picker, gui.preset, on_pick, view.clone());
     let mut window_loop = Loop {
-        window: &window,
-        webview: &webview,
+        page: gui.page,
         proxy,
         view,
         play: Some(play),
+        title: "gooey".into(),
+        webview: None,
+        context: None,
+        window: None,
     };
 
     let mut outcome = machine.start(gui.file);
-    window_loop.carry_out(machine.effects());
+    if let Err(e) = window_loop.carry_out(&event_loop, machine.effects()) {
+        outcome = Some(Err(e));
+    }
     if outcome.is_none() {
-        event_loop.run_return(|event, _, control_flow| {
+        event_loop.run_return(|event, target, control_flow| {
             let end = match event {
                 Event::Opened { urls } => {
                     let files = urls.iter().filter_map(|u| u.to_file_path().ok());
@@ -100,7 +99,10 @@ where
                 },
                 _ => None,
             };
-            window_loop.carry_out(machine.effects());
+            let end = match window_loop.carry_out(target, machine.effects()) {
+                Ok(()) => end,
+                Err(e) => Some(Err(e)),
+            };
             *control_flow = match end {
                 Some(end) => {
                     outcome = Some(end);
@@ -216,33 +218,84 @@ fn webview(
     webview.map_err(|e| format_err!("could not start the web view: {e}"))
 }
 
-/// Carries out the machine's effects.
-struct Loop<'w, P> {
-    window: &'w Window,
-    webview: &'w WebView,
+/// Carries out the machine's effects. The window and its webview are
+/// built on the first `Show` or `Play`, so a run that shows nothing (a
+/// preset that started a console) starts no web engine.
+struct Loop<P> {
+    page: &'static str,
     proxy: EventLoopProxy<Msg>,
     view: Arc<PageView>,
     /// Taken when the player starts.
     play: Option<P>,
+    /// The title the window has, or gets when it is built.
+    title: String,
+    // In drop order: the webview before its context and its window.
+    webview: Option<WebView>,
+    context: Option<WebContext>,
+    window: Option<Window>,
 }
 
-impl<P> Loop<'_, P>
+impl<P> Loop<P>
 where
     P: Fn(&Path, Arc<dyn View>) -> Result<i32> + Send + Sync + 'static,
 {
-    fn carry_out(&mut self, effects: Vec<Effect>) {
+    fn carry_out(
+        &mut self,
+        target: &EventLoopWindowTarget<Msg>,
+        effects: Vec<Effect>,
+    ) -> Result<()> {
         for effect in effects {
             match effect {
-                Effect::Show => self.window.set_visible(true),
-                Effect::Hide => self.window.set_visible(false),
-                Effect::Title(title) => self.window.set_title(&title),
+                Effect::Show => self.build(target)?.set_visible(true),
+                Effect::Hide => {
+                    if let Some(window) = &self.window {
+                        window.set_visible(false);
+                    }
+                }
+                Effect::Title(title) => {
+                    if let Some(window) = &self.window {
+                        window.set_title(&title);
+                    }
+                    self.title = title;
+                }
                 // A script the page does not take has nothing to report to.
-                Effect::Eval(script) => drop(self.webview.evaluate_script(&script)),
-                Effect::Play(file) => self.play(file),
+                Effect::Eval(script) => {
+                    if let Some(webview) = &self.webview {
+                        let _ = webview.evaluate_script(&script);
+                    }
+                }
+                Effect::Reload => {
+                    if let Some(webview) = &self.webview {
+                        let _ = webview.reload();
+                    }
+                }
+                Effect::Play(file) => {
+                    self.build(target)?;
+                    self.play(file);
+                }
                 Effect::Alarm(deadline, wait) => self.alarm(deadline, wait),
                 Effect::Launch(file) => launch(&file),
             }
         }
+        Ok(())
+    }
+
+    /// The window and its webview, built the first time.
+    fn build(&mut self, target: &EventLoopWindowTarget<Msg>) -> Result<&Window> {
+        if self.window.is_none() {
+            let window = WindowBuilder::new()
+                .with_title(&self.title)
+                .with_inner_size(LogicalSize::new(1000.0, 720.0))
+                .with_visible(false)
+                .build(target)
+                .map_err(|e| format_err!("could not open a window: {e}"))?;
+            let mut context = web_context()?;
+            let webview = webview(&window, self.page, self.proxy.clone(), &mut context)?;
+            self.webview = Some(webview);
+            self.context = Some(context);
+            self.window = Some(window);
+        }
+        Ok(self.window.as_ref().expect("built above"))
     }
 
     fn play(&mut self, file: PathBuf) {

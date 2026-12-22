@@ -40,6 +40,8 @@ pub(crate) enum Effect {
     Play(PathBuf),
     /// Send [`Machine::alarm`] with this deadline once the time has passed.
     Alarm(Deadline, Duration),
+    /// Load the page again, fresh: it shows "Loading…" until a message.
+    Reload,
     /// Start `current_exe() --picker <file>` as a new process.
     Launch(PathBuf),
 }
@@ -278,8 +280,12 @@ where
 
     fn play(&mut self, file: PathBuf) -> End {
         self.stage = Stage::Playing;
-        // Until the first tree, a reload shows the page's "Loading…".
-        self.shown = None;
+        // Until the first tree the page shows its "Loading…": a page that
+        // shows the picker is loaded afresh.
+        if self.shown.take().is_some() {
+            self.loaded = false;
+            self.effects.push(Effect::Reload);
+        }
         self.effects.push(Effect::Title(script::base_name(&file)));
         self.reveal();
         self.effects.push(Effect::Play(file));
@@ -424,6 +430,33 @@ mod tests {
         let (mut m, _) = playing();
         m.tree("not json");
         assert!(m.effects().is_empty());
+    }
+
+    /// The picker gives way to the page's "Loading…" until the first tree.
+    #[test]
+    fn a_pick_that_opens_the_app_reloads_the_page_until_the_first_tree() {
+        let (mut m, _, _) = machine(both(), None, || Ok(true));
+        m.start(Some(file()));
+        m.loaded(true);
+        m.effects();
+        m.ipc(r#"{"pick":{"engine":"web","always":true}}"#);
+        assert!(m.effects().contains(&Effect::Reload));
+        // A tree before the fresh page has loaded waits for it.
+        m.tree(TREE);
+        assert!(evals(&m.effects()).is_empty());
+        m.loaded(false);
+        m.loaded(true);
+        assert_eq!(m.effects(), [Effect::Eval(script::tree(TREE).unwrap())]);
+    }
+
+    #[test]
+    fn a_preset_or_a_direct_open_does_not_reload() {
+        let (mut m, _, _) = machine(both(), Some(WEB), || Ok(true));
+        m.start(Some(file()));
+        assert!(!m.effects().contains(&Effect::Reload));
+        let (mut m, _, _) = machine(None, None, || Ok(true));
+        m.start(Some(file()));
+        assert!(!m.effects().contains(&Effect::Reload));
     }
 
     #[test]

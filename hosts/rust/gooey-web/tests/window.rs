@@ -12,7 +12,7 @@
 //! would: a `WM_DELETE_WINDOW` message to the window with its title.
 #![cfg(target_os = "linux")]
 
-use std::io::ErrorKind;
+use std::io::{ErrorKind, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,13 +28,15 @@ use wasmtime::{Result, bail, format_err};
 /// (`null` for none); each tree is drawn as JSON and answered with its
 /// first label typed; `error` shows its message as text.
 fn page(picker: &str) -> &'static str {
-    page_with(picker, "", "")
+    page_with(picker, "", "", "")
 }
 
-fn page_with(picker: &str, body: &str, on_tree: &str) -> &'static str {
+/// A page as [`page`] gives, with `head` (a script that runs first) in
+/// its head, `body` in its body, and `on_tree` at the start of `tree`.
+fn page_with(picker: &str, head: &str, body: &str, on_tree: &str) -> &'static str {
     let page = format!(
         r#"<!DOCTYPE html>
-<html><head><meta charset="utf-8"><title>gooey test page</title></head>
+<html><head><meta charset="utf-8"><title>gooey test page</title>{head}</head>
 <body style="font: 14px ui-monospace, monospace; margin: 1em">
 <h1 style="font-size: 1.2em">gooey-web test page</h1>
 <pre id="out">Loading…</pre>
@@ -228,6 +230,17 @@ mod x11 {
     }
 }
 
+/// Ends the process now, as `gooey` does after a window run, once the
+/// test's assertions have passed: libc's exit handlers can wait on
+/// threads the stopped loop left behind (spec Surface 4, "Ending the
+/// process after `run`"). A failed assertion panics before this, as usual.
+fn end() -> ! {
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    // SAFETY: _exit ends the process at once; nothing after it runs.
+    unsafe { libc::_exit(0) }
+}
+
 fn never_plays(_: &Path, _: Arc<dyn View>) -> Result<i32> {
     panic!("the player ran")
 }
@@ -271,6 +284,7 @@ fn a_picked_document_plays_in_the_window() {
         },
     );
     assert_eq!(code.unwrap(), 7);
+    end();
 }
 
 #[test]
@@ -291,6 +305,7 @@ fn a_document_opens_without_the_picker_and_ends_with_the_app() {
         },
     );
     assert_eq!(code.unwrap(), 3);
+    end();
 }
 
 /// The remembered engine: `on_pick` runs with it and no picker shows (the
@@ -321,6 +336,51 @@ fn a_preset_opens_the_window_without_the_picker() {
         },
     );
     assert_eq!(code.unwrap(), 4);
+    end();
+}
+
+/// A remembered console engine shows nothing, so no web engine starts:
+/// WebKitGTK runs its web and network processes as children.
+#[test]
+#[ignore = "needs a display"]
+fn a_preset_console_starts_no_web_engine() {
+    let code = run(
+        Gui {
+            page: web_page(),
+            file: Some("/docs/hello.gooey".into()),
+            picker: Some(vec![Engine::Console, Engine::Web]),
+            preset: Some(Pick {
+                engine: Engine::Console,
+                always: false,
+            }),
+        },
+        |_, _| Ok(false),
+        never_plays,
+    );
+    assert_eq!(code.unwrap(), 0);
+    assert_eq!(children(), Vec::<String>::new());
+    end();
+}
+
+/// The names of this process's children.
+fn children() -> Vec<String> {
+    let me = std::process::id().to_string();
+    let mut names = Vec::new();
+    for entry in std::fs::read_dir("/proc").unwrap().flatten() {
+        let Ok(stat) = std::fs::read_to_string(entry.path().join("stat")) else {
+            continue;
+        };
+        // "pid (comm) state ppid …"; comm may hold spaces and parentheses.
+        let Some((head, rest)) = stat.rsplit_once(") ") else {
+            continue;
+        };
+        let ppid = rest.split(' ').nth(1);
+        if ppid == Some(me.as_str()) {
+            let name = head.split_once(" (").map_or(head, |(_, n)| n);
+            names.push(name.to_owned());
+        }
+    }
+    names
 }
 
 #[test]
@@ -340,6 +400,7 @@ fn a_console_pick_ends_the_loop() {
         never_plays,
     );
     assert_eq!(code.unwrap(), 0);
+    end();
 }
 
 #[test]
@@ -356,6 +417,7 @@ fn a_cancel_is_1() {
         never_plays,
     );
     assert_eq!(code.unwrap(), 1);
+    end();
 }
 
 /// A closed picker is a cancel.
@@ -375,6 +437,7 @@ fn a_closed_picker_is_1() {
     );
     closer.finish();
     assert_eq!(code.unwrap(), 1);
+    end();
 }
 
 /// Closed while its player never reads input again: `run` gives up on
@@ -408,6 +471,7 @@ fn a_closed_window_ends_a_busy_player() {
         (Duration::from_millis(1900)..Duration::from_millis(3500)).contains(&waited),
         "{waited:?}"
     );
+    end();
 }
 
 /// The player fails before its first tree: the page shows the error
@@ -432,6 +496,7 @@ fn a_failing_document_shows_its_error() {
     );
     closer.finish();
     assert_eq!(code.unwrap(), 1);
+    end();
 }
 
 /// `on_pick` fails (the document cannot be opened): the window shows it,
@@ -456,10 +521,14 @@ fn an_on_pick_error_is_returned_when_the_window_closes() {
     .unwrap_err();
     closer.finish();
     assert_eq!(err.to_string(), "cannot open /docs/gone.gooey");
+    end();
 }
 
 /// The page's `fetch` and `<img>` aimed at a loopback listener make no
-/// request there (spec Surface 7).
+/// request there (spec Surface 7), and each is refused by the policy: a
+/// `securitypolicyviolation` listener, set up before anything else runs,
+/// reports every blocked URL, so another block (mixed content) alone
+/// cannot pass this.
 #[test]
 #[ignore = "needs a display"]
 fn the_page_reaches_no_network() {
@@ -468,6 +537,11 @@ fn the_page_reaches_no_network() {
     let at = format!("http://{}", listener.local_addr().unwrap());
     let page = page_with(
         "null",
+        r#"<script>
+document.addEventListener("securitypolicyviolation", function (e) {
+  window.ipc.postMessage(JSON.stringify({keys: {text: "blocked " + e.blockedURI}}));
+});
+</script>"#,
         &format!(r#"<img src="{at}/static.png" alt="">"#),
         &format!(
             r#"if (msg.rev === 1) {{
@@ -480,6 +554,8 @@ fn the_page_reaches_no_network() {
     }}"#
         ),
     );
+    let blocked = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let reports = blocked.clone();
     let code = run(
         Gui {
             page,
@@ -488,12 +564,19 @@ fn the_page_reaches_no_network() {
             preset: None,
         },
         |_, _| panic!("the picker ran"),
-        |_, view| {
+        move |_, view| {
             view.publish(hello_tree());
-            if answer(&*view)? != [r#"{"keys":{"text":"done"}}"#] {
-                bail!("the page did not finish");
+            loop {
+                for event in answer(&*view)? {
+                    let event: serde_json::Value = serde_json::from_str(&event)?;
+                    let text = event["keys"]["text"].as_str().unwrap_or_default();
+                    match text.strip_prefix("blocked ") {
+                        Some(uri) => reports.lock().unwrap().push(uri.to_owned()),
+                        None if text == "done" => return Ok(0),
+                        None => bail!("unexpected input {event}"),
+                    }
+                }
             }
-            Ok(0)
         },
     );
     assert_eq!(code.unwrap(), 0);
@@ -505,4 +588,10 @@ fn the_page_reaches_no_network() {
     let _client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
     listener.set_nonblocking(false).unwrap();
     listener.accept().unwrap();
+    let mut blocked = blocked.lock().unwrap().clone();
+    blocked.sort();
+    let mut expected = ["/fetch", "/image.png", "/static.png"].map(|p| format!("{at}{p}"));
+    expected.sort();
+    assert_eq!(blocked, expected);
+    end();
 }
