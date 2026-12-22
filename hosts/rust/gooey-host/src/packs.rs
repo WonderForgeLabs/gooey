@@ -21,9 +21,9 @@ use wasmtime::component::{
     Component, ComponentExportIndex, ComponentType, HasData, InstancePre, Lift, Linker, Resource,
     ResourceTable, TypedFunc, WasmList, WasmStr,
 };
-use wasmtime::{Config, Engine, ResourceLimiter, Store, StoreContextMut, Trap};
+use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap};
 use wasmtime_wasi::cli::{WasiCli, WasiCliView as _};
-use wasmtime_wasi::clocks::{WasiClocks, WasiClocksView as _};
+use wasmtime_wasi::clocks::{WasiClocks, WasiClocksCtxView, WasiClocksView as _};
 use wasmtime_wasi::filesystem::{WasiFilesystem, WasiFilesystemView as _};
 use wasmtime_wasi::p2::bindings::{cli, clocks, filesystem, random, sync};
 use wasmtime_wasi::p2::{DynOutputStream, DynPollable, OutputStream, Pollable, StreamResult};
@@ -202,9 +202,6 @@ fn is_runtime_import(name: &str) -> bool {
 
 /// The export every pack has (spec §3).
 const FUNCTIONS_EXPORT: &str = "gooey:pack/functions@0.1.0";
-/// The monotonic clock as wasmtime-wasi 52 links it, whose `subscribe-*`
-/// functions the pack linker shadows.
-const MONOTONIC_CLOCK: &str = "wasi:clocks/monotonic-clock@0.2.12";
 /// How often the ticker advances the pack engine's epoch.
 const TICK: Duration = Duration::from_millis(10);
 /// What the stderr sink tells a pack it may write at once. It accepts any
@@ -306,6 +303,14 @@ impl Host for PackHost {
                 c
             }
         };
+        let encoding = other_string_encoding(&bytes).map_err(|e| {
+            LoadError::Invalid(format!("{source} is not a WebAssembly component: {e}"))
+        })?;
+        if let Some(encoding) = encoding {
+            return Err(LoadError::Invalid(format!(
+                "{source} uses {encoding} strings; a pack must use utf8"
+            )));
+        }
         drop(bytes);
         let ty = component.component_type();
         match check_imports(ty.imports(&self.engine).map(|(name, _)| name)) {
@@ -500,9 +505,9 @@ fn pack_engine() -> wasmtime::Result<Engine> {
 
 /// Spec §7.3: the [`RUNTIME_IMPORTS`] interfaces and no others, linked
 /// one by one as `wasmtime_wasi::p2::add_to_linker_with_options_sync`
-/// links them, without its sockets lines. `subscribe-duration` and
-/// `subscribe-instant` are shadowed so that the clock never waits, and
-/// `wasi:cli/stderr` gives the store's [`StderrSink`].
+/// links them, without its sockets lines. `wasi:clocks/monotonic-clock`
+/// is [`ClockView`], whose clock never waits, and `wasi:cli/stderr` gives
+/// the store's [`StderrSink`].
 fn pack_linker(engine: &Engine) -> wasmtime::Result<Linker<PackState>> {
     type T = PackState;
     let mut linker = Linker::new(engine);
@@ -523,30 +528,47 @@ fn pack_linker(engine: &Engine) -> wasmtime::Result<Linker<PackState>> {
     wasmtime_wasi_io::bindings::wasi::io::error::add_to_linker::<T, HasIo>(l, |s| &mut s.table)?;
     sync::io::poll::add_to_linker::<T, HasIo>(l, |s| &mut s.table)?;
     sync::io::streams::add_to_linker::<T, HasIo>(l, |s| &mut s.table)?;
-    clocks::monotonic_clock::add_to_linker::<T, WasiClocks>(l, T::clocks)?;
+    clocks::monotonic_clock::add_to_linker::<T, PackClock>(l, |s| ClockView(s.clocks()))?;
     clocks::wall_clock::add_to_linker::<T, WasiClocks>(l, T::clocks)?;
     sync::filesystem::types::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
     filesystem::preopens::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
     random::random::add_to_linker::<T, WasiRandom>(l, |s| s.ctx.random())?;
-
-    l.allow_shadowing(true);
-    let mut clock = l.instance(MONOTONIC_CLOCK)?;
-    clock.func_wrap(
-        "subscribe-duration",
-        |mut cx: StoreContextMut<'_, T>, (_,): (u64,)| ready_now(cx.data_mut()),
-    )?;
-    clock.func_wrap(
-        "subscribe-instant",
-        |mut cx: StoreContextMut<'_, T>, (_,): (u64,)| ready_now(cx.data_mut()),
-    )?;
     Ok(linker)
+}
+
+/// `wasi:clocks/monotonic-clock`'s host: the real clock, with
+/// subscriptions that are ready at once (spec §7.3).
+struct PackClock;
+
+impl HasData for PackClock {
+    type Data<'a> = ClockView<'a>;
+}
+
+struct ClockView<'a>(WasiClocksCtxView<'a>);
+
+impl clocks::monotonic_clock::Host for ClockView<'_> {
+    fn now(&mut self) -> wasmtime::Result<u64> {
+        clocks::monotonic_clock::Host::now(&mut self.0)
+    }
+
+    fn resolution(&mut self) -> wasmtime::Result<u64> {
+        clocks::monotonic_clock::Host::resolution(&mut self.0)
+    }
+
+    fn subscribe_instant(&mut self, _when: u64) -> wasmtime::Result<Resource<DynPollable>> {
+        ready_now(self.0.table)
+    }
+
+    fn subscribe_duration(&mut self, _when: u64) -> wasmtime::Result<Resource<DynPollable>> {
+        ready_now(self.0.table)
+    }
 }
 
 /// A pollable that is ready at once: what a pack's clock subscription
 /// gets, so `time.Sleep` spins on fuel instead of waiting.
-fn ready_now(state: &mut PackState) -> wasmtime::Result<(Resource<DynPollable>,)> {
-    let ready = state.table.push(Ready)?;
-    Ok((wasmtime_wasi::p2::subscribe(&mut state.table, ready)?,))
+fn ready_now(table: &mut ResourceTable) -> wasmtime::Result<Resource<DynPollable>> {
+    let ready = table.push(Ready)?;
+    wasmtime_wasi::p2::subscribe(table, ready)
 }
 
 struct Ready;
@@ -737,6 +759,13 @@ struct Limiter {
     refused_table: bool,
 }
 
+impl Limiter {
+    fn forget_refusals(&mut self) {
+        self.refused_memory = false;
+        self.refused_table = false;
+    }
+}
+
 impl ResourceLimiter for Limiter {
     fn memory_growing(
         &mut self,
@@ -855,8 +884,9 @@ struct Loaded {
 
 impl Loaded {
     /// Runs `f` on a live instance, starting one first if the last failed.
-    /// `f`'s `Err` is a wasmtime error: it drops the instance and counts as
-    /// a failure. Its `Ok(Err(…))` is a failure the instance survives.
+    /// `f`'s `Err` is a wasmtime error: it drops the instance and, unless it
+    /// is a result past the hostcall fuel, counts as a failure. Its
+    /// `Ok(Err(…))` is a failure the instance survives.
     fn run<R>(
         &mut self,
         id: &str,
@@ -885,10 +915,12 @@ impl Loaded {
             Ok(live) => live,
             Err((e, after)) => {
                 self.time += began.elapsed();
-                self.failures += 1;
-                return Err(call_failure(&e, &after, limits));
+                return Err(self.failed(call_failure(&e, &after, limits)));
             }
         };
+        // A growth refused in an earlier call does not make this call's
+        // trap out-of-memory.
+        live.store.data_mut().limiter.forget_refusals();
         let out = live.prepare(limits, ticks).and_then(|()| f(&mut live));
         self.time += began.elapsed();
         match out {
@@ -896,11 +928,17 @@ impl Loaded {
                 self.live = Some(live);
                 r
             }
-            Err(e) => {
-                self.failures += 1;
-                Err(call_failure(&e, &live.aftermath(), limits))
-            }
+            Err(e) => Err(self.failed(call_failure(&e, &live.aftermath(), limits))),
         }
+    }
+
+    /// Counts `failure` toward `failures`, except a result that was too
+    /// large, and passes it on.
+    fn failed(&mut self, failure: CallFailure) -> CallFailure {
+        if !matches!(failure, CallFailure::ResultTooLarge(_)) {
+            self.failures += 1;
+        }
+        failure
     }
 }
 
@@ -928,6 +966,7 @@ impl Live {
     ) -> Result<Live, (wasmtime::Error, Aftermath)> {
         let mut store = Store::new(pre.engine(), PackState::new(limits));
         store.limiter(|s| &mut s.limiter);
+        store.set_hostcall_fuel(hostcall_fuel(limits));
         store.set_epoch_deadline(ticks);
         let started = store.set_fuel(limits.start_fuel).and_then(|()| {
             let instance = pre.instantiate(&mut store)?;
@@ -967,16 +1006,35 @@ impl Live {
         &mut self,
         limits: &PackLimits,
     ) -> wasmtime::Result<Result<Vec<FunctionInfo>, String>> {
-        let (list,) = self.describe.call(&mut self.store, ())?;
+        // A list past the hostcall fuel is refused while it is lifted, before
+        // its length can be read: it holds more entries than the fuel covers.
+        let (list,) = match self.describe.call(&mut self.store, ()) {
+            Err(e) if is_hostcall_fuel(&e) => {
+                return Ok(Err(format!(
+                    "lists more than {} functions; a pack may list at most {}",
+                    hostcall_fuel(limits) / size_of::<RawInfo>(),
+                    limits.functions
+                )));
+            }
+            r => r?,
+        };
         if let Err(rule) = count_rule(list.len(), limits) {
             return Ok(Err(rule));
         }
         let mut seen = HashSet::new();
         let mut functions = Vec::with_capacity(list.len());
         for i in 0..list.len() {
-            let info = list
-                .get(&mut self.store, i)
-                .unwrap_or_else(|| Err(wasmtime::format_err!("describe: no entry {i}")))?;
+            let info = match list.get(&mut self.store, i) {
+                None => wasmtime::bail!("describe: no entry {i}"),
+                Some(Err(e)) if is_hostcall_fuel(&e) => {
+                    return Ok(Err(format!(
+                        "a name is more than {} bytes; a name may be at most {}",
+                        hostcall_fuel(limits),
+                        limits.name_bytes
+                    )));
+                }
+                Some(info) => info?,
+            };
             let name = info.name.to_str(&self.store).ok();
             if let Err(rule) = function_rule(name.as_deref(), info.positions, &seen, limits) {
                 return Ok(Err(rule));
@@ -1128,6 +1186,8 @@ enum Failure {
     OutOfMemory,
     /// The pack called `exit` with this code.
     Exit(i32),
+    /// A string or list the host lifted ran past the hostcall fuel.
+    HostcallFuel,
     /// Any other failure: its message, spec §4.
     Trapped(String),
 }
@@ -1138,6 +1198,7 @@ fn classify(e: &wasmtime::Error, refused: bool) -> Failure {
     match e.downcast_ref::<Trap>() {
         Some(Trap::OutOfFuel) => return Failure::OutOfFuel,
         Some(Trap::Interrupt) => return Failure::TimedOut,
+        Some(Trap::HostcallFuelExhausted) => return Failure::HostcallFuel,
         _ => {}
     }
     if let Some(exit) = e.downcast_ref::<I32Exit>() {
@@ -1147,6 +1208,42 @@ fn classify(e: &wasmtime::Error, refused: bool) -> Failure {
         return Failure::OutOfMemory;
     }
     Failure::Trapped(trap_text(e))
+}
+
+/// The hostcall fuel of each store (spec §7.4): no string or list a pack
+/// hands the host is lifted past it.
+fn hostcall_fuel(limits: &PackLimits) -> usize {
+    limits.result_bytes.saturating_mul(4)
+}
+
+fn is_hostcall_fuel(e: &wasmtime::Error) -> bool {
+    matches!(e.downcast_ref::<Trap>(), Some(Trap::HostcallFuelExhausted))
+}
+
+/// The first string encoding other than `utf8` that a `canon lift` or
+/// `canon lower` in `bytes` names, nested components and modules included.
+fn other_string_encoding(bytes: &[u8]) -> wasmparser::Result<Option<&'static str>> {
+    use wasmparser::{CanonicalFunction, CanonicalOption, Payload};
+    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
+        let Payload::ComponentCanonicalSection(section) = payload? else {
+            continue;
+        };
+        for function in section {
+            let (CanonicalFunction::Lift { options, .. }
+            | CanonicalFunction::Lower { options, .. }) = function?
+            else {
+                continue;
+            };
+            for option in options.iter() {
+                match option {
+                    CanonicalOption::UTF16 => return Ok(Some("utf16")),
+                    CanonicalOption::CompactUTF16 => return Ok(Some("latin1+utf16")),
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(None)
 }
 
 /// The `Display` of the trap in `e`, or else its top-level message.
@@ -1189,6 +1286,13 @@ fn call_failure(e: &wasmtime::Error, after: &Aftermath, limits: &PackLimits) -> 
         Failure::TimedOut => CallFailure::TimedOut,
         Failure::OutOfMemory => CallFailure::OutOfMemory,
         Failure::Exit(n) => CallFailure::Trapped(format!("exited with code {n}")),
+        // The lift stops at the fuel, so how large the result was is not
+        // known, only that it was more than the fuel.
+        Failure::HostcallFuel => CallFailure::ResultTooLarge(format!(
+            "the pack returned more than {} bytes; a result may be at most {}",
+            hostcall_fuel(limits),
+            limits.result_bytes
+        )),
         Failure::Trapped(m) => CallFailure::Trapped(trapped(&m, after.stderr.as_deref(), limits)),
     }
 }
@@ -1278,6 +1382,10 @@ mod tests {
         assert_eq!(classify(&e(Trap::OutOfFuel), true), Failure::OutOfFuel);
         assert_eq!(classify(&e(Trap::Interrupt), false), Failure::TimedOut);
         assert_eq!(
+            classify(&e(Trap::HostcallFuelExhausted), true),
+            Failure::HostcallFuel
+        );
+        assert_eq!(
             classify(&e(Trap::UnreachableCodeReached), true),
             Failure::OutOfMemory
         );
@@ -1317,6 +1425,11 @@ mod tests {
                 if *m == format!("{}; stderr: panic: x", Trap::UnreachableCodeReached)),
             "{trapped:?}"
         );
+        assert!(matches!(
+            call_failure(&e(Trap::HostcallFuelExhausted), &after(None), &limits),
+            CallFailure::ResultTooLarge(m)
+                if m == "the pack returned more than 4194304 bytes; a result may be at most 1048576"
+        ));
         assert!(matches!(
             call_failure(&wasmtime::Error::new(I32Exit(3)), &after(Some("bye")), &limits),
             CallFailure::Trapped(m) if m == "exited with code 3"

@@ -79,15 +79,89 @@ struct Setup {
 fn setup_file(component: &Path, policy: PackPolicy) -> Setup {
     let bytes =
         std::fs::read(component).unwrap_or_else(|e| panic!("reading {}: {e}", component.display()));
+    setup_bytes(&bytes, policy)
+}
+
+fn setup_bytes(bytes: &[u8], policy: PackPolicy) -> Setup {
     let dir = TempDir::new();
-    std::fs::write(dir.0.join("p.wasm"), &bytes).unwrap();
+    std::fs::write(dir.0.join("p.wasm"), bytes).unwrap();
     let host = PackHost::new(dir.0.clone(), policy).unwrap();
     Setup {
-        digest: digest_of(&bytes),
+        digest: digest_of(bytes),
         dir,
         host,
     }
 }
+
+/// A hand-written pack whose `describe` lists `functions` entries: the
+/// first is `F` (value), the rest are blank. `call` asks for 10,000 more
+/// pages of memory, ignores the refusal and returns `text("ok")`; `check`
+/// traps.
+fn raw_pack(functions: usize) -> Vec<u8> {
+    let wat = RAW_PACK.replace("FUNCTIONS", &functions.to_string());
+    wat::parse_str(&wat).expect("the raw pack's WAT")
+}
+
+/// [`raw_pack`]'s component. It imports only the type-only
+/// `gooey:pack/types@0.1.0` and exports `gooey:pack/functions@0.1.0`,
+/// as a Go pack does. Its memory is 16 MiB, room for a million entries.
+const RAW_PACK: &str = r#"(component
+  (import "gooey:pack/types@0.1.0" (instance $types
+    (type $color (record (field "set" bool) (field "red" u8) (field "green" u8) (field "blue" u8)))
+    (export "color" (type $color' (eq $color)))
+    (type $value (variant (case "text" string) (case "int" s64) (case "boolean" bool)
+      (case "float" f64) (case "duration" s64) (case "color" $color') (case "json" string)
+      (case "image" (list u8))))
+    (export "value" (type $value' (eq $value)))
+    (type $arg (variant (case "literal" string) (case "bound" string)))
+    (export "arg-shape" (type $arg' (eq $arg)))
+    (type $pos (flags "value" "event"))
+    (export "positions" (type $pos' (eq $pos)))
+    (type $info (record (field "name" string) (field "positions" $pos')))
+    (export "function-info" (type $info' (eq $info)))
+    (type $err (variant (case "unknown-function" string) (case "bad-arguments" string) (case "failed" string)))
+    (export "call-error" (type $err' (eq $err)))))
+  (alias export $types "value" (type $value))
+  (alias export $types "arg-shape" (type $arg-shape))
+  (alias export $types "function-info" (type $function-info))
+  (alias export $types "call-error" (type $call-error))
+  (core module $m
+    (memory (export "memory") 256)
+    (global $next (mut i32) (i32.const 1048576))
+    (func (export "realloc") (param i32 i32 i32 i32) (result i32)
+      (local $p i32)
+      (local.set $p (i32.and
+        (i32.add (global.get $next) (i32.sub (local.get 2) (i32.const 1)))
+        (i32.xor (i32.sub (local.get 2) (i32.const 1)) (i32.const -1))))
+      (global.set $next (i32.add (local.get $p) (local.get 3)))
+      (local.get $p))
+    (data (i32.const 16) "\40\00\00\00\01\00\00\00\01")
+    (data (i32.const 64) "F")
+    (data (i32.const 96) "ok")
+    (func (export "describe") (result i32)
+      (i32.store (i32.const 0) (i32.const 16))
+      (i32.store (i32.const 4) (i32.const FUNCTIONS))
+      (i32.const 0))
+    (func (export "check") (param i32 i32 i32 i32) (result i32) unreachable)
+    (func (export "call") (param i32 i32 i32 i32) (result i32)
+      (drop (memory.grow (i32.const 10000)))
+      (i32.store8 (i32.const 128) (i32.const 0))
+      (i32.store8 (i32.const 136) (i32.const 0))
+      (i32.store (i32.const 144) (i32.const 96))
+      (i32.store (i32.const 148) (i32.const 2))
+      (i32.const 128)))
+  (core instance $i (instantiate $m))
+  (func $describe (result (list $function-info))
+    (canon lift (core func $i "describe") (memory (core memory $i "memory")) (realloc (core func $i "realloc"))))
+  (func $check (param "name" string) (param "args" (list $arg-shape)) (result (result (error $call-error)))
+    (canon lift (core func $i "check") (memory (core memory $i "memory")) (realloc (core func $i "realloc"))))
+  (func $call (param "name" string) (param "args" (list $value)) (result (result $value (error $call-error)))
+    (canon lift (core func $i "call") (memory (core memory $i "memory")) (realloc (core func $i "realloc"))))
+  (instance $functions
+    (export "describe" (func $describe))
+    (export "check" (func $check))
+    (export "call" (func $call)))
+  (export "gooey:pack/functions@0.1.0" (instance $functions)))"#;
 
 fn setup(pack: &str, policy: PackPolicy) -> Option<Setup> {
     Some(setup_file(&pack_file(pack)?, policy))
@@ -489,13 +563,19 @@ fn a_sleeping_call_does_not_wait() {
         return;
     };
     let mut s = s.fx();
-    let start = Instant::now();
-    same(s.call("Sleep", &[]), Err(CallFailure::OutOfFuel));
-    assert!(
-        start.elapsed() < Duration::from_secs(1),
-        "Sleep took {:?}",
-        start.elapsed()
-    );
+    // On a thread of its own, so a clock that waits fails the test instead
+    // of holding it for the hour the fixture sleeps.
+    let (done, got) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let r = s.call("Sleep", &[]);
+        let _ = done.send((r, start.elapsed()));
+    });
+    let (r, took) = got
+        .recv_timeout(Duration::from_secs(10))
+        .unwrap_or_else(|_| panic!("Sleep blocked: the clock shadow did not apply"));
+    same(r, Err(CallFailure::OutOfFuel));
+    assert!(took < Duration::from_secs(1), "Sleep took {took:?}");
 }
 
 #[test]
@@ -636,6 +716,97 @@ fn a_large_random_read_is_bounded() {
     let mut s = s.fx();
     match s.call("Random", &[]) {
         Err(CallFailure::Trapped(m)) => assert!(m.contains("exceeds limit 4096"), "{m}"),
+        other => panic!("want trapped, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_component_with_other_string_encodings_is_refused() {
+    let lift = r#"(component
+      (core module $m
+        (memory (export "memory") 1)
+        (func (export "realloc") (param i32 i32 i32 i32) (result i32) (i32.const 0))
+        (func (export "f") (param i32 i32)))
+      (core instance $i (instantiate $m))
+      (func (export "f") (param "s" string)
+        (canon lift (core func $i "f") (memory (core memory $i "memory"))
+          (realloc (core func $i "realloc")) string-encoding=utf16)))"#;
+    // A lowered import, which is refused before the import check names it.
+    let lower = r#"(component
+      (import "x" (func $x (param "s" string)))
+      (core module $mem (memory (export "memory") 1))
+      (core instance $mi (instantiate $mem))
+      (core func $lx (canon lower (func $x) (memory (core memory $mi "memory"))
+        string-encoding=latin1+utf16))
+      (core module $use (import "" "x" (func (param i32 i32))))
+      (core instance (instantiate $use (with "" (instance (export "x" (func $lx)))))))"#;
+    for (wat, encoding) in [(lift, "utf16"), (lower, "latin1+utf16")] {
+        let mut s = setup_bytes(&wat::parse_str(wat).unwrap(), PackPolicy::default());
+        same(
+            s.load("fx"),
+            Err(LoadError::Invalid(format!(
+                "p.wasm uses {encoding} strings; a pack must use utf8"
+            ))),
+        );
+    }
+}
+
+#[test]
+fn a_result_past_the_hostcall_fuel_is_too_large() {
+    // Hostcall fuel is 4 * result_bytes: 1 MiB here, below Big's 2 MiB.
+    let Some(s) = setup("fixture", limits(|l| l.result_bytes = 256 << 10)) else {
+        return;
+    };
+    let mut s = s.fx();
+    for _ in 0..3 {
+        same(
+            s.call("Big", &[]),
+            Err(CallFailure::ResultTooLarge(
+                "the pack returned more than 1048576 bytes; a result may be at most 262144".into(),
+            )),
+        );
+    }
+    // Too large is not a failure: the pack is not disabled.
+    assert_eq!(text(s.call("Echo", &["a"])), "a");
+}
+
+#[test]
+fn a_describe_over_the_function_limit_is_invalid() {
+    let mut s = setup_bytes(&raw_pack(300), PackPolicy::default());
+    same(
+        s.load("raw"),
+        Err(LoadError::Invalid(
+            "p.wasm: describe: lists 300 functions; a pack may list at most 256".into(),
+        )),
+    );
+}
+
+#[test]
+fn a_describe_past_the_hostcall_fuel_is_invalid() {
+    let mut s = setup_bytes(&raw_pack(1_000_000), PackPolicy::default());
+    match s.load("raw") {
+        Err(LoadError::Invalid(m)) => assert!(
+            m.starts_with("p.wasm: describe: lists more than ")
+                && m.ends_with(" functions; a pack may list at most 256"),
+            "{m}"
+        ),
+        other => panic!("want invalid, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_refused_growth_does_not_outlive_its_call() {
+    let mut s = setup_bytes(&raw_pack(1), PackPolicy::default());
+    let fns = s.load("raw").unwrap();
+    same(fns, vec![("F".to_string(), Positions::VALUE)]);
+    // `call` is refused 10,000 pages and returns normally.
+    assert!(matches!(
+        s.host.call("raw".into(), "F".into(), Vec::new()),
+        Ok(Value::Text(t)) if t == "ok"
+    ));
+    // The next trap, on the same instance, is its own, not out-of-memory.
+    match s.host.check("raw".into(), "F".into(), Vec::new()) {
+        Err(CallFailure::Trapped(m)) => assert!(m.contains("unreachable"), "{m}"),
         other => panic!("want trapped, got {other:?}"),
     }
 }
