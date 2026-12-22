@@ -4,15 +4,38 @@
 //! The pack load (`hosts/rust/gooey-host/src/packs.rs`) reads the cache
 //! and fetches on a miss when [`PackPolicy::remote`] holds.
 //!
-//! The function bodies are plan Task 3's
-//! (`docs/plans/2026-12-22-gooey-pack-registry.md`); this build declares
-//! the surface only, and each function panics.
+//! Every request goes through one transport (`Wire`). It sends no
+//! credentials, refuses any request or redirect off the `Source`'s own
+//! origin, turns a 401 or 403 into an error before `oci-client` can answer
+//! the challenge, and removes `Docker-Content-Digest` from blob responses,
+//! so the host's own sha256 of the bytes decides. A fetch writes a part
+//! file of its own and renames it to the cache entry only after the
+//! digest matched.
 
+use std::error::Error as StdError;
 use std::fmt;
+use std::future::Future;
+use std::io::Write as _;
+use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::task::{Context, Poll};
+use std::time::Duration;
 
-use crate::packs::PackPolicy;
-use crate::player::gooey::host::packs::LoadError;
+use bytes::Bytes;
+use futures_util::StreamExt as _;
+use http_body::{Body as HttpBody, Frame, SizeHint};
+use oci_client::client::{ClientConfig, ClientProtocol};
+use oci_client::errors::{DigestError, OciDistributionError};
+use oci_client::secrets::RegistryAuth;
+use oci_client::transport::{self, BoxError, EffectiveUrl, NoRedirect};
+use oci_client::{Client, Reference};
+use sha2::{Digest as _, Sha256};
+
+use crate::packs::{PackPolicy, read_pack, sha256};
+use crate::player::gooey::host::packs::{DigestMismatch, LoadError};
 
 /// The media types of a pack's layer, in the order `gooey pull` names
 /// them.
@@ -24,6 +47,12 @@ pub const MANIFEST_BYTES: usize = 4 << 20;
 /// The most redirects one fetch follows, each on the `Source`'s own
 /// origin.
 pub const REDIRECTS: usize = 5;
+
+const SCHEME: &str = "gooey://";
+const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
+const OCI_INDEX: &str = "application/vnd.oci.image.index.v1+json";
+const DOCKER_LIST: &str = "application/vnd.docker.distribution.manifest.list.v2+json";
+const DIGEST_HEADER: &str = "docker-content-digest";
 
 /// A parsed `gooey://<host>[:<port>]/<name>` source.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,19 +67,149 @@ pub struct SourceUrl {
 impl SourceUrl {
     /// The source as a `gooey://` URL, or `None` when it is not of that
     /// form (the packs spec's §6.2 reasons).
-    pub fn parse(_source: &str) -> Option<SourceUrl> {
-        unimplemented!("plan Task 3")
+    pub fn parse(source: &str) -> Option<SourceUrl> {
+        check_source(source).ok()
     }
 
     /// `host[:port]`, an IPv6 host in brackets.
     pub fn registry(&self) -> String {
-        unimplemented!("plan Task 3")
+        match self.port {
+            Some(port) => format!("{}:{port}", self.bracketed_host()),
+            None => self.bracketed_host(),
+        }
     }
 
     /// `gooey://<registry>/<name>`.
     pub fn source(&self) -> String {
-        unimplemented!("plan Task 3")
+        format!("{SCHEME}{}/{}", self.registry(), self.name)
     }
+
+    fn bracketed_host(&self) -> String {
+        if self.host.contains(':') {
+            format!("[{}]", self.host)
+        } else {
+            self.host.clone()
+        }
+    }
+}
+
+/// The packs spec's §6.2 check of a `gooey://` source: the source, or the
+/// first reason that applies, worded as markup words it.
+pub(crate) fn check_source(source: &str) -> Result<SourceUrl, String> {
+    let rest = source
+        .strip_prefix(SCHEME)
+        .ok_or_else(|| format!("it does not start with {SCHEME}"))?;
+    let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+    if rest.contains(['?', '#']) || authority.contains('@') {
+        return Err("it takes no user, query or fragment".into());
+    }
+    let bad_host = |h: &str| format!("host \"{h}\" is not a lowercase DNS name or an IP address");
+    let (host, port) = if let Some(inner) = authority.strip_prefix('[') {
+        let Some((addr, after)) = inner.split_once(']') else {
+            return Err(bad_host(authority));
+        };
+        let port = if after.is_empty() {
+            None
+        } else {
+            match after.strip_prefix(':') {
+                Some(p) => Some(p),
+                None => return Err(bad_host(authority)),
+            }
+        };
+        if addr.parse::<Ipv6Addr>().is_err() {
+            return Err(bad_host(&format!("[{addr}]")));
+        }
+        (addr, port)
+    } else {
+        let (host, port) = match authority.split_once(':') {
+            Some((h, p)) => (h, Some(p)),
+            None => (authority, None),
+        };
+        if !is_dns_name(host) {
+            return Err(bad_host(host));
+        }
+        (host, port)
+    };
+    let port = match port {
+        None => None,
+        Some(p) => Some(
+            parse_port(p).ok_or_else(|| format!("port \"{p}\" is not a number from 1 to 65535"))?,
+        ),
+    };
+    if path.contains(['@', ':']) {
+        return Err("it takes no tag or digest; the Digest attribute pins the pack".into());
+    }
+    if !is_repository(path) {
+        return Err(format!(
+            "repository \"{path}\" is not lowercase segments of letters and digits joined by \
+             \"/\", with \".\", \"_\" or \"-\" inside a segment"
+        ));
+    }
+    if path.len() > 255 || path.split('/').count() > 16 {
+        return Err(format!(
+            "repository \"{path}\" is longer than 255 bytes or 16 segments"
+        ));
+    }
+    Ok(SourceUrl {
+        host: host.to_string(),
+        port,
+        name: path.to_string(),
+    })
+}
+
+/// Labels `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?` joined by `.`, at most
+/// 253 bytes. A name whose last label a URL parser reads as an IPv4
+/// number (all digits, or `0x` and hex digits) must be a canonical dotted
+/// quad (Rulings 6 to 8).
+fn is_dns_name(host: &str) -> bool {
+    let edge = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit();
+    let label = |l: &str| {
+        let b = l.as_bytes();
+        (1..=63).contains(&b.len())
+            && edge(b[0])
+            && edge(b[b.len() - 1])
+            && b.iter().all(|&c| edge(c) || c == b'-')
+    };
+    if host.len() > 253 || !host.split('.').all(label) {
+        return false;
+    }
+    let last = host.rsplit('.').next().unwrap_or("");
+    let numeric = last.bytes().all(|c| c.is_ascii_digit())
+        || last
+            .strip_prefix("0x")
+            .is_some_and(|hex| hex.bytes().all(|c| c.is_ascii_hexdigit()));
+    !numeric || is_dotted_quad(host)
+}
+
+/// Four labels, each `0` or 1 to 255 with no leading zero.
+fn is_dotted_quad(host: &str) -> bool {
+    let parts: Vec<&str> = host.split('.').collect();
+    parts.len() == 4
+        && parts.iter().all(|p| {
+            (1..=3).contains(&p.len())
+                && (*p == "0" || !p.starts_with('0'))
+                && p.bytes().all(|c| c.is_ascii_digit())
+                && p.parse::<u16>().is_ok_and(|n| n <= 255)
+        })
+}
+
+/// `[1-9][0-9]{0,4}` up to 65535.
+fn parse_port(p: &str) -> Option<u16> {
+    if (1..=5).contains(&p.len()) && !p.starts_with('0') && p.bytes().all(|c| c.is_ascii_digit()) {
+        p.parse().ok()
+    } else {
+        None
+    }
+}
+
+/// `^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`.
+fn is_repository(path: &str) -> bool {
+    let alnum = |c: char| c.is_ascii_lowercase() || c.is_ascii_digit();
+    path.split('/').all(|segment| {
+        segment
+            .split(['.', '_', '-'])
+            .all(|part| !part.is_empty() && part.chars().all(alnum))
+    })
 }
 
 /// What `gooey pull` names after the repository.
@@ -62,44 +221,116 @@ pub enum PullRef {
     Digest(String),
 }
 
-/// `gooey pull`'s argument, `gooey://<host>[:<port>]/<name>:<tag>` or
-/// `…/<name>@sha256:<hex>`, or `None` when it is neither.
-pub fn parse_pull(_arg: &str) -> Option<(SourceUrl, PullRef)> {
-    unimplemented!("plan Task 3")
+impl fmt::Display for PullRef {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            PullRef::Tag(t) | PullRef::Digest(t) => f.write_str(t),
+        }
+    }
 }
 
-/// Whether `host` is `localhost`, in `127.0.0.0/8`, or `::1`.
-pub fn is_loopback(_host: &str) -> bool {
-    unimplemented!("plan Task 3")
+/// `gooey pull`'s argument, `gooey://<host>[:<port>]/<name>:<tag>` or
+/// `…/<name>@sha256:<hex>`, or `None` when it is neither.
+pub fn parse_pull(arg: &str) -> Option<(SourceUrl, PullRef)> {
+    let rest = arg.strip_prefix(SCHEME)?;
+    let (authority, path) = rest.split_once('/')?;
+    let (name, at) = match path.split_once('@') {
+        Some((name, digest)) => {
+            if !is_sha256(digest) {
+                return None;
+            }
+            (name, PullRef::Digest(digest.to_string()))
+        }
+        None => {
+            let (name, tag) = path.rsplit_once(':')?;
+            if !is_tag(tag) {
+                return None;
+            }
+            (name, PullRef::Tag(tag.to_string()))
+        }
+    };
+    let url = SourceUrl::parse(&format!("{SCHEME}{authority}/{name}"))?;
+    Some((url, at))
+}
+
+/// `[A-Za-z0-9_][A-Za-z0-9._-]{0,127}`.
+fn is_tag(tag: &str) -> bool {
+    let b = tag.as_bytes();
+    (1..=128).contains(&b.len())
+        && (b[0].is_ascii_alphanumeric() || b[0] == b'_')
+        && b.iter()
+            .all(|&c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'_' | b'-'))
+}
+
+/// `sha256:` and 64 lowercase hex digits.
+fn is_sha256(d: &str) -> bool {
+    d.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+/// Whether `host` is `localhost`, in `127.0.0.0/8`, or `::1`, as the
+/// spec writes them: `::ffff:127.0.0.1` and `0:0:0:0:0:0:0:1` are not.
+pub fn is_loopback(host: &str) -> bool {
+    host == "localhost"
+        || host == "::1"
+        || (is_dotted_quad(host) && host.parse::<Ipv4Addr>().is_ok_and(|a| a.octets()[0] == 127))
 }
 
 /// Whether `url` may be fetched over http: a loopback host, or one that
 /// `insecure` lists. An entry is `host` or `host:port` as
 /// [`SourceUrl::registry`] writes it, an IPv6 host in brackets (`[::1]`,
 /// `[::1]:7`); an entry with no port matches any port.
-pub fn allows_http(_url: &SourceUrl, _insecure: &[String]) -> bool {
-    unimplemented!("plan Task 3")
+pub fn allows_http(url: &SourceUrl, insecure: &[String]) -> bool {
+    is_loopback(&url.host)
+        || insecure
+            .iter()
+            .any(|entry| *entry == url.registry() || *entry == url.bracketed_host())
 }
 
 /// The entries of a `GOOEY_INSECURE_REGISTRIES` value, comma-separated.
-pub fn insecure_from_env(_value: Option<&str>) -> Vec<String> {
-    unimplemented!("plan Task 3")
+pub fn insecure_from_env(value: Option<&str>) -> Vec<String> {
+    value
+        .unwrap_or("")
+        .split(',')
+        .map(|entry| entry.trim().to_ascii_lowercase())
+        .filter(|entry| !entry.is_empty())
+        .collect()
 }
 
 /// `dirs::cache_dir()` joined with `gooey/packs`, or `None` when the OS
 /// gives no user cache directory.
 pub fn default_cache_dir() -> Option<PathBuf> {
-    unimplemented!("plan Task 3")
+    dirs::cache_dir().map(|dir| dir.join("gooey").join("packs"))
 }
 
 /// `policy.cache_dir`, or [`default_cache_dir`] when it is `None`.
-pub fn cache_root(_policy: &PackPolicy) -> Option<PathBuf> {
-    unimplemented!("plan Task 3")
+pub fn cache_root(policy: &PackPolicy) -> Option<PathBuf> {
+    policy.cache_dir.clone().or_else(default_cache_dir)
 }
 
 /// The cache file of `digest`: `<root>/sha256/<hex>`.
-pub fn cache_entry(_root: &Path, _digest: &str) -> PathBuf {
-    unimplemented!("plan Task 3")
+pub fn cache_entry(root: &Path, digest: &str) -> PathBuf {
+    let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
+    root.join("sha256").join(hex)
+}
+
+/// The rewrite row (Ruling 4): `oci-client` sends a `docker.io` host's
+/// requests to `index.docker.io`, so a reference whose resolved registry
+/// is not the source's own is refused before any request.
+pub(crate) fn rewrite_error(
+    source: &str,
+    url: &SourceUrl,
+    reference: &Reference,
+) -> Option<String> {
+    let registry = url.registry();
+    let resolved = reference.resolve_registry();
+    (resolved != registry).then(|| {
+        format!(
+            "{source}: {registry} is not a Gooey server's address; gooey://{registry} is sent to \
+             {resolved}"
+        )
+    })
 }
 
 /// What `gooey pull` fetched.
@@ -121,14 +352,34 @@ impl fmt::Display for Pulled {
 /// The fetches of one host, on a current-thread tokio runtime of their
 /// own.
 pub struct Remote {
-    #[expect(dead_code, reason = "plan Task 3's fetch and pull run on it")]
-    runtime: tokio::runtime::Runtime,
+    /// Taken by `Drop`, which shuts it down without waiting.
+    runtime: Option<tokio::runtime::Runtime>,
+}
+
+impl Drop for Remote {
+    fn drop(&mut self) {
+        if let Some(runtime) = self.runtime.take() {
+            runtime.shutdown_background();
+        }
+    }
 }
 
 impl Remote {
-    /// Builds the runtime.
+    /// Builds the runtime, and installs rustls' `ring` provider as the
+    /// process default unless one is installed already.
     pub fn new() -> std::io::Result<Remote> {
-        unimplemented!("plan Task 3")
+        #[expect(
+            deprecated,
+            reason = "ring keeps aws-lc-rs out of the graph (the registry plan's TLS call); \
+                      rustls 0.23.48 deprecates it for lacking post-quantum key exchange"
+        )]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        Ok(Remote {
+            runtime: Some(runtime),
+        })
     }
 
     /// Fetches the blob `digest` of `url` into the cache at `cache`, and
@@ -136,19 +387,732 @@ impl Remote {
     /// messages.
     pub fn fetch(
         &self,
-        _policy: &PackPolicy,
-        _url: &SourceUrl,
-        _source: &str,
-        _digest: &str,
-        _cache: &Path,
+        policy: &PackPolicy,
+        url: &SourceUrl,
+        source: &str,
+        digest: &str,
+        cache: &Path,
     ) -> Result<PathBuf, LoadError> {
-        unimplemented!("plan Task 3")
+        let reference = Reference::with_digest(url.registry(), url.name.clone(), digest.into());
+        if let Some(m) = rewrite_error(source, url, &reference) {
+            return Err(LoadError::Invalid(m));
+        }
+        let time = policy.limits.fetch_time;
+        self.run(time, async {
+            let session = Session::new(policy, url, &reference, false)
+                .map_err(|e| LoadError::Invalid(format!("{source}: cannot start a fetch: {e}")))?;
+            session.fetch_blob(policy, source, digest, cache).await
+        })
+        .unwrap_or_else(|| {
+            Err(LoadError::Invalid(format!(
+                "{source}: the fetch took more than {time:?}"
+            )))
+        })
     }
 
     /// `gooey pull <arg>`: reads the manifest, fetches its one pack layer
     /// into the cache, and returns what to paste; the error is the
     /// message `gooey` prints after `gooey: `.
-    pub fn pull(&self, _policy: &PackPolicy, _arg: &str) -> Result<Pulled, String> {
-        unimplemented!("plan Task 3")
+    pub fn pull(&self, policy: &PackPolicy, arg: &str) -> Result<Pulled, String> {
+        let Some((url, at)) = parse_pull(arg) else {
+            return Err(format!(
+                "{arg} is not gooey://<host>[:<port>]/<name>:<tag> or \
+                 gooey://<host>[:<port>]/<name>@sha256:<hex>"
+            ));
+        };
+        let reference = match &at {
+            PullRef::Tag(t) => Reference::with_tag(url.registry(), url.name.clone(), t.clone()),
+            PullRef::Digest(d) => {
+                Reference::with_digest(url.registry(), url.name.clone(), d.clone())
+            }
+        };
+        if let Some(m) = rewrite_error(arg, &url, &reference) {
+            return Err(m);
+        }
+        let Some(cache) = cache_root(policy) else {
+            return Err(format!(
+                "{arg}: there is no user cache directory to keep packs in"
+            ));
+        };
+        let time = policy.limits.fetch_time;
+        self.run(time, async {
+            // By digest, oci-client checks the manifest against the
+            // reference only; by tag, against the server's header.
+            let keep_digest = matches!(at, PullRef::Tag(_));
+            let session = Session::new(policy, &url, &reference, keep_digest)
+                .map_err(|e| format!("{arg}: cannot start a fetch: {e}"))?;
+            let digest = session.pack_layer(arg, &at).await?;
+            session
+                .fetch_blob(policy, arg, &digest, &cache)
+                .await
+                .map_err(|e| pull_text(arg, e))?;
+            Ok(Pulled {
+                source: url.source(),
+                digest,
+            })
+        })
+        .unwrap_or_else(|| Err(format!("{arg}: the fetch took more than {time:?}")))
+    }
+
+    /// Runs `work` within `time` on a thread of its own, so a caller
+    /// inside a tokio runtime does not nest one; `None` past `time`.
+    fn run<T: Send>(&self, time: Duration, work: impl Future<Output = T> + Send) -> Option<T> {
+        let runtime = self.runtime.as_ref()?;
+        std::thread::scope(|s| {
+            s.spawn(|| runtime.block_on(async { tokio::time::timeout(time, work).await.ok() }))
+                .join()
+        })
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    }
+}
+
+/// The text of a load error, for `gooey pull`.
+fn pull_text(arg: &str, e: LoadError) -> String {
+    match e {
+        LoadError::Refused(m) | LoadError::NotFound(m) | LoadError::Invalid(m) => m,
+        LoadError::DigestMismatch(DigestMismatch { declared, actual }) => {
+            format!("{arg} has digest {actual}; the manifest says {declared}")
+        }
+        LoadError::ForbiddenImport(m) | LoadError::Trapped(m) => format!("{arg}: {m}"),
+    }
+}
+
+/// The origin a fetch may reach: its scheme, and the source's host and
+/// port.
+#[derive(Debug)]
+pub(crate) struct Origin {
+    scheme: &'static str,
+    /// `https://<resolved registry>/`, whose host every request names.
+    base: Option<reqwest::Url>,
+    port: u16,
+    registry: String,
+}
+
+impl Origin {
+    /// The origin of `url`, whose reference resolves to `resolved`, over
+    /// http when `http` holds.
+    pub(crate) fn new(url: &SourceUrl, resolved: &str, http: bool) -> Origin {
+        Origin {
+            scheme: if http { "http" } else { "https" },
+            base: reqwest::Url::parse(&format!("https://{resolved}/")).ok(),
+            port: url.port.unwrap_or(if http { 80 } else { 443 }),
+            registry: url.registry(),
+        }
+    }
+
+    /// The same scheme, host and port, a default port filled in.
+    pub(crate) fn holds(&self, target: &reqwest::Url) -> bool {
+        target.scheme() == self.scheme
+            && self
+                .base
+                .as_ref()
+                .is_some_and(|base| base.host().is_some() && target.host() == base.host())
+            && target.port_or_known_default() == Some(self.port)
+    }
+}
+
+impl fmt::Display for Origin {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}://{}", self.scheme, self.registry)
+    }
+}
+
+/// Why the transport refused a request or a response.
+#[derive(Clone, Debug)]
+enum Fault {
+    /// A 401 or 403, a token request (`NoRedirect`), or a request off the
+    /// origin, which only a token request makes.
+    Credentials,
+    /// A status that is not success.
+    Status(u16),
+    /// A redirect off the origin, to this URL.
+    Redirected(String),
+    TooManyRedirects,
+    /// A manifest whose `Content-Length` is over [`MANIFEST_BYTES`].
+    ManifestTooLarge,
+    /// A connect, TLS or other request error: its text and its sources.
+    Reach(String),
+}
+
+impl fmt::Display for Fault {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Fault::Credentials => f.write_str("the server asks for credentials"),
+            Fault::Status(code) => write!(f, "the server answered {code}"),
+            Fault::Redirected(url) => write!(f, "the server redirected to {url}"),
+            Fault::TooManyRedirects => f.write_str("too many redirects"),
+            Fault::ManifestTooLarge => f.write_str("the manifest is too large"),
+            Fault::Reach(e) => f.write_str(e),
+        }
+    }
+}
+
+impl StdError for Fault {}
+
+/// `e` and its sources, joined by `: `.
+fn chain(e: &(dyn StdError + 'static)) -> String {
+    let mut text = e.to_string();
+    let mut next = e.source();
+    while let Some(cause) = next {
+        text.push_str(": ");
+        text.push_str(&cause.to_string());
+        next = cause.source();
+    }
+    text
+}
+
+/// The first `T` in `e`'s chain, looking inside each `io::Error` too:
+/// its `source` skips the error it wraps.
+fn find<'a, T: StdError + 'static>(e: &'a (dyn StdError + 'static)) -> Option<&'a T> {
+    let mut next = Some(e);
+    while let Some(cause) = next {
+        if let Some(t) = cause.downcast_ref::<T>() {
+            return Some(t);
+        }
+        let inner = cause
+            .downcast_ref::<std::io::Error>()
+            .and_then(std::io::Error::get_ref);
+        if let Some(t) = inner.and_then(|i| find::<T>(i as &(dyn StdError + 'static))) {
+            return Some(t);
+        }
+        next = cause.source();
+    }
+    None
+}
+
+/// The load error of a transport fault; `what` is the digest or tag
+/// requested.
+fn fault_error(fault: &Fault, source: &str, origin: &Origin, what: &str) -> LoadError {
+    match fault {
+        Fault::Credentials => LoadError::Refused(format!(
+            "{source}: the server asks for credentials; gooey sends none"
+        )),
+        Fault::Status(code) => {
+            let reason = http::StatusCode::from_u16(*code)
+                .ok()
+                .and_then(|s| s.canonical_reason());
+            LoadError::Invalid(match reason {
+                Some(reason) => format!("{source}: the server answered {code} {reason} for {what}"),
+                None => format!("{source}: the server answered {code} for {what}"),
+            })
+        }
+        Fault::Redirected(url) => LoadError::Refused(format!(
+            "{source}: the server redirected to {url}; gooey follows a redirect only to {origin}, \
+             the Source's own origin"
+        )),
+        Fault::TooManyRedirects => LoadError::Invalid(format!(
+            "{source}: the server redirected more than {REDIRECTS} times"
+        )),
+        Fault::ManifestTooLarge => LoadError::Invalid(format!(
+            "{source}: the manifest is more than {MANIFEST_BYTES} bytes"
+        )),
+        Fault::Reach(e) => {
+            LoadError::Invalid(format!("{source}: cannot reach {}: {e}", origin.registry))
+        }
+    }
+}
+
+/// What every request of one fetch or pull goes through.
+struct Wire {
+    http: reqwest::Client,
+    origin: Arc<Origin>,
+    /// `/v2/<name>/blobs/`: the start of a blob request's path.
+    blobs: String,
+    /// Keep a manifest response's `Docker-Content-Digest` (a pull by tag).
+    keep_manifest_digest: bool,
+    /// Set when a blob response's body ended.
+    ended: Arc<AtomicBool>,
+}
+
+impl Wire {
+    async fn send(&self, request: transport::Request) -> Result<transport::Response, BoxError> {
+        if request.extensions().get::<NoRedirect>().is_some() {
+            return Err(Fault::Credentials.into());
+        }
+        let blob = request.uri().path().starts_with(&self.blobs);
+        let request = reqwest::Request::try_from(request).map_err(|e| Fault::Reach(chain(&e)))?;
+        if !self.origin.holds(request.url()) {
+            return Err(Fault::Credentials.into());
+        }
+        let response = self
+            .http
+            .execute(request)
+            .await
+            .map_err(|e| match find::<Fault>(&e) {
+                Some(fault) => fault.clone(),
+                None => Fault::Reach(chain(&e.without_url())),
+            })?;
+        let status = response.status();
+        if matches!(status.as_u16(), 401 | 403) {
+            return Err(Fault::Credentials.into());
+        }
+        if !status.is_success() {
+            return Err(Fault::Status(status.as_u16()).into());
+        }
+        let effective = http::Uri::try_from(response.url().as_str()).ok();
+        let mut response = http::Response::from(response);
+        let mut response = if blob {
+            response.headers_mut().remove(DIGEST_HEADER);
+            let ended = self.ended.clone();
+            response.map(|body| transport::Body::wrap(Marked { body, ended }))
+        } else {
+            let length = response
+                .headers()
+                .get(http::header::CONTENT_LENGTH)
+                .and_then(|v| v.to_str().ok())
+                .and_then(|v| v.parse::<u64>().ok());
+            if length.is_some_and(|n| n > MANIFEST_BYTES as u64) {
+                return Err(Fault::ManifestTooLarge.into());
+            }
+            if !self.keep_manifest_digest {
+                response.headers_mut().remove(DIGEST_HEADER);
+            }
+            response.map(|body| {
+                transport::Body::wrap(http_body_util::Limited::new(body, MANIFEST_BYTES))
+            })
+        };
+        if let Some(uri) = effective {
+            response.extensions_mut().insert(EffectiveUrl(uri));
+        }
+        Ok(response)
+    }
+}
+
+/// A blob body that marks when it ended.
+struct Marked {
+    body: reqwest::Body,
+    ended: Arc<AtomicBool>,
+}
+
+impl HttpBody for Marked {
+    type Data = Bytes;
+    type Error = reqwest::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, reqwest::Error>>> {
+        let frame = Pin::new(&mut self.body).poll_frame(cx);
+        if let Poll::Ready(None) = frame {
+            self.ended.store(true, Ordering::SeqCst);
+        }
+        frame
+    }
+
+    fn is_end_stream(&self) -> bool {
+        let end = self.body.is_end_stream();
+        if end {
+            self.ended.store(true, Ordering::SeqCst);
+        }
+        end
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.body.size_hint()
+    }
+}
+
+/// One fetch's or pull's client.
+struct Session {
+    client: Client,
+    reference: Reference,
+    origin: Arc<Origin>,
+    ended: Arc<AtomicBool>,
+}
+
+impl Session {
+    fn new(
+        policy: &PackPolicy,
+        url: &SourceUrl,
+        reference: &Reference,
+        keep_manifest_digest: bool,
+    ) -> reqwest::Result<Session> {
+        let http = allows_http(url, &policy.insecure_registries);
+        let origin = Arc::new(Origin::new(url, reference.resolve_registry(), http));
+        let hops = origin.clone();
+        let client = reqwest::Client::builder()
+            .no_proxy()
+            .connect_timeout(policy.limits.fetch_connect)
+            .redirect(reqwest::redirect::Policy::custom(move |attempt| {
+                if !hops.holds(attempt.url()) {
+                    let to = attempt.url().to_string();
+                    attempt.error(Fault::Redirected(to))
+                } else if attempt.previous().len() > REDIRECTS {
+                    attempt.error(Fault::TooManyRedirects)
+                } else {
+                    attempt.follow()
+                }
+            }))
+            .build()?;
+        let ended = Arc::new(AtomicBool::new(false));
+        let wire = Arc::new(Wire {
+            http: client,
+            origin: origin.clone(),
+            blobs: format!("/v2/{}/blobs/", url.name),
+            keep_manifest_digest,
+            ended: ended.clone(),
+        });
+        let transport = tower::service_fn(move |request: transport::Request| {
+            let wire = wire.clone();
+            async move { wire.send(request).await }
+        });
+        let protocol = if http {
+            ClientProtocol::HttpsExcept(vec![url.registry()])
+        } else {
+            ClientProtocol::Https
+        };
+        let config = ClientConfig {
+            protocol,
+            ..Default::default()
+        };
+        Ok(Session {
+            client: Client::new_with_transport(config, transport),
+            reference: reference.clone(),
+            origin,
+            ended,
+        })
+    }
+
+    /// Streams the blob `digest` into a part file under `cache`, hashing
+    /// and counting as it arrives, and renames it to the entry once the
+    /// digest matched.
+    async fn fetch_blob(
+        &self,
+        policy: &PackPolicy,
+        source: &str,
+        digest: &str,
+        cache: &Path,
+    ) -> Result<PathBuf, LoadError> {
+        let limit = policy.limits.component_bytes;
+        // A digest as `&str`, never a manifest's descriptor, so no `urls`
+        // alternate is tried.
+        let mut stream = self
+            .client
+            .pull_blob_stream(&self.reference, digest)
+            .await
+            .map_err(|e| self.blob_error(&e, source, digest))?;
+        if let Some(n) = stream.content_length.filter(|&n| n > limit) {
+            return Err(LoadError::Invalid(format!(
+                "{source} is {n} bytes; a pack may be at most {limit}"
+            )));
+        }
+        let cannot_write = |e: std::io::Error| {
+            LoadError::Invalid(format!("{source}: cannot write the pack cache: {e}"))
+        };
+        let entry = cache_entry(cache, digest);
+        let dir = entry.parent().unwrap_or(cache);
+        std::fs::create_dir_all(dir).map_err(cannot_write)?;
+        let mut part = Part::new(dir, digest);
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&part.path)
+            .map_err(cannot_write)?;
+
+        let mut hasher = Sha256::new();
+        let mut count: u64 = 0;
+        while let Some(chunk) = stream.next().await {
+            match chunk {
+                Ok(bytes) => {
+                    count += bytes.len() as u64;
+                    if count > limit {
+                        return Err(LoadError::Invalid(format!(
+                            "{source} is more than {limit} bytes; a pack may be at most {limit}"
+                        )));
+                    }
+                    hasher.update(&bytes);
+                    file.write_all(&bytes).map_err(cannot_write)?;
+                }
+                // oci-client's own check, after the body ended: the
+                // host's sha256 below decides.
+                Err(_) if self.ended.load(Ordering::SeqCst) => break,
+                Err(e) => {
+                    return Err(LoadError::Invalid(format!(
+                        "{source}: the download broke off: {}",
+                        chain(&e)
+                    )));
+                }
+            }
+        }
+        let actual = hex_digest(hasher);
+        if actual != digest {
+            return Err(LoadError::DigestMismatch(DigestMismatch {
+                declared: digest.to_string(),
+                actual,
+            }));
+        }
+        file.flush().map_err(cannot_write)?;
+        drop(file);
+        match std::fs::rename(&part.path, &entry) {
+            Ok(()) => {
+                part.kept = true;
+                Ok(entry)
+            }
+            // Another process holds the entry open (Windows): the entry
+            // stands if it reads back with the digest.
+            Err(e) => match read_pack(cache, &entry, source, limit) {
+                Ok(bytes) if sha256(&bytes) == digest => Ok(entry),
+                _ => Err(cannot_write(e)),
+            },
+        }
+    }
+
+    fn blob_error(&self, e: &OciDistributionError, source: &str, digest: &str) -> LoadError {
+        match find::<Fault>(e) {
+            Some(fault) => fault_error(fault, source, &self.origin, digest),
+            None => fault_error(&Fault::Reach(chain(e)), source, &self.origin, digest),
+        }
+    }
+
+    /// Reads the manifest and returns its one pack layer's digest.
+    async fn pack_layer(&self, arg: &str, at: &PullRef) -> Result<String, String> {
+        let accepted = [OCI_MANIFEST, OCI_INDEX];
+        let (body, _) = self
+            .client
+            .pull_manifest_raw(&self.reference, &RegistryAuth::Anonymous, &accepted)
+            .await
+            .map_err(|e| self.manifest_error(&e, arg, at))?;
+        let not_parsed = |e: serde_json::Error| format!("{arg}: the manifest does not parse: {e}");
+        let value: serde_json::Value = serde_json::from_slice(&body).map_err(not_parsed)?;
+        let media = value.get("mediaType").and_then(|m| m.as_str());
+        if matches!(media, Some(OCI_INDEX | DOCKER_LIST)) || value.get("manifests").is_some() {
+            return Err(format!(
+                "{arg}: the manifest is an image index; gooey pull takes a manifest with one pack \
+                 layer"
+            ));
+        }
+        let manifest: oci_client::manifest::OciImageManifest =
+            serde_json::from_slice(&body).map_err(not_parsed)?;
+        let packs: Vec<_> = manifest
+            .layers
+            .iter()
+            .filter(|l| PACK_MEDIA_TYPES.contains(&l.media_type.as_str()))
+            .collect();
+        let layer = match packs.as_slice() {
+            [layer] => layer,
+            [] => {
+                let types: Vec<&str> = manifest
+                    .layers
+                    .iter()
+                    .map(|l| l.media_type.as_str())
+                    .collect();
+                let types = if types.is_empty() {
+                    "none".to_string()
+                } else {
+                    types.join(", ")
+                };
+                return Err(format!(
+                    "{arg}: the manifest has no layer of type {} or {}; its layers are: {types}",
+                    PACK_MEDIA_TYPES[0], PACK_MEDIA_TYPES[1]
+                ));
+            }
+            many => {
+                return Err(format!(
+                    "{arg}: the manifest has {} pack layers; gooey pull takes one",
+                    many.len()
+                ));
+            }
+        };
+        if !is_sha256(&layer.digest) {
+            return Err(format!(
+                "{arg}: the pack layer's digest {} is not sha256: and 64 lowercase hex digits",
+                layer.digest
+            ));
+        }
+        Ok(layer.digest.clone())
+    }
+
+    fn manifest_error(&self, e: &OciDistributionError, arg: &str, at: &PullRef) -> String {
+        if let Some(fault) = find::<Fault>(e) {
+            return pull_text(arg, fault_error(fault, arg, &self.origin, &at.to_string()));
+        }
+        if find::<http_body_util::LengthLimitError>(e).is_some() {
+            return pull_text(
+                arg,
+                fault_error(&Fault::ManifestTooLarge, arg, &self.origin, ""),
+            );
+        }
+        match find::<DigestError>(e) {
+            Some(DigestError::VerificationError { expected, actual }) => {
+                format!("{arg}: the manifest has digest {actual}; the reference says {expected}")
+            }
+            Some(other) => {
+                format!(
+                    "{arg}: the server's Docker-Content-Digest for {at} does not parse: {other}"
+                )
+            }
+            None => match e {
+                OciDistributionError::RequestError(_) | OciDistributionError::TransportError(_) => {
+                    format!("{arg}: the download broke off: {}", chain(e))
+                }
+                _ => format!("{arg}: {}", chain(e)),
+            },
+        }
+    }
+}
+
+/// `sha256:` and the hex of `hasher`'s digest.
+fn hex_digest(hasher: Sha256) -> String {
+    let mut out = String::from("sha256:");
+    for b in hasher.finalize() {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+/// A fetch's part file, `<dir>/.<hex>.<pid>.<n>.part`, removed when
+/// dropped unless kept.
+struct Part {
+    path: PathBuf,
+    /// Set once the file was renamed to the entry.
+    kept: bool,
+}
+
+impl Part {
+    fn new(dir: &Path, digest: &str) -> Part {
+        static N: AtomicU64 = AtomicU64::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
+        Part {
+            path: dir.join(format!(".{hex}.{}.{n}.part", std::process::id())),
+            kept: false,
+        }
+    }
+}
+
+impl Drop for Part {
+    fn drop(&mut self) {
+        if !self.kept {
+            let _ = std::fs::remove_file(&self.path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `markup/testdata/gooey-sources.json`: each source and its reason.
+    fn cases() -> Vec<(String, String)> {
+        let text = include_str!("../../../../markup/testdata/gooey-sources.json");
+        let cases: Vec<serde_json::Value> = serde_json::from_str(text).unwrap();
+        cases
+            .iter()
+            .map(|c| {
+                (
+                    c["source"].as_str().unwrap().to_string(),
+                    c["reason"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn source_urls_agree_with_markup() {
+        for (source, reason) in cases() {
+            assert_eq!(
+                SourceUrl::parse(&source).is_some(),
+                reason.is_empty(),
+                "{source}"
+            );
+            match check_source(&source) {
+                Ok(url) => assert_eq!(
+                    SourceUrl::parse(&url.source()),
+                    Some(url.clone()),
+                    "{source}"
+                ),
+                Err(got) => assert_eq!(got, reason, "{source}"),
+            }
+        }
+    }
+
+    #[test]
+    fn registry_brackets_an_ipv6_host() {
+        let url = SourceUrl::parse("gooey://[::1]:5000/a").unwrap();
+        assert_eq!(url.host, "::1");
+        assert_eq!(url.registry(), "[::1]:5000");
+        assert_eq!(url.source(), "gooey://[::1]:5000/a");
+    }
+
+    fn url(registry: &str) -> SourceUrl {
+        SourceUrl::parse(&format!("gooey://{registry}/a")).unwrap()
+    }
+
+    #[test]
+    fn allows_http_for_loopback_and_listed_hosts() {
+        for host in ["localhost", "127.0.0.1", "127.9.9.9", "[::1]"] {
+            assert!(allows_http(&url(host), &[]), "{host}");
+        }
+        for host in [
+            "[::ffff:127.0.0.1]",
+            "[0:0:0:0:0:0:0:1]",
+            "10.0.0.1",
+            "reg.lan",
+        ] {
+            assert!(!allows_http(&url(host), &[]), "{host}");
+        }
+        let listed = |entry: &str| allows_http(&url("reg.lan:5000"), &[entry.to_string()]);
+        assert!(listed("reg.lan"));
+        assert!(listed("reg.lan:5000"));
+        assert!(!listed("reg.lan:5001"));
+        assert!(allows_http(&url("[fe80::1]:7"), &["[fe80::1]".to_string()]));
+    }
+
+    #[test]
+    fn insecure_from_env_parses_the_list() {
+        assert_eq!(
+            insecure_from_env(Some(" A.lan , b.lan:5000,,[::1]:7 ")),
+            vec!["a.lan", "b.lan:5000", "[::1]:7"]
+        );
+        assert!(insecure_from_env(None).is_empty());
+    }
+
+    #[test]
+    fn pull_references_parse() {
+        assert_eq!(
+            parse_pull("gooey://h/a:v1"),
+            Some((url("h"), PullRef::Tag("v1".into())))
+        );
+        let digest = format!("sha256:{}", "a".repeat(64));
+        assert_eq!(
+            parse_pull(&format!("gooey://h:5/a/b@{digest}")),
+            Some((
+                SourceUrl {
+                    host: "h".into(),
+                    port: Some(5),
+                    name: "a/b".into(),
+                },
+                PullRef::Digest(digest)
+            ))
+        );
+        for bad in [
+            "gooey://h/a".to_string(),
+            "gooey://h/a:".to_string(),
+            "gooey://h/a:-x".to_string(),
+            format!("gooey://h/a@sha512:{}", "a".repeat(128)),
+        ] {
+            assert_eq!(parse_pull(&bad), None, "{bad}");
+        }
+    }
+
+    fn holds(source: &str, target: &str) -> bool {
+        let url = SourceUrl::parse(source).unwrap();
+        let origin = Origin::new(&url, &url.registry(), allows_http(&url, &[]));
+        origin.holds(&reqwest::Url::parse(target).unwrap())
+    }
+
+    #[test]
+    fn same_origin_fills_default_ports() {
+        assert!(holds("gooey://h:443/a", "https://h/x"));
+        assert!(!holds("gooey://h/a", "https://h:8443/x"));
+        assert!(holds("gooey://[::1]:5000/a", "http://[::1]:5000/x"));
+        assert!(!holds("gooey://[::1]:5000/a", "https://[::1]:5000/x"));
+    }
+
+    #[test]
+    fn a_fault_is_found_inside_an_io_error() {
+        let io = std::io::Error::other(BoxError::from(Fault::TooManyRedirects));
+        let oci = OciDistributionError::TransportError(Box::new(io));
+        assert!(matches!(find::<Fault>(&oci), Some(Fault::TooManyRedirects)));
     }
 }
