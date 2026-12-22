@@ -122,9 +122,9 @@ The spec's surfaces were revised once more, as one change (with a follow-up afte
 **Task 1 (player, Go).** Files: `hosts/player/view/{view.go,view_test.go}`, `hosts/player/wit/exports/export_wasi_cli_run/run.go`, `hosts/web/fixtures/*.tree.json`, the view tests in `hosts/rust/gooey-host/tests/player.rs`.
 
 - `rev` is 1 on the first message; `cols` and `rows` come from `COLUMNS` and `LINES`; `title` is the base name (Surface 2).
-- A `choice` node's `hints.spans`, `[[x, w], …]` in cells, from the App's drawing, one per option (Surface 2). Test `TestChoiceSpansAreCells`, with an option that holds a wide character.
-- A `field` with `hints.kind` `"password"` is masked, rune for rune, with the caret and selection kept (Surface 2). Test `TestPasswordValueIsMasked` with a test component that reports that kind.
-- View mode: arguments `[_, "--view", "/<name>"]`; exit 0 after `close` or the App's quit; exit 1 with the reason on stderr when the document fails to load (Surface 1). Test `TestLoadFailureExitsOne`.
+- A `choice` node's `hints.spans`, `[[x, w], …]` in cells, from the App's drawing, one per option (Surface 2). (done, tested in `hosts/player/view`).
+- A `field` with `hints.kind` `"password"` is masked, rune for rune, with the caret and selection kept (Surface 2). (done, tested in `hosts/player/view`).
+- View mode: arguments `[_, "--view", "/<name>"]`; exit 0 after `close` or the App's quit; exit 1 with the reason on stderr when the document fails to load (Surface 1). (done, tested in `hosts/player/view`).
 - The Rust view tests give the player exactly `COLUMNS=120`, `LINES=40`, `TERM=xterm-256color`, `COLORTERM=truecolor` (Surface 4).
 - Regenerate the tree fixtures.
 
