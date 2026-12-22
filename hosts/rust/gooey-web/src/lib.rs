@@ -3,14 +3,25 @@
 //! the window draws the running app's `gooey.view.v0` tree and sends its
 //! input back (`docs/specs/2026-12-21-gooey-web-engine.md`, Surfaces 2
 //! to 4).
-//!
-//! [`run`] returns an error "not built yet" until the window is.
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use gooey_host::View;
-use wasmtime::{Result, bail};
+use wasmtime::Result;
+
+#[cfg(any(
+    target_os = "linux",
+    target_os = "dragonfly",
+    target_os = "freebsd",
+    target_os = "netbsd",
+    target_os = "openbsd",
+))]
+mod display;
+mod ipc;
+mod script;
+mod view;
+mod window;
 
 /// What the event loop shows.
 pub struct Gui {
@@ -22,6 +33,10 @@ pub struct Gui {
     /// Some: show the picker with these engines first. None: open the
     /// window at once.
     pub picker: Option<Vec<Engine>>,
+    /// Some: skip the picker and act as if this was picked, once the file is
+    /// known (the remembered engine; on macOS the file arrives as an event).
+    /// `picker` is ignored then.
+    pub preset: Option<Pick>,
 }
 
 /// Runs the process's one event loop. After a pick, `on_pick` runs on the
@@ -29,13 +44,31 @@ pub struct Gui {
 /// (the caller launched a console). The window runs `play` on its own
 /// thread with a View wired to the page. Returns the exit code: the
 /// player's, 0 after a console launch, 1 on a cancel.
+///
+/// Closing the window sends the player `{"close":{}}` and waits two
+/// seconds for it at most; then `run` returns 0 and leaves the player's
+/// thread to the process's exit. A `play` error stays on the page until
+/// the window closes, and gives 1; it also goes to stderr. A closed
+/// picker is a cancel.
+///
+/// An error is for the caller to report and exit 2 with: no desktop (it
+/// names `--engine console`), no document within five seconds of a
+/// `file: None` start, a window or webview that does not start, or
+/// `on_pick`'s own error.
 pub fn run(
     gui: Gui,
     on_pick: impl FnMut(&Path, &Pick) -> Result<bool> + 'static,
     play: impl Fn(&Path, Arc<dyn View>) -> Result<i32> + Send + Sync + 'static,
 ) -> Result<i32> {
-    let _ = (gui, on_pick, play);
-    bail!("the Web engine's window and picker are not built yet")
+    #[cfg(any(
+        target_os = "linux",
+        target_os = "dragonfly",
+        target_os = "freebsd",
+        target_os = "netbsd",
+        target_os = "openbsd",
+    ))]
+    display::check(|name| std::env::var_os(name))?;
+    window::run(gui, on_pick, play)
 }
 
 /// An engine the picker offers.
