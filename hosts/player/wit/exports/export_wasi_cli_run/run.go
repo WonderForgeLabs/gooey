@@ -16,6 +16,7 @@ import (
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/host"
 	"github.com/WonderForgeLabs/gooey/hosts/player/load"
+	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
 	process "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_process"
 	witTypes "go.bytecodealliance.org/pkg/wit/types"
 )
@@ -32,7 +33,9 @@ const usage = "usage: player [--check | --snapshot COLSxROWS] /<file>"
 // gooey:host/packs (witHost).
 func Run() witTypes.Result[witTypes.Unit, witTypes.Unit] {
 	if err := run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "gooey:", err)
+		// Escaped: the error can carry a pack's or the host's text, and
+		// stderr is a terminal the renderer does not stand in front of.
+		fmt.Fprintln(os.Stderr, "gooey:", packs.EscapeControls(err.Error()))
 		return witTypes.Err[witTypes.Unit, witTypes.Unit](witTypes.Unit{})
 	}
 	return witTypes.Ok[witTypes.Unit, witTypes.Unit](witTypes.Unit{})

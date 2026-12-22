@@ -328,8 +328,8 @@ func TestAnInvalidUTF8ArgumentIsSentAsValidText(t *testing.T) {
 	if len(h.calls) == 0 {
 		t.Fatal("no Call reached the host")
 	}
-	if got := h.calls[0].args[0].Text; got != "a�b" {
-		t.Fatalf("Call got %q, want %q", got, "a�b")
+	if got := h.calls[0].args[0].Text; got != "a\uFFFDb" {
+		t.Fatalf("Call got %q, want %q", got, "a\uFFFDb")
 	}
 }
 
@@ -412,4 +412,120 @@ func TestAnEventSiteOfAValueFunctionIsALoadError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("Build = %v, want an error containing %q", err, want)
 	}
+}
+
+// Ruling 10: both providers are registered whatever positions the pack
+// lists, so a site in the other position gets the player's message, not
+// markup's "no registered provider".
+func TestASinglePositionPackGetsThePlayersMessage(t *testing.T) {
+	cases := []struct {
+		name, body, want string
+		fns              []packs.Function
+	}{
+		{"an event site of a value-only pack",
+			`<Button Content="go" Click="{{fx:Echo .A | into .Out}}"/>`,
+			`Echo is a value function of package "acme:a": write {{fx:Echo …}} where a binding goes`,
+			[]packs.Function{{Name: "Echo", Positions: packs.ValuePosition}}},
+		{"a value site of an event-only pack",
+			"<Text>{{fx:Shout `x`}}</Text>",
+			`{{fx:Shout …}} is in a value position, but Shout is an event function of package "acme:a": invoke it from an event attribute`,
+			[]packs.Function{{Name: "Shout", Positions: packs.EventPosition}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			mustRegister(t, &fakeHost{load: func(string, string, string) ([]packs.Function, error) { return c.fns, nil }})
+			_, err := build(t, c.body, map[string]any{"A": prop.NewSource(""), "Out": prop.NewSource("")})
+			if err == nil || !strings.Contains(err.Error(), c.want) {
+				t.Fatalf("Build = %v, want an error containing %q", err, c.want)
+			}
+		})
+	}
+}
+
+func TestAnUnlistedFunctionReachesCheck(t *testing.T) {
+	const unknown = `unknown function "Nope"; fx provides: Echo`
+	for name, body := range map[string]string{
+		"value site": "<Text>{{fx:Nope}}</Text>",
+		"event site": `<Button Content="go" Click="{{fx:Nope | into .Out}}"/>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := &fakeHost{
+				load: func(string, string, string) ([]packs.Function, error) {
+					return []packs.Function{{Name: "Echo", Positions: packs.ValuePosition}}, nil
+				},
+				check: func(_, fn string, _ []packs.Shape) error {
+					return &packs.Failure{Kind: packs.FailPack, Message: `unknown function "` + fn + `"; fx provides: Echo`}
+				},
+			}
+			mustRegister(t, h)
+			_, err := build(t, body, map[string]any{"Out": prop.NewSource("")})
+			if err == nil || !strings.Contains(err.Error(), unknown) {
+				t.Fatalf("Build = %v, want an error containing %q", err, unknown)
+			}
+			if len(h.checks) != 1 || h.checks[0].fn != "Nope" {
+				t.Fatalf("Check calls = %v, want one for Nope", h.checks)
+			}
+		})
+	}
+}
+
+func TestRegisterForgetsTheLastRegistersProviders(t *testing.T) {
+	mustRegister(t, &fakeHost{})
+	if _, err := register(t, &fakeHost{}, "."); err != nil {
+		t.Fatal(err)
+	}
+	if slices.Contains(markup.RegisteredValues(), "acme:a") || slices.Contains(markup.RegisteredHandlers(), "acme:a") {
+		t.Fatal("acme:a still has a provider after a Register that does not declare it")
+	}
+}
+
+// The text from a pack or the host that the player writes outside the
+// renderer (load errors, its stderr) carries no terminal control.
+const hostile = "a\x1bb\x07c\u009bd\x7fe"
+const escaped = `a\x1bb\x07c\u009bd\x7fe`
+
+func TestEscapeControlsWritesEachControlAsAnEscape(t *testing.T) {
+	if got := packs.EscapeControls(hostile); got != escaped {
+		t.Fatalf("EscapeControls(%q) = %q, want %q", hostile, got, escaped)
+	}
+	if got := packs.EscapeControls("héllo 日本 �"); got != "héllo 日本 �" {
+		t.Fatalf("EscapeControls changed text with no control: %q", got)
+	}
+}
+
+func TestPackAndHostTextIsEscapedInMessages(t *testing.T) {
+	t.Run("a load error", func(t *testing.T) {
+		h := &fakeHost{load: func(string, string, string) ([]packs.Function, error) {
+			return nil, &packs.LoadError{Kind: packs.LoadInvalid, Message: hostile}
+		}}
+		_, err := register(t, h, ".", wasm("acme:a", "a.wasm", digestA))
+		if want := `package "acme:a" (a.wasm): ` + escaped; err == nil || err.Error() != want {
+			t.Fatalf("Register = %v, want %q", err, want)
+		}
+	})
+	t.Run("a LoadError", func(t *testing.T) {
+		e := &packs.LoadError{Kind: packs.LoadTrapped, Message: hostile}
+		if want := "the pack trapped while starting: " + escaped; e.Error() != want {
+			t.Fatalf("Error() = %q, want %q", e.Error(), want)
+		}
+		d := &packs.LoadError{Kind: packs.LoadDigestMismatch, Declared: hostile, Actual: hostile}
+		if want := "has digest " + escaped + "; the document says " + escaped; d.Error() != want {
+			t.Fatalf("Error() = %q, want %q", d.Error(), want)
+		}
+	})
+	t.Run("a check failure", func(t *testing.T) {
+		mustRegister(t, &fakeHost{check: func(string, string, []packs.Shape) error {
+			return &packs.Failure{Kind: packs.FailPack, Message: hostile}
+		}})
+		_, err := build(t, "<Text>{{fx:Echo `x`}}</Text>", nil)
+		if want := "markup: {{fx:Echo …}}: " + escaped; err == nil || err.Error() != want {
+			t.Fatalf("Build = %v, want %q", err, want)
+		}
+	})
+	t.Run("a call failure", func(t *testing.T) {
+		f := &packs.Failure{Kind: packs.FailTrapped, Message: hostile}
+		if want := "the pack trapped: " + escaped; f.Error() != want {
+			t.Fatalf("Error() = %q, want %q", f.Error(), want)
+		}
+	})
 }

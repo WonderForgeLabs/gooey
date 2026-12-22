@@ -20,22 +20,18 @@ type provider struct {
 	fns map[string]Position
 }
 
-// registerProviders registers id's value provider when any function
-// lists the value position, and its handler provider when any lists the
-// event position.
+// registerProviders registers id's value provider and its handler
+// provider, whatever positions its functions list (Ruling 10), so a site
+// in either position reaches the pack's own rules: a function listed
+// only for the other position gets the player's message, and an unlisted
+// one goes to the host's check.
 func registerProviders(h Host, id string, fns []Function) {
 	p := &provider{h: h, id: id, fns: make(map[string]Position, len(fns))}
-	var all Position
 	for _, f := range fns {
 		p.fns[f.Name] = f.Positions
-		all |= f.Positions
 	}
-	if all&ValuePosition != 0 {
-		markup.RegisterValues(id, p)
-	}
-	if all&EventPosition != 0 {
-		markup.RegisterHandlers(id, p)
-	}
+	markup.RegisterValues(id, p)
+	markup.RegisterHandlers(id, p)
 	registered[id] = true
 }
 
@@ -89,7 +85,7 @@ func (p *provider) check(c *markup.Call) error {
 			return fmt.Errorf(`package "%s": %s`, p.id, f.Error())
 		}
 	}
-	return err
+	return errors.New(EscapeControls(err.Error()))
 }
 
 // call reads every argument as text, valid UTF-8, calls the host, and
@@ -97,7 +93,7 @@ func (p *provider) check(c *markup.Call) error {
 func (p *provider) call(c *markup.Call) string {
 	args := make([]Value, len(c.Args))
 	for i, a := range c.Args {
-		args[i] = Value{Kind: KindText, Text: strings.ToValidUTF8(a.String(), "�")}
+		args[i] = Value{Kind: KindText, Text: strings.ToValidUTF8(a.String(), "\uFFFD")}
 	}
 	v, err := p.h.Call(p.id, c.Fn, args)
 	switch {

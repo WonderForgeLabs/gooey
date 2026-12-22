@@ -11,6 +11,8 @@ import (
 	"fmt"
 	"path"
 	"slices"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/WonderForgeLabs/gooey/markup"
 )
@@ -89,8 +91,14 @@ type Failure struct {
 	Message string
 }
 
-// Error is the spec's §4 call-time message for the failure.
+// Error is the spec's §4 call-time message for the failure, with every
+// control character in the pack's or host's text escaped
+// (EscapeControls).
 func (f *Failure) Error() string {
+	return EscapeControls(f.message())
+}
+
+func (f *Failure) message() string {
 	switch f.Kind {
 	case FailTrapped:
 		return "the pack trapped: " + f.Message
@@ -130,8 +138,13 @@ type LoadError struct {
 // (`package "<id>" (<Source>): <message>`), less its source. For
 // LoadDigestMismatch and LoadForbiddenImport, whose <message> opens with
 // "<source> ", it is the text that follows that; for every other kind it
-// is the whole <message>. Register composes the full error.
+// is the whole <message>. Register composes the full error. Every
+// control character in the host's text is escaped (EscapeControls).
 func (e *LoadError) Error() string {
+	return EscapeControls(e.message())
+}
+
+func (e *LoadError) message() string {
 	switch e.Kind {
 	case LoadDigestMismatch:
 		return "has digest " + e.Actual + "; the document says " + e.Declared
@@ -168,7 +181,9 @@ var (
 	registered = map[string]bool{}
 )
 
-// Register refuses, before any Load, a wasm entry whose Id has a
+// Register first removes the providers the last Register registered
+// (Forget), so the registries hold only the natives when it refuses,
+// before any Load, a wasm entry whose Id has a
 // provider in either registry (Ruling 2) or that this run loaded with
 // another Source or Digest (Ruling 6). It then loads each wasm entry
 // through h with source path.Join(dir, Source), reusing the functions of
@@ -179,6 +194,7 @@ var (
 //
 // h must be comparable: it keys the run's record.
 func Register(h Host, dir string, decls []markup.PackageDecl) (map[string]markup.PackageDecl, error) {
+	Forget()
 	if h == nil {
 		return map[string]markup.PackageDecl{}, nil
 	}
@@ -187,7 +203,7 @@ func Register(h Host, dir string, decls []markup.PackageDecl) (map[string]markup
 		if d.Mode != "wasm" {
 			continue
 		}
-		if !registered[d.ID] && (slices.Contains(markup.RegisteredValues(), d.ID) || slices.Contains(markup.RegisteredHandlers(), d.ID)) {
+		if slices.Contains(markup.RegisteredValues(), d.ID) || slices.Contains(markup.RegisteredHandlers(), d.ID) {
 			return nil, fmt.Errorf(`<Package Id="%s" Mode="wasm">: "%s" is a native package of this host; a WASM package needs an Id of its own`, d.ID, d.ID)
 		}
 		if prev, ok := run[d.ID]; ok && (prev.decl.Source != d.Source || prev.decl.Digest != d.Digest) {
@@ -229,8 +245,35 @@ func loadError(d markup.PackageDecl, source string, err error) error {
 	if le, ok := errors.AsType[*LoadError](err); ok && (le.Kind == LoadDigestMismatch || le.Kind == LoadForbiddenImport) {
 		msg = source + " " + msg
 	}
-	return fmt.Errorf(`package "%s" (%s): %s`, d.ID, d.Source, msg)
+	return errors.New(EscapeControls(fmt.Sprintf(`package "%s" (%s): %s`, d.ID, d.Source, msg)))
 }
+
+// EscapeControls writes each C0 control and DEL in s as \xNN and each
+// C1 control as \u00NN, so text from a pack or the host puts no
+// terminal control on a screen it reaches outside the renderer (a load
+// error, the player's stderr). Escaping twice changes nothing more.
+func EscapeControls(s string) string {
+	if !strings.ContainsFunc(s, isControl) {
+		return s
+	}
+	var b strings.Builder
+	for i := 0; i < len(s); {
+		// An invalid byte decodes as one byte and is copied as it was.
+		r, n := utf8.DecodeRuneInString(s[i:])
+		switch {
+		case r < 0x20 || r == 0x7f:
+			fmt.Fprintf(&b, `\x%02x`, r)
+		case r >= 0x80 && r <= 0x9f:
+			fmt.Fprintf(&b, `\u%04x`, r)
+		default:
+			b.WriteString(s[i : i+n])
+		}
+		i += n
+	}
+	return b.String()
+}
+
+func isControl(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) }
 
 // Forget removes every markup provider Register registered. The run's
 // record of loaded packages stays, because the host still holds them:
