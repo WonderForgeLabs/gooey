@@ -62,6 +62,7 @@ hosts/packs/target/
 /05-usercontrols
 /06-custom-components
 /07-app-chrome
+/10-resources-and-styles
 /11-semantic-tree
 /apps/dynamic-activities/dynamic-activities
 /apps/gitui/gitui
@@ -85,6 +86,7 @@ hosts/packs/target/
 /handlers/temporal/visibilityworker
 /handlers/temporal/wizardui
 /handlers/temporal/wizardworker
+/hosts/registry/gooey-registry
 /howto-custom-draw
 /howto-forms
 /howto-handlers

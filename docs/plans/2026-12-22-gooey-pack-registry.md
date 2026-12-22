@@ -30,7 +30,6 @@ Inputs the spec implies and no test above them pins, most likely to bite first. 
 
 ### Review Focus rows: Task 1
 
-<!-- spec-tests: planned -->
 
 - A publisher runs `oras push` while `gooey-registry` serves: the new tag and its blobs answer at once, with no restart: `registry.TestAPushShowsUpWithoutARestart`.
 
@@ -125,7 +124,6 @@ Order: Task 0 first; Tasks 1–5 in parallel (disjoint files); Task 6 last. Task
 
 ### Task 1: The Go registry handler and `gooey-registry`
 
-<!-- spec-tests: planned -->
 
 **Files:**
 - Modify (replace the stub): `hosts/registry/registry.go`

@@ -1,0 +1,78 @@
+// Command gooey-registry serves a directory of Gooey pack layouts over
+// the read-only OCI distribution API (registry.Handler,
+// docs/specs/2026-12-22-gooey-pack-registry.md "The server (Go)"):
+//
+//	gooey-registry [-addr ADDR] ROOT
+//
+// ROOT holds one OCI image layout per name, as
+// `oras push --oci-layout ROOT/<name>:<tag> pack.wasm:application/vnd.gooey.pack.v1+wasm`
+// writes it. ADDR defaults to 127.0.0.1:5000. It runs until SIGINT or
+// SIGTERM.
+package main
+
+import (
+	"context"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"github.com/WonderForgeLabs/gooey/hosts/registry"
+)
+
+func main() {
+	addr := flag.String("addr", "127.0.0.1:5000", "the address to listen on")
+	flag.Usage = func() {
+		fmt.Fprintln(flag.CommandLine.Output(), "usage: gooey-registry [-addr ADDR] ROOT")
+		flag.PrintDefaults()
+	}
+	flag.Parse()
+	if flag.NArg() != 1 {
+		flag.Usage()
+		os.Exit(2)
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	if err := serve(ctx, *addr, flag.Arg(0), os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "gooey-registry:", err)
+		os.Exit(1)
+	}
+}
+
+// serve listens on addr, writes the line Task 5's cross-check script
+// reads (`gooey-registry: serving <root> on http://<addr>/v2/`), and
+// serves registry.Handler(root) until ctx ends; then it returns nil.
+// The handler is the server's whole handler: it answers every path
+// that is not under /v2/ with 404 itself, and an http.ServeMux in front
+// of it would redirect a name holding ".." to its cleaned form instead
+// of letting the handler refuse it.
+func serve(ctx context.Context, addr, root string, stderr io.Writer) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	srv := &http.Server{Handler: registry.Handler(root), ReadHeaderTimeout: 10 * time.Second}
+	fmt.Fprintf(stderr, "gooey-registry: serving %s on http://%s/v2/\n", root, ln.Addr())
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(ln) }()
+	select {
+	case err := <-served:
+		return err
+	case <-ctx.Done():
+	}
+	shutdown, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(shutdown); err != nil {
+		srv.Close()
+	}
+	if err := <-served; !errors.Is(err, http.ErrServerClosed) {
+		return err
+	}
+	return nil
+}
