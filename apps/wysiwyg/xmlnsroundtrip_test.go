@@ -615,7 +615,7 @@ func TestAnAmpersandInAnAttributeSurvivesASave(t *testing.T) {
 	// REOPENED FROM DISK, so what is pinned is the FILE and not the
 	// in-memory source. The open above already catches the emitter —
 	// ed.rebuild serialises the model and builds THAT, so an unescaped
-	// `&` reports "markup: no root element" before any save — and this
+	// `&` is a syntax error naming its line before any save — and this
 	// arm is what says the bytes on disk are loadable by anything else.
 	ed.openWorkspaceFile("amp.gooey")
 	if got := ed.status.Get(); !strings.HasPrefix(got, "✓") {
