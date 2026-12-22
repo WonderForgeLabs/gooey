@@ -32,8 +32,8 @@ wasmtime = "52"
 wasmtime-wasi = "52"
 # Registration (registry keys; RegCreateKeyExW takes Win32_Security's
 # SECURITY_ATTRIBUTES, SHChangeNotify), the console launcher
-# (CREATE_NEW_CONSOLE), and freeing Explorer's console (FreeConsole,
-# GetConsoleProcessList).
+# (CREATE_NEW_CONSOLE), freeing Explorer's console (FreeConsole,
+# GetConsoleProcessList), and the errors shown after that (MessageBoxW).
 windows-sys = { version = "0.101", features = [
   "Win32_Foundation",
   "Win32_Security",
@@ -41,5 +41,9 @@ windows-sys = { version = "0.101", features = [
   "Win32_System_Registry",
   "Win32_System_Threading",
   "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 wry = "0.58"
+# gooey-web's desktop tests close their window as a window manager would
+# (a WM_DELETE_WINDOW ClientMessage), with no one at the screen.
+x11rb = "0.14"
