@@ -53,5 +53,7 @@
   {"source": "gooey://h/a/../b", "reason": "repository \"a/../b\" is not lowercase segments of letters and digits joined by \"/\", with \".\", \"_\" or \"-\" inside a segment"},
   {"source": "gooey://h/a__b", "reason": "repository \"a__b\" is not lowercase segments of letters and digits joined by \"/\", with \".\", \"_\" or \"-\" inside a segment"},
   {"source": "gooey://h.0x/a", "reason": "host \"h.0x\" is not a lowercase DNS name or an IP address"},
-  {"source": "gooey://[FE80::1]/a", "reason": ""}
+  {"source": "gooey://[FE80::1]/a", "reason": ""},
+  {"source": "gooey://[::ffff:127.0.0.1]/a", "reason": ""},
+  {"source": "gooey://[0:0:0:0:0:0:0:1]/a", "reason": ""}
 ]
