@@ -50,3 +50,17 @@ fn the_test_registry_serves_its_routes() {
         "an unknown path: {missing:?}"
     );
 }
+
+#[test]
+fn the_test_registry_listens_on_loopback_only() {
+    let err = TestRegistry::start_on("0.0.0.0:0", Vec::new())
+        .err()
+        .expect("a server on 0.0.0.0 is refused");
+    assert_eq!(err.kind(), std::io::ErrorKind::InvalidInput, "{err}");
+
+    let server = TestRegistry::start_on("[::1]:0", Vec::new());
+    if let Err(e) = &server {
+        // A host with IPv6 off cannot bind ::1; that says nothing of the check.
+        assert_eq!(e.kind(), std::io::ErrorKind::AddrNotAvailable, "{e}");
+    }
+}

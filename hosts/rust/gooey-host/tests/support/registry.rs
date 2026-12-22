@@ -110,11 +110,18 @@ impl TestRegistry {
     }
 
     /// Serves `routes` on `addr`. A route's path is the whole request
-    /// target; the first route with it answers.
+    /// target; the first route with it answers. An address that is not
+    /// loopback is an `InvalidInput` error, so no test serves the network.
     pub fn start_on(addr: &str, routes: Vec<(String, Reply)>) -> std::io::Result<TestRegistry> {
         let listener = TcpListener::bind(addr)?;
-        listener.set_nonblocking(true)?;
         let addr = listener.local_addr()?;
+        if !addr.ip().is_loopback() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("the test registry listens on loopback only, not {addr}"),
+            ));
+        }
+        listener.set_nonblocking(true)?;
         let seen = Arc::new(Mutex::new(Vec::new()));
         let stop = Arc::new(AtomicBool::new(false));
         let routes = Arc::new(routes);

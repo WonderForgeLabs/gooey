@@ -552,7 +552,17 @@ the first `/`, the path the rest):
    name (labels `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?` joined by `.`, at
    most 253 bytes) or, bracketed, an IPv6 address with no zone:
    `host "<host>" is not a lowercase DNS name or an IP address`, quoting
-   the host as written, brackets included.
+   the host as written, brackets included. Two more hosts are bad, with
+   the same reason (rulings of 2026-12-22,
+   docs/specs/2026-12-22-gooey-pack-registry.md):
+   - A bracketed host followed by anything but nothing or a `:`
+     (`gooey://[::1]x/a`, `gooey://[::1]]/a`); the quoted host is then
+     the whole authority (Ruling 5).
+   - A host a URL parser reads as IPv4, its last label all digits or
+     `0x` and hex digits, that is not a canonical dotted quad: four
+     labels, each `0` or a number from 1 to 255 with no leading zero.
+     So `127.1`, `0x7f.1`, `2130706433`, `127.0.0.01` and `h.0x1` are
+     bad, and `127.0.0.1` is good (Ruling 6).
 3. A `:` after the host whose port is not `[1-9][0-9]{0,4}` up to 65535:
    `port "<port>" is not a number from 1 to 65535`.
 4. An `@` or `:` in the path:
