@@ -44,3 +44,6 @@ windows-sys = { version = "0.101", features = [
   "Win32_UI_WindowsAndMessaging",
 ] }
 wry = "0.58"
+# gooey-web's desktop tests close their window as a window manager would
+# (a WM_DELETE_WINDOW ClientMessage), with no one at the screen.
+x11rb = "0.14"

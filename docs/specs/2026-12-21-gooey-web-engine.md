@@ -1,7 +1,7 @@
 # The runner's Web engine, picker and file registration: the surfaces
 
 Status: design, 2026-12-21. It refines `docs/specs/2026-12-21-gooey-runner-design.md`
-(PR #651) §2, §4.4, §6 and §9 steps 4, 5 and 7 for one milestone: a `.gooey`
+(PR #651) §2, §4.3, §4.4, §4.5, §6 and §9 steps 4, 5 and 7 for one milestone: a `.gooey`
 document opens in a desktop window, a double-click shows the engine picker,
 and `gooey register` makes the runner the handler for `.gooey` files on
 Linux, Windows and macOS. This document fixes the surfaces between the parts, so
@@ -205,7 +205,8 @@ design §5, and its values reach the page):
   no inline event handler and no inserted script runs, and the policy holds
   even where a WebKit does not enforce a header on a custom-scheme document
   (unmeasured). Scripts the host runs with `evaluate_script` are not
-  subject to the page's policy.
+  blocked by its `script-src`; what they fetch is still bound by the
+  policy.
 - A navigation is allowed only when its URL's scheme and authority are
   exactly the page's (`gooey` and `localhost`; on Windows `http` and
   `gooey.localhost`); every other is refused. A new-window request is
@@ -270,7 +271,15 @@ pub view: Option<Arc<dyn View>>,  // None: attached() is false
 // terminal:
 pub fn no_input() -> AsyncStdinStream;                      // never yields, never ends
 pub fn no_output() -> Box<dyn StdoutStream + Sync>;         // a sink
+pub fn stderr_with_tail(limit: usize) -> (Box<dyn StdoutStream + Sync>, Tail);
+#[derive(Clone)] pub struct Tail { … }                       // a clone reads the same bytes
+impl Tail { pub fn contents(&self) -> Vec<u8>; }             // the last `limit` bytes, oldest first
 ```
+
+`stderr_with_tail` is a stderr for a player whose errors the user reads
+in a window: every write goes to this process's stderr as it arrives, and
+the last `limit` bytes are kept. `Tail::contents` returns the raw bytes; a
+caller that shows them decodes them lossily.
 
 A player driven by a view gets `no_input()` and `no_output()`: an
 inherited stdin is at end of file from a desktop launch (which ends the
@@ -324,13 +333,15 @@ a run meets it:
   thread runs, so `run` does it first.
 - **The window.** There is one window. It opens when the first stage that
   shows something starts, and later stages reuse it.
-- **Waiting for the document** (`file: None`, macOS). The first document
-  of the first `Event::Opened` is the document. Every document after it,
-  in the same event or a later one, starts `current_exe() --picker <file>`
-  as a new process, and this run carries on. No document within five
-  seconds: the window shows `window.gooey.error` with "Open a .gooey file
-  to run it, or run `gooey FILE.gooey` from a terminal.", and closing it
-  returns `Err(Usage(…))` with that message.
+- **Other documents (macOS).** Every document of every `Event::Opened`
+  that is not this run's own document starts `current_exe() --picker
+  <file>` as a new process, in every stage, the no-document error
+  included, and this run carries on. With `file: None`, the first document
+  of the first `Opened` is the run's own.
+- **Waiting for the document** (`file: None`, macOS). No document within
+  five seconds: the window shows `window.gooey.error` with "Open a .gooey
+  file to run it, or run `gooey FILE.gooey` from a terminal.", and closing
+  it returns `Err(Usage(…))` with that message.
 - **The picker** (`picker` Some, no `preset`). A pick of an offered engine
   calls `on_pick(file, &pick)` on the main thread. A cancel, or closing the
   picker, returns `Ok(1)`.
@@ -385,27 +396,31 @@ gooey --version
   When no document arrives, `run`'s window says so (above), and `gooey`
   exits 2 once it is closed.
 - On Windows, `gooey` started by Explorer (`--picker`) owns a console it
-  did not ask for; it releases it (`FreeConsole`) before the picker
-  shows, unless the console is shared with a shell
+  did not ask for; it releases it (`FreeConsole`) before it calls `run`,
+  unless the console is shared with a shell
   (`GetConsoleProcessList` names more than this process), and then sets
   its three standard handles to null (`SetStdHandle`), before it builds
   any `Command`. A child then gets no explicit `Stdio`: with all three
   handles null, std sets no `STARTF_USESTDHANDLES`, so a child started with
   `CREATE_NEW_CONSOLE` gets its new console's handles (an explicit
   `Stdio::null()` would give it `NUL`). Writes to a null standard handle go
-  nowhere. From that point `gooey` shows each error it would print to
-  stderr, an `Err` that `run` returns among them, with `MessageBoxW`
-  (`MB_OK | MB_ICONERROR`, caption `Gooey`).
+  nowhere. From that point `gooey` shows each error `gooey` itself prints,
+  an `Err` that `run` returns among them, with `MessageBoxW`
+  (`MB_OK | MB_ICONERROR`, caption `Gooey`); the player's forwarded stderr
+  goes to the null handle.
 - Every `--picker` path goes through `gooey_web::run`: the remembered
   engine, if there is one, as `preset` (with `always: false`, so it is not
   saved again); else the picker, whose `always` remembers the pick. A
   double-clicked document has no stderr anyone reads, so `run`'s window is
   where its errors show.
-- `gooey` makes `Gui.file` absolute before it calls `run`.
+- `gooey` makes `Gui.file` absolute without touching the file system
+  (`std::path::absolute`). A document that cannot be opened is an `Err`
+  from `play` or `on_pick`, shown in the window.
 - `gooey`'s `play` runs the player in view mode (Surface 1, with the
-  environment above, `processes: None`). The player's stderr goes to
-  `gooey`'s stderr as it arrives, and `gooey` keeps its last 16 KiB. A
-  non-zero exit is an `Err` whose message is that tail.
+  environment above, `processes: None`) with
+  `terminal::stderr_with_tail(16 * 1024)` as its stderr: the player's
+  stderr goes to `gooey`'s as it arrives, and a non-zero exit is an `Err`
+  whose message is the tail, decoded lossily.
 - `gooey` exits 2 for a `gooey_web::Usage` and for a mistake on its own
   command line, and 1 for any other error.
 - The page HTML is embedded with `include_str!(env!("GOOEY_WEB_PAGE"))`,
@@ -536,9 +551,12 @@ in its own process (GTK belongs to one thread), as
 `cargo test -p gooey-web --test window -- --ignored --exact NAME`, under
 `xvfb-run` and `dbus-run-session`, each with `timeout 60`, in a container
 started with `--shm-size=1g` (WebKitGTK needs more than Docker's 64 MB
-default) whose image has Xvfb, xauth and dbus. One of them checks that a
-page reaches nothing: its `fetch` and its `<img>` aimed at a loopback
-listener make no request there.
+default) whose image has Xvfb, xauth and dbus. The tests close their
+window unattended, as a window manager would: they find it by its title
+and send it a `WM_DELETE_WINDOW` `ClientMessage`, through `x11rb` (a
+Linux-only dev-dependency of `gooey-web`). One of them checks that a page
+reaches nothing: its `fetch` and its `<img>` aimed at a loopback listener
+make no request there.
 
 The Linux desktop build links WebKitGTK and GTK dynamically (runner design
 §3); the console-only build is the static one. A macOS binary links only

@@ -37,11 +37,13 @@ pub struct Gui {
 /// window; it opens when the first stage that shows something starts, and
 /// later stages reuse it.
 ///
-/// With `file: None` (macOS) the first document of the first
-/// `Event::Opened` is the document; every later one starts
-/// `current_exe() --picker <file>` as a new process. No document within
-/// five seconds is shown with `window.gooey.error`, and closing the window
-/// returns an `Err` carrying [`Usage`].
+/// On macOS, every document of every `Event::Opened` that is not this
+/// run's own document starts `current_exe() --picker <file>` as a new
+/// process, in every stage, the no-document error included. With
+/// `file: None`, the first document of the first `Opened` is the run's
+/// own; no document within five seconds is shown with
+/// `window.gooey.error`, and closing the window returns an `Err` carrying
+/// [`Usage`].
 ///
 /// With a picker, a pick of an offered engine calls `on_pick(file, &pick)`
 /// on the main thread; a cancel, or closing the picker, returns `Ok(1)`.
