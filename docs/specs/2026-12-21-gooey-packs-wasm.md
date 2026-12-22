@@ -453,7 +453,12 @@ reserved prefixes.
   lowercase hex digits.
 - A `wasm` entry's `Id` may not start with a reserved prefix,
   `gooey.dev/handlers/` or `wonderforge.io/gooey/` (Ruling 2's static
-  half; the dynamic half is in §6.2).
+  half; the dynamic half is in §6.2). The comparison is made after
+  folding case and removing one leading `<scheme>://`, so a lookalike
+  that would read as a trusted pack (`Gooey.dev/handlers/str`,
+  `https://gooey.dev/handlers/str`) is refused too (Ruling 8).
+- When one `<Package>` (or the block) has several faults, the error
+  reported is the first in §6.2's row order (Ruling 7).
 - A `native` entry names a package the host registered as a native
   provider, in either registry; with one, it changes nothing.
 - The check that an `Id` is named by an `xmlns:` reads the page only.
