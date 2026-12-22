@@ -483,21 +483,37 @@ struct Screen {
 }
 
 /// Runs the player on `/page.gooey` in `dir` on a 100x6 terminal. Once
-/// the terminal shows `first` it sends `keys`, again every 5 s until the
-/// terminal shows `last`, and then it quits with ctrl+c.
+/// the terminal shows `first` it sends `keys`, and once it shows `last`
+/// it quits with ctrl+c. It fails, with the terminal and stderr, when
+/// either never appears.
 #[cfg(unix)]
 fn run_page(wasm: &[u8], dir: &Path, first: &str, keys: &[u8], last: &str) -> Screen {
+    use std::sync::atomic::AtomicBool;
     use std::time::{Duration, Instant};
+
+    // The first frame is the readiness signal. A key sent earlier is not
+    // lost (the player reads it at its first poll), but a wait that gives
+    // up in silence sends the keys, and then ctrl+c, before the page is
+    // up, and judges a run that has not started. The first frame comes
+    // after wasmtime compiles the player component, and under the
+    // parallel suite that took more than two minutes (eight players at
+    // once on a 20-core machine, measured 2026-12-22).
+    const STARTUP: Duration = Duration::from_secs(600);
+    // After the first frame the keys' effect is a frame away.
+    const ACTED: Duration = Duration::from_secs(60);
 
     let screen = MemoryOutputPipe::new(1 << 20);
     let err = MemoryOutputPipe::new(1 << 16);
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let exited = AtomicBool::new(false);
     let shown = |s: &str| String::from_utf8_lossy(&screen.contents()).contains(s);
+    // Whether `s` appeared before `d` passed or the player exited.
     let wait_for = |s: &str, d: Duration| {
         let end = Instant::now() + d;
-        while !shown(s) && Instant::now() < end {
+        while !shown(s) && !exited.load(Ordering::SeqCst) && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));
         }
+        shown(s)
     };
     let opts = PlayerOptions {
         args: vec!["player".into(), "/page.gooey".into()],
@@ -512,31 +528,39 @@ fn run_page(wasm: &[u8], dir: &Path, first: &str, keys: &[u8], last: &str) -> Sc
         stdout: Some(Box::new(screen.clone())),
         stderr: Some(Box::new(err.clone())),
     };
-    let code = std::thread::scope(|s| {
+    let (code, waited) = std::thread::scope(|s| {
         // The thread owns `tx`, so its end is the end of input too.
-        s.spawn(move || {
-            let minute = Duration::from_secs(60);
-            wait_for(first, minute);
-            if !keys.is_empty() {
-                // Under load, keys sent as the first frame appears were
-                // seen to have no effect; keys the player did not act on
-                // are sent again.
-                let end = Instant::now() + minute;
-                while !shown(last) && Instant::now() < end {
-                    tx.send(keys.to_vec()).unwrap();
-                    wait_for(last, Duration::from_secs(5));
-                }
+        let waiter = s.spawn(move || {
+            if !wait_for(first, STARTUP) {
+                return Err(format!("{first:?} never appeared"));
             }
-            wait_for(last, minute);
-            tx.send(b"\x03".to_vec()).unwrap(); // ctrl+c quits
+            if !keys.is_empty() {
+                let _ = tx.send(keys.to_vec()); // the player may be gone
+            }
+            let acted = wait_for(last, ACTED);
+            let _ = tx.send(b"\x03".to_vec()); // ctrl+c quits
+            if acted {
+                Ok(())
+            } else {
+                Err(format!("{last:?} never appeared after the keys"))
+            }
         });
-        run_player(wasm, opts).unwrap()
+        let code = run_player(wasm, opts).unwrap();
+        exited.store(true, Ordering::SeqCst);
+        (code, waiter.join().unwrap())
     });
-    Screen {
+    let run = Screen {
         code,
         terminal: String::from_utf8_lossy(&screen.contents()).into_owned(),
         stderr: String::from_utf8_lossy(&err.contents()).into_owned(),
+    };
+    if let Err(e) = waited {
+        panic!(
+            "{e}: the terminal {:?}; stderr: {}",
+            run.terminal, run.stderr
+        );
     }
+    run
 }
 
 /// A pack's text result reaches the terminal through the renderer, which
