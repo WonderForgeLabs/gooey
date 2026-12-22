@@ -2,7 +2,8 @@
 # gooey-linux-image.sh TAG: builds the image the Linux desktop gooey is built in:
 # the rust image (the version rust-toolchain.toml pins, by digest), WebKitGTK's
 # development files for the Web engine's window (wry), Xvfb, xauth and dbus for
-# the window tests (gooey-desktop-tests.sh), the toolchain's rustfmt and
+# the window tests (gooey-desktop-tests.sh), elfutils for the stacks of a hung
+# one, the toolchain's rustfmt and
 # clippy (installed here, as root: the container runs as the caller and cannot
 # write RUSTUP_HOME), and Go for the tests that
 # build Go (hosts/rust/gooey-host/tests/go_wasip1.rs). Go's tarball is pinned by
@@ -46,11 +47,19 @@ ARG GO_SHA256
 RUN set -eux; \
     rustup toolchain install "${RUST_CHANNEL}" --profile minimal --component rustfmt --component clippy --no-self-update; \
     apt-get update; \
-    apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev xvfb xauth dbus; \
+    apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev xvfb xauth dbus elfutils; \
     rm -rf /var/lib/apt/lists/*; \
     curl -fsSL -o /tmp/go.tar.gz "https://go.dev/dl/go${GO_VERSION}.linux-${GO_ARCH}.tar.gz"; \
     echo "${GO_SHA256}  /tmp/go.tar.gz" | sha256sum -c -; \
     tar -C /usr/local -xzf /tmp/go.tar.gz; \
     rm /tmp/go.tar.gz
+# The container runs as a plain uid, and --cap-add=SYS_PTRACE adds the capability
+# to the bounding set only: eu-stack carries it as a file capability, to read
+# the stacks of a hung test of the same uid.
+RUN set -eux; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends libcap2-bin; \
+    rm -rf /var/lib/apt/lists/*; \
+    setcap cap_sys_ptrace+ep "$(command -v eu-stack)"
 ENV PATH=/usr/local/go/bin:${PATH}
 DOCKERFILE

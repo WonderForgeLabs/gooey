@@ -44,6 +44,7 @@ docker run --rm \
   ${summary_args[@]+"${summary_args[@]}"} \
   --user "$(id -u):$(id -g)" \
   --shm-size=1g \
+  --cap-add=SYS_PTRACE \
   --volume "$etc_dir/passwd:/etc/passwd:ro" \
   --volume "$etc_dir/group:/etc/group:ro" \
   --volume "$work:/work" \
