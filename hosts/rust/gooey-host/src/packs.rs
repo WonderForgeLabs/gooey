@@ -356,16 +356,15 @@ impl Host for PackHost {
                 "package \"{id}\" is already loaded"
             )));
         }
-        self.packs.insert(
-            id,
-            Loaded {
-                pre,
-                exports,
-                live: Some(live),
-                failures: 0,
-                time,
-            },
-        );
+        let mut loaded = Loaded {
+            pre,
+            exports,
+            live: None,
+            failures: 0,
+            time,
+        };
+        loaded.keep(live, limits);
+        self.packs.insert(id, loaded);
         Ok(functions)
     }
 
@@ -455,11 +454,18 @@ fn read_pack(root: &Path, path: &Path, source: &str, limit: u64) -> Result<Vec<u
     }
     let file = open_without_blocking(&path).map_err(io)?;
     // What was opened is what is read: a file swapped in after the check
-    // above is checked again here.
-    let meta = file.metadata().map_err(io)?;
-    if !meta.is_file() {
+    // above is checked again here, and must be the file checked, which
+    // is inside the root.
+    let opened = file.metadata().map_err(io)?;
+    if !opened.is_file() {
         return Err(not_regular());
     }
+    if !same_file(&meta, &opened) {
+        return Err(io(std::io::Error::other(
+            "the file changed between its check and its open",
+        )));
+    }
+    let meta = opened;
     let mut bytes = Vec::new();
     file.take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
@@ -472,14 +478,27 @@ fn read_pack(root: &Path, path: &Path, source: &str, limit: u64) -> Result<Vec<u
 }
 
 /// Opens `path` for reading. On unix a FIFO swapped in after the
-/// regular-file check does not block the open.
+/// regular-file check does not block the open, and a symlink swapped in
+/// for the file is not followed.
 #[cfg(unix)]
 fn open_without_blocking(path: &Path) -> std::io::Result<std::fs::File> {
     use std::os::unix::fs::OpenOptionsExt;
     std::fs::OpenOptions::new()
         .read(true)
-        .custom_flags(libc::O_NONBLOCK)
+        .custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW)
         .open(path)
+}
+
+/// Whether `a` and `b` are one file: on unix the same device and inode.
+#[cfg(unix)]
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+#[cfg(not(unix))]
+fn same_file(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
+    true
 }
 
 #[cfg(not(unix))]
@@ -879,7 +898,8 @@ enum RawCallError {
 struct Loaded {
     pre: InstancePre<PackState>,
     exports: Exports,
-    /// `None` after a failure: the next check or call starts a new one.
+    /// `None` after a failure, when the next check or call starts a new
+    /// one, and once the pack is past its call time (`keep`).
     live: Option<Live>,
     /// Failing checks and calls this run.
     failures: u32,
@@ -930,10 +950,19 @@ impl Loaded {
         self.time += began.elapsed();
         match out {
             Ok(r) => {
-                self.live = Some(live);
+                self.keep(live, limits);
                 r
             }
             Err(e) => Err(self.failed(call_failure(&e, &live.aftermath(), limits))),
+        }
+    }
+
+    /// Keeps `live` for the next check or call unless the pack is past its
+    /// call time, so a disabled pack holds no instance. A failure drops
+    /// the instance anyway.
+    fn keep(&mut self, live: Live, limits: &PackLimits) {
+        if self.time <= limits.call_time {
+            self.live = Some(live);
         }
     }
 
@@ -1350,6 +1379,97 @@ fn cut(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A new empty directory for one test, removed when dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let dir = std::env::temp_dir()
+                .join(format!("gooey-host-packs-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A host over a scratch directory holding the fixture pack
+    /// (`hosts/packs/build.sh`), with `fx` loaded under `limits`; `None`
+    /// (with a note) when `GOOEY_PACKS_DIR` is unset, a failure with
+    /// `CI` set.
+    fn fixture_host(name: &str, limits: PackLimits) -> Option<(Scratch, PackHost)> {
+        let Some(dir) = std::env::var_os("GOOEY_PACKS_DIR") else {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "GOOEY_PACKS_DIR is unset; build hosts/packs/build.sh and set it"
+            );
+            eprintln!("skipped: GOOEY_PACKS_DIR is unset; build hosts/packs/build.sh and set it");
+            return None;
+        };
+        let bytes = std::fs::read(PathBuf::from(dir).join("fixture.wasm")).unwrap();
+        let scratch = Scratch::new(name);
+        std::fs::write(scratch.0.join("fixture.wasm"), &bytes).unwrap();
+        let policy = PackPolicy {
+            limits,
+            ..PackPolicy::default()
+        };
+        let mut host = PackHost::new(scratch.0.clone(), policy).unwrap();
+        host.load("fx".into(), "fixture.wasm".into(), sha256(&bytes))
+            .unwrap_or_else(|e| panic!("loading the fixture: {e:?}"));
+        Some((scratch, host))
+    }
+
+    #[test]
+    fn a_pack_disabled_by_its_call_time_keeps_no_instance() {
+        // Over its call time at load: the load's own time is past zero.
+        let limits = PackLimits {
+            call_time: Duration::ZERO,
+            ..PackLimits::default()
+        };
+        let Some((_dir, host)) = fixture_host("over-at-load", limits) else {
+            return;
+        };
+        assert!(
+            host.packs["fx"].live.is_none(),
+            "a pack past its call time at load keeps its instance"
+        );
+
+        // Over its call time after a call that succeeds.
+        let Some((_dir, mut host)) = fixture_host("over-after-call", PackLimits::default()) else {
+            return;
+        };
+        let budget = host.policy.limits.call_time;
+        host.packs.get_mut("fx").unwrap().time = budget;
+        let echoed = host.call("fx".into(), "Echo".into(), vec![Value::Text("a".into())]);
+        assert!(
+            matches!(echoed, Ok(Value::Text(ref t)) if t == "a"),
+            "{echoed:?}"
+        );
+        assert!(
+            host.packs["fx"].live.is_none(),
+            "a call that took the pack past its call time left its instance"
+        );
+    }
+
+    /// A component swapped for a symlink after the containment check is
+    /// not followed out of the root.
+    #[cfg(unix)]
+    #[test]
+    fn the_open_does_not_follow_a_symlink() {
+        let dir = Scratch::new("nofollow");
+        std::fs::write(dir.0.join("target.wasm"), b"x").unwrap();
+        std::os::unix::fs::symlink(dir.0.join("target.wasm"), dir.0.join("link.wasm")).unwrap();
+        assert!(
+            open_without_blocking(&dir.0.join("link.wasm")).is_err(),
+            "the open followed a symlink"
+        );
+    }
 
     #[test]
     fn check_imports_names_the_first_ungranted_interface() {

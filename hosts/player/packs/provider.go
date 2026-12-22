@@ -82,7 +82,7 @@ func (p *provider) check(c *markup.Call) error {
 	if f, ok := errors.AsType[*Failure](err); ok {
 		switch f.Kind {
 		case FailTrapped, FailOutOfFuel, FailOutOfMemory, FailTimedOut:
-			return fmt.Errorf(`package "%s": %s`, p.id, f.Error())
+			return errors.New(EscapeControls(fmt.Sprintf(`package "%s": %s`, p.id, f.Error())))
 		}
 	}
 	return errors.New(EscapeControls(err.Error()))

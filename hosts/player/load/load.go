@@ -53,7 +53,10 @@ import (
 // WASM packages, registers the natives, reads the page's
 // <Gooey.Packages> and runs packs.Register, whose refusal of a native Id
 // comes before any load, and puts what the host loaded this run in
-// Context.LoadedPackages.
+// Context.LoadedPackages. The content's every build, a reload's
+// included, reads the block again and runs packs.Register on it before
+// it builds, so a reloaded page reaches the packages it declares and no
+// others, as a fresh load of it would (§8.4).
 func Document(fsys fs.FS, name string, disp *gooey.Dispatcher, host packs.Host) (gooey.Content, *markup.Context, error) {
 	packs.Forget()
 	src, err := fs.ReadFile(fsys, name)
@@ -83,23 +86,61 @@ func Document(fsys fs.FS, name string, disp *gooey.Dispatcher, host packs.Host) 
 	markup.RegisterHandlers(fshandlers.URI, fshandlers.New(fsys))
 	markup.RegisterHandlers(nethandlers.URI, nethandlers.New())
 
+	ctx := &markup.Context{Values: values, Dispatcher: disp}
+	p := &page{Content: markup.Page(fsys, name, ctx), fsys: fsys, name: name, host: host, ctx: ctx}
+	if err := p.register(src); err != nil {
+		return nil, nil, err
+	}
+	return p, ctx, nil
+}
+
+// page is markup.Page with the page's packages registered before each
+// build.
+type page struct {
+	gooey.Content
+	fsys fs.FS
+	name string
+	host packs.Host
+	ctx  *markup.Context
+}
+
+// Build reads the page, registers the packages its <Gooey.Packages>
+// declares (register) and builds it.
+func (p *page) Build() (gooey.Component, error) {
+	src, err := fs.ReadFile(p.fsys, p.name)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.register(src); err != nil {
+		return nil, err
+	}
+	return p.Content.Build()
+}
+
+// register reads the <Gooey.Packages> of src and runs packs.Register on
+// it, which first forgets every package provider and then registers
+// those src declares, and puts what the host loaded this run in
+// Context.LoadedPackages.
+func (p *page) register(src []byte) error {
 	pkgs, err := markup.Packages(src)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
-	loaded, err := packs.Register(host, path.Dir(name), pkgs)
+	loaded, err := packs.Register(p.host, path.Dir(p.name), pkgs)
 	if err != nil {
-		return nil, nil, err
+		return err
 	}
-
-	ctx := &markup.Context{Values: values, Dispatcher: disp, LoadedPackages: loaded}
-	return markup.Page(fsys, name, ctx), ctx, nil
+	p.ctx.LoadedPackages = loaded
+	return nil
 }
 
 // Snapshot builds the document, composes one cols×rows frame and returns
-// its rows, each right-trimmed, joined by newlines with a final newline.
-// host is as for Document. It is what the player's --snapshot prints, so
-// a page through WASM can be compared with the same page natively.
+// its rows, each right-trimmed and with its controls escaped
+// (packs.EscapeControls), joined by newlines with a final newline. host
+// is as for Document. It is what the player's --snapshot prints, so a
+// page through WASM can be compared with the same page natively; the
+// escaping keeps a pack's result from putting a control on the terminal
+// that stdout may be.
 func Snapshot(fsys fs.FS, name string, host packs.Host, cols, rows int) (string, error) {
 	content, _, err := Document(fsys, name, gooey.NewDispatcher(), host)
 	if err != nil {
@@ -113,7 +154,7 @@ func Snapshot(fsys fs.FS, name string, host packs.Host, cols, rows int) (string,
 	comp.Frame()
 	var b strings.Builder
 	for y := range rows {
-		b.WriteString(strings.TrimRight(render.RowText(comp.Cells(), y), " "))
+		b.WriteString(packs.EscapeControls(strings.TrimRight(render.RowText(comp.Cells(), y), " ")))
 		b.WriteByte('\n')
 	}
 	return b.String(), nil

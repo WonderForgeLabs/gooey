@@ -611,18 +611,38 @@ fn a_pack_that_fails_three_times_is_disabled() {
 
 #[test]
 fn a_pack_over_its_call_time_is_disabled() {
+    // A budget the load alone does not use up, and a failure count that
+    // never disables the pack first.
     let Some(s) = setup(
         "fixture",
-        limits(|l| l.call_time = Duration::from_millis(1)),
+        limits(|l| {
+            l.call_time = Duration::from_millis(100);
+            l.failures = 1_000;
+        }),
     ) else {
         return;
     };
     let mut s = s.fx();
-    let _ = s.call("Loop", &[]);
+    // Each Loop runs out of its fuel; their time adds up past the budget.
+    let mut out_of_fuel = 0;
+    let disabled = loop {
+        match s.call("Loop", &[]) {
+            Err(CallFailure::OutOfFuel) => out_of_fuel += 1,
+            other => break other,
+        }
+        assert!(
+            out_of_fuel < 1_000,
+            "1,000 Loop calls and still not disabled"
+        );
+    };
+    assert!(
+        out_of_fuel >= 1,
+        "the pack was disabled before a call ran: the load alone used its call time"
+    );
     same(
-        s.call("Echo", &["a"]),
+        disabled,
         Err(CallFailure::Disabled(
-            "package \"fx\" used more than 1ms of call time and is disabled for this run".into(),
+            "package \"fx\" used more than 100ms of call time and is disabled for this run".into(),
         )),
     );
 }

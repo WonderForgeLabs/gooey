@@ -307,18 +307,14 @@ fn a_native_id_fails_the_check_and_loads_nothing() {
     let (Some(wasm), Some(p)) = (player(), str_and_sets()) else {
         return;
     };
+    // A wrong digest, so a read of str.wasm would fail with a digest
+    // mismatch that names it.
+    let declared = format!("sha256:{}", "0".repeat(64));
     let page = parity_page(
-        &[entry("gooey.dev/handlers/str", "str.wasm", &p.str_digest)],
+        &[entry("gooey.dev/handlers/str", "str.wasm", &declared)],
         None,
     );
     p.dir.write("parity-page.gooey", page.as_bytes());
-    // Unreadable, so a read of it would fail with an error that names it.
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let path = p.dir.0.join("str.wasm");
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o000)).unwrap();
-    }
     let run = play(&wasm, &p.dir.0, &["--check"], "parity-page.gooey");
     assert_eq!(run.code, 1, "stderr: {}", run.stderr);
     assert!(
@@ -336,19 +332,25 @@ fn a_native_id_fails_the_check_and_loads_nothing() {
 /// A directory holding `fixture.wasm` and a page `page.gooey` reaching it
 /// as `fx`, whose body is `texts`, one `<Text>` each.
 fn fixture_page(texts: &[&str]) -> Option<TempDir> {
-    let bytes = pack("fixture")?;
-    let dir = TempDir::new();
-    dir.write("fixture.wasm", &bytes);
     let body: String = texts
         .iter()
         .map(|t| format!("    <Text>{t}</Text>\n"))
         .collect();
+    fixture_doc("", &body)
+}
+
+/// A directory holding `fixture.wasm` and a page `page.gooey` reaching it
+/// as `fx`, with `decls` before its `<VStack>` and `body` inside it.
+fn fixture_doc(decls: &str, body: &str) -> Option<TempDir> {
+    let bytes = pack("fixture")?;
+    let dir = TempDir::new();
+    dir.write("fixture.wasm", &bytes);
     let page = format!(
-        r#"<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:fx="gooey.dev/packs/fixture">
+        r#"<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:x="wonderforge.io/gooey/x" xmlns:fx="gooey.dev/packs/fixture">
   <Gooey.Packages>
 {}
   </Gooey.Packages>
-  <VStack>
+{decls}  <VStack>
 {body}  </VStack>
 </Gooey>
 "#,
@@ -424,4 +426,173 @@ fn a_panic_message_with_controls_reaches_the_screen_escaped() {
             run.stderr
         );
     }
+}
+
+/// The fixture's `Controls` result: OSC 52 (set the clipboard), an 8-bit
+/// CSI (clear the screen) and a CR before `forged`. Each is a piece of it
+/// that no frame the renderer writes holds on its own.
+#[cfg(unix)]
+const CONTROLS: [&str; 4] = ["\x1b]52;", "\x07", "\u{9b}", "\rforged"];
+
+#[test]
+fn a_pack_result_with_controls_reaches_the_snapshot_escaped() {
+    let Some(wasm) = player() else { return };
+    let Some(dir) = fixture_page(&["{{fx:Controls}}"]) else {
+        return;
+    };
+    let run = play(&wasm, &dir.0, &["--snapshot", "100x2"], "page.gooey");
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    assert!(
+        run.stdout.contains("forged"),
+        "the snapshot {:?} does not hold the result",
+        run.stdout
+    );
+    if let Some(c) = run.stdout.chars().find(|&c| c != '\n' && c.is_control()) {
+        panic!("{c:?} reached the snapshot raw: {:?}", run.stdout);
+    }
+}
+
+/// Keys the test sends to the player, as a stdin stream; the end of the
+/// channel is the end of input (the same stream as `player.rs`'s).
+#[cfg(unix)]
+struct Keys(tokio::sync::mpsc::UnboundedReceiver<Vec<u8>>);
+
+#[cfg(unix)]
+impl tokio::io::AsyncRead for Keys {
+    fn poll_read(
+        mut self: std::pin::Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        out: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        self.0.poll_recv(cx).map(|key| {
+            if let Some(key) = key {
+                out.put_slice(&key); // each key is a few bytes
+            }
+            Ok(())
+        })
+    }
+}
+
+/// What a run of a page on a terminal gave: the exit code, every byte
+/// written to the terminal, and stderr.
+#[cfg(unix)]
+struct Screen {
+    code: i32,
+    terminal: String,
+    stderr: String,
+}
+
+/// Runs the player on `/page.gooey` in `dir` on a 100x6 terminal. Once
+/// the terminal shows `first` it sends `keys`, and once it shows `last`
+/// it quits with ctrl+c.
+#[cfg(unix)]
+fn run_page(wasm: &[u8], dir: &Path, first: &str, keys: &[u8], last: &str) -> Screen {
+    use std::time::{Duration, Instant};
+
+    let screen = MemoryOutputPipe::new(1 << 20);
+    let err = MemoryOutputPipe::new(1 << 16);
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let shown = |s: &str| String::from_utf8_lossy(&screen.contents()).contains(s);
+    let wait_for = |s: &str| {
+        let end = Instant::now() + Duration::from_secs(60);
+        while !shown(s) && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    };
+    let opts = PlayerOptions {
+        args: vec!["player".into(), "/page.gooey".into()],
+        env: vec![
+            ("COLUMNS".into(), "100".into()),
+            ("LINES".into(), "6".into()),
+        ],
+        dir: dir.to_path_buf(),
+        processes: None,
+        packs: PackPolicy::default(),
+        stdin: Some(wasmtime_wasi::cli::AsyncStdinStream::new(Keys(rx))),
+        stdout: Some(Box::new(screen.clone())),
+        stderr: Some(Box::new(err.clone())),
+    };
+    let code = std::thread::scope(|s| {
+        // The thread owns `tx`, so its end is the end of input too.
+        s.spawn(move || {
+            wait_for(first);
+            if !keys.is_empty() {
+                tx.send(keys.to_vec()).unwrap();
+            }
+            wait_for(last);
+            tx.send(b"\x03".to_vec()).unwrap(); // ctrl+c quits
+        });
+        run_player(wasm, opts).unwrap()
+    });
+    Screen {
+        code,
+        terminal: String::from_utf8_lossy(&screen.contents()).into_owned(),
+        stderr: String::from_utf8_lossy(&err.contents()).into_owned(),
+    }
+}
+
+/// A pack's text result reaches the terminal through the renderer, which
+/// must draw its controls, not send them (gooey#672). The renderer's fix
+/// is PR #673, which this line does not hold yet. Until
+/// `render/controls.go` (#673's) is in the tree, the test skips while the
+/// result still arrives raw, and fails once it does not: then #673 came
+/// in some other way, and the gate below is to go.
+#[cfg(unix)] // Keys needs tokio, a unix-only dependency
+#[test]
+fn a_pack_result_with_controls_never_reaches_the_terminal_raw() {
+    let Some(wasm) = player() else { return };
+    let Some(dir) = fixture_page(&["[{{fx:Controls}}]"]) else {
+        return;
+    };
+    let run = run_page(&wasm, &dir.0, "forged]", b"", "forged]");
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    assert!(
+        run.terminal.contains("forged]"),
+        "the result never reached the terminal: {:?}; stderr: {}",
+        run.terminal,
+        run.stderr
+    );
+    let raw: Vec<&str> = CONTROLS
+        .into_iter()
+        .filter(|c| run.terminal.contains(c))
+        .collect();
+    if !repo("render/controls.go").exists() {
+        if !raw.is_empty() {
+            eprintln!(
+                "skipped: the renderer sends a pack's controls raw ({raw:?}) until PR #673 (gooey#672) is in this line"
+            );
+            return;
+        }
+        panic!(
+            "a pack's controls no longer reach the terminal, but render/controls.go (PR #673) is not in the tree: drop this test's #673 gate"
+        );
+    }
+    assert!(
+        raw.is_empty(),
+        "{raw:?} reached the terminal raw: {:?}",
+        run.terminal
+    );
+}
+
+/// An event function runs through WASM end to end: the click runs
+/// `Shout` in the pack and its result reaches the screen.
+#[cfg(unix)] // Keys needs tokio, a unix-only dependency
+#[test]
+fn an_event_function_delivers_its_result_through_wasm() {
+    let Some(wasm) = player() else { return };
+    let Some(dir) = fixture_doc(
+        "  <x:Property Name=\"Said\" Type=\"string\" Default=\"unsaid\"/>\n",
+        "    <Button Content=\"shout\" Click=\"{{fx:Shout `hi-there` | into .Said}}\"/>\n    <Text>{{.Said}}</Text>\n",
+    ) else {
+        return;
+    };
+    // The first frame gives the button focus; space clicks it.
+    let run = run_page(&wasm, &dir.0, "unsaid", b" ", "HI-THERE");
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    assert!(
+        run.terminal.contains("HI-THERE"),
+        "Shout's result never reached the screen: {:?}; stderr: {}",
+        run.terminal,
+        run.stderr
+    );
 }

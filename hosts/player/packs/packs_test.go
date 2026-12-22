@@ -555,6 +555,22 @@ func TestPackAndHostTextIsEscapedInMessages(t *testing.T) {
 			t.Fatalf("Build = %v, want %q", err, want)
 		}
 	})
+	t.Run("the Id in a trapped check", func(t *testing.T) {
+		// XML 1.0 allows a C1 control, such as CSI, in an attribute.
+		const id = "acme:\u009b2J"
+		h := &fakeHost{check: func(string, string, []packs.Shape) error {
+			return &packs.Failure{Kind: packs.FailOutOfFuel}
+		}}
+		if _, err := register(t, h, ".", wasm(id, "a.wasm", digestA)); err != nil {
+			t.Fatal(err)
+		}
+		src := `<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:fx="` + id + `"><Text>{{fx:Echo ` + "`x`" + `}}</Text></Gooey>`
+		_, err := markup.Build([]byte(src), &markup.Context{})
+		want := `markup: {{fx:Echo …}}: package "acme:\u009b2J": the pack ran past its fuel limit`
+		if err == nil || err.Error() != want {
+			t.Fatalf("Build = %v, want %q", err, want)
+		}
+	})
 	t.Run("a call failure", func(t *testing.T) {
 		f := &packs.Failure{Kind: packs.FailTrapped, Message: hostile}
 		if want := "the pack trapped: " + escaped; f.Error() != want {
