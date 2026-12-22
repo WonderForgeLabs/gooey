@@ -480,11 +480,14 @@ func TestADocsPageMayHoldAWideGlyph(t *testing.T) {
 //
 // A TAB is not hypothetical here. Every Go block in docs/learn/*.md is
 // tab-indented, so the shipped tree is full of them. render.Buffer
-// stores a TAB as an ordinary rune, StringWidth counts it as one
-// column, and flush.go emits Cell.Text() verbatim — so the terminal got
-// a real TAB, advanced its cursor to the next 8-column stop, and drew
-// the rest of the line OUTSIDE the pane. The clip bounds the cell
-// plane, not the hardware cursor.
+// stored a TAB as an ordinary rune and flush.go emitted it verbatim — so
+// the terminal got a real TAB, advanced its cursor to the next 8-column
+// stop, and drew the rest of the line OUTSIDE the pane. The clip bounds
+// the cell plane, not the hardware cursor.
+//
+// render now draws a control as its control picture (#672), so a TAB
+// that expandControls missed reaches the plane as ␉ rather than as
+// itself. The loop below rejects both.
 //
 // Worse than a smear: the buffer believes those far columns were never
 // written, so the diff-based flush treats them as clean and nothing
@@ -525,10 +528,15 @@ func TestNoControlCharacterFromADocsPageReachesTheCellPlane(t *testing.T) {
 			}
 			if (r < 0x20 && r != 0) || r == 0x7f {
 				t.Fatalf("cell (%d,%d) holds control character %q. A docs page put "+
-					"it on the plane, and flush.go emits Cell.Text() verbatim — so "+
-					"the terminal receives it, moves its cursor outside the pane's "+
-					"clip, and the damage model believes those columns are clean",
-					x, y, r)
+					"it on the plane past render's own replacement "+
+					"(render/controls.go), so the buffer no longer says what the "+
+					"terminal shows", x, y, r)
+			}
+			if r >= 0x2400 && r <= 0x2421 {
+				t.Fatalf("cell (%d,%d) holds %q, the control picture render draws "+
+					"for a control it is handed. expandControls let a control "+
+					"through, so the page shows the picture where it means a tab "+
+					"stop or nothing", x, y, r)
 			}
 		}
 	}

@@ -217,7 +217,9 @@ func (e *emitter) run(dst []byte, b *Buffer, x0, x1, y int, depth ColorDepth) []
 			dst = append(dst, sgr(c.Style, depth)...)
 			e.cur, e.styleSet = c.Style, true
 		}
-		dst = append(dst, c.Text()...)
+		// drawable again here, for a cell assigned into Cells directly
+		// rather than through SetCell or SetString (#672; controls.go).
+		dst = append(dst, drawable(c.Text())...)
 		e.wrote = true
 	}
 	return dst

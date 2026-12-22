@@ -221,6 +221,12 @@ func (s *Screen) put(r rune) {
 		s.wrapNext = false
 	case 0x07: // BEL — audible, not visible
 	default:
+		// Any other C0 control, DEL or a C1 control: a terminal has no
+		// action for it and draws nothing. Set would draw its placeholder
+		// (#672; controls.go), which a terminal never shows.
+		if _, ok := controlPicture(r); ok {
+			return
+		}
 		if s.wrapNext && !s.nowrap {
 			s.x = 0
 			s.index()

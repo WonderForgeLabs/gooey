@@ -300,14 +300,17 @@ const docsTabWidth = 8
 
 // expandControls makes arbitrary file bytes safe to put in a cell.
 //
-// THIS IS THE FIRST FEATURE IN THE TREE THAT PIPES A FILE INTO THE CELL
-// PLANE, and the plane does not sanitize. render.Buffer.SetString stores
-// a TAB in a cell as an ordinary rune, render.StringWidth counts it as
-// one column, and flush.go emits Cell.Text() verbatim — only
-// Continuation is filtered. So a tab-indented Go block in
+// THIS WAS THE FIRST FEATURE IN THE TREE THAT PIPED A FILE INTO THE CELL
+// PLANE, and the plane did not sanitize then: a TAB was stored in a cell
+// as an ordinary rune and flushed verbatim. So a tab-indented Go block in
 // docs/learn/01-first-app.md reached the terminal as a real TAB, the
 // terminal advanced its cursor to the next 8-column stop, and the rest
 // of the line drew OUTSIDE the pane's rect.
+//
+// The plane now draws every control as a one-column placeholder
+// (render/controls.go, #672), so nothing reaches the terminal — but a
+// TAB would show as ␉ and every CRLF line would end in ␍. This function
+// is what turns them into the tab stop and the nothing a page means.
 //
 // The clip added by #409 bounds the cell plane, not the hardware cursor
 // — the distinction wysiwyg.gooey's own comment spends a paragraph

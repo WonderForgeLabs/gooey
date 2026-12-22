@@ -218,6 +218,10 @@ func (b *Buffer) SetCell(x, y int, c Cell) {
 	if c.Rune == Continuation {
 		return
 	}
+	// A control character is drawn as its placeholder, never sent to the
+	// terminal (#672; controls.go). Before the width test, because the
+	// placeholder's width is the one the cell occupies.
+	c = drawableCell(c)
 	// A WIDE RUNE OWNS TWO COLUMNS, so a write has to place both of them.
 	//
 	// Writing only the lead left a wide cell with no Continuation beside
@@ -412,6 +416,10 @@ func (b *Buffer) SetString(x, y int, str string, s Style) {
 	if y < 0 || y >= b.H {
 		return
 	}
+	// Placeholders for control characters BEFORE segmenting (#672;
+	// controls.go): CR LF is one cluster but two placeholders, so
+	// replacing per cluster would put two columns in one cell.
+	str = drawable(str)
 	start := x
 	// uniseg's contract is -1 on the first call and the returned state
 	// thereafter. Passing -1 every time re-derives the break state from
