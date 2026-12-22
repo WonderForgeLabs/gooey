@@ -245,7 +245,7 @@ Order: Task 0 first; Tasks 1–5 in parallel (disjoint files; Task 2 edits `mark
   - `a_pack_that_fails_three_times_is_disabled`: `Loop` three times, then `Echo` → `Disabled("package \"fx\" failed 3 times and is disabled for this run")`, returned in under 10 ms.
   - `a_pack_over_its_call_time_is_disabled`: `call_time: 1 ms`, one `Loop`, then `Echo` → `Disabled` with spec §7.4's call-time string.
   - `a_panic_is_trapped_with_its_stderr_line`: `Panic` → `Trapped(m)` with `m` containing `; stderr: panic: assignment to entry in nil map`.
-  - `an_exit_is_trapped_with_its_code`: `Exit` → `Trapped("exited with code 3")`.
+  - `an_exit_is_trapped_with_its_code`: `Exit` → `Trapped("exited with code 1")` (`wasi:cli/exit@0.2` carries only ok or err; the unit test checks the mapping of `I32Exit(3)`).
   - `a_hungry_call_is_out_of_memory`: `Hungry` with `memory_bytes: 16 << 20` → `OutOfMemory`; then `Echo` works.
   - `an_invalid_utf8_result_is_trapped`: `Mojibake` → `Trapped(_)`.
   - `a_large_result_is_too_large`: `Big` → `ResultTooLarge("the pack returned 2097152 bytes; a result may be at most 1048576")`.

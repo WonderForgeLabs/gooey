@@ -334,7 +334,7 @@ error's top-level message (an invalid UTF-8 string from the pack is such
 an error); the pack engine has `wasm_backtrace(false)`, so neither holds
 a backtrace. When the pack wrote to stderr during that call, `; stderr: `
 and the first non-empty line it wrote follow (a Go panic's `panic: …`
-line). A pack that calls `exit` is `trapped("exited with code <n>")`.
+line). A pack that calls `exit` is `trapped("exited with code <n>")`, where `<n>` is the code that reaches the host: `wasi:cli/exit@0.2` has only `exit(result)`, so a Go `os.Exit(3)` arrives as code 1 (measured on wasmtime-wasi 52 by Task 4).
 Every message the host passes on (a pack's `call-error` text, a trap
 message, a stderr line) is cut to at most `message_bytes` bytes at a
 UTF-8 boundary, with `…` appended when cut.
@@ -453,7 +453,14 @@ reserved prefixes.
   lowercase hex digits.
 - A `wasm` entry's `Id` may not start with a reserved prefix,
   `gooey.dev/handlers/` or `wonderforge.io/gooey/` (Ruling 2's static
-  half; the dynamic half is in §6.2).
+  half; the dynamic half is in §6.2). An `Id` is refused when, folded
+  with `strings.ToLower`, it contains a reserved prefix anywhere, so no
+  lookalike that would read as a trusted pack is accepted, whatever
+  precedes the prefix: a case change, one or more schemes, userinfo, or
+  any other text (`Gooey.dev/handlers/str`,
+  `https://u@gooey.dev/handlers/str`; Rulings 8 and 9).
+- When one `<Package>` (or the block) has several faults, the error
+  reported is the first in §6.2's row order (Ruling 7).
 - A `native` entry names a package the host registered as a native
   provider, in either registry; with one, it changes nothing.
 - The check that an `Id` is named by an `xmlns:` reads the page only.
@@ -484,8 +491,11 @@ register every native pack, so the static prefixes in §6.1 cover the
 rest). For each `wasm` entry it then calls `packs.load(id, source,
 digest)` (or, for an `Id` this run already loaded with the same `Source` and
 `Digest`, reuses its functions without a `load`) and registers a markup
-provider for `Id`: a value provider when
-any function lists `value`, a handler provider when any lists `event`. A
+provider for `Id`: always both a value provider and a handler provider,
+so a site in either position reaches the pack's own rules (a function
+that lists only the other position gets §6.2's player message; an
+unlisted function goes to `check` and gets `unknown-function`), never
+markup's host-facing "no registered provider" error (Ruling 10). A
 call site runs `packs.check` at load; a value site becomes a
 `prop.NewComputed` that reads every argument and runs `packs.call`; an
 event site becomes a command that does the same when the event fires and
@@ -536,6 +546,7 @@ wraps each as §5 says):
 | The sha256 differs | `digest-mismatch({declared, actual})` |
 | Not a component | `invalid("<source> is not a WebAssembly component: <error>")` |
 | Needs a feature the pack engine turns off (§7.4) | `invalid("<source> is not a WebAssembly component: <error>")` (wasmtime's error names the feature) |
+| A `canon lift` or `canon lower` uses a string encoding other than `utf8` | `invalid("<source> uses <encoding> strings; a pack must use utf8")` |
 | Imports a `gooey:pack/…` interface at a version other than 0.1.0 | `invalid("<source> is built for gooey:pack@<v>; this host runs gooey:pack@0.1.0")` |
 | Imports anything else outside §7.3's set (a `gooey:pack/…@0.1.0` interface other than `types` included) | `forbidden-import("<interface name with version>")`, the first in the component's import order |
 | Linking fails (an import whose type does not match the host's) | `invalid("<source> cannot be linked: <error>")` |
@@ -728,6 +739,13 @@ wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
   §6.2). Its `max_wasm_stack` is wasmtime's default, 512 KiB; with the
   player's 8 MiB it fits the player's 16 MiB thread. The player's engine
   does not change.
+- **Strings and lists the host lifts.** Each store's hostcall fuel
+  (`set_hostcall_fuel`) is `4 * result_bytes`, so no string or list a pack
+  hands the host (a result, a describe name, a call-error message, an
+  import's argument) is decoded or copied past that bound. A result whose
+  lift runs out of it is `result-too-large`, with the same message as a
+  result over `result_bytes` (Ruling 13). Only `utf8` strings are loaded
+  (§6.2), so a UTF-8 result is borrowed, measured, then copied.
 - **The deadline.** One ticker thread per `PackHost`, started at its first
   `load` (a run with no pack starts none), calls `increment_epoch` every
   10 ms and stops when the `PackHost` drops; each
@@ -899,12 +917,22 @@ type Host interface {
 // run, as first declared, for Context.LoadedPackages. A nil h loads
 // nothing.
 func Register(h Host, dir string, decls []markup.PackageDecl) (map[string]markup.PackageDecl, error)
+
+// Forget revokes every provider Register registered, so the next
+// document starts with only the natives (load.Document's step (a));
+// Register calls it first too.
+func Forget()
 ```
 
 - **Source.** `Source` is relative to the document's directory; the
   player passes `path.Join(path.Dir(name), Source)` and the host resolves
   that against `/`. They differ for a document below the root
   (`/sub/page.gooey`).
+- **Text that reaches a terminal.** Pack results drawn into cells are
+  made safe by the renderer (gooey#672). Every message built from pack or
+  host text that the player writes outside the renderer (load errors,
+  call failures, its stderr) escapes C0 controls, DEL and C1 controls
+  as `\xNN` / `\u00NN` first.
 - **Arguments.** Each argument is sent as §4 says,
   `strings.ToValidUTF8(Arg.String(), "\uFFFD")`.
 - **The wasip1 `Host`** over the generated `gooey_host_packs` binding is
@@ -993,7 +1021,7 @@ functions are listed in the plan's Task 0; the tests name its prefix
 - **A pack that traps** (`Panic`, a nil-map write): `trapped`, with
   `; stderr: panic: assignment to entry in nil map`, through the host and
   through the player, which keeps running. `Exit` is `trapped("exited
-  with code 3")`; `Hungry` is `out-of-memory`; `Mojibake` (invalid
+  with code 1")`; `Hungry` is `out-of-memory`; `Mojibake` (invalid
   UTF-8) is `trapped`; `Big` is `result-too-large`.
 - **A pack that returns the wrong type** (`Number` returns `int(7)` in a
   value position): `ERROR: fx:Number: the pack returned int; markup takes
