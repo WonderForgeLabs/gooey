@@ -5,7 +5,7 @@
 # and GOOEY_WEB_PAGE name the files gooey embeds (absolute paths, as for a
 # cargo build); the build lands in hosts/rust/target/, which the mounted
 # checkout keeps. The container runs as the caller, so the checkout stays
-# deletable by the runner. Its home and Cargo's registry are outside the
+# deletable by the runner. Its Cargo home (the registry) is outside the
 # checkout (the root module's tests read every .md file under it).
 set -euo pipefail
 
@@ -15,23 +15,24 @@ image="${1:?usage: gooey-linux-gui.sh IMAGE}"
 work="$(pwd)"
 player_dir="$(dirname "$GOOEY_PLAYER_WASM")"
 page_dir="$(dirname "$GOOEY_WEB_PAGE")"
-home_dir="$(mktemp -d)"
-trap 'rm -rf "$home_dir"' EXIT
+# GOOEY_CARGO_HOME, when set, is Cargo's home (registry) kept between runs.
+cargo_home="${GOOEY_CARGO_HOME:-$(mktemp -d)}"
+mkdir -p "$cargo_home"
+if [ -z "${GOOEY_CARGO_HOME:-}" ]; then trap 'rm -rf "$cargo_home"' EXIT; fi
 
 docker run --rm \
   --user "$(id -u):$(id -g)" \
   --volume "$work:/work" \
   --volume "$player_dir:/inputs/player:ro" \
   --volume "$page_dir:/inputs/page:ro" \
-  --volume "$home_dir:/ci-home" \
+  --volume "$cargo_home:/ci-cargo" \
   --workdir /work/hosts/rust \
-  --env HOME=/ci-home \
-  --env CARGO_HOME=/ci-home/cargo \
+  --env HOME=/tmp \
+  --env CARGO_HOME=/ci-cargo \
   --env CI=true \
   --env "GOOEY_PLAYER_WASM=/inputs/player/$(basename "$GOOEY_PLAYER_WASM")" \
   --env "GOOEY_WEB_PAGE=/inputs/page/$(basename "$GOOEY_WEB_PAGE")" \
   "$image" bash -euxo pipefail -c '
-    mkdir -p "$HOME" "$CARGO_HOME"
     pkg-config --modversion webkit2gtk-4.1
     cargo fmt --all --check
     cargo clippy --workspace --all-targets --locked -- -D warnings

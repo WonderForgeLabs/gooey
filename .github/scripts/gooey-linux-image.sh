@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # gooey-linux-image.sh TAG: builds the image the Linux desktop gooey is built in:
 # the rust image (the version rust-toolchain.toml pins, by digest), WebKitGTK's
-# development files for the Web engine's window (wry), and Go for the tests that
+# development files for the Web engine's window (wry), the toolchain's rustfmt and
+# clippy (installed here, as root: the container runs as the caller and cannot
+# write RUSTUP_HOME), and Go for the tests that
 # build Go (hosts/rust/gooey-host/tests/go_wasip1.rs). Go's tarball is pinned by
 # sha256 per architecture; the runner is amd64, and a laptop may be arm64.
 set -euo pipefail
@@ -12,6 +14,8 @@ tag="${1:?usage: gooey-linux-image.sh TAG}"
 # in step with hosts/rust/rust-toolchain.toml.
 base='mirror.gcr.io/library/rust:1.100.1-bookworm@sha256:ee8a3230f0354f37138a93947f3e75893448215e160623e125340aa2da114b1d'
 go_version=1.27.5
+channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' "$(dirname "$0")/../../hosts/rust/rust-toolchain.toml")
+test -n "$channel"
 
 case "$(uname -m)" in
   x86_64)
@@ -27,16 +31,19 @@ esac
 
 docker build --tag "$tag" \
   --build-arg "BASE=$base" \
+  --build-arg "RUST_CHANNEL=$channel" \
   --build-arg "GO_VERSION=$go_version" \
   --build-arg "GO_ARCH=$go_arch" \
   --build-arg "GO_SHA256=$go_sha256" \
   - <<'DOCKERFILE'
 ARG BASE
 FROM ${BASE}
+ARG RUST_CHANNEL
 ARG GO_VERSION
 ARG GO_ARCH
 ARG GO_SHA256
 RUN set -eux; \
+    rustup toolchain install "${RUST_CHANNEL}" --profile minimal --component rustfmt --component clippy --no-self-update; \
     apt-get update; \
     apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev; \
     rm -rf /var/lib/apt/lists/*; \
