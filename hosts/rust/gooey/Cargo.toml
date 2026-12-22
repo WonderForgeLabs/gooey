@@ -36,5 +36,9 @@ objc2-core-foundation.workspace = true
 objc2-core-services.workspace = true
 
 # tests/cli.rs runs gooey on a pty.
+# libc::_exit ends the process after a window run (spec Surface 4).
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [target.'cfg(unix)'.dev-dependencies]
 libc.workspace = true
