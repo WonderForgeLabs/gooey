@@ -99,7 +99,7 @@ publishes only when the tree's JSON changed.
 | `name` | string | the element's `Name` in markup |
 | `role` | string | `gooey.SemanticsOf(c).Role`; `""` folds into its children |
 | `label` | string | semantics `Name` |
-| `value` | any | semantics `Value` (string, number, bool) |
+| `value` | any | semantics `Value` (string, number, bool); present whenever the component reports one, `""`, `false` and `0` included |
 | `states` | object | `disabled`, `checked`, `selected`, `busy` (bool), `invalid` (string) |
 | `hints` | object | semantics `Hints` |
 | `focused`, `hovered` | bool | the App's focus manager |
