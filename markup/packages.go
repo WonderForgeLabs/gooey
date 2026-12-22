@@ -226,6 +226,9 @@ func remoteSourceReason(rest string) string {
 	if !repository.MatchString(path) {
 		return fmt.Sprintf(`repository %q is not lowercase segments of letters and digits joined by "/", with ".", "_" or "-" inside a segment`, path)
 	}
+	if len(path) > 255 || strings.Count(path, "/") >= 16 {
+		return fmt.Sprintf("repository %q is longer than 255 bytes or 16 segments", path)
+	}
 	return ""
 }
 
