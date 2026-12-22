@@ -1,11 +1,13 @@
 //! The Rust host for Gooey apps built for WASI (`GOOS=wasip1`).
 //!
 //! [`run`] runs a module and returns its exit code. It touches no
-//! terminal itself: the binary (`main.rs`) adds the terminal work WASI
-//! cannot do, and gives [`Options`] a [`Handoff`] when the module may run
-//! host processes.
+//! terminal itself: [`terminal`] does the terminal work WASI cannot do,
+//! for the binary (`main.rs`), which gives [`Options`] a [`Handoff`] when
+//! the module may run host processes.
 
 pub mod process;
+pub mod terminal;
+#[cfg(unix)]
 pub mod tty;
 
 use std::path::PathBuf;
@@ -30,8 +32,13 @@ pub struct Options {
     /// The module's stdin. `None` inherits this process's.
     pub stdin: Option<AsyncStdinStream>,
     /// `Some` grants `gooey_host.process_run` (a whole-capability grant,
-    /// ADR-001's v0): the module may run any program on the host, in
-    /// `dir` or below it. The handoff gives the terminal to each child and
+    /// ADR-001's v0): the module may run any program on the host, with
+    /// any arguments. Nothing contains the child. It runs as this
+    /// process's user, with this process's whole environment (not only
+    /// `env`), and can reach whatever that user can. The host checks only
+    /// the child's starting directory: an absolute path under `dir` with
+    /// no `..`. Symlinks are not resolved, so even that directory can be
+    /// outside `dir`. The handoff gives the terminal to each child and
     /// takes it back. `None` refuses every call.
     pub processes: Option<Arc<dyn Handoff>>,
 }

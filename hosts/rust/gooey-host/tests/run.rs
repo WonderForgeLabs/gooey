@@ -43,6 +43,13 @@ fn the_module_sees_only_the_variables_it_is_given() {
 /// and exits with the answer, or with the child's exit code plus 100 when
 /// the answer is OK.
 fn process_module(request: &str) -> String {
+    process_call(request, 16, request.len() as u32, 0)
+}
+
+/// [`process_module`] with the call's own arguments: the request is still
+/// at 16, but the call passes `req`, `req_len` and `exit_ptr`, so a test
+/// can point them outside the module's one page.
+fn process_call(request: &str, req: u32, req_len: u32, exit_ptr: u32) -> String {
     let data: String = request.bytes().map(|b| format!("\\{b:02x}")).collect();
     format!(
         r#"(module
@@ -51,13 +58,15 @@ fn process_module(request: &str) -> String {
       (memory (export "memory") 1)
       (data (i32.const 16) "{data}")
       (func (export "_start") (local $r i32)
-        (local.set $r (call $run (i32.const 16) (i32.const {len}) (i32.const 0)))
+        (local.set $r (call $run (i32.const {req}) (i32.const {req_len}) (i32.const {exit_ptr})))
         (if (local.get $r)
           (then (call $exit (local.get $r)))
-          (else (call $exit (i32.add (i32.load (i32.const 0)) (i32.const 100)))))))"#,
-        len = request.len()
+          (else (call $exit (i32.add (i32.load (i32.const 0)) (i32.const 100)))))))"#
     )
 }
+
+/// The size of the module's memory: one 64 KiB page.
+const PAGE: u32 = 65536;
 
 struct Counting(AtomicUsize, AtomicUsize);
 
@@ -107,6 +116,32 @@ fn process_run_refuses_a_directory_outside_the_module_root() {
         run(wat.as_bytes(), granted(h.clone())).unwrap(),
         BAD_REQUEST as i32
     );
+    assert_eq!(h.0.load(Ordering::SeqCst), 0, "no child, no handoff");
+}
+
+#[test]
+fn process_run_refuses_a_request_outside_the_module_memory() {
+    let h = Arc::new(Counting(AtomicUsize::new(0), AtomicUsize::new(0)));
+    let req = "/\0true\0";
+    for (what, wat) in [
+        (
+            "a length past the end",
+            process_call(req, 16, u32::MAX - 16, 0),
+        ),
+        ("a length that wraps", process_call(req, 16, u32::MAX, 0)),
+        ("a request past the end", process_call(req, PAGE, 7, 0)),
+        (
+            "an exit code past the end",
+            process_call(req, 16, 7, PAGE - 2),
+        ),
+        (
+            "an exit code that wraps",
+            process_call(req, 16, 7, u32::MAX),
+        ),
+    ] {
+        let answer = run(wat.as_bytes(), granted(h.clone()));
+        assert_eq!(answer.ok(), Some(BAD_REQUEST as i32), "{what}");
+    }
     assert_eq!(h.0.load(Ordering::SeqCst), 0, "no child, no handoff");
 }
 

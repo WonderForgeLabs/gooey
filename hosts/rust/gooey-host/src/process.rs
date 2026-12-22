@@ -31,6 +31,9 @@ pub(crate) fn add_to_linker(linker: &mut Linker<HostState>) -> Result<()> {
 
 /// `process_run(req, req_len, exit_ptr) -> answer`. The request is the
 /// directory, the program and its arguments, each ended by a NUL byte.
+/// A request or an exit code that does not lie inside the module's memory
+/// is a bad request, answered before anything is allocated for it or any
+/// child starts.
 fn process_run(
     mut caller: Caller<'_, HostState>,
     req: u32,
@@ -44,10 +47,14 @@ fn process_run(
         .get_export("memory")
         .and_then(|e| e.into_memory())
         .context("the module exports no memory")?;
-    let mut buf = vec![0u8; req_len as usize];
-    memory.read(&caller, req as usize, &mut buf)?;
-
-    let Some((dir, argv)) = parse_request(&buf) else {
+    let data = memory.data(&caller);
+    let (Some(request), Some(_)) = (
+        within(data, req, req_len),
+        within(data, exit_ptr, size_of::<i32>() as u32),
+    ) else {
+        return Ok(BAD_REQUEST);
+    };
+    let Some((dir, argv)) = parse_request(request) else {
         return Ok(BAD_REQUEST);
     };
     let Some(dir) = caller
@@ -72,6 +79,13 @@ fn process_run(
     let code = exit_code(status);
     memory.write(&mut caller, exit_ptr as usize, &code.to_le_bytes())?;
     Ok(OK)
+}
+
+/// The `len` bytes of `memory` at `ptr`, or `None` when they run past its
+/// end.
+fn within(memory: &[u8], ptr: u32, len: u32) -> Option<&[u8]> {
+    let start = ptr as usize;
+    memory.get(start..start.checked_add(len as usize)?)
 }
 
 /// Splits a request into its directory and a non-empty argv.
