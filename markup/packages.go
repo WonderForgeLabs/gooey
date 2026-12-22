@@ -49,21 +49,23 @@ var reservedPrefixes = []string{"gooey.dev/handlers/", "wonderforge.io/gooey/"}
 
 var (
 	sourceScheme = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
+	idScheme     = regexp.MustCompile(`^[a-z][a-z0-9+.-]*://`)
 	sha256Digest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
 )
 
 // readPackages applies the rules of spec §6.1 that need no registry to
 // the root's Packages slot. The zero Element, a page with no block, gives
 // nil. ns is the document's xmlns table, which every Id must appear in.
+//
+// The checks run in the spec's §6.2 row order (Ruling 7): when the block
+// or one entry has several faults, the error is the first in that order.
+// The entries are read in document order.
 func readPackages(slot Element, ns map[string]string) ([]PackageDecl, error) {
 	if slot.Name == "" {
 		return nil, nil
 	}
-	if names := sortedKeys(slot.Attrs); len(names) > 0 {
-		return nil, fmt.Errorf("markup: <Gooey.Packages> takes no attributes in this version, got %s; list each package in a <Package> element", names[0])
-	}
-	if text := strings.TrimSpace(slot.Text); text != "" {
-		return nil, fmt.Errorf("markup: <Gooey.Packages> holds <Package> elements only, got text %q", text)
+	if err := checkPackagesBlock(slot); err != nil {
+		return nil, err
 	}
 	named := map[string]bool{}
 	for _, uri := range ns {
@@ -72,39 +74,65 @@ func readPackages(slot Element, ns map[string]string) ([]PackageDecl, error) {
 	var out []PackageDecl
 	seen := map[string]bool{}
 	for _, c := range slot.Children {
-		if c.Name != "Package" {
-			return nil, fmt.Errorf("markup: <Gooey.Packages> holds <Package> elements only, got <%s>", c.Name)
-		}
-		d, err := readPackage(c)
+		d, err := readPackage(c, seen, named)
 		if err != nil {
 			return nil, err
-		}
-		if seen[d.ID] {
-			return nil, fmt.Errorf("markup: <Package Id=%q> is declared twice", d.ID)
-		}
-		seen[d.ID] = true
-		if !named[d.ID] {
-			return nil, fmt.Errorf("markup: <Package Id=%q> is declared, but no xmlns: in this document names it", d.ID)
 		}
 		out = append(out, d)
 	}
 	return out, nil
 }
 
-// readPackage reads one <Package> element.
-func readPackage(e Element) (PackageDecl, error) {
+// checkPackagesBlock applies the block's own rules, the first rows of
+// §6.2: no attributes, <Package> children only, no text. A control file
+// runs them too (usercontrol.go), because they come before the row that
+// refuses the block in a control.
+func checkPackagesBlock(slot Element) error {
+	if names := sortedKeys(slot.Attrs); len(names) > 0 {
+		return fmt.Errorf("markup: <Gooey.Packages> takes no attributes in this version, got %s; list each package in a <Package> element", names[0])
+	}
+	for _, c := range slot.Children {
+		if c.Name != "Package" {
+			return fmt.Errorf("markup: <Gooey.Packages> holds <Package> elements only, got <%s>", c.Name)
+		}
+	}
+	// The text is reported trimmed: the whitespace around it is what the
+	// block allows, so it is not part of the fault.
+	if text := strings.TrimSpace(slot.Text); text != "" {
+		return fmt.Errorf("markup: <Gooey.Packages> holds <Package> elements only, got text %q", text)
+	}
+	return nil
+}
+
+// readPackage reads one <Package> element, in §6.2's row order. seen is
+// the Ids of the entries before it, and named the URIs the document's
+// xmlns: declarations give.
+func readPackage(e Element, seen, named map[string]bool) (PackageDecl, error) {
 	id := e.Attrs["Id"]
 	if id == "" {
 		return PackageDecl{}, fmt.Errorf("markup: <Package> needs an Id")
 	}
+	if seen[id] {
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> is declared twice", id)
+	}
+	seen[id] = true
+	if !named[id] {
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> is declared, but no xmlns: in this document names it", id)
+	}
+	mode, ok := e.Attrs["Mode"]
+	if !ok {
+		mode = "native"
+	}
+	switch {
+	case mode == "native", mode == "wasm":
+	case laterModes[mode]:
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=%q>: mode %s is not supported yet; this version runs native and wasm packages", id, mode, mode)
+	default:
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=%q>: the modes are native and wasm", id, mode)
+	}
 	for _, name := range sortedKeys(e.Attrs) {
 		if !packageAttrs[name] {
 			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> does not accept the attribute %s", id, name)
-		}
-	}
-	for _, name := range sortedKeys(e.Attrs) {
-		if strings.Contains(e.Attrs[name], "{{") {
-			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> %s is read once, at load, and must be a literal", id, name)
 		}
 	}
 	if len(e.Children) > 0 {
@@ -116,26 +144,24 @@ func readPackage(e Element) (PackageDecl, error) {
 	if strings.TrimSpace(e.Text) != "" {
 		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> takes no text", id)
 	}
-	mode, ok := e.Attrs["Mode"]
-	if !ok {
-		mode = "native"
+	for _, name := range sortedKeys(e.Attrs) {
+		if strings.Contains(e.Attrs[name], "{{") {
+			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> %s is read once, at load, and must be a literal", id, name)
+		}
 	}
 	source, hasSource := e.Attrs["Source"]
 	digest, hasDigest := e.Attrs["Digest"]
-	switch {
-	case mode == "native":
+	if mode == "native" {
 		if hasSource || hasDigest {
 			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=\"native\"> takes no Source or Digest: a native package is the host's own", id)
 		}
 		return PackageDecl{ID: id, Mode: mode}, nil
-	case mode == "wasm":
-	case laterModes[mode]:
-		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=%q>: mode %s is not supported yet; this version runs native and wasm packages", id, mode, mode)
-	default:
-		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=%q>: the modes are native and wasm", id, mode)
 	}
 	if !hasSource || !hasDigest {
 		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=\"wasm\"> needs Source and Digest", id)
+	}
+	if reserved(id) {
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=\"wasm\">: %q is a native package of this host; a WASM package needs an Id of its own", id, id)
 	}
 	if sourceScheme.MatchString(source) {
 		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q>: Source %q: only a file beside the document is supported in this version", id, source)
@@ -146,12 +172,24 @@ func readPackage(e Element) (PackageDecl, error) {
 	if !sha256Digest.MatchString(digest) {
 		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q>: Digest %q must be sha256: and 64 lowercase hex digits", id, digest)
 	}
+	return PackageDecl{ID: id, Mode: mode, Source: source, Digest: digest}, nil
+}
+
+// reserved reports whether id starts with a reserved prefix once its case
+// is folded and one leading <scheme>:// is removed (Ruling 8), so that
+// Gooey.dev/handlers/str and https://gooey.dev/handlers/str, which read
+// as a trusted pack, are refused like gooey.dev/handlers/str.
+func reserved(id string) bool {
+	id = strings.ToLower(id)
+	if loc := idScheme.FindStringIndex(id); loc != nil {
+		id = id[loc[1]:]
+	}
 	for _, p := range reservedPrefixes {
 		if strings.HasPrefix(id, p) {
-			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=\"wasm\">: %q is a native package of this host; a WASM package needs an Id of its own", id, id)
+			return true
 		}
 	}
-	return PackageDecl{ID: id, Mode: mode, Source: source, Digest: digest}, nil
+	return false
 }
 
 // checkPagePackages is the page's half of spec §6.1, which Build and

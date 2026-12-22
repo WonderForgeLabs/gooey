@@ -135,8 +135,10 @@ func TestPackagesRefusesEachBadEntry(t *testing.T) {
 			`<Package Id="acme:t/a"> takes no text`},
 		{"a binding in Source", wasm(`Source="{{.S}}" Digest="` + pkgDigest + `"`),
 			`<Package Id="acme:t/a"> Source is read once, at load, and must be a literal`},
-		{"a binding in Mode", `<Gooey.Packages><Package Id="acme:t/a" Mode="{{.M}}"/></Gooey.Packages>`,
-			`<Package Id="acme:t/a"> Mode is read once, at load, and must be a literal`},
+		{"a binding in Digest", wasm(`Source="a.wasm" Digest="{{.D}}"`),
+			`<Package Id="acme:t/a"> Digest is read once, at load, and must be a literal`},
+		{"a binding in Mode is not a mode", `<Gooey.Packages><Package Id="acme:t/a" Mode="{{.M}}"/></Gooey.Packages>`,
+			`<Package Id="acme:t/a" Mode="{{.M}}">: the modes are native and wasm`},
 		{"wasm without Source", wasm(`Digest="` + pkgDigest + `"`),
 			`<Package Id="acme:t/a" Mode="wasm"> needs Source and Digest`},
 		{"wasm without Digest", wasm(`Source="a.wasm"`),
@@ -344,5 +346,111 @@ func TestAnotherRootPropertyElementNamesBothSlots(t *testing.T) {
 	_, err := markup.Build([]byte(`<Gooey><Gooey.Nope/><Text>x</Text></Gooey>`), &markup.Context{})
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Fatalf("err = %v, want it to contain %q", err, want)
+	}
+}
+
+// TestTheFirstFaultInRowOrderIsReported pins Ruling 7: when one
+// <Package>, or the block, has several faults, the error is the first in
+// the spec's §6.2 row order. Each row holds two faults that are adjacent
+// in that order (rows one entry cannot hold together are skipped), and
+// wants the earlier one.
+func TestTheFirstFaultInRowOrderIsReported(t *testing.T) {
+	ok := `Source="a.wasm" Digest="` + pkgDigest + `"`
+	for _, tc := range []struct{ name, block, want string }{
+		{"block attribute, then a non-Package child", `<Gooey.Packages Discovery="auto"><Module/></Gooey.Packages>`,
+			`<Gooey.Packages> takes no attributes in this version, got Discovery`},
+		{"a non-Package child, then block text", `<Gooey.Packages>hello<Module/></Gooey.Packages>`,
+			`<Gooey.Packages> holds <Package> elements only, got <Module>`},
+		{"block text, then an entry with no Id", `<Gooey.Packages>hello<Package/></Gooey.Packages>`,
+			`<Gooey.Packages> holds <Package> elements only, got text "hello"`},
+		{"no Id, then a later mode", `<Gooey.Packages><Package Mode="http"/></Gooey.Packages>`,
+			`<Package> needs an Id`},
+		{"a duplicate, then an unknown attribute", `<Gooey.Packages><Package Id="acme:t/n"/><Package Id="acme:t/n" Endpoint="x"/></Gooey.Packages>`,
+			`<Package Id="acme:t/n"> is declared twice`},
+		{"a duplicate, then a later mode", `<Gooey.Packages><Package Id="acme:t/n"/><Package Id="acme:t/n" Mode="http"/></Gooey.Packages>`,
+			`<Package Id="acme:t/n"> is declared twice`},
+		{"no xmlns, then a later mode", `<Gooey.Packages><Package Id="acme:t/zz" Mode="http"/></Gooey.Packages>`,
+			`<Package Id="acme:t/zz"> is declared, but no xmlns: in this document names it`},
+		{"a later mode, then an unknown attribute", `<Gooey.Packages><Package Id="acme:t/a" Mode="http" Endpoint="x"/></Gooey.Packages>`,
+			`<Package Id="acme:t/a" Mode="http">: mode http is not supported yet`},
+		{"another mode, then an unknown attribute", `<Gooey.Packages><Package Id="acme:t/a" Mode="remote" Endpoint="x"/></Gooey.Packages>`,
+			`<Package Id="acme:t/a" Mode="remote">: the modes are native and wasm`},
+		{"an unknown attribute, then a child element", `<Gooey.Packages><Package Id="acme:t/a" Endpoint="x"><Option/></Package></Gooey.Packages>`,
+			`<Package Id="acme:t/a"> does not accept the attribute Endpoint`},
+		{"a child element, then text", `<Gooey.Packages><Package Id="acme:t/a">str<Option/></Package></Gooey.Packages>`,
+			`<Package Id="acme:t/a"> takes no child elements in this version, got <Option>`},
+		{"text, then a binding", `<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="{{.S}}" Digest="` + pkgDigest + `">str</Package></Gooey.Packages>`,
+			`<Package Id="acme:t/a"> takes no text`},
+		{"a binding, then a missing Digest", `<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="{{.S}}"/></Gooey.Packages>`,
+			`<Package Id="acme:t/a"> Source is read once, at load, and must be a literal`},
+		{"a binding, then native with Source", `<Gooey.Packages><Package Id="acme:t/n" Source="{{.S}}"/></Gooey.Packages>`,
+			`<Package Id="acme:t/n"> Source is read once, at load, and must be a literal`},
+		{"native with Source, then no native provider", `<Gooey.Packages><Package Id="acme:t/n" Source="n.wasm"/></Gooey.Packages>`,
+			`<Package Id="acme:t/n" Mode="native"> takes no Source or Digest`},
+		{"a missing Digest, then a reserved Id", `<Gooey.Packages><Package Id="gooey.dev/handlers/str" Mode="wasm" Source="s.wasm"/></Gooey.Packages>`,
+			`<Package Id="gooey.dev/handlers/str" Mode="wasm"> needs Source and Digest`},
+		{"a reserved Id, then a scheme Source", `<Gooey.Packages><Package Id="gooey.dev/handlers/str" Mode="wasm" Source="data:x" Digest="` + pkgDigest + `"/></Gooey.Packages>`,
+			`<Package Id="gooey.dev/handlers/str" Mode="wasm">: "gooey.dev/handlers/str" is a native package of this host`},
+		{"a reserved Id, then a bad Source", `<Gooey.Packages><Package Id="gooey.dev/handlers/str" Mode="wasm" Source="../x" Digest="` + pkgDigest + `"/></Gooey.Packages>`,
+			`<Package Id="gooey.dev/handlers/str" Mode="wasm">: "gooey.dev/handlers/str" is a native package of this host`},
+		{"a scheme Source, then a bad Source", `<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="http://x/../y" Digest="` + pkgDigest + `"/></Gooey.Packages>`,
+			`<Package Id="acme:t/a">: Source "http://x/../y": only a file beside the document`},
+		{"a bad Source, then a bad Digest", `<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="../x" Digest="md5:x"/></Gooey.Packages>`,
+			`<Package Id="acme:t/a">: Source "../x" must be a path relative`},
+		{"a bad Digest, then a package the host did not load", `<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="a.wasm" Digest="md5:x"/></Gooey.Packages>`,
+			`<Package Id="acme:t/a">: Digest "md5:x" must be sha256:`},
+		{"a well-formed entry the host did not load", `<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" ` + ok + `/></Gooey.Packages>`,
+			`<Package Id="acme:t/a" Mode="wasm">: this host does not load WASM packages`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := pkgPage(tc.block, `<Text>x</Text>`)
+			ctx := &markup.Context{}
+			if _, err := markup.Build([]byte(s), ctx); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("Build: err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+
+	// A control file's block: its own faults come before the refusal of
+	// the block, and the refusal before any entry's faults.
+	for _, tc := range []struct{ name, block, want string }{
+		{"block text, then a control's block", `<Gooey.Packages>hello</Gooey.Packages>`,
+			`<Gooey.Packages> holds <Package> elements only, got text "hello"`},
+		{"a control's block, then an entry with no Id", `<Gooey.Packages><Package/></Gooey.Packages>`,
+			`<Gooey.Packages> belongs to the page; a control or include may not declare packages`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fsys := fstest.MapFS{"card.gooey": {Data: []byte(`<Gooey>` + tc.block + `<Text>c</Text></Gooey>`)}}
+			_, err := markup.Build([]byte(`<Gooey><Card/></Gooey>`), &markup.Context{Includes: fsys})
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Errorf("err = %v, want it to contain %q", err, tc.want)
+			}
+		})
+	}
+}
+
+// TestAReservedPrefixLookalikeIsALoadError pins Ruling 8: the reserved
+// prefixes are compared after folding case and removing one leading
+// scheme, so an Id that reads as a trusted pack is refused too.
+func TestAReservedPrefixLookalikeIsALoadError(t *testing.T) {
+	for _, id := range []string{
+		"Gooey.dev/handlers/str",
+		"https://gooey.dev/handlers/str",
+		"HTTPS://Gooey.Dev/Handlers/str",
+		"WonderForge.io/Gooey/serve",
+		"wasm://wonderforge.io/gooey/serve",
+	} {
+		t.Run(id, func(t *testing.T) {
+			s := `<Gooey xmlns:p="` + id + `"><Gooey.Packages><Package Id="` + id + `" Mode="wasm" Source="p.wasm" Digest="` + pkgDigest + `"/></Gooey.Packages><Text>x</Text></Gooey>`
+			pkgRefused(t, s, `markup: <Package Id="`+id+`" Mode="wasm">: "`+id+`" is a native package of this host; a WASM package needs an Id of its own`, nil)
+		})
+	}
+
+	// An Id outside the prefixes still reads, scheme or capitals and all.
+	for _, id := range []string{"https://acme.dev/str", "Acme.dev/Gooey/str"} {
+		s := `<Gooey xmlns:p="` + id + `"><Gooey.Packages><Package Id="` + id + `" Mode="wasm" Source="p.wasm" Digest="` + pkgDigest + `"/></Gooey.Packages><Text>x</Text></Gooey>`
+		if _, err := markup.Packages([]byte(s)); err != nil {
+			t.Errorf("%s: Packages: %v", id, err)
+		}
 	}
 }

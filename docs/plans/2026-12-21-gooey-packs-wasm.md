@@ -172,6 +172,8 @@ Order: Task 0 first; Tasks 1–5 in parallel (disjoint files; Task 2 edits `mark
   - `markup.TestAControlFileMayNotDeclarePackages`: an include and a UserControl file with the block each fail with its message.
   - `markup.TestAnIncludeReachesAPageDeclaredPackage`: the page declares `acme:a` (in `LoadedPackages`, a value provider registered); an include with its own `xmlns:a="acme:a"` and no block uses `{{a:F}}` and builds.
   - `markup.TestAChangedPackageIsALoadError`: `LoadedPackages` holds `acme:a` with `Source` `a.wasm`; a page declaring it with `Source` `b.wasm` (and one with another `Digest`) fails with spec §6.2's "packages changed" message.
+  - `markup.TestTheFirstFaultInRowOrderIsReported` (Ruling 7): one row for each pair of faults that are adjacent in spec §6.2's row order and that one entry, or the block, can hold; each row wants the earlier fault. It includes a control file's block.
+  - `markup.TestAReservedPrefixLookalikeIsALoadError` (Ruling 8): `Gooey.dev/handlers/str`, `https://gooey.dev/handlers/str` and other spellings with another case or a scheme are refused with the reserved-prefix message; an Id outside the prefixes still reads.
   - `markup.TestAnotherRootPropertyElementNamesBothSlots`: `<Gooey.Nope>` fails with `<Gooey> does not accept the property element <Gooey.Nope>; the root's slots are <Gooey.Resources> and <Gooey.Packages>`.
   Run `go test ./markup -run 'Package|RootProperty|ControlFile|Include|ResourceLoadErrors'`: FAIL.
 - [x] **Step 2: Implement** with the parse `markup.Declarations` uses (`parseDocument`), reading the root's `Packages` slot.
