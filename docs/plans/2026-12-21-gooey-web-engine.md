@@ -113,6 +113,8 @@ Runs after Tasks 1–5 merge into `feat/gooey-web`.
 
 ## Rework after contract round 2
 
+Added after round 3 (an automated security review of Task 2): a paste is the input event `{"paste": {"text": …}}` (spec Surface 2), not `keys.text`. Task 1: the view package applies it as one `input.PasteOf` to the composer, on the UI goroutine, with a test that a pasted newline does not fire an Enter binding. Task 2: the page posts it from the paste event.
+
 <!-- spec-tests: planned -->
 
 The spec's surfaces were revised once more, as one change (with a follow-up after its re-review), with the base code that goes with them: `gooey-host` `terminal::stderr_with_tail` and `Tail`; `x11rb`, a Linux-only dev-dependency of `gooey-web`; `gooey/src/args.rs` refuses `--engine web --allow-process`; `windows-sys` has `Win32_UI_WindowsAndMessaging`; `gooey-web` depends on `dirs` on Windows; `gooey`'s `gui` feature brings `wasmtime`, for the error type of `gooey_web::run` and its closures; the `gooey-web` crate's doc comments state `run`'s rules as the spec does; the stub `gui()` in `gooey/src/main.rs` maps only `gooey_web::Usage` to exit 2. Each task rebases on that commit, then works its list against the spec. A list names the spec section that holds each rule; the spec, not the list, is the rule's text. Each task touches only the files its list names.
