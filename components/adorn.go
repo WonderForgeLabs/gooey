@@ -66,8 +66,10 @@ type PersistentAdornment interface {
 // an adornment pays nothing for hosting the layer.
 //
 // "THE SAME HOSTING SHAPE AS ToastHost" is what this said, and it is
-// the half that is not true. ToastHost really has no layout-order
-// dependency; this layer re-anchors during its own Arrange, and layout
+// the half that is not true. ToastHost's corner stack has no
+// layout-order dependency (a toast pinned with Near does: it follows a
+// move one frame late when the host is declared before its target, see
+// Near); this layer re-anchors during its own Arrange, and layout
 // still walks children in DOCUMENT ORDER because the overlay lift moves
 // paint only. So a layer declared before the content it adorns drops a
 // custom adornment that is neither a PersistentAdornment nor a

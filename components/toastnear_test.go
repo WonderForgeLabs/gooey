@@ -13,11 +13,21 @@ import (
 // nearPage is a 30x8 page with one button at (4, top) to pin to, and a
 // host in the default top-right corner.
 func nearPage(top int) (*ToastHost, *Button, *Canvas, *gooey.Composer) {
+	return nearPageOrdered(top, false)
+}
+
+// nearPageOrdered is nearPage with the host declared before the target
+// when hostFirst is set. Layout walks children in document order, so
+// that host arranges before the target does (see Near).
+func nearPageOrdered(top int, hostFirst bool) (*ToastHost, *Button, *Canvas, *gooey.Composer) {
 	host := &ToastHost{}
 	target := &Button{Content: Str("Copy")} // "[ Copy ]", 8 wide
 	l := gooey.LayoutOf(target)
 	l.Left, l.Top = 4, top
 	page := &Canvas{Children: []gooey.Component{target, host}}
+	if hostFirst {
+		page.Children = []gooey.Component{host, target}
+	}
 	c := gooey.NewComposer(page, 30, 8)
 	c.Frame()
 	return host, target, page, c
@@ -26,11 +36,19 @@ func nearPage(top int) (*ToastHost, *Button, *Canvas, *gooey.Composer) {
 func TestANearToastSitsBelowItsTarget(t *testing.T) {
 	host, target, _, c := nearPage(2)
 	toast := host.ShowFor("copied", -1, Near(target))
-	c.Frame()
+	_, painted := c.Frame()
 	tb := target.Bounds()
 	want := gooey.Rect{X: tb.X, Y: tb.Y + tb.H, W: 8, H: 1}
 	if got := toast.Bounds(); got != want {
 		t.Fatalf("pinned toast at %+v, want %+v (below the target, left-aligned)", got, want)
+	}
+	// Pinning costs what a corner toast costs: the toast is the one new
+	// paint node, and the target it reads does not repaint.
+	if painted != 1 {
+		t.Fatalf("showing a pinned toast painted %d components, want 1 (the toast)", painted)
+	}
+	if _, painted := c.Frame(); painted != 0 {
+		t.Fatalf("an idle frame with a pinned toast up painted %d components, want 0", painted)
 	}
 }
 
@@ -62,10 +80,18 @@ func TestANearToastFollowsItsTarget(t *testing.T) {
 	c.Frame()
 	gooey.LayoutOf(target).Left, gooey.LayoutOf(target).Top = 10, 4
 	c.InvalidateStructure()
-	c.Frame()
+	_, painted := c.Frame()
 	tb := target.Bounds()
 	if got := toast.Bounds(); got.X != tb.X || got.Y != tb.Y+tb.H {
 		t.Fatalf("after the target moved to %+v the toast is at %+v; it must follow", tb, got)
+	}
+	// The move repaints exactly the two components that moved, and the
+	// frame after it is clean: following is not a per-frame cost.
+	if painted != 2 {
+		t.Fatalf("moving the target painted %d components, want 2 (the target and its toast)", painted)
+	}
+	if _, painted := c.Frame(); painted != 0 {
+		t.Fatalf("the frame after the move painted %d components, want 0", painted)
 	}
 }
 
@@ -152,5 +178,30 @@ func TestAToastClippedInTheCornerIsPlacedWhenItsTargetComesBack(t *testing.T) {
 	tb := target.Bounds()
 	if got := toast.Bounds(); got != (gooey.Rect{X: tb.X, Y: tb.Y + tb.H, W: 8, H: 1}) || toast.clipped {
 		t.Fatalf("with its target back the toast is at %+v (clipped=%v); want it pinned below %+v", got, toast.clipped, tb)
+	}
+}
+
+// A host declared BEFORE its target arranges first, so it reads the
+// target's bounds from the frame before: the toast follows a move one
+// frame late, and a frame that nothing else asks for never comes. This
+// pins that documented limit (Near's godoc, #514 for the shared fix); a
+// change that removes the lag must change this test with it.
+func TestAHostDeclaredBeforeItsTargetFollowsAMoveOneFrameLate(t *testing.T) {
+	host, target, _, c := nearPageOrdered(2, true)
+	toast := host.ShowFor("copied", -1, Near(target))
+	c.Frame()
+	if got, tb := toast.Bounds(), target.Bounds(); got.Y != tb.Y+tb.H {
+		t.Fatalf("precondition: with the target still the toast is at %+v, want below %+v", got, tb)
+	}
+	old := toast.Bounds()
+	gooey.LayoutOf(target).Left, gooey.LayoutOf(target).Top = 10, 4
+	c.InvalidateStructure()
+	c.Frame()
+	if got := toast.Bounds(); got != old {
+		t.Fatalf("on the move's frame the toast is at %+v; a host-first toast reads last frame's target and must still be at %+v", got, old)
+	}
+	c.Frame()
+	if got, tb := toast.Bounds(), target.Bounds(); got.X != tb.X || got.Y != tb.Y+tb.H {
+		t.Fatalf("one frame later the toast is at %+v, want below the moved target %+v", got, tb)
 	}
 }

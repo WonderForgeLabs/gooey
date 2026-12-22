@@ -262,6 +262,14 @@ type ToastOption func(*Toast)
 // toast is in the corner stack, and it pins again when target is back.
 // Asked every Arrange, like an adornment's anchor. Near(nil) is the
 // corner, so a caller with an optional target needs no branch.
+//
+// Declare the host AFTER the targets it pins to. Layout walks children
+// in document order, and the host reads target's bounds during its own
+// Arrange, so a host declared first reads the bounds of the frame before:
+// the toast follows a move one frame late, and a target added in the same
+// frame as the show puts the toast in the corner for one frame. Nothing
+// schedules the frame that corrects it. AdornmentLayer has the same
+// order dependency (#514), which is also where a fix for both belongs.
 func Near(target gooey.Component) ToastOption {
 	return func(t *Toast) { t.near = target }
 }
@@ -752,8 +760,22 @@ func (h *ToastHost) placePinned(b gooey.Rect) (stack []*Toast, unclipped bool) {
 		root = h.mgr.Root()
 	}
 	var anchors map[gooey.Component]gooey.Rect
+	// refused holds the targets already found unpinnable this Arrange, so
+	// each distinct target costs one tree walk however many toasts name
+	// it; anchors does the same for the pinnable ones.
+	var refused map[gooey.Component]bool
 	for i, t := range h.toasts {
-		ab, ok := h.pinnable(t.near, root)
+		ab, ok := gooey.Rect{}, false
+		if grown, seen := anchors[t.near]; seen && t.near != nil {
+			ab, ok = grown, true
+		} else if t.near != nil && !refused[t.near] {
+			if ab, ok = h.pinnable(t.near, root); !ok {
+				if refused == nil {
+					refused = map[gooey.Component]bool{}
+				}
+				refused[t.near] = true
+			}
+		}
 		if !ok {
 			if stack != nil {
 				stack = append(stack, t)
@@ -763,9 +785,6 @@ func (h *ToastHost) placePinned(b gooey.Rect) (stack []*Toast, unclipped bool) {
 		if stack == nil {
 			stack = append(make([]*Toast, 0, len(h.toasts)), h.toasts[:i]...)
 			anchors = map[gooey.Component]gooey.Rect{}
-		}
-		if grown, seen := anchors[t.near]; seen {
-			ab = grown
 		}
 		r := PlacePopup(ab, gooey.Size{W: t.wantWidth(), H: t.height()}, b, PopupBelow)
 		gooey.ArrangeChild(t.surface(), r)
