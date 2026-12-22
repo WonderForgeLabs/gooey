@@ -62,6 +62,11 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
   `Digest` attribute is the pin, and there is one place for it.
 - Markup checks the form statically (§6.1 of the packs spec gains it);
   every other `Source` with a scheme stays refused.
+- The player passes a `gooey://` `Source` to `gooey:host/packs.load`
+  unchanged; it joins only a relative `Source` to the document's
+  directory (`path.Join` would turn `gooey://h/a` into `gooey:/h/a`).
+  So `load`'s `source` is a path under the player's root or a `gooey://`
+  URL, and the host checks the URL's form again.
 
 ### Fetching (the Rust host)
 
@@ -73,7 +78,8 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
 - Transport: `https` by default. `http` only for a loopback host, or for
   a host the user lists in `GOOEY_INSECURE_REGISTRIES` (comma-separated
   `host[:port]`). Redirects: at most 5, to `https` only (or to the same
-  insecure-listed host), and no header the host added is resent.
+  insecure-listed host), and no credential is resent: the host adds
+  none.
 - Bounds: the download stops past `component_bytes` (a
   `Content-Length` over it is refused before reading); 10 s to connect,
   60 s in all; the bytes are hashed as they arrive and must equal
@@ -85,7 +91,11 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
 - `GOOEY_OFFLINE=1` (and `gooey --offline`) uses the cache only; a miss
   is a load error naming the `Source`.
 - Policy: `PackPolicy` gains `remote` (default `false`); the `gooey`
-  binary sets it `true`. An embedder opts in.
+  binary sets it `true`. An embedder opts in. It also gains `offline`,
+  `insecure_registries` and `cache_dir`, and `PackLimits` gains the two
+  fetch timeouts. The `gooey` binary fills them from `--offline`,
+  `GOOEY_OFFLINE` and `GOOEY_INSECURE_REGISTRIES`; `gooey-host` reads no
+  environment, so its tests set each field directly.
 - A 401 or 403 is a load error: "<Source>: the server asks for
   credentials; gooey sends none".
 - Load-error rows (§6.2 host table) for: bad URL form, refused scheme or
@@ -146,7 +156,12 @@ setting; `new_with_transport` takes a custom transport), and oras-go v2's
    `pull_blob_stream` carries the digest; its size is not trusted. The
    stream's own digest check must pass before the rename, and the load
    then reads the cached file through milestone 1's steps 6–7, so the
-   bytes hashed are the bytes compiled.
+   bytes hashed are the bytes compiled. The host also hashes the bytes
+   itself (sha2) as they arrive: `oci-client` reports a mismatch as an
+   `io::Error` around a type of its private `digest` module, which names
+   no digest the host can read. The transport marks a response body that
+   ended, so a mismatch at the end is told from a download that broke
+   off.
 3. **Timeouts.** `connect_timeout` 10 s, and a `tokio::time::timeout` of
    60 s around each whole fetch, on the load path and in `gooey pull`.
 4. **Insecure hosts.** `GOOEY_INSECURE_REGISTRIES` entries are
@@ -159,7 +174,14 @@ setting; `new_with_transport` takes a custom transport), and oras-go v2's
    allowed and tested once.
 6. **No credentials.** `auth()` is never called; a 401 or 403 is the
    load error above, and no token is fetched from a `WWW-Authenticate`
-   realm.
+   realm. Not calling `auth()` is not enough for that: in `oci-client`
+   0.20, `pull_manifest_raw` stores the `RegistryAuth` it is given, even
+   `Anonymous`, and with one stored, `RequestBuilder::send` answers a
+   401's bearer challenge with a token request (read in its
+   `client/request.rs` and `client/auth.rs`). So the transport turns a
+   401 or 403 into an error before `oci-client` sees the response, and
+   refuses a request that carries `oci-client`'s `NoRedirect` extension
+   (a token request) or that goes to another origin than the source's.
 7. **Digests.** `sha256` only, as milestone 1's markup already requires;
    the server refuses any other algorithm with 400.
 8. **`gooey pull`.** An image index is refused (naming it); exactly one
@@ -191,7 +213,12 @@ setting; `new_with_transport` takes a custom transport), and oras-go v2's
 ## Left to the builder
 
 - The exact `oci-client` version (rustls stays its TLS backend, so the
-  binaries stay standalone).
+  binaries stay standalone). The plan
+  (`docs/plans/2026-12-22-gooey-pack-registry.md`) takes 0.20 with
+  rustls on `ring`: reqwest 0.13's `rustls` feature brings `aws-lc-rs`,
+  whose build under the `gooey-binaries` cross-build is not measured,
+  and `rustls-no-provider` with `ring` keeps the C compiler Zig
+  already provides as the only native build.
 - Whether `gooey-registry` is its own module under `cmd/` or a
   subcommand of an existing Gooey server binary.
 - Exact message wording, written into the packs spec's §6.2 table in the
