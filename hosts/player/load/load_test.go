@@ -226,3 +226,45 @@ func TestSampleLoads(t *testing.T) {
 		t.Fatalf("want %q on screen:\n%s", "hello, WORLD", got)
 	}
 }
+
+func TestSnapshotRendersTheFirstFrame(t *testing.T) {
+	fsys := os.DirFS("../samples")
+	got, err := load.Snapshot(fsys, "hello.gooey", nil, 40, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, _, err := load.Document(fsys, "hello.gooey", gooey.NewDispatcher(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := content.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	comp := gooey.NewComposer(root, 40, 6)
+	comp.Frame()
+	first, _, _ := strings.Cut(got, "\n")
+	if want := strings.TrimRight(render.RowText(comp.Cells(), 0), " "); first != want {
+		t.Fatalf("snapshot's first line is %q, want %q", first, want)
+	}
+	if !strings.HasSuffix(got, "\n") || strings.HasSuffix(got, "\n\n") {
+		t.Fatalf("snapshot %q does not end in one newline", got)
+	}
+	if n := strings.Count(got, "\n"); n != 6 {
+		t.Fatalf("snapshot has %d lines, want 6:\n%s", n, got)
+	}
+}
+
+func TestParseSize(t *testing.T) {
+	cols, rows, err := load.ParseSize("40x6")
+	if err != nil || cols != 40 || rows != 6 {
+		t.Fatalf("ParseSize(%q) = %d, %d, %v; want 40, 6, nil", "40x6", cols, rows, err)
+	}
+	for _, s := range []string{"0x6", "1001x6", "40", "x6", "40x6x1", "40x", "-1x6", "+4x6", "40X6"} {
+		_, _, err := load.ParseSize(s)
+		want := `--snapshot "` + s + `": want COLSxROWS, each from 1 to 1000`
+		if err == nil || err.Error() != want {
+			t.Errorf("ParseSize(%q) = %v, want %q", s, err, want)
+		}
+	}
+}

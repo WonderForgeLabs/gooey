@@ -33,10 +33,8 @@ The spec's §10 inputs. Each task owns the rows in its subsection below and make
 
 ### Review Focus rows: Task 3
 
-<!-- spec-tests: planned -->
-
-- A wasm `Id` with a native provider outside the reserved prefixes is a load error and the host sees no `Load`: `TestAWasmPackageWithANativeIdIsALoadError`.
-- A looping, trapping, exhausted, timed-out or disabled call renders `ERROR: fx:<Fn>: <message>`: `TestAFailedCallRendersAsAnError`. A non-text result: `TestANonTextResultRendersAsAnError`.
+- A wasm `Id` with a native provider outside the reserved prefixes is a load error and the host sees no `Load`: `packs.TestAWasmPackageWithANativeIdIsALoadError`.
+- A looping, trapping, exhausted, timed-out or disabled call renders `ERROR: fx:<Fn>: <message>`: `packs.TestAFailedCallRendersAsAnError`. A non-text result: `packs.TestANonTextResultRendersAsAnError`.
 
 ### Review Focus rows: Task 4
 
@@ -180,8 +178,6 @@ Order: Task 0 first; Tasks 1–5 in parallel (disjoint files; Task 2 edits `mark
 
 ### Task 3: The player's packs provider, the wasip1 import, and `--snapshot`
 
-<!-- spec-tests: planned -->
-
 **Files:**
 - Modify (replace the stub): `hosts/player/packs/packs.go`
 - Create: `hosts/player/packs/provider.go`, `hosts/player/packs/packs_test.go`, `hosts/player/wit/exports/export_wasi_cli_run/packs.go` (wasip1)
@@ -190,26 +186,27 @@ Order: Task 0 first; Tasks 1–5 in parallel (disjoint files; Task 2 edits `mark
 
 **Interfaces:**
 - Consumes: Task 0's `packs` types and `Host` (`(*LoadError).Error()` is spec §5's `<message>` less its source: for `LoadDigestMismatch` and `LoadForbiddenImport` the text that follows `<source> `, for the other kinds the whole `<message>`; `Register` composes `package "<id>" (<Source>): …` from it), `PackageDecl`, `Context.LoadedPackages`, the generated `gooey_host_packs` binding; `markup.Packages(src)` (a stub returning nothing until Task 2 lands; every test here builds decls by hand and pages without a block).
-- Produces: `packs.Register` (spec §8.4: its Ruling 2 and Ruling 6 checks before any `Load`, `path.Join(dir, Source)`, the run's record of loaded packages); the value and handler providers of spec §6.2 (messages from spec §4 and §6.2's player table); `type witHost struct{}` implementing `packs.Host` over the binding; `load.Document`/`load.Check` in spec §8.4's order (a)–(d); `load.Snapshot(fsys fs.FS, name string, host packs.Host, cols, rows int) (string, error)`; `load.ParseSize(s string) (cols, rows int, err error)`; the argv grammar and usage of spec §8.4, every mode passing `witHost{}`.
+- Produces: `packs.Register` (spec §8.4: its Ruling 2 and Ruling 6 checks before any `Load`, `path.Join(dir, Source)`, the run's record of loaded packages); the value and handler providers of spec §6.2 (messages from spec §4 and §6.2's player table); `type witHost struct{}` implementing `packs.Host` over the binding; `load.Document`/`load.Check` in spec §8.4's order (a)–(d); `load.Snapshot(fsys fs.FS, name string, host packs.Host, cols, rows int) (string, error)`; `load.ParseSize(s string) (cols, rows int, err error)`; `packs.Forget`, which removes the providers `Register` registered (step (a)); the argv grammar and usage of spec §8.4, every mode passing `witHost{}`.
 
-- [ ] **Step 1: Write the failing tests** (`packs_test.go`, a fake `Host` in the test file whose functions are Go closures and which records every call; pages paint at 80 columns; the registries are process-wide, so each test revokes every provider it or `Register` registered in `t.Cleanup` and uses Ids of its own):
-  - `TestRegisterLoadsEachWasmPackage`: decls wasm `acme:a`, native `acme:b` → one `Load("acme:a", source, digest)`, the returned set is `{acme:a: true}`.
-  - `TestRegisterReusesAPackageThisRunLoaded`: a second `Register` with the same `acme:a` decl makes no second `Load` and registers the same functions; `TestRegisterRefusesAChangedPackage`: then a decl for `acme:a` with another `Source` (and one with another `Digest`) → spec §6.2's player "packages changed" message, and no `Load`.
-  - `TestSourceIsJoinedToTheDocumentsDirectory`: `dir` `sub`, `Source` `packs/a.wasm` → `Load` gets `sub/packs/a.wasm`; `dir` `.` → `packs/a.wasm`.
-  - `TestAWasmPackageWithANativeIdIsALoadError`: with a native value provider registered for `acme:native`, a wasm decl for it → spec §6.2's player message, and the fake saw no `Load` for any decl.
-  - `TestALoadErrorNamesThePackage`: one subtest per spec §5 player-message row, e.g. `*LoadError{Kind: LoadDigestMismatch, Declared: "sha256:aa…", Actual: "sha256:bb…"}` → `package "acme:a" (a.wasm): a.wasm has digest sha256:bb…; the document says sha256:aa…`, and `LoadForbiddenImport` with `wasi:sockets/tcp@0.2.12` → `… a.wasm imports wasi:sockets/tcp@0.2.12, which this host does not grant a pack`.
-  - `TestCheckRunsAtLoad`: the fake's `Check` returns `*Failure{Kind: FailPack, Message: "Picky takes literals only, got .X"}` → `markup.Build` fails containing `markup: {{fx:Picky …}}: Picky takes literals only, got .X`; `Check` received `[]Shape{{Literal: false, Text: "X"}}`.
-  - `TestValueCallsAreComputedOverEveryArgument`: `{{fx:Echo .A .B}}` paints `1,2`; after `B.Set("3")` and a frame, `1,3`; the fake's `Call` got `[]Value{{KindText,"1"},{KindText,"3"}}`.
-  - `TestAnInvalidUTF8ArgumentIsSentAsValidText`: a bound `"a\xffb"` reaches `Call` as `"a\uFFFDb"` (the replacement character).
-  - `TestAFailedCallRendersAsAnError`: one subtest per spec §4 call-time row (the fake's `Call` returns each `*Failure` kind) → the painted text is `ERROR: fx:Loop: <message>` with §4's message.
-  - `TestANonTextResultRendersAsAnError`: `Call` returns `Value{Kind: KindInt}` → `ERROR: fx:Number: the pack returned int; markup takes text`.
-  - `TestAnEventFunctionDeliversItsResult`: `Click="{{fx:Shout .A | into .Out}}"`, invoke the Button's command, drain the dispatcher → `Out` is the fake's result.
-  - `TestAValueSiteOfAnEventFunctionIsALoadError` and `TestAnEventSiteOfAValueFunctionIsALoadError`: spec §6.2's player messages.
-  In `load_test.go`: `TestSnapshotRendersTheFirstFrame` (the sample `hello.gooey` at 40×6: the snapshot's first line equals `render.RowText` of the composed frame, right-trimmed, and it ends in one newline); `TestParseSize` (`40x6` → 40, 6; `0x6`, `1001x6`, `40`, `x6`, `40x6x1` → spec §8.4's error).
+- [x] **Step 1: Write the failing tests** (`packs_test.go`, a fake `Host` in the test file whose functions are Go closures and which records every call; pages paint at 80 columns; the registries are process-wide, so each test revokes every provider it or `Register` registered in `t.Cleanup` and uses Ids of its own):
+  - `packs.TestRegisterLoadsEachWasmPackage`: decls wasm `acme:a`, native `acme:b` → one `Load("acme:a", source, digest)`, the returned set is `{acme:a: true}`.
+  - `packs.TestRegisterReusesAPackageThisRunLoaded`: a second `Register` with the same `acme:a` decl makes no second `Load` and registers the same functions; `packs.TestRegisterRefusesAChangedPackage`: then a decl for `acme:a` with another `Source` (and one with another `Digest`) → spec §6.2's player "packages changed" message, and no `Load`.
+  - `packs.TestSourceIsJoinedToTheDocumentsDirectory`: `dir` `sub`, `Source` `packs/a.wasm` → `Load` gets `sub/packs/a.wasm`; `dir` `.` → `packs/a.wasm`.
+  - `packs.TestAWasmPackageWithANativeIdIsALoadError`: with a native value provider registered for `acme:native`, a wasm decl for it → spec §6.2's player message, and the fake saw no `Load` for any decl.
+  - `packs.TestALoadErrorNamesThePackage`: one subtest per spec §5 player-message row, e.g. `*LoadError{Kind: LoadDigestMismatch, Declared: "sha256:aa…", Actual: "sha256:bb…"}` → `package "acme:a" (a.wasm): a.wasm has digest sha256:bb…; the document says sha256:aa…`, and `LoadForbiddenImport` with `wasi:sockets/tcp@0.2.12` → `… a.wasm imports wasi:sockets/tcp@0.2.12, which this host does not grant a pack`.
+  - `packs.TestCheckRunsAtLoad`: the fake's `Check` returns `*Failure{Kind: FailPack, Message: "Picky takes literals only, got .X"}` → `markup.Build` fails containing `markup: {{fx:Picky …}}: Picky takes literals only, got .X`; `Check` received `[]Shape{{Literal: false, Text: "X"}}`.
+  - `packs.TestValueCallsAreComputedOverEveryArgument`: `{{fx:Echo .A .B}}` paints `1,2`; after `B.Set("3")` and a frame, `1,3`; the fake's `Call` got `[]Value{{KindText,"1"},{KindText,"3"}}`.
+  - `packs.TestAnInvalidUTF8ArgumentIsSentAsValidText`: a bound `"a\xffb"` reaches `Call` as `"a\uFFFDb"` (the replacement character).
+  - `packs.TestAFailedCallRendersAsAnError`: one subtest per spec §4 call-time row (the fake's `Call` returns each `*Failure` kind) → the painted text is `ERROR: fx:Loop: <message>` with §4's message.
+  - `packs.TestANonTextResultRendersAsAnError`: `Call` returns `Value{Kind: KindInt}` → `ERROR: fx:Number: the pack returned int; markup takes text`.
+  - `packs.TestAnEventFunctionDeliversItsResult`: `Click="{{fx:Shout .A | into .Out}}"`, invoke the Button's command, drain the dispatcher → `Out` is the fake's result.
+  - `packs.TestAValueSiteOfAnEventFunctionIsALoadError` and `packs.TestAnEventSiteOfAValueFunctionIsALoadError`: spec §6.2's player messages.
+  - Review round 1 (Ruling 10, Forget, escaping): `packs.TestASinglePositionPackGetsThePlayersMessage` (an event site of a value-only pack, and a value site of an event-only pack, get spec §6.2's player messages); `packs.TestAnUnlistedFunctionReachesCheck` (in either position, the pack's unknown-function message); `packs.TestRegisterForgetsTheLastRegistersProviders`; `packs.TestEscapeControlsWritesEachControlAsAnEscape` and `packs.TestPackAndHostTextIsEscapedInMessages` (an ESC, a BEL, U+009B and DEL in a pack's message and in a `LoadError` come out as `\x1b`, `\x07`, `\u009b`, `\x7f`). Round 2: a lone invalid byte (0x9B, 0xFF) is escaped as `\xNN` too, and `packs.TestRegisterEscapesTheIdAndSourceInItsErrors` (the native-Id and "packages changed" errors escape the Id).
+  In `load_test.go`: `load.TestSnapshotRendersTheFirstFrame` (the sample `hello.gooey` at 40×6: the snapshot's first line equals `render.RowText` of the composed frame, right-trimmed, and it ends in one newline); `load.TestParseSize` (`40x6` → 40, 6; `0x6`, `1001x6`, `40`, `x6`, `40x6x1` → spec §8.4's error).
   Run `cd hosts/player && go test ./...`: FAIL.
-- [ ] **Step 2: Implement** `Register`, the providers (each argument read with `Arg.String()` and `strings.ToValidUTF8` before `Host.Call`; an event site calls on the UI goroutine and `Target.Deliver`s), the load changes, `Snapshot`, `ParseSize`, the wasip1 `witHost` (generated type ↔ `packs` type, nothing else), and the argv grammar in `run.go`.
-- [ ] **Step 3: Verify** `cd hosts/player && go vet ./... && go test ./...` PASS; `OUT=$PWD/target ./build.sh` builds; `GOOS=wasip1 GOARCH=wasm go vet $(go list ./... | grep -v /wit/imports/)` clean; root `go test .` PASS.
-- [ ] **Step 4: Make this section's and its Review Focus rows' citations live** and **commit** `feat(player): wasm packages through gooey:host/packs, as markup providers; --snapshot`.
+- [x] **Step 2: Implement** `Register`, the providers (each argument read with `Arg.String()` and `strings.ToValidUTF8` before `Host.Call`; an event site calls on the UI goroutine and `Target.Deliver`s), the load changes, `Snapshot`, `ParseSize`, the wasip1 `witHost` (generated type ↔ `packs` type, nothing else), and the argv grammar in `run.go`.
+- [x] **Step 3: Verify** `cd hosts/player && go vet ./... && go test ./...` PASS; `OUT=$PWD/target ./build.sh` builds; `GOOS=wasip1 GOARCH=wasm go vet $(go list ./... | grep -v /wit/imports/)` clean; root `go test .` PASS.
+- [x] **Step 4: Make this section's and its Review Focus rows' citations live** and **commit** `feat(player): wasm packages through gooey:host/packs, as markup providers; --snapshot`.
 
 ### Task 4: The Rust host loads, limits and calls packs
 
