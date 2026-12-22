@@ -37,4 +37,14 @@ func (s *Screen) restoreRaw(st *term.State) {
 // A native process has no such declaration.
 func hostSize() (cols, rows int, ok bool) { return 0, 0, false }
 
-func readFile(f *os.File, p []byte) (int, error) { return f.Read(p) }
+// probeTerminal is true: Detect sends its queries and reads the replies
+// under a read deadline.
+const probeTerminal = true
+
+// inputState is empty on a tty: Close cancels a pending Read.
+type inputState struct{}
+
+func (s *Screen) readInput(p []byte) (int, error) { return s.tty.Read(p) }
+
+// stopInput closes the tty, which cancels the decoder's pending Read.
+func (s *Screen) stopInput() { s.tty.Close() }
