@@ -19,6 +19,8 @@ use wasmtime::{Result, bail};
 ))]
 mod display;
 mod ipc;
+mod machine;
+mod page;
 mod script;
 mod usage;
 mod view;

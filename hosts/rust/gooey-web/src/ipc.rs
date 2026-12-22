@@ -19,7 +19,8 @@ pub(crate) enum Ipc {
     Ignored,
 }
 
-/// The wire form: an object of exactly one key.
+/// The wire form: an object of exactly one key. `close` is not one: it
+/// comes only from the host (Surface 2).
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Message {
@@ -27,7 +28,6 @@ enum Message {
     Cancel(IgnoredAny),
     Keys(IgnoredAny),
     Click(IgnoredAny),
-    Close(IgnoredAny),
 }
 
 #[derive(Deserialize)]
@@ -49,7 +49,7 @@ pub(crate) fn parse(text: &str) -> Ipc {
             None => Ipc::Ignored,
         },
         Ok(Message::Cancel(_)) => Ipc::Cancel,
-        Ok(Message::Keys(_) | Message::Click(_) | Message::Close(_)) => Ipc::Input(text.to_owned()),
+        Ok(Message::Keys(_) | Message::Click(_)) => Ipc::Input(text.to_owned()),
         Err(_) => Ipc::Ignored,
     }
 }
@@ -95,10 +95,14 @@ mod tests {
             r#"{"keys":{"text":"abc"}}"#,
             r#"{"keys":{"gestures":["tab","ctrl+n"]}}"#,
             r#"{"click":{"x":12,"y":3}}"#,
-            r#"{"close":{}}"#,
         ] {
             assert_eq!(parse(event), Ipc::Input(event.to_owned()), "{event}");
         }
+    }
+
+    #[test]
+    fn a_close_from_the_page_is_dropped() {
+        assert_eq!(parse(r#"{"close":{}}"#), Ipc::Ignored);
     }
 
     #[test]
