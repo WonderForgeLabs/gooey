@@ -1,0 +1,79 @@
+name: Cancel PR Workflows on Close
+
+# A run for a closed PR can't satisfy anything, but it keeps its place in the
+# queue. `cancel-in-progress` only fires when a NEWER run joins the same group,
+# and closing a PR starts none, so a PR merged while its runs were still queued
+# left all of them behind. On 2026-12-22 that was 28 runs for merged PRs,
+# holding the org's self-hosted pools ahead of live work here and in forge.
+#
+# Ported from WonderForgeLabs/forge's workflow of the same name.
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  actions: write # cancel runs
+
+concurrency:
+  group: cancel-pr-workflows-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  cancel-runs:
+    name: Cancel the closed PR's runs
+    # A fork PR's token is read-only, so every cancel would 403. Its branch can
+    # also share a name with one of ours (`main`), and the lookup below is by
+    # branch name.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    # GitHub-hosted on purpose: this job frees the self-hosted pools, so it must
+    # not wait in their queue. It is a few API calls, with no checkout.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Cancel active runs on the PR's head branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          # Through env, never interpolated into the script: a branch name is
+          # the PR author's text.
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          CLOSED_AT: ${{ github.event.pull_request.closed_at }}
+        run: |
+          set -euo pipefail
+
+          # By display name. "Create Follow-Up Issues from PR" is started by a
+          # label that goes on just before a merge, so it is often still running
+          # at the close, and cancelling it loses the issues it was filing.
+          SKIP_WORKFLOWS=(
+            "Cancel PR Workflows on Close"
+            "Create Follow-Up Issues from PR"
+          )
+
+          # The API filters on one status at a time. A temp file rather than
+          # `< <(...)`, where `set -e` can't see a failed call and an API error
+          # would read as "no active runs".
+          runs="$(mktemp)"
+          trap 'rm -f "$runs"' EXIT
+          for status in queued in_progress pending; do
+            gh run list --repo "$REPO" --branch "$BRANCH" --status "$status" \
+              --limit 200 --json databaseId,createdAt,workflowName \
+              --jq '.[] | "\(.databaseId)\t\(.createdAt)\t\(.workflowName)"' >>"$runs"
+          done
+
+          sort -u "$runs" | while IFS=$'\t' read -r id created name; do
+            # A run created after the close belongs to a later PR that reuses
+            # the branch name. Both are UTC ISO-8601, so they compare as strings.
+            if [[ "$created" > "$CLOSED_AT" ]]; then
+              echo "skip   $id ($name): created after the close"
+              continue
+            fi
+            for skip in "${SKIP_WORKFLOWS[@]}"; do
+              if [[ "$name" == "$skip" ]]; then
+                echo "skip   $id ($name): left to finish"
+                continue 2
+              fi
+            done
+            echo "cancel $id ($name)"
+            gh run cancel "$id" --repo "$REPO" ||
+              echo "       could not cancel $id (it may have just finished)"
+          done
