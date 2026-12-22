@@ -58,6 +58,7 @@ body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .choice { display: inline-flex; align-self: flex-start; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
 .choice span { padding: 6px 14px; cursor: pointer; user-select: none; }
 .choice span + span { border-left: 1px solid var(--line); }
+.choice span.inert { cursor: default; opacity: .6; }
 .choice span.on { background: var(--accent); color: var(--on-accent); }
 .field { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
   min-height: 34px; cursor: text; white-space: pre; overflow: hidden; }
@@ -77,7 +78,10 @@ body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .pmark { position: absolute; top: -3px; width: 4px; height: 20px; margin-left: -2px; background: #fff; border: 1px solid #1d1b26; border-radius: 2px; }
 .pval { width: 64px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
 .pswatch { flex: 1; height: 22px; border-radius: 6px; border: 1px solid var(--line); }
-.error { color: var(--ink); }
+.failure { margin-top: 10vh; }
+.failure pre { margin: 0 0 14px; padding: 10px 12px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line);
+  font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 50vh; overflow: auto; }
+.failure .hint { margin: 0; color: var(--muted); font-size: 13px; }
 .disabled { opacity: .55; cursor: default; }
 .focused { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
 .hovered { filter: brightness(1.06); }
@@ -158,7 +162,6 @@ export function mount(win: Window & typeof globalThis): void {
 
   let mode: "tree" | "picker" = "tree";
 
-
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
     const e = doc.createElement(tag);
     if (cls) e.className = cls;
@@ -234,11 +237,13 @@ export function mount(win: Window & typeof globalThis): void {
         const opts = Array.isArray(h.options) ? (h.options as unknown[]).map(String) : [];
         // Option i is clicked at the middle of the App's own span for it.
         const spans = Array.isArray(h.spans) ? (h.spans as number[][]) : [];
-        const y = (n.bounds?.y ?? 0) + Math.floor((n.bounds?.h ?? 1) / 2);
+        const bb = n.bounds;
         opts.forEach((o, i) => {
           const s = el("span", i === n.value ? "on" : "", o);
           const span = spans[i];
-          if (span && span.length === 2) onClick(s, n, () => clickAt(span[0]! + Math.floor(span[1]! / 2), y));
+          if (bb && Array.isArray(span) && span.length === 2 && span.every((v) => typeof v === "number" && Number.isFinite(v))) {
+            onClick(s, n, () => clickAt(span[0]! + Math.floor(span[1]! / 2), bb.y + Math.floor(bb.h / 2)));
+          } else s.classList.add("inert");
           d.append(s);
         });
         return mark(d, n);
@@ -306,7 +311,7 @@ export function mount(win: Window & typeof globalThis): void {
   function tree(msg: TreeMessage): void {
     if (dead) return;
     mode = "tree";
-    if (msg.title) doc.title = msg.title;
+    if (msg.title) { doc.title = msg.title; file = msg.title; }
     const scroller = doc.scrollingElement;
     const top = scroller?.scrollTop ?? 0;
     const next = draw(msg.root);
@@ -316,14 +321,22 @@ export function mount(win: Window & typeof globalThis): void {
     if (doc.activeElement !== app) app.focus();
   }
 
+  // The document's base name, once the host has named it: the picker's
+  // file or a tree's title.
+  let file = "";
+
   function error(e: { message: string }): void {
-    view.replaceChildren(el("div", "text error", String(e.message)));
+    view.replaceChildren(el("div", "dialog failure",
+      el("h1", "", file ? `Couldn't open ${file}` : "Something went wrong"),
+      el("pre", "", String(e.message)),
+      el("p", "hint", "Close this window to quit.")));
     dead = true;
   }
 
   function picker(req: PickerRequest): void {
     if (dead) return;
     mode = "picker";
+    file = req.file;
     const labels = new Map<string, [string, string]>([
       ["console", ["Console", "in a terminal window"]],
       ["web", ["Web", "a window on this desktop"]],
@@ -373,7 +386,7 @@ export function mount(win: Window & typeof globalThis): void {
       return;
     }
     // ctrl+v is the browser's paste: the paste event below sends the text.
-    if (e.ctrlKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "v") return;
+    if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === "v") return;
     const ev = keyEvent(e);
     if (ev === null) return;
     e.preventDefault();
@@ -383,7 +396,7 @@ export function mount(win: Window & typeof globalThis): void {
     if (dead || mode === "picker") return;
     const t = (e as ClipboardEvent).clipboardData?.getData("text/plain");
     e.preventDefault();
-    if (t) post({ keys: { text: t } });
+    if (t) post({ paste: { text: t } });
   });
 
   (win as unknown as { gooey: object }).gooey = { tree, picker, error };

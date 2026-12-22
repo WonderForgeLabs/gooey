@@ -9,6 +9,29 @@
 set -eu
 cd "$(dirname "$0")"
 
+# The script goes inside <script> and is pinned by hash: an end tag or an
+# HTML comment opener in it would end or change the element, and a carriage
+# return would change the bytes the hash covers (tsconfig.json sets
+# newLine lf). GOOEY_WEB_CHECK_JS names a file to check and nothing else.
+check_script() {
+  if grep -qi '</script' "$1"; then
+    echo "build.sh: $1 contains '</script', which would end the inlined script" >&2
+    return 1
+  fi
+  if grep -q '<!--' "$1"; then
+    echo "build.sh: $1 contains '<!--', which would change the inlined script" >&2
+    return 1
+  fi
+  if grep -q "$(printf '\r')" "$1"; then
+    echo "build.sh: $1 contains a carriage return; the script's hash would not match" >&2
+    return 1
+  fi
+}
+if [ -n "${GOOEY_WEB_CHECK_JS:-}" ]; then
+  check_script "$GOOEY_WEB_CHECK_JS"
+  exit
+fi
+
 for t in node pnpm; do
   command -v "$t" >/dev/null || {
     echo "build.sh: $t is not on PATH (see the comment at the top of this file)" >&2
@@ -30,11 +53,7 @@ if [ -n "$extra" ]; then
   echo "$extra" >&2
   exit 1
 fi
-# The script goes inside <script>; an end tag in it would end the script.
-if grep -qi '</script' "$js"; then
-  echo "build.sh: $js contains '</script', which would end the inlined script" >&2
-  exit 1
-fi
+check_script "$js"
 
 # The page reaches no network: gooey serves it from gooey://localhost/ (on
 # Windows http://gooey.localhost/) with the same policy as a header, which

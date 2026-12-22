@@ -2,6 +2,11 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
+import { writeFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { parseHTML } from "linkedom";
 import { keyEvent, mount, type TreeMessage, type TreeNode } from "../src/main.js";
 
@@ -285,7 +290,7 @@ test("error shows the message as text", () => {
   g.tree(msg({ role: "text", label: "app", bounds: b(0, 0, 1, 1) }));
   gooeyOf(window).error({ message: "<img src=x onerror=1> could not open" });
   const v = doc.querySelector("#view")!;
-  assert.equal(v.textContent, "<img src=x onerror=1> could not open");
+  assert.equal(v.querySelector("pre")!.textContent, "<img src=x onerror=1> could not open");
   assert.equal(v.querySelector("img"), null);
 });
 
@@ -293,7 +298,7 @@ test("error replaces the picker", () => {
   const { window, doc, g } = setup();
   g.picker({ file: "a.gooey", engines: ["console"] });
   gooeyOf(window).error({ message: "boom" });
-  assert.equal(doc.querySelector("#view")!.textContent, "boom");
+  assert.equal(doc.querySelector("#view pre")!.textContent, "boom");
   assert.equal(doc.querySelector("input"), null);
 });
 
@@ -307,7 +312,7 @@ test("no input after error", () => {
   click(btn);
   paste(doc, "x");
   g.tree(msg({ role: "text", label: "late", bounds: b(0, 0, 1, 1) }));
-  assert.equal(doc.querySelector("#view")!.textContent, "boom");
+  assert.equal(doc.querySelector("#view pre")!.textContent, "boom");
   assert.deepEqual(posted, []);
 });
 
@@ -331,11 +336,18 @@ function paste(doc: Document, t: string) {
   return e;
 }
 
-test("a paste posts keys.text", () => {
+test("a paste posts one paste event and no keys", () => {
   const { doc, posted } = setup();
-  const e = paste(doc, "hello\nworld");
-  assert.deepEqual(posted, [text("hello\nworld")]);
+  const e = paste(doc, "a\nb");
+  assert.deepEqual(posted, [{ paste: { text: "a\nb" } }]);
   assert.ok(e.defaultPrevented);
+});
+
+test("ctrl+shift+v is left to the browser too", () => {
+  const { key, posted } = setup();
+  const e = key({ key: "V", ctrlKey: true, shiftKey: true });
+  assert.deepEqual(posted, []);
+  assert.ok(!e.defaultPrevented);
 });
 
 test("ctrl+v is left to the browser so the paste event fires", () => {
@@ -364,4 +376,65 @@ test("the meta policy pins the inlined script", () => {
   const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`;
   assert.ok(head.trimStart().startsWith(`<meta http-equiv="Content-Security-Policy" content="${policy}">`), "meta policy");
   assert.equal(html.match(/<script/g)!.length, 1);
+});
+
+test("the error view has a heading, the message as preformatted text and a way out", () => {
+  const { window, doc, g } = setup();
+  g.picker({ file: "hello.gooey", engines: ["console"] });
+  gooeyOf(window).error({ message: "line one\n<b>two</b>" });
+  const v = doc.querySelector("#view")!;
+  assert.equal(v.querySelector("h1")!.textContent, "Couldn't open hello.gooey");
+  const pre = v.querySelector("pre")!;
+  assert.equal(pre.textContent, "line one\n<b>two</b>");
+  assert.equal(pre.querySelector("b"), null);
+  assert.ok(v.textContent!.includes("Close this window to quit."));
+});
+
+test("the error view without a known file says something went wrong", () => {
+  const { window, doc } = setup();
+  gooeyOf(window).error({ message: "boom" });
+  assert.equal(doc.querySelector("#view h1")!.textContent, "Something went wrong");
+});
+
+test("the error view names the file a tree's title gives", () => {
+  const { window, doc, g } = setup();
+  g.tree({ ...msg({ role: "text", label: "x", bounds: b(0, 0, 1, 1) }), title: "notes.gooey" });
+  gooeyOf(window).error({ message: "boom" });
+  assert.equal(doc.querySelector("#view h1")!.textContent, "Couldn't open notes.gooey");
+});
+
+test("a choice option with no usable span looks disabled and posts nothing", () => {
+  const { g, doc, posted, click } = setup();
+  g.tree(msg({ role: "choice", value: 0, hints: { options: ["A", "B", "C", "D"], spans: [[1, 2], [3], ["x", 2], null] }, bounds: b(0, 0, 20, 1) }));
+  const spans = doc.querySelectorAll(".choice span");
+  assert.ok(!spans[0]!.classList.contains("inert"));
+  for (const i of [1, 2, 3]) {
+    assert.ok(spans[i]!.classList.contains("inert"), `option ${i} inert`);
+    click(spans[i]!);
+  }
+  assert.deepEqual(posted, []);
+});
+
+test("a node with no bounds posts nothing", () => {
+  const { g, doc, posted, click } = setup();
+  g.tree(msg({ role: "stack", bounds: b(0, 0, 1, 1), children: [
+    { role: "button", label: "x" },
+    { role: "choice", value: 0, hints: { options: ["A"], spans: [[1, 2]] } },
+  ] }));
+  click(doc.querySelector(".btn")!);
+  click(doc.querySelector(".choice span")!);
+  assert.deepEqual(posted, []);
+});
+
+test("build.sh refuses a script with a carriage return or an HTML comment opener", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gooey-web-"));
+  const run = (body: string) => {
+    const f = join(dir, "x.js");
+    writeFileSync(f, body);
+    return spawnSync("sh", [fileURLToPath(new URL("../../../build.sh", import.meta.url))], { env: { ...process.env, GOOEY_WEB_CHECK_JS: f } });
+  };
+  assert.equal(run("a\nb\n").status, 0);
+  assert.notEqual(run("a\r\nb").status, 0);
+  assert.notEqual(run("var x = 1 <!-- 2").status, 0);
+  assert.notEqual(run("'</script>'").status, 0);
 });
