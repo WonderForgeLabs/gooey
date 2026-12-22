@@ -125,6 +125,16 @@ func valueAny(v control.Value) any {
 		return hexColor(v.Color)
 	case control.KindAny:
 		return json.RawMessage(v.JSON)
+	case control.KindRecords:
+		rows := make([]map[string]any, len(v.Records))
+		for i, row := range v.Records {
+			m := make(map[string]any, len(row))
+			for k, f := range row {
+				m[k] = valueAny(f)
+			}
+			rows[i] = m
+		}
+		return rows
 	}
 	return nil
 }

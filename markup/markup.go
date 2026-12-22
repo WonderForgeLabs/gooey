@@ -139,6 +139,13 @@ type Context struct {
 	// writes <Validate Email="true"/>. Built-in names win over
 	// registered ones.
 	Rules map[string]RuleFunc
+	// Providers grants handler namespaces to this context alone. A
+	// namespace URI is looked up here first, then in the process-global
+	// RegisterHandlers registry, so a host that serves many documents
+	// in one process can give each its own capabilities without the
+	// grant leaking to the others. A control loaded from this context
+	// inherits it.
+	Providers map[string]HandlerProvider
 	// Named collects Name="..." components during build — the
 	// code-behind lookup surface (Find[T] reads from this).
 	Named map[string]gooey.Component
