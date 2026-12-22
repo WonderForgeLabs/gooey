@@ -14,12 +14,21 @@ packs="str sets fixture"
 
 # Before anything is deleted: a missing tool fails here, by name, and
 # leaves the committed bindings in place.
-for t in go gofmt componentize-go sha256sum; do
+for t in go gofmt componentize-go; do
   command -v "$t" >/dev/null || {
     echo "build.sh: $t is not on PATH (see the comment at the top of this file)" >&2
     exit 1
   }
 done
+# sha256sum on Linux; macOS has only shasum.
+if command -v sha256sum >/dev/null; then
+  sha256() { sha256sum "$1"; }
+elif command -v shasum >/dev/null; then
+  sha256() { shasum -a 256 "$1"; }
+else
+  echo "build.sh: neither sha256sum nor shasum is on PATH" >&2
+  exit 1
+fi
 
 # The bindings are regenerated from ../wit on every build, so a change to
 # the world reaches them. wit/exports/export_gooey_pack_functions/functions.go
@@ -52,5 +61,5 @@ done
 
 : > "$out/digests.txt"
 for p in $packs; do
-  (cd "$out" && printf 'sha256:%s  %s\n' "$(sha256sum "$p.wasm" | cut -d' ' -f1)" "$p.wasm") >> "$out/digests.txt"
+  (cd "$out" && printf 'sha256:%s  %s\n' "$(sha256 "$p.wasm" | cut -d' ' -f1)" "$p.wasm") >> "$out/digests.txt"
 done

@@ -123,12 +123,15 @@ type LoadError struct {
 	Message, Declared, Actual string
 }
 
-// Error is the case's payload as text. The player's load error, which
-// names the package and its source, is built by Register.
+// Error is the <message> of the spec's §5 player load error
+// (`package "<id>" (<Source>): <message>`), less its source. For
+// LoadDigestMismatch and LoadForbiddenImport, whose <message> opens with
+// "<source> ", it is the text that follows that; for every other kind it
+// is the whole <message>. Register composes the full error.
 func (e *LoadError) Error() string {
 	switch e.Kind {
 	case LoadDigestMismatch:
-		return "digest " + e.Actual + "; the document says " + e.Declared
+		return "has digest " + e.Actual + "; the document says " + e.Declared
 	case LoadForbiddenImport:
 		return "imports " + e.Message + ", which this host does not grant a pack"
 	case LoadTrapped:

@@ -19,3 +19,8 @@ wasmtime-wasi-io.workspace = true
 libc.workspace = true
 signal-hook.workspace = true
 tokio.workspace = true
+
+# For the WASM parity tests (plan Task 6), which read the shared cases in
+# handlers/*/testdata/parity.json.
+[dev-dependencies]
+serde_json.workspace = true

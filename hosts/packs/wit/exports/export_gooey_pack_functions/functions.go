@@ -7,6 +7,8 @@
 package export_gooey_pack_functions
 
 import (
+	"fmt"
+
 	"github.com/WonderForgeLabs/gooey/hosts/packs/packrt"
 	types "github.com/WonderForgeLabs/gooey/hosts/packs/wit/imports/gooey_pack_types"
 	witTypes "go.bytecodealliance.org/pkg/wit/types"
@@ -64,10 +66,16 @@ func Call(name string, args []types.Value) witTypes.Result[types.Value, types.Ca
 	if err != nil {
 		return witTypes.Err[types.Value](callError(err))
 	}
-	if v.Kind == packrt.KindInt {
+	switch v.Kind {
+	case packrt.KindText:
+		return witTypes.Ok[types.Value, types.CallError](types.MakeValueText(v.Text))
+	case packrt.KindInt:
 		return witTypes.Ok[types.Value, types.CallError](types.MakeValueInt(v.Int))
 	}
-	return witTypes.Ok[types.Value, types.CallError](types.MakeValueText(v.Text))
+	// packrt.Call already refuses these; this keeps a payload-less value
+	// from ever crossing as text.
+	return witTypes.Err[types.Value](types.MakeCallErrorFailed(
+		fmt.Sprintf("packrt: kind %s is not carried", v.Kind)))
 }
 
 func callError(e *packrt.Error) types.CallError {

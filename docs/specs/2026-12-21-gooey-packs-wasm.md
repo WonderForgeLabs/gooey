@@ -648,10 +648,16 @@ for both a run and `--check`. The pack bindings come from
 `bindgen!({ path: "../../wit", world: "gooey:pack/pack@0.1.0", with: {
 "gooey:pack/types": crate::player::gooey::pack::types } })`, so one
 `Value` type serves both sides (§2). `lib.rs` re-exports `PackPolicy`
-and `PackLimits`. The workspace gains one dependency, `sha2 = "0.10"`
-in `hosts/rust/Cargo.toml`'s `[workspace.dependencies]` (already in
-`Cargo.lock` through wasmtime), used by `gooey-host` as
-`sha2.workspace = true`.
+and `PackLimits`. The workspace gains three dependencies in
+`hosts/rust/Cargo.toml`'s `[workspace.dependencies]`, each already in
+`Cargo.lock`: `sha2 = "0.10"` (through wasmtime) and
+`wasmtime-wasi-io = "52"` (through wasmtime-wasi; the pack linker links
+`wasi:io/error` through `wasmtime_wasi_io::bindings`, which
+wasmtime-wasi does not re-export), used by `gooey-host` as
+`sha2.workspace = true` and `wasmtime-wasi-io.workspace = true`; and
+`serde_json = "1"`, a `gooey-host` dev-dependency
+(`serde_json.workspace = true`) for the tests that read the parity
+cases (§9).
 
 ### 7.2 Loading
 
@@ -934,7 +940,10 @@ func Register(h Host, dir string, decls []markup.PackageDecl) (map[string]markup
 - `ci.yml`'s `rust` job, after "Build the player": build the packs into
   `$RUNNER_TEMP/packs` and export `GOOEY_PACKS_DIR`; extend "Check the
   generated bindings" to `hosts/packs/wit`; extend the wasip1 vet to
-  `hosts/packs/...` (generated imports excluded); upload
+  `hosts/packs/...`, excluding the generated imports and the generated
+  `wit/exports/wit_exports`, which trips vet's `unsafeptr` check as the
+  imports do (the hand-written `export_gooey_pack_functions` is still
+  vetted); upload
   `gooey-packs` (`str.wasm`, `sets.wasm`, `digests.txt`).
 - The Rust pack tests read `GOOEY_PACKS_DIR`. Unset, they skip with a
   printed note; with `CI` set, an unset `GOOEY_PACKS_DIR` fails them.

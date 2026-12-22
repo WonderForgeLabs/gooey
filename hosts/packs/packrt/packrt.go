@@ -151,7 +151,8 @@ func Check(fn string, args []Shape) *Error {
 
 // Call runs fn on args. An unlisted fn is UnknownFunction with Check's
 // message for it; an argument that is not text is BadArguments; an
-// error from Impl.Call is Failed.
+// error from Impl.Call is Failed, and so is a result of a kind other
+// than text or int, which the Value type does not carry.
 func Call(fn string, args []Value) (Value, *Error) {
 	if !listed(fn) {
 		return Value{}, Check(fn, nil)
@@ -167,6 +168,9 @@ func Call(fn string, args []Value) (Value, *Error) {
 	v, err := impl.Call(fn, in)
 	if err != nil {
 		return Value{}, &Error{Kind: Failed, Message: err.Error()}
+	}
+	if v.Kind != KindText && v.Kind != KindInt {
+		return Value{}, &Error{Kind: Failed, Message: fmt.Sprintf("packrt: kind %s is not carried", v.Kind)}
 	}
 	return v, nil
 }
