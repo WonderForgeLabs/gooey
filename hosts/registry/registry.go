@@ -15,6 +15,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -62,10 +63,15 @@ var (
 // no symlink leads out of root, and a symlink in a name resolves only
 // inside the directory that holds it. A layout's store is opened per
 // request, so a push shows up without a restart. The handler keeps each
-// layout's last index.json that opened, and reads the file again only
-// when its modification time or size changes; when the new one does not
-// open (oras-go rewrites it in place, so a reader can find it cut
-// short), the last good one serves.
+// layout directory's last index.json that opened, keyed by the
+// directory itself (so every name that resolves to it shares the
+// entry), and reads the file again only when its stamp changes: the
+// modification time and size, plus the inode and change time where
+// stamp_linux.go or stamp_bsd.go reads them. When a new index.json that
+// exists does not read or parse (oras-go rewrites it in place, so a
+// reader can find it cut short), the last good one serves, and a file
+// that stays broken is logged once per change. An index.json that no
+// longer exists is NAME_UNKNOWN and drops the entry.
 //
 // A blob or a manifest by digest is served only when the layout's
 // index.json reaches it: one of its descriptors, or recursively a
@@ -83,15 +89,29 @@ func Handler(root string) http.Handler {
 type handler struct {
 	root string
 	mu   sync.Mutex
-	good map[string]goodIndex // by name: the last index.json that opened
+	good map[string]goodIndex // by dirKey: the last index.json that opened
 }
 
-// goodIndex is an index.json that opened, and the modification time and
-// size it had when it was read.
+// stamp is what tells one state of index.json from the next.
+type stamp struct {
+	mod   int64 // modification time, in nanoseconds
+	size  int64
+	extra [3]int64 // fileExtra's
+}
+
+func stampOf(fi fs.FileInfo) stamp {
+	return stamp{mod: fi.ModTime().UnixNano(), size: fi.Size(), extra: fileExtra(fi)}
+}
+
+// goodIndex is an index.json that opened, with the stamp the file had
+// just before it was read, and the stamp of the broken file last served
+// in its place.
 type goodIndex struct {
-	mod  time.Time
-	size int64
-	data []byte
+	stamp  stamp
+	data   []byte
+	bad    stamp
+	badSet bool // bad holds a stamp
+	logged bool // the file at bad was logged
 }
 
 type apiError struct {
@@ -230,7 +250,11 @@ func (h *handler) open(ctx context.Context, name string) (*layout, error) {
 			return nil, unknown
 		}
 	}
-	l, ok := h.load(ctx, name, dir)
+	key, err := dirKey(dir, filepath.Join(h.root, filepath.FromSlash(name)))
+	if err != nil {
+		key = "name " + name
+	}
+	l, ok := h.load(ctx, key, name, dir)
 	if !ok {
 		dir.Close()
 		return nil, unknown
@@ -238,36 +262,49 @@ func (h *handler) open(ctx context.Context, name string) (*layout, error) {
 	return l, nil
 }
 
-// load opens the store of the layout in dir. It reads index.json only
-// when the file's modification time or size differs from the last good
-// one's, and falls back to the last good one when the file does not
-// open. With no last good one, it reads the file up to loadTries times,
-// loadRetry apart, so a first request during a push still finds it
-// whole. index.json is read once per try: the store reads the same
-// bytes.
-func (h *handler) load(ctx context.Context, name string, dir *os.Root) (*layout, bool) {
+// load opens the store of the layout in dir, whose cache entry is key.
+// It reads index.json only when the file's stamp differs from the last
+// good one's. When the file exists and does not read or parse, the last
+// good one serves; when it does not exist, the entry is dropped and the
+// layout is unknown. With no last good one, it reads the file up to
+// loadTries times, loadRetry apart, so a first request during a push
+// usually finds it whole; a cold cache that finds it torn on every try
+// is unknown, which no reader of a file rewritten in place can avoid.
+// index.json is read once per try: the store reads the same bytes.
+func (h *handler) load(ctx context.Context, key, name string, dir *os.Root) (*layout, bool) {
 	h.mu.Lock()
-	last, haveLast := h.good[name]
+	last, haveLast := h.good[key]
 	h.mu.Unlock()
 	for try := 1; ; try++ {
+		var now stamp
 		info, err := dir.Stat(ocispec.ImageIndexFile)
-		if err == nil && haveLast && info.ModTime().Equal(last.mod) && info.Size() == last.size {
-			l, err := openWith(ctx, dir, last.data)
-			return l, err == nil
-		}
 		if err == nil {
-			if data, err := fs.ReadFile(dir.FS(), ocispec.ImageIndexFile); err == nil {
-				if l, err := openWith(ctx, dir, data); err == nil {
-					// Keyed by the stat taken before the read: when the file
-					// changed in between, the next request reads it again.
+			now = stampOf(info)
+			if haveLast && now == last.stamp {
+				l, err := openWith(ctx, dir, last.data)
+				return l, err == nil
+			}
+			var data []byte
+			if data, err = fs.ReadFile(dir.FS(), ocispec.ImageIndexFile); err == nil {
+				var l *layout
+				if l, err = openWith(ctx, dir, data); err == nil {
+					// Stamped before the read: when the file changed in
+					// between, the next request reads it again.
 					h.mu.Lock()
-					h.good[name] = goodIndex{mod: info.ModTime(), size: info.Size(), data: data}
+					h.good[key] = goodIndex{stamp: now, data: data}
 					h.mu.Unlock()
 					return l, true
 				}
 			}
 		}
+		if errors.Is(err, fs.ErrNotExist) {
+			h.mu.Lock()
+			delete(h.good, key)
+			h.mu.Unlock()
+			return nil, false
+		}
 		if haveLast {
+			h.noteBroken(key, name, now, err)
 			l, err := openWith(ctx, dir, last.data)
 			return l, err == nil
 		}
@@ -280,6 +317,27 @@ func (h *handler) load(ctx context.Context, name string, dir *os.Root) (*layout,
 		case <-time.After(loadRetry):
 		}
 	}
+}
+
+// noteBroken records that the index.json at now did not open and the
+// last good copy served instead. It logs the second time it sees one
+// stamp, and only once per stamp: a push's torn file is seen once and
+// then replaced, and a file that stays broken is logged once.
+func (h *handler) noteBroken(key, name string, now stamp, cause error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	e, ok := h.good[key]
+	if !ok {
+		return
+	}
+	switch {
+	case !e.badSet || e.bad != now:
+		e.bad, e.badSet, e.logged = now, true, false
+	case !e.logged:
+		log.Printf("gooey-registry: %s: index.json does not open (%v); serving its last good copy", name, cause)
+		e.logged = true
+	}
+	h.good[key] = e
 }
 
 // openWith opens the store of the layout in dir with index as its

@@ -6,8 +6,8 @@
 //
 // ROOT holds one OCI image layout per name, as
 // `oras push --oci-layout ROOT/<name>:<tag> pack.wasm:application/vnd.gooey.pack.v1+wasm`
-// writes it. ADDR defaults to 127.0.0.1:5000. It runs until SIGINT or
-// SIGTERM.
+// writes it. ADDR defaults to 127.0.0.1:5000. A usage error, or a ROOT
+// that is not a directory, exits 2. It runs until SIGINT or SIGTERM.
 package main
 
 import (
@@ -35,6 +35,15 @@ func main() {
 	flag.Parse()
 	if flag.NArg() != 1 {
 		flag.Usage()
+		os.Exit(2)
+	}
+	// A root that is not a directory is a mistake in the command line,
+	// told once here rather than as a 500 on every request.
+	if fi, err := os.Stat(flag.Arg(0)); err != nil {
+		fmt.Fprintf(os.Stderr, "gooey-registry: ROOT %s: %v\n", flag.Arg(0), err)
+		os.Exit(2)
+	} else if !fi.IsDir() {
+		fmt.Fprintf(os.Stderr, "gooey-registry: ROOT %s is not a directory\n", flag.Arg(0))
 		os.Exit(2)
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

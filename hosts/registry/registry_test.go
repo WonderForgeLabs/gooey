@@ -571,3 +571,115 @@ func TestAnInternalErrorNamesNoPath(t *testing.T) {
 	resp, body = do(t, http.MethodGet, srv.URL+"/v2/acme/str/blobs/"+p.layer.Digest.String())
 	wantError(t, "a layer symlinked out of the root", resp, body, http.StatusNotFound, "BLOB_UNKNOWN")
 }
+
+func TestADeletedIndexIs404(t *testing.T) {
+	root := t.TempDir()
+	p := pushPack(t, root, "acme/str", []byte("wasm"), "v1")
+	srv := serve(t, root)
+	if resp, body := do(t, http.MethodGet, srv.URL+"/v2/acme/str/manifests/v1"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("first request: %d %s", resp.StatusCode, body)
+	}
+	if err := os.Remove(filepath.Join(p.dir, "index.json")); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{"/manifests/v1", "/blobs/" + p.layer.Digest.String(), "/tags/list"} {
+		resp, body := do(t, http.MethodGet, srv.URL+"/v2/acme/str"+path)
+		wantError(t, "after index.json went: "+path, resp, body, http.StatusNotFound, "NAME_UNKNOWN")
+	}
+}
+
+func TestASymlinkedAliasSharesTheLastGoodIndex(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("symlinks need privileges on Windows")
+	}
+	root := t.TempDir()
+	p := pushPack(t, root, "acme/str", []byte("wasm"), "v1")
+	if err := os.Symlink(filepath.Join("acme", "str"), filepath.Join(root, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	srv := serve(t, root)
+	if resp, body := do(t, http.MethodGet, srv.URL+"/v2/acme/str/manifests/v1"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("first request: %d %s", resp.StatusCode, body)
+	}
+	if err := os.WriteFile(filepath.Join(p.dir, "index.json"), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	resp, body := do(t, http.MethodGet, srv.URL+"/v2/alias/manifests/v1")
+	if resp.StatusCode != http.StatusOK || !bytes.Equal(body, p.manifestBytes) {
+		t.Errorf("the alias, first asked after index.json broke: %d %s, want 200 and the manifest", resp.StatusCode, body)
+	}
+}
+
+func TestAnInPlaceRewriteOfTheSameSizeAndTimeIsSeen(t *testing.T) {
+	switch runtime.GOOS {
+	case "linux", "android", "darwin", "ios", "freebsd", "netbsd":
+	default:
+		t.Skip("only the modification time and size are compared here")
+	}
+	root := t.TempDir()
+	p := pushPack(t, root, "acme/str", []byte("wasm"), "aa")
+	srv := serve(t, root)
+	tags := func() string {
+		resp, body := do(t, http.MethodGet, srv.URL+"/v2/acme/str/tags/list")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("tags/list: %d %s", resp.StatusCode, body)
+		}
+		return string(body)
+	}
+	if got := tags(); !strings.Contains(got, `["aa"]`) {
+		t.Fatalf("tags before: %s", got)
+	}
+	index := filepath.Join(p.dir, "index.json")
+	old, err := os.ReadFile(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(index)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed := bytes.Replace(old, []byte(`:"aa"`), []byte(`:"bb"`), 1)
+	if bytes.Equal(renamed, old) {
+		t.Fatalf("index.json names no tag aa: %s", old)
+	}
+	if err := os.WriteFile(index, renamed, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(index, info.ModTime(), info.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	if got := tags(); !strings.Contains(got, `["bb"]`) {
+		t.Errorf("tags after a rewrite with the same size and modification time: %s, want [\"bb\"]", got)
+	}
+}
+
+func TestAPersistentlyCorruptIndexIsLoggedOncePerChange(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	root := t.TempDir()
+	p := pushPack(t, root, "acme/str", []byte("wasm"), "v1")
+	srv := serve(t, root)
+	get := func() {
+		t.Helper()
+		resp, body := do(t, http.MethodGet, srv.URL+"/v2/acme/str/manifests/v1")
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("manifests/v1: %d %s", resp.StatusCode, body)
+		}
+	}
+	lines := func() int { return strings.Count(logged.String(), "last good copy") }
+	get()
+	index := filepath.Join(p.dir, "index.json")
+	for i, bad := range []string{"{", "{not json"} {
+		if err := os.WriteFile(index, []byte(bad), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		for range 4 {
+			get()
+		}
+		if got := lines(); got != i+1 {
+			t.Errorf("after corrupt index %d: %d log lines, want %d:\n%s", i+1, got, i+1, logged.String())
+		}
+	}
+}

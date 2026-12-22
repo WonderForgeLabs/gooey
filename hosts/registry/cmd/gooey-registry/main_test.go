@@ -2,10 +2,16 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 )
@@ -57,5 +63,35 @@ func TestTheServerTimesOutIdleConnectionsButNotWrites(t *testing.T) {
 	if srv.ReadHeaderTimeout != 10*time.Second || srv.IdleTimeout != 60*time.Second || srv.WriteTimeout != 0 {
 		t.Errorf("ReadHeaderTimeout %v, IdleTimeout %v, WriteTimeout %v; want 10s, 60s and none (a blob may be large)",
 			srv.ReadHeaderTimeout, srv.IdleTimeout, srv.WriteTimeout)
+	}
+}
+
+// TestARootThatIsNotADirectoryExits2 runs main in a child process.
+func TestARootThatIsNotADirectoryExits2(t *testing.T) {
+	if root := os.Getenv("GOOEY_REGISTRY_TEST_ROOT"); root != "" {
+		os.Args = []string{"gooey-registry", "-addr", "127.0.0.1:0", root}
+		main()
+		return
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, root := range []string{filepath.Join(dir, "missing"), file} {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestARootThatIsNotADirectoryExits2$")
+		cmd.Env = append(os.Environ(), "GOOEY_REGISTRY_TEST_ROOT="+root)
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		err := cmd.Run()
+		var exit *exec.ExitError
+		if !errors.As(err, &exit) || exit.ExitCode() != 2 {
+			t.Errorf("ROOT %s: %v, want exit status 2 (stderr %q)", root, err, stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "gooey-registry: ROOT "+root) || strings.Contains(stderr.String(), "serving") {
+			t.Errorf("ROOT %s: stderr %q, want a line naming the root and no serving line", root, stderr.String())
+		}
 	}
 }
