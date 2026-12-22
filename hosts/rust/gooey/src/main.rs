@@ -353,13 +353,9 @@ fn end_after_run(code: u8) -> ! {
     let _ = std::io::stderr().flush();
     #[cfg(unix)]
     {
-        unsafe extern "C" {
-            /// libc's `_exit`: ends the process at once, running no
-            /// `atexit` handler and no destructor.
-            fn _exit(status: std::ffi::c_int) -> !;
-        }
-        // SAFETY: _exit takes any status and does not return.
-        unsafe { _exit(std::ffi::c_int::from(code)) }
+        // SAFETY: _exit takes any status, runs no atexit handler and no
+        // destructor, and does not return.
+        unsafe { libc::_exit(libc::c_int::from(code)) }
     }
     #[cfg(windows)]
     {
