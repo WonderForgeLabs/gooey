@@ -13,3 +13,7 @@ tao.workspace = true
 # gooey-host's does.
 wasmtime.workspace = true
 wry.workspace = true
+
+# The WebView2 data directory, %LOCALAPPDATA%\gooey\WebView2.
+[target.'cfg(windows)'.dependencies]
+dirs.workspace = true

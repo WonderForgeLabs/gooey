@@ -19,36 +19,51 @@ pub use usage::Usage;
 pub struct Gui {
     /// The page HTML (GOOEY_WEB_PAGE).
     pub page: &'static str,
-    /// The document. None waits for the OS to hand one over (macOS: tao's
-    /// Event::Opened).
+    /// The document, an absolute path (`gooey` makes it so). None waits for
+    /// the OS to hand one over (macOS only: tao's Event::Opened).
     pub file: Option<PathBuf>,
-    /// Some: show the picker with these engines first. None: open the
-    /// window at once.
+    /// Some: show the picker with these engines (never empty) first.
     pub picker: Option<Vec<Engine>>,
-    /// Some: skip the picker and act as if this was picked, once the file
-    /// is known (the remembered engine; on macOS the file arrives as an
-    /// event).
+    /// Some: no picker; act as if this was picked once the file is known
+    /// (the remembered engine). Beats `picker`. With neither, the app
+    /// window opens at once.
     pub preset: Option<Pick>,
 }
 
-/// Runs the process's one event loop (spec Surface 4).
+/// Runs the process's one event loop (spec Surface 4, `gooey-web`).
 ///
-/// With a picker, a pick calls `on_pick(file, &pick)` on the main thread;
-/// with a preset, `on_pick(file, &preset)` runs as soon as the file is
-/// known. `Ok(true)` turns the same window into the app window; `Ok(false)`
-/// ends the loop and `run` returns 0 (the caller started a console). A
-/// cancel, or closing the picker, returns 1. An `Err` from `on_pick` is
-/// shown in the window, and closing it returns that `Err`.
+/// Before anything shows: `file: None` off macOS, or an empty `picker`, is
+/// an `Err` at once; no display is an `Err` carrying [`Usage`]. There is one
+/// window; it opens when the first stage that shows something starts, and
+/// later stages reuse it.
 ///
-/// The app window runs `play(file, view)` on its own thread. A `play` error
-/// before the first tree is shown in the window, and closing it returns 1;
-/// otherwise `run` returns `play`'s exit code. Closing the app window sends
-/// `{"close":{}}` and waits up to two seconds for `play`; past that `run`
-/// returns 0 and leaves the player's thread running, so the caller must end
+/// With `file: None` (macOS) the first document of the first
+/// `Event::Opened` is the document; every later one starts
+/// `current_exe() --picker <file>` as a new process. No document within
+/// five seconds is shown with `window.gooey.error`, and closing the window
+/// returns an `Err` carrying [`Usage`].
+///
+/// With a picker, a pick of an offered engine calls `on_pick(file, &pick)`
+/// on the main thread; a cancel, or closing the picker, returns `Ok(1)`.
+/// With a preset, `on_pick(file, &preset)` runs as soon as the file is
+/// known, and no window shows unless it returns `Ok(true)` or `Err` (or the
+/// wait for the document runs out). `Ok(true)` turns the window into the
+/// app window; `Ok(false)` ends the loop and `run` returns `Ok(0)` (the
+/// caller started a console). An `Err` is shown with `window.gooey.error`,
+/// and closing the window returns that `Err`.
+///
+/// The app window runs `play(file, view)` on its own thread. `play`
+/// returns `Ok(code)` only for a run that ended normally. Every `Err` from
+/// `play` is shown with `window.gooey.error`, whenever it comes, and
+/// closing the window then returns `Ok(1)`; an `Ok(code)` while the window
+/// is open closes it and returns `Ok(code)`. Closing the app window sends
+/// `{"close":{}}` and waits up to two seconds for `play`: `Ok(code)`
+/// returns `Ok(code)`, an `Err` returns `Ok(1)`. Past that `run` returns
+/// `Ok(0)` and leaves the player's thread running, so the caller must end
 /// the process without joining or dropping anything that waits on it.
 ///
-/// No display, or no document within five seconds when `file` is None, is
-/// an `Err` carrying [`Usage`].
+/// `run` writes no `play` error to stderr; the caller prints only an `Err`
+/// that `run` returns.
 pub fn run(
     gui: Gui,
     on_pick: impl FnMut(&Path, &Pick) -> Result<bool> + 'static,
