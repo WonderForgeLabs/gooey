@@ -248,3 +248,9 @@ test("an engine named constructor does not throw", () => {
   g.picker({ file: "a.gooey", engines: ["constructor", "toString"] });
   assert.ok(doc.body.textContent!.includes("constructor"));
 });
+
+test("ctrl+alt with an ASCII letter is a gesture; AltGraph state makes text", () => {
+  assert.deepEqual(k("t", { ctrlKey: true, altKey: true }), gest("ctrl+alt+t"));
+  assert.deepEqual(k("@", { ctrlKey: true, altKey: true, getModifierState: (m: string) => m === "AltGraph" }), text("@"));
+  assert.deepEqual(k("e", { ctrlKey: true, altKey: true, getModifierState: (m: string) => m === "AltGraph" }), text("e"));
+});

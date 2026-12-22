@@ -122,10 +122,10 @@ export function keyEvent(e: {
     return { keys: { gestures: [mods + named] } };
   }
   if ([...k].length !== 1) return null;
-  // AltGr (ctrl and alt together on Windows and Linux) and Option on macOS
+  // AltGr (AltGraph state, or ctrl and alt together with a non-ASCII-alphanumeric key, on Windows and Linux) and Option on macOS
   // produce characters: they are text, not gestures. Only alt with an ASCII
   // letter or digit is a gesture.
-  const altGr = e.getModifierState?.("AltGraph") === true || (e.ctrlKey && e.altKey);
+  const altGr = e.getModifierState?.("AltGraph") === true || (e.ctrlKey && e.altKey && !/^[A-Za-z0-9]$/.test(k));
   if (altGr || (e.altKey && !/^[A-Za-z0-9]$/.test(k))) return { keys: { text: k } };
   if (e.ctrlKey || e.altKey) {
     const name = k === " " ? "space" : e.altKey && e.shiftKey ? k : k.toLowerCase();
