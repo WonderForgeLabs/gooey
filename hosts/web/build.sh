@@ -60,10 +60,25 @@ check_script "$js"
 # is the guarantee (spec Surface 3). This meta copy pins the one inline
 # script by its sha256, so no other script runs. The policy is the first
 # element in <head>. Node's crypto hashes the script's exact bytes.
+#
+# The inlined script is a classic script, not a module: the host calls
+# window.gooey after PageLoadEvent::Finished (spec Surface 3), and WebKitGTK
+# can report that before an inline module has run (measured 2026-12-22 in
+# Docker, WebKitGTK 2.50.6: with <script type="module"> the picker's one
+# call found no window.gooey and the page stayed on "Loading…"; as a classic
+# script the picker showed). A classic script runs as the parser reaches it.
+# main.js stays a module for the tests, so its `export`s are dropped here,
+# and the body runs in strict mode inside a function, as a module would.
 node - "$js" > dist/page.html <<'EOF_NODE'
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-const js = readFileSync(process.argv[2], "utf8");
+const module = readFileSync(process.argv[2], "utf8");
+const body = module.replace(/^export (?=(?:async )?function |const |let |class )/gm, "");
+if (/^\s*(?:import|export)\b/m.test(body)) {
+  process.stderr.write("build.sh: main.js has an import or export the page cannot inline as a classic script\n");
+  process.exit(1);
+}
+const js = `"use strict";\n(() => {\n${body}\n})();\n`;
 const hash = createHash("sha256").update(js, "utf8").digest("base64");
 const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`;
 process.stdout.write(`<!doctype html>
@@ -75,7 +90,7 @@ process.stdout.write(`<!doctype html>
 <title>gooey</title>
 </head>
 <body>
-<script type="module">${js}</script>
+<script>${js}</script>
 </body>
 </html>
 `);

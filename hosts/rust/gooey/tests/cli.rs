@@ -383,15 +383,25 @@ fn a_non_utf8_argument_is_a_usage_error() {
 
 /// Every window path ends through gooey's after-`run` exit (spec Surface
 /// 4, "Ending the process after `run`"): the exit code and the message
-/// gooey printed both survive it, the message once.
-#[cfg(feature = "gui")]
+/// gooey printed both survive it, the message once. With no desktop
+/// (`DISPLAY` and `WAYLAND_DISPLAY` empty) `run` returns its
+/// `gooey_web::Usage` before any window opens, so the run is exit 2 and
+/// names the console engine. Linux only: elsewhere there is always a
+/// desktop, and the window would open.
+#[cfg(all(feature = "gui", target_os = "linux"))]
 #[test]
 fn a_window_run_ends_with_its_code_and_its_message() {
     let home = Scratch::new("window-exit");
+    let none = std::ffi::OsStr::new("");
     for args in [&["--engine", "web", HELLO][..], &["--picker", HELLO]] {
-        let out = gooey_at(&home.0, args, &[]);
+        let out = gooey_at(
+            &home.0,
+            args,
+            &[("DISPLAY", none), ("WAYLAND_DISPLAY", none)],
+        );
         let err = String::from_utf8_lossy(&out.stderr);
-        assert_eq!(out.status.code(), Some(1), "{args:?}: {err}");
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
         assert_eq!(err.matches("gooey: ").count(), 1, "{args:?}: {err}");
+        assert!(err.contains("--engine console"), "{args:?}: {err}");
     }
 }

@@ -7,6 +7,7 @@ import { writeFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
 import { keyEvent, mount, type TreeMessage, type TreeNode } from "../src/main.js";
 
@@ -370,12 +371,30 @@ test("the meta policy pins the inlined script", () => {
   const html = readFileSync(new URL("../../../dist/page.html", import.meta.url), "utf8");
   const head = html.slice(html.indexOf("<head>") + 6);
   assert.match(head.trimStart(), /^<meta http-equiv="Content-Security-Policy"/);
-  const m = /<script type="module">([\s\S]*)<\/script>/.exec(html);
+  const m = /<script>([\s\S]*)<\/script>/.exec(html);
   assert.ok(m);
   const hash = createHash("sha256").update(m[1]!, "utf8").digest("base64");
   const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`;
   assert.ok(head.trimStart().startsWith(`<meta http-equiv="Content-Security-Policy" content="${policy}">`), "meta policy");
   assert.equal(html.match(/<script/g)!.length, 1);
+});
+
+// The host calls the page after the load finishes, and WebKitGTK can say so
+// before an inline module has run (build.sh), so the page's script is a
+// classic one: run as the parser reaches it, it defines window.gooey there
+// and then, and the picker it is given shows.
+test("the inlined script is a classic script that defines window.gooey as it runs", () => {
+  const html = readFileSync(new URL("../../../dist/page.html", import.meta.url), "utf8");
+  assert.ok(!html.includes('type="module"'));
+  const script = /<script>([\s\S]*)<\/script>/.exec(html)![1]!;
+  const { window } = parseHTML("<!doctype html><html><head></head><body></body></html>");
+  (window as unknown as { ipc: object }).ipc = { postMessage: () => {} };
+  runInNewContext(script, { window });
+  const g = (window as unknown as { gooey?: { picker(r: object): void } }).gooey;
+  assert.ok(g, "window.gooey after the script ran");
+  g.picker({ file: "hello.gooey", engines: ["console", "web"] });
+  assert.equal(window.document.querySelector("h1")!.textContent, "Open hello.gooey with");
+  assert.equal(window.document.querySelectorAll("input[name=engine]").length, 2);
 });
 
 test("the error view has a heading, the message as preformatted text and a way out", () => {
