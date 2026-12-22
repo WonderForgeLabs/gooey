@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** `gooey --engine web app.gooey` draws the running app in a desktop window; a double-clicked `.gooey` file shows the engine picker; `gooey register` makes `gooey` the handler for `.gooey` files on Linux and Windows.
+**Goal:** `gooey --engine web app.gooey` draws the running app in a desktop window; a double-clicked `.gooey` file shows the engine picker; `gooey register` makes `gooey` the handler for `.gooey` files on Linux, Windows and macOS.
 
 **Architecture:** the player runs the App as in the console, onto a sink, and a view loop publishes a `gooey.view.v0` JSON mirror of its tree through a new `gooey:host/view` import and feeds the window's input back through the control plane. `gooey-web` (wry, tao) hosts the window and the picker in one webview; the page is TypeScript in `hosts/web`, embedded in `gooey`.
 
@@ -35,7 +35,7 @@
 **Files:**
 - Modify: `hosts/wit/world.wit`; regenerate `hosts/player/wit/**` (`hosts/player/build.sh`).
 - Create: `hosts/rust/gooey-host/src/view.rs`; modify `src/player.rs`, `src/lib.rs` (link `view`; `PlayerOptions.view`).
-- Create: `hosts/rust/gooey-web/{Cargo.toml,src/lib.rs}` with the spec's API returning an error "not built yet".
+- Create: `hosts/rust/gooey-web/{Cargo.toml,src/lib.rs}` with the spec's API (`Gui`, `run`) returning an error "not built yet".
 - Modify: `hosts/rust/Cargo.toml`, `Cargo.lock`, `hosts/rust/gooey/{Cargo.toml,build.rs,src/args.rs,src/main.rs}`. <!-- symbols: not-go main.rs -->
 - Create: `hosts/web/{build.sh,package.json,tsconfig.json,src/main.ts,fixtures/hello.tree.json,fixtures/hello.input.json}`.
 
@@ -79,10 +79,10 @@
 
 **Files:** `hosts/rust/gooey-web/src/**`, `hosts/rust/gooey-web/tests/**`.
 
-**Interfaces:** Consumes `gooey_host::View` (Task 0). Produces `run_window` and `pick` as the spec's Surface 4.
+**Interfaces:** Consumes `gooey_host::View` (Task 0). Produces `Gui` and `run` as the spec's Surface 4.
 
 - [ ] **Step 1: Failing tests** for the parts that need no display: `input_queue_drains_in_order`, `tree_script_escapes_the_message` (the `evaluate_script` text for a tree containing `</script>`, quotes and U+2028 is valid JS that passes the same object), `pick_message_parses` and `cancel_message_parses`, `unknown_ipc_is_ignored`.
-- [ ] **Step 2:** Implement: a tao event loop on the main thread; the player on its own thread; `View::publish` sends the tree through an `EventLoopProxy` to `evaluate_script`; IPC messages go to a queue `take_input` drains; window close sends `{"close":{}}`, waits up to two seconds for the player, then returns (Review Focus 1); a player error before the first tree shows the error in the page (Review Focus 2); no display gives an error the caller maps to exit 2 (Review Focus 5). The page is served from `gooey://app/`.
+- [ ] **Step 2:** Implement: one tao event loop on the main thread, the picker and then the window in it; with `file: None`, wait for `Event::Opened` (macOS); the player on its own thread; `View::publish` sends the tree through an `EventLoopProxy` to `evaluate_script`; IPC messages go to a queue `take_input` drains; window close sends `{"close":{}}`, waits up to two seconds for the player, then returns (Review Focus 1); a player error before the first tree shows the error in the page (Review Focus 2); no display gives an error the caller maps to exit 2 (Review Focus 5). The page is served from `gooey://app/`.
 - [ ] **Step 3:** A by-hand run on Linux in a container with WebKitGTK and `xvfb-run` (screenshot path in the report).
 - [ ] **Step 4: Verify** fmt, clippy, tests; `cargo check -p gooey-web --target x86_64-pc-windows-gnu`. Commit.
 
@@ -90,17 +90,17 @@
 
 **Files:** `hosts/rust/gooey/src/{main.rs,engine.rs,register.rs,launch.rs}`, `hosts/rust/gooey/tests/**`. <!-- symbols: not-go main.rs -->
 
-**Interfaces:** Consumes Task 0's `Cmd` and `gooey_web::{run_window, pick, Engine, Pick}` signatures.
+**Interfaces:** Consumes Task 0's `Cmd` and `gooey_web::{Gui, run, Engine, Pick}` signatures.
 
-- [ ] **Step 1: Failing tests:** `remembered_engine_round_trips` and `forget_removes_it` (a temp config dir); `linux_register_writes_mime_and_desktop` (temp `XDG_DATA_HOME`, fake `update-mime-database`, `update-desktop-database`, `xdg-mime` on `PATH` that record their argv), `register_twice_is_idempotent`, `unregister_without_register_is_ok`, `exec_line_quotes_spaces` (Review Focus 3 and 4); `terminal_choice_order` and `gnome_terminal_uses_double_dash` (fake terminals on `PATH`); `windows_command_quotes_the_path` (pure string test of the `shell\open\command` value).
-- [ ] **Step 2:** Implement Surfaces 5 and 6: `register`/`unregister` for Linux and Windows (`windows-sys` registry calls, `SHChangeNotify`), the remembered engine, the console launcher, `--engine web` through `gooey_web::run_window` with the player in `--view` mode, and `--picker` (remembered engine, else `pick`, then console launch or the window).
-- [ ] **Step 3: Verify** fmt, clippy, tests; `cargo check -p gooey --target x86_64-pc-windows-gnu` (with `zigbuild`'s linker not needed for `check`). Commit.
+- [ ] **Step 1: Failing tests:** `remembered_engine_round_trips` and `forget_removes_it` (a temp config dir); `linux_register_writes_mime_and_desktop` (temp `XDG_DATA_HOME`, fake `update-mime-database`, `update-desktop-database`, `xdg-mime` on `PATH` that record their argv), `register_twice_is_idempotent`, `unregister_without_register_is_ok`, `exec_line_quotes_spaces` (Review Focus 3 and 4); `terminal_choice_order` and `gnome_terminal_uses_double_dash` (fake terminals on `PATH`); `windows_command_quotes_the_path` (pure string test of the `shell\open\command` value); `macos_info_plist_declares_the_type` (the plist text names the UTI, the extension, `Viewer` and `Owner`), `macos_command_script_quotes_and_removes_itself` and `bundle_launch_means_picker` (an executable path inside `X.app/Contents/MacOS` with no arguments).
+- [ ] **Step 2:** Implement Surfaces 5 and 6: `register`/`unregister` for Linux, Windows (`windows-sys` registry calls, `SHChangeNotify`) and macOS (the bundle, `lsregister`, `LSSetDefaultRoleHandlerForContentType`), the remembered engine, the console launchers, `--engine web` through `gooey_web::run` with the player in `--view` mode, and `--picker` (remembered engine, else the picker, then console launch or the window).
+- [ ] **Step 3: Verify** fmt, clippy, tests; `cargo check -p gooey --target x86_64-pc-windows-gnu` and `--target aarch64-apple-darwin` (`check` needs no linker). Commit.
 
 ### Task 5: the builds (CI)
 
 **Files:** `.github/workflows/ci.yml`; scripts it calls under `.github/scripts/` if any.
 
-- [ ] **Step 1:** The `rust` job builds the page (`hosts/web/build.sh`, Node pinned) and sets `GOOEY_WEB_PAGE`; the `gooey-binaries` job builds the three Surface 7 artifacts: MSVC with cargo-xwin (pinned, the licence accepted with `XWIN_ACCEPT_LICENSE=1`), the Linux desktop build in a pinned container with `libwebkit2gtk-4.1-dev`, the musl console build with `--no-default-features`; the import check per artifact (Windows: system DLLs only, no `WebView2Loader.dll`).
+- [ ] **Step 1:** The `rust` job builds the page (`hosts/web/build.sh`, Node pinned) and sets `GOOEY_WEB_PAGE`; the `gooey-binaries` job builds the three Surface 7 artifacts: MSVC with cargo-xwin (pinned, the licence accepted with `XWIN_ACCEPT_LICENSE=1`), the Linux desktop build in a pinned container with `libwebkit2gtk-4.1-dev`, the musl console build with `--no-default-features`; the macOS build on a hosted `macos-latest` runner (actions pinned by SHA); the import check per artifact (Windows: system DLLs only, no `WebView2Loader.dll`; macOS: `otool -L` lists only `/System/Library` and `/usr/lib`).
 - [ ] **Step 2: Verify locally:** actionlint; root `go test .`; each artifact's build command run here (cargo-xwin installed into a temp root; the Linux desktop build in Docker); the Windows import list. Commit.
 
 ### Task 6: integration, docs and the Windows hand-run
@@ -110,4 +110,4 @@ Runs after Tasks 1–5 merge into `feat/gooey-web`.
 - [ ] **Step 1:** Merge the five branches; the renderer's tests pass against Task 1's regenerated fixtures.
 - [ ] **Step 2:** A by-hand run on Linux (container, `xvfb-run`): `--engine web hosts/player/samples/hello.gooey`, typing and the button, then close; the picker with both engines.
 - [ ] **Step 3:** Docs: `hosts/README.md` (the engines, the picker, `register`), CLAUDE.md Verify (the page build), ADR-001 Consequences (the Windows MSVC build and why), the runner design's §9 steps 4, 5 and 7 status on PR #651's branch.
-- [ ] **Step 4:** A signed Windows build for the owner's hand-run: `gooey register`, double-click `hello.gooey`, Web and Console from the picker.
+- [ ] **Step 4:** A signed Windows build for the owner's hand-run: `gooey register`, double-click `hello.gooey`, Web and Console from the picker; the macOS artifact from CI for a hand-run on a Mac when the owner has one.

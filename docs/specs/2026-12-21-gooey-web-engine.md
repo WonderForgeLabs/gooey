@@ -4,13 +4,14 @@ Status: design, 2026-12-21. It refines `docs/specs/2026-12-21-gooey-runner-desig
 (PR #651) §2, §4.4, §6 and §9 steps 4, 5 and 7 for one milestone: a `.gooey`
 document opens in a desktop window, a double-click shows the engine picker,
 and `gooey register` makes the runner the handler for `.gooey` files on
-Linux and Windows. This document fixes the surfaces between the parts, so
+Linux, Windows and macOS. This document fixes the surfaces between the parts, so
 each part can be built and tested on its own.
 
 ## Decisions
 
 - **Owner, 2026-12-21:** the next UI is "App in a desktop window" (the
-  runner design's Web engine), plus "register file types on windows".
+  runner design's Web engine), plus "register file types on windows" and
+  "mac registration also".
 - **Owner, 2026-12-21: "Interim JSON, converge later".** The window draws a
   JSON mirror of the running app (`gooey.view.v0`, below), not
   `gooey.serve.v1`. `gooey.serve.v1` lacks focus, hover, caret, selection,
@@ -152,28 +153,43 @@ pub trait View: Send + Sync {
 pub view: Option<Arc<dyn View>>,  // None: attached() is false
 ```
 
-**`gooey-web`** (new crate `hosts/rust/gooey-web`, `wry` and `tao`):
+**`gooey-web`** (new crate `hosts/rust/gooey-web`, `wry` and `tao`). A
+process has one GUI event loop (AppKit, GTK and tao each allow one), and
+macOS hands a double-clicked document to an app bundle as an
+open-documents event (tao `Event::Opened`), not in its arguments; so the
+picker and the window run in one loop, entered once:
 
 ```rust
-pub struct WindowOptions { pub title: String, pub page: &'static str }
-/// Opens the window, runs `player` on its own thread with a View wired to
-/// the page, and returns the player's exit code when the window closes or
-/// the player ends.
-pub fn run_window(opts: WindowOptions, player: impl FnOnce(Arc<dyn View>) -> anyhow::Result<i32> + Send + 'static) -> anyhow::Result<i32>;
 pub enum Engine { Console, Web }
 pub struct Pick { pub engine: Engine, pub always: bool }
-/// Shows the picker; None when the user cancels or closes it.
-pub fn pick(file: &str, engines: &[Engine], page: &'static str) -> anyhow::Result<Option<Pick>>;
+pub struct Gui {
+    /// The page HTML (GOOEY_WEB_PAGE).
+    pub page: &'static str,
+    /// The document. None waits for the OS to hand one over (macOS).
+    pub file: Option<PathBuf>,
+    /// Some: show the picker with these engines first. None: open the window at once.
+    pub picker: Option<Vec<Engine>>,
+}
+/// Runs the process's one event loop. After a pick, `on_pick` runs on the
+/// main thread: Ok(true) opens the window in this loop, Ok(false) ends it
+/// (the caller launched a console). The window runs `play` on its own
+/// thread with a View wired to the page. Returns the exit code: the
+/// player's, 0 after a console launch, 1 on a cancel.
+pub fn run(
+    gui: Gui,
+    on_pick: impl FnMut(&Path, &Pick) -> Result<bool> + 'static,
+    play: impl Fn(&Path, Arc<dyn View>) -> Result<i32> + Send + Sync + 'static,
+) -> Result<i32>;
 ```
 
-The error type follows `gooey-host` (`wasmtime::Result` there); `anyhow`
-above stands for whichever the crate uses.
+`Result` is the crate's error type, the one `gooey-host` uses.
 
 **`gooey`** (the binary), the command line:
 
 ```
 gooey [--engine console|web] [--allow-process] FILE.gooey
-gooey --picker FILE.gooey        the file manager's command
+gooey --picker [FILE.gooey]      the file manager's command; no FILE
+                                 waits for the OS's open event (macOS)
 gooey --check FILE.gooey
 gooey register | unregister      for the current user
 gooey settings --forget          clears the remembered engine
@@ -181,6 +197,9 @@ gooey --version
 ```
 
 - From a shell, the engine is `console` unless `--engine` says otherwise.
+- On macOS, `gooey` started with no arguments from inside an app bundle
+  (`…/X.app/Contents/MacOS/gooey`) is `gooey --picker` with no file: a
+  bundle's executable gets no arguments from Finder.
 - `--picker` uses the remembered engine if there is one; else it shows
   the picker; `always` remembers the choice.
 - The page HTML is embedded with `include_str!(env!("GOOEY_WEB_PAGE"))`,
@@ -210,9 +229,30 @@ gooey --version
 - Then `SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, null, null)`.
 - `unregister` deletes the two keys it wrote and only those.
 
+**macOS** (for the current user, no admin):
+
+- `gooey register` writes the app bundle `~/Applications/Gooey.app`:
+  `Contents/MacOS/gooey`, a copy of the running executable, and
+  `Contents/Info.plist` with `CFBundleIdentifier` `io.wonderforge.gooey`,
+  `CFBundleExecutable` `gooey`, `CFBundleName` `Gooey`,
+  `CFBundlePackageType` `APPL`, `LSMinimumSystemVersion` `11.0`; an
+  exported type (`UTExportedTypeDeclarations`) with identifier
+  `io.wonderforge.gooey.document`, description "Gooey document",
+  conforming to `public.xml`, tag `public.filename-extension` `gooey`;
+  and a document type (`CFBundleDocumentTypes`) for that identifier,
+  role `Viewer`, `LSHandlerRank` `Owner`.
+- Then `lsregister -f ~/Applications/Gooey.app` (LaunchServices'
+  `lsregister`, under `CoreServices.framework`) and
+  `LSSetDefaultRoleHandlerForContentType("io.wonderforge.gooey.document",
+  kLSRolesAll, "io.wonderforge.gooey")`.
+- `unregister` runs `lsregister -u` on the bundle and removes the bundle.
+- The bundle is not signed or notarized: a downloaded `gooey` needs its
+  quarantine attribute removed before it runs; one built or copied on
+  the machine does not.
+
 **The remembered engine:** one line, `console` or `web`, in
 `<config dir>/gooey/engine`: `$XDG_CONFIG_HOME` or `~/.config` on Linux,
-`%APPDATA%` on Windows.
+`%APPDATA%` on Windows, `~/Library/Application Support` on macOS.
 
 ## Surface 6: the console engine from a double-click
 
@@ -225,6 +265,11 @@ path):
   other one `-e <cmd>`.
 - **Windows:** `wt.exe -- <cmd>` when `wt.exe` is on `PATH`; else `<cmd>`
   itself with `CREATE_NEW_CONSOLE`.
+- **macOS:** a script `$TMPDIR/gooey-<random>.command` (mode 0700:
+  `#!/bin/sh`, `rm -- "$0"`, then `exec <cmd>`, each argument
+  shell-quoted), opened with `open -a Terminal`. Terminal runs a
+  `.command` file without the Automation permission that scripting it
+  would need.
 
 ## Surface 7: builds
 
@@ -233,9 +278,13 @@ path):
 | `gooey-windows-x64` | `x86_64-pc-windows-msvc` | `gui` | `cargo xwin`, `+crt-static` |
 | `gooey-linux-x64` | `x86_64-unknown-linux-gnu` | `gui` | `cargo`, in a container with `libwebkit2gtk-4.1-dev` |
 | `gooey-linux-x64-console` | `x86_64-unknown-linux-musl` | none | `cargo zigbuild`, `+crt-static` |
+| `gooey-macos-arm64` | `aarch64-apple-darwin` | `gui` | `cargo` on a GitHub-hosted `macos-latest` runner |
 
 The Linux desktop build links WebKitGTK and GTK dynamically (runner design
-§3); the console-only build is the static one. `hosts/web/build.sh` writes
+§3); the console-only build is the static one. A macOS binary links only
+the system's frameworks and `libSystem`, which every macOS has. The
+self-hosted pools have no Mac, so the macOS artifact is the one job on a
+hosted runner (free for a public repository). `hosts/web/build.sh` writes
 `hosts/web/dist/page.html`, which `GOOEY_WEB_PAGE` names.
 
 ## Left to the builders
