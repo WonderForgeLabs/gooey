@@ -73,8 +73,13 @@ pub struct Gui {
 /// is open closes it and returns `Ok(code)`. Closing the app window sends
 /// `{"close":{}}` and waits up to two seconds for `play`: `Ok(code)`
 /// returns `Ok(code)`, an `Err` returns `Ok(1)`. Past that `run` returns
-/// `Ok(0)` and leaves the player's thread running, so the caller must end
-/// the process without joining or dropping anything that waits on it.
+/// `Ok(0)` and leaves the player's thread running.
+///
+/// After any `run` that may have opened a window, the caller flushes its
+/// output and ends the process without exit handlers (`libc::_exit` on
+/// Linux and macOS, `TerminateProcess` on Windows): libc `exit()` runs
+/// native exit handlers that can wait on threads the stopped loop left
+/// behind (spec Surface 4, "Ending the process after `run`").
 ///
 /// `run` writes no `play` error to stderr; the caller prints only an `Err`
 /// that `run` returns.

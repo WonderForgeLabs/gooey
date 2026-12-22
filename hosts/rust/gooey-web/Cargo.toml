@@ -22,3 +22,5 @@ dirs.workspace = true
 # ClientMessage a window manager sends, to the window found by its title.
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 x11rb.workspace = true
+# The desktop tests end their process with _exit (spec Surface 4).
+libc.workspace = true

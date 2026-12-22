@@ -101,7 +101,7 @@
 **Files:** `.github/workflows/ci.yml`; scripts it calls under `.github/scripts/` if any.
 
 - [ ] **Step 1:** The `rust` job builds the page (`hosts/web/build.sh`, Node pinned) and sets `GOOEY_WEB_PAGE`; the `gooey-binaries` job builds the three Surface 7 artifacts: MSVC with cargo-xwin (pinned, the licence accepted with `XWIN_ACCEPT_LICENSE=1`), the Linux desktop build in a pinned container with `libwebkit2gtk-4.1-dev`, the musl console build with `--no-default-features`; the macOS build on a hosted `macos-latest` runner (actions pinned by SHA); the import check per artifact (Windows: system DLLs only, no `WebView2Loader.dll`; macOS: `otool -L` lists only `/System/Library` and `/usr/lib`).
-- [ ] **Step 2: The desktop tests** (spec Surface 7, "The desktop tests"): the Linux desktop job's image gets Xvfb, xauth and dbus; the job lists the ignored tests of `hosts/rust/gooey-web/tests/window.rs` with `cargo test -p gooey-web --test window -- --list --ignored` and runs each in its own process, `timeout 60 xvfb-run dbus-run-session cargo test -p gooey-web --test window -- --ignored --exact NAME`, in a container started with `--shm-size=1g`. With no `window` test target yet, or no test listed, the step passes and says so in the job's summary (Task 3's tests arrive at the merge, Task 6).
+- [ ] **Step 2: The desktop tests** (spec Surface 7, "The desktop tests"): the Linux desktop job's image gets Xvfb, xauth and dbus; the job lists the ignored tests of `hosts/rust/gooey-web/tests/window.rs` with `cargo test -p gooey-web --test window -- --list --ignored` and runs each in its own process, `timeout 60 xvfb-run dbus-run-session cargo test -p gooey-web --test window -- --ignored --exact NAME`, in a container started with `--shm-size=1g`. With no `window` test target yet, the step passes and says so in the job's summary (Task 3's tests arrive at the merge, Task 6); once the target exists, listing no test fails the step.
 - [ ] **Step 3: Verify locally:** actionlint; root `go test .`; each artifact's build command run here (cargo-xwin installed into a temp root; the Linux desktop build in Docker); the Windows import list; the desktop-test step's script run in the Docker image against a one-test `window.rs` scratch file that is not committed. Commit.
 
 ### Task 6: integration, docs and the Windows hand-run
@@ -114,6 +114,10 @@ Runs after Tasks 1–5 merge into `feat/gooey-web`.
 - [ ] **Step 4:** A signed Windows build for the owner's hand-run: `gooey register`, double-click `hello.gooey`, Web and Console from the picker; the macOS artifact from CI for a hand-run on a Mac when the owner has one.
 
 ## Rework after contract round 2
+
+Added after Task 3's rework review (the exit hang): spec Surface 4 "Ending the process after `run`". Task 4: after every `run` that may have opened a window, flush and end with `libc::_exit` / `TerminateProcess`. Task 3: each desktop test ends its process with `libc::_exit(0)` after its assertions (gooey-web's Linux dev-dependency `libc`, on the base); the no-network test gets a positive control (a `securitypolicyviolation` listener posting the blocked URIs, all three asserted); the webview is built on the first `Show` or `Play`, so a preset console run starts no WebKit. Task 5: on a desktop-test timeout, dump the stuck process's stacks (`eu-stack -p`, elfutils in the image) before killing it.
+
+Added after round 3 (an automated security review of Task 2): a paste is the input event `{"paste": {"text": …}}` (spec Surface 2), not `keys.text`. Task 1: the view package applies it as one `input.PasteOf` to the composer, on the UI goroutine, with a test that a pasted newline does not fire an Enter binding. Task 2: the page posts it from the paste event.
 
 <!-- spec-tests: planned -->
 
