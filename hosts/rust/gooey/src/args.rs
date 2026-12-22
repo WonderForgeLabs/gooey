@@ -3,11 +3,38 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+/// Where a document runs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Engine {
+    /// In this terminal.
+    Console,
+    /// In a desktop window (`gooey-web`).
+    Web,
+}
+
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
 pub enum Cmd {
-    Run { file: PathBuf, allow_process: bool },
-    Check { file: PathBuf },
+    Run {
+        file: PathBuf,
+        allow_process: bool,
+        engine: Engine,
+    },
+    /// The file manager's command: the remembered engine, or the picker.
+    /// With no file, the OS hands the document over once the event loop
+    /// runs (macOS: an open-documents event).
+    Picker {
+        file: Option<PathBuf>,
+    },
+    Check {
+        file: PathBuf,
+    },
+    /// Makes gooey the handler for `.gooey` files, for the current user.
+    Register,
+    /// Undoes `Register`.
+    Unregister,
+    /// Clears the remembered engine.
+    ForgetEngine,
     Version,
 }
 
@@ -21,19 +48,74 @@ impl fmt::Display for Usage {
     }
 }
 
-pub const USAGE: &str = "usage: gooey [--allow-process] FILE.gooey\n       gooey --check FILE.gooey\n       gooey --version";
+pub const USAGE: &str = "usage: gooey [--engine console|web] [--allow-process] FILE.gooey
+       gooey --picker [FILE.gooey]
+       gooey --check FILE.gooey
+       gooey register | unregister
+       gooey settings --forget
+       gooey --version";
 
 fn usage(msg: impl Into<String>) -> Usage {
     Usage(format!("{}\n{USAGE}", msg.into()))
 }
 
-/// Parses the arguments after the program name.
+/// The command for this launch: `exe` is this executable's path, and
+/// `macos` whether this is macOS. There, a launch with no arguments from
+/// inside an app bundle (`…/Name.app/Contents/MacOS/gooey`) is the OS
+/// opening the app for a document: `--picker` with no file. Every other
+/// launch is [`parse`] of `argv`.
+pub fn command(argv: &[String], exe: &Path, macos: bool) -> Result<Cmd, Usage> {
+    if argv.is_empty() && macos && in_app_bundle(exe) {
+        return Ok(Cmd::Picker { file: None });
+    }
+    parse(argv)
+}
+
+/// Whether `exe` is an app bundle's executable, `….app/Contents/MacOS/X`.
+fn in_app_bundle(exe: &Path) -> bool {
+    let mut up = exe.ancestors().skip(1);
+    let (Some(macos), Some(contents), Some(app)) = (up.next(), up.next(), up.next()) else {
+        return false;
+    };
+    macos.file_name().is_some_and(|n| n == "MacOS")
+        && contents.file_name().is_some_and(|n| n == "Contents")
+        && app.extension().is_some_and(|e| e == "app")
+}
+
+/// Parses the arguments after the program name. `register`,
+/// `unregister` and `settings` are commands only as the first argument;
+/// `gooey -- register` runs a document named `register`.
 pub fn parse(argv: &[String]) -> Result<Cmd, Usage> {
+    if let Some((first, rest)) = argv.split_first() {
+        match first.as_str() {
+            "register" | "unregister" => {
+                if let Some(extra) = rest.first() {
+                    return Err(usage(format!("{first} takes no arguments, not {extra}")));
+                }
+                return Ok(if first == "register" {
+                    Cmd::Register
+                } else {
+                    Cmd::Unregister
+                });
+            }
+            "settings" => {
+                return match rest {
+                    [forget] if forget == "--forget" => Ok(Cmd::ForgetEngine),
+                    _ => Err(usage("settings takes --forget")),
+                };
+            }
+            _ => {}
+        }
+    }
+
     let mut check = false;
+    let mut picker = false;
     let mut allow_process = false;
+    let mut engine: Option<Engine> = None;
     let mut file: Option<PathBuf> = None;
     let mut only_files = false;
-    for a in argv {
+    let mut args = argv.iter();
+    while let Some(a) = args.next() {
         if only_files || !a.starts_with('-') || a == "-" {
             if file.is_some() {
                 return Err(usage("more than one file"));
@@ -45,24 +127,60 @@ pub fn parse(argv: &[String]) -> Result<Cmd, Usage> {
             "--" => only_files = true,
             "--version" => return Ok(Cmd::Version),
             "--check" => check = true,
+            "--picker" => picker = true,
             "--allow-process" => allow_process = true,
+            "--engine" => {
+                if engine.is_some() {
+                    return Err(usage("--engine is given more than once"));
+                }
+                engine = Some(match args.next().map(String::as_str) {
+                    Some("console") => Engine::Console,
+                    Some("web") => Engine::Web,
+                    Some(other) => {
+                        return Err(usage(format!(
+                            "unknown engine {other}; the engines are console and web"
+                        )));
+                    }
+                    None => return Err(usage("--engine needs console or web")),
+                });
+            }
             _ => return Err(usage(format!("unknown option {a}"))),
         }
     }
-    let Some(file) = file else {
-        return Err(usage("no file given"));
-    };
+    if check && picker {
+        return Err(usage("--check and --picker do not go together"));
+    }
     if check && allow_process {
         return Err(usage(
             "--check runs nothing, so --allow-process does not apply",
         ));
     }
+    if check && engine.is_some() {
+        return Err(usage("--check runs nothing, so --engine does not apply"));
+    }
+    if picker && engine.is_some() {
+        return Err(usage(
+            "--picker asks for the engine, so --engine does not apply",
+        ));
+    }
+    if picker && allow_process {
+        return Err(usage(
+            "--picker grants nothing, so --allow-process does not apply",
+        ));
+    }
+    if picker {
+        return Ok(Cmd::Picker { file });
+    }
+    let Some(file) = file else {
+        return Err(usage("no file given"));
+    };
     Ok(if check {
         Cmd::Check { file }
     } else {
         Cmd::Run {
             file,
             allow_process,
+            engine: engine.unwrap_or(Engine::Console),
         }
     })
 }
@@ -105,6 +223,7 @@ mod tests {
         Ok(Cmd::Run {
             file: file.into(),
             allow_process,
+            engine: Engine::Console,
         })
     }
 
@@ -129,6 +248,121 @@ mod tests {
     #[test]
     fn dash_dash_allows_a_dashed_file() {
         assert_eq!(p(&["--", "-x.gooey"]), run("-x.gooey", false));
+    }
+
+    #[test]
+    fn engine_web() {
+        let web = |allow_process| {
+            Ok(Cmd::Run {
+                file: "a.gooey".into(),
+                allow_process,
+                engine: Engine::Web,
+            })
+        };
+        assert_eq!(p(&["--engine", "web", "a.gooey"]), web(false));
+        assert_eq!(p(&["a.gooey", "--engine", "web"]), web(false));
+        assert_eq!(
+            p(&["--engine", "web", "--allow-process", "a.gooey"]),
+            web(true)
+        );
+        assert_eq!(
+            p(&["--engine", "console", "a.gooey"]),
+            run("a.gooey", false)
+        );
+    }
+
+    #[test]
+    fn engine_unknown_is_usage() {
+        let e = p(&["--engine", "gtk", "a.gooey"]).unwrap_err();
+        assert!(e.0.contains("unknown engine gtk"), "{e}");
+        let e = p(&["a.gooey", "--engine"]).unwrap_err();
+        assert!(e.0.contains("--engine needs"), "{e}");
+        let e = p(&["--engine", "web", "--engine", "console", "a.gooey"]).unwrap_err();
+        assert!(e.0.contains("more than once"), "{e}");
+        let e = p(&["--check", "--engine", "web", "a.gooey"]).unwrap_err();
+        assert!(e.0.contains("--engine does not apply"), "{e}");
+    }
+
+    #[test]
+    fn picker_takes_a_file() {
+        let picker = Ok(Cmd::Picker {
+            file: Some("my doc.gooey".into()),
+        });
+        assert_eq!(p(&["--picker", "my doc.gooey"]), picker);
+        assert_eq!(p(&["my doc.gooey", "--picker"]), picker);
+        let e = p(&["--picker", "--allow-process", "a.gooey"]).unwrap_err();
+        assert!(e.0.contains("--allow-process does not apply"), "{e}");
+        let e = p(&["--picker", "--check", "a.gooey"]).unwrap_err();
+        assert!(e.0.contains("do not go together"), "{e}");
+    }
+
+    #[test]
+    fn picker_alone_waits_for_the_os() {
+        assert_eq!(p(&["--picker"]), Ok(Cmd::Picker { file: None }));
+        let e = p(&["--picker", "--allow-process"]).unwrap_err();
+        assert!(e.0.contains("--allow-process does not apply"), "{e}");
+        let e = p(&["--picker", "--engine", "web"]).unwrap_err();
+        assert!(e.0.contains("--engine does not apply"), "{e}");
+    }
+
+    #[test]
+    fn a_bare_launch_from_a_mac_app_bundle_is_the_picker() {
+        let bundled = Path::new("/Applications/Gooey.app/Contents/MacOS/gooey");
+        let picker = Ok(Cmd::Picker { file: None });
+        assert_eq!(command(&[], bundled, true), picker);
+        // Off macOS, or with arguments, or outside a bundle: the command line.
+        assert!(command(&[], bundled, false).is_err());
+        assert_eq!(
+            command(&["a.gooey".into()], bundled, true),
+            run("a.gooey", false)
+        );
+        for exe in [
+            "/usr/local/bin/gooey",
+            "/Applications/Gooey/Contents/MacOS/gooey",
+            "/Applications/Gooey.app/Contents/Resources/gooey",
+            "/Gooey.app/MacOS/gooey",
+            "gooey",
+        ] {
+            let e = command(&[], Path::new(exe), true).unwrap_err();
+            assert!(e.0.contains("no file"), "{exe}: {e}");
+        }
+    }
+
+    #[test]
+    fn picker_and_engine_together_is_usage() {
+        for argv in [
+            &["--picker", "--engine", "web", "a.gooey"][..],
+            &["--engine", "console", "--picker", "a.gooey"],
+        ] {
+            let e = p(argv).unwrap_err();
+            assert!(e.0.contains("--engine does not apply"), "{argv:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn register_and_unregister() {
+        assert_eq!(p(&["register"]), Ok(Cmd::Register));
+        assert_eq!(p(&["unregister"]), Ok(Cmd::Unregister));
+        let e = p(&["register", "a.gooey"]).unwrap_err();
+        assert!(e.0.contains("takes no arguments"), "{e}");
+        assert!(p(&["unregister", "--all"]).is_err());
+        // Only the first argument is a command.
+        assert_eq!(p(&["--", "register"]), run("register", false));
+        let e = p(&["a.gooey", "register"]).unwrap_err();
+        assert!(e.0.contains("more than one"), "{e}");
+    }
+
+    #[test]
+    fn settings_forget() {
+        assert_eq!(p(&["settings", "--forget"]), Ok(Cmd::ForgetEngine));
+        for argv in [
+            &["settings"][..],
+            &["settings", "--bogus"],
+            &["settings", "--forget", "x"],
+        ] {
+            let e = p(argv).unwrap_err();
+            assert!(e.0.contains("settings takes --forget"), "{argv:?}: {e}");
+        }
     }
 
     #[test]

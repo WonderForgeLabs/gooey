@@ -4,20 +4,28 @@
 mod args;
 
 use std::io::{IsTerminal, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
-use args::{Cmd, USAGE, Usage};
+use args::{Cmd, Engine, USAGE, Usage};
 use gooey_host::terminal::{self, RawTerminal};
 use gooey_host::{MemoryOutputPipe, PlayerOptions, run_player};
 
 /// The player component, built by `hosts/player/build.sh`.
 static PLAYER: &[u8] = include_bytes!(env!("GOOEY_PLAYER_WASM"));
 
+/// The Web engine's page, built by `hosts/web/build.sh`.
+#[cfg(feature = "gui")]
+static PAGE: &str = include_str!(env!("GOOEY_WEB_PAGE"));
+
 const USAGE_EXIT: u8 = 2;
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
-    match args::parse(&argv).and_then(go) {
+    // An unknown executable path reads as outside an app bundle; the path
+    // matters only to a bare launch on macOS.
+    let exe = std::env::current_exe().unwrap_or_default();
+    match args::command(&argv, &exe, cfg!(target_os = "macos")).and_then(go) {
         Ok(code) => ExitCode::from(code),
         Err(usage) => {
             eprintln!("gooey: {usage}");
@@ -39,7 +47,17 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
         }
         Cmd::Run {
             file,
+            engine: Engine::Web,
+            ..
+        } => web(&file),
+        Cmd::Picker { file } => picker(file.as_deref()),
+        Cmd::Register => Err(not_built("gooey register")),
+        Cmd::Unregister => Err(not_built("gooey unregister")),
+        Cmd::ForgetEngine => Err(not_built("gooey settings --forget")),
+        Cmd::Run {
+            file,
             allow_process,
+            engine: Engine::Console,
         } => {
             let (dir, guest) = args::document(&file)?;
             if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
@@ -100,6 +118,49 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
             Ok(report(result))
         }
     }
+}
+
+fn not_built(what: &str) -> Usage {
+    Usage(format!("{what} is not built yet"))
+}
+
+/// `--engine web`: the document in a window.
+#[cfg(feature = "gui")]
+fn web(file: &Path) -> Result<u8, Usage> {
+    gui(gooey_web::Gui {
+        page: PAGE,
+        file: Some(file.to_path_buf()),
+        picker: None,
+    })
+}
+
+/// `--picker`: the engine picker, then the engine picked.
+#[cfg(feature = "gui")]
+fn picker(file: Option<&Path>) -> Result<u8, Usage> {
+    use gooey_web::Engine;
+    gui(gooey_web::Gui {
+        page: PAGE,
+        file: file.map(Path::to_path_buf),
+        picker: Some(vec![Engine::Console, Engine::Web]),
+    })
+}
+
+/// Runs the event loop: the picker, the window, or both.
+#[cfg(feature = "gui")]
+fn gui(gui: gooey_web::Gui) -> Result<u8, Usage> {
+    gooey_web::run(gui, |_file, _pick| Ok(true), |_file, _view| Ok(0))
+        .map(|code| u8::try_from(code).unwrap_or(1))
+        .map_err(|e| Usage(format!("{e:#}")))
+}
+
+#[cfg(not(feature = "gui"))]
+fn web(_file: &Path) -> Result<u8, Usage> {
+    Err(not_built("--engine web"))
+}
+
+#[cfg(not(feature = "gui"))]
+fn picker(_file: Option<&Path>) -> Result<u8, Usage> {
+    Err(not_built("gooey --picker"))
 }
 
 fn check_options(dir: std::path::PathBuf, guest: String) -> PlayerOptions {
