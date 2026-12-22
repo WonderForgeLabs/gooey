@@ -48,6 +48,8 @@ func main() {
 // serve listens on addr, writes the line Task 5's cross-check script
 // reads (`gooey-registry: serving <root> on http://<addr>/v2/`), and
 // serves registry.Handler(root) until ctx ends; then it returns nil.
+// Its server gives a request 10 s to send its headers and closes a
+// connection idle for 60 s.
 // The handler is the server's whole handler: it answers every path
 // that is not under /v2/ with 404 itself, and an http.ServeMux in front
 // of it would redirect a name holding ".." to its cleaned form instead
@@ -57,7 +59,7 @@ func serve(ctx context.Context, addr, root string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	srv := &http.Server{Handler: registry.Handler(root), ReadHeaderTimeout: 10 * time.Second}
+	srv := newServer(root)
 	fmt.Fprintf(stderr, "gooey-registry: serving %s on http://%s/v2/\n", root, ln.Addr())
 	served := make(chan error, 1)
 	go func() { served <- srv.Serve(ln) }()
@@ -75,4 +77,14 @@ func serve(ctx context.Context, addr, root string, stderr io.Writer) error {
 		return err
 	}
 	return nil
+}
+
+// newServer has no WriteTimeout: a blob may be large and the client
+// slow.
+func newServer(root string) *http.Server {
+	return &http.Server{
+		Handler:           registry.Handler(root),
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 }

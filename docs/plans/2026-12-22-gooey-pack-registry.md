@@ -32,6 +32,8 @@ Inputs the spec implies and no test above them pins, most likely to bite first. 
 
 
 - A publisher runs `oras push` while `gooey-registry` serves: the new tag and its blobs answer at once, with no restart: `registry.TestAPushShowsUpWithoutARestart`.
+- A pull runs while that push rewrites `index.json`: a tag that exists the whole time never answers 404: `registry.TestAPullRacingAPushNeverMisses`.
+- A request names a path of thousands of segments: it is 400 at once, not a walk of seconds: `registry.TestALongNameIs400Fast`.
 
 ### Review Focus rows: Task 2
 
@@ -140,6 +142,7 @@ Order: Task 0 first; Tasks 1–5 in parallel (disjoint files); Task 6 last. Task
   - The method is checked first: anything but `GET` and `HEAD` is 405 with `Allow: GET, HEAD`.
   - Routes on `r.URL.Path` (decoded): `/v2/` → 200 `{}`; `/v2/<name>/tags/list`; `/v2/<name>/manifests/<ref>`; `/v2/<name>/blobs/<digest>` (a path ending `/tags/list` is the tags route; otherwise the last `/manifests/` or `/blobs/` splits name from reference, and a reference holding `/` is 404 `NAME_UNKNOWN`); any other path 404 `NAME_UNKNOWN`.
   - A name not matching markup's repository regex (Task 0, reason 5) is 400 `NAME_INVALID`. The name resolves under `os.OpenRoot(root)` (so no symlink leaves the root): a proper prefix holding `oci-layout`, or a final directory without one, is 404 `NAME_UNKNOWN`. The store is `oci.NewFromFS(ctx, sub.FS())`, opened per request; a layout it refuses is 404 `NAME_UNKNOWN`.
+  - Review fixes (2026-12-22): a name over 255 bytes or 16 segments is 400 `NAME_INVALID` before the regex, and the walk opens one segment at a time and stops at the first directory that is missing. The handler keeps each layout's last `index.json` that opened, reads it again only when its modification time or size changes, and serves the last good one when the new one does not open (oras-go rewrites the file in place); a layout with no last good one is read again a few times, 5 ms apart, before it is 404. A 500 says only "internal error" and logs its cause; a blob that does not open is 404 `BLOB_UNKNOWN`. `gooey-registry` sets an idle timeout of 60 s and no write timeout.
   - Reachable = each descriptor in the layout's `index.json` and, recursively, its `content.Successors`. A digest not `sha256:` and 64 lowercase hex digits is 400 `DIGEST_INVALID`; an unreachable blob is 404 `BLOB_UNKNOWN`; a manifest by digest must be reachable with a manifest or index media type, by tag (`[A-Za-z0-9_][A-Za-z0-9._-]{0,127}`) must `Resolve`, else 404 `MANIFEST_UNKNOWN`. A manifest reference holding `:` that is not `sha256:` and 64 lowercase hex digits is 400 `DIGEST_INVALID` (call 7).
   - Headers: `Docker-Distribution-API-Version: registry/2.0` on every response; `Content-Length` and `Docker-Content-Digest` on a manifest or blob; `Content-Type` the descriptor's media type for a manifest, `application/octet-stream` for a blob, `application/json` for `/v2/`, `tags/list` and errors. No CORS header; `Range` is ignored. `HEAD` sends the headers and no body.
   - Errors: `{"errors":[{"code":"<CODE>","message":"<text>"}]}`.

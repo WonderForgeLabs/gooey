@@ -51,3 +51,11 @@ func TestServeListensAndPrintsItsAddress(t *testing.T) {
 		t.Fatal("serve did not return within 5 s of the cancel")
 	}
 }
+
+func TestTheServerTimesOutIdleConnectionsButNotWrites(t *testing.T) {
+	srv := newServer(t.TempDir())
+	if srv.ReadHeaderTimeout != 10*time.Second || srv.IdleTimeout != 60*time.Second || srv.WriteTimeout != 0 {
+		t.Errorf("ReadHeaderTimeout %v, IdleTimeout %v, WriteTimeout %v; want 10s, 60s and none (a blob may be large)",
+			srv.ReadHeaderTimeout, srv.IdleTimeout, srv.WriteTimeout)
+	}
+}

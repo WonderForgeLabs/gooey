@@ -12,18 +12,33 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
 	"os"
-	"path"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
+	"testing/fstest"
+	"time"
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/errdef"
+)
+
+const (
+	// maxNameBytes is the distribution clients' limit on a repository
+	// name; maxNameSegments bounds the directories one name walks.
+	maxNameBytes    = 255
+	maxNameSegments = 16
+
+	// loadTries and loadRetry bound how long a layout that has never
+	// opened is read again before it is NAME_UNKNOWN.
+	loadTries = 3
+	loadRetry = 5 * time.Millisecond
 )
 
 var (
@@ -39,19 +54,45 @@ var (
 
 // Handler serves the layouts under root, one per name at <root>/<name>,
 // read-only; mount it at /v2/. It answers only GET and HEAD (405 with
-// Allow: GET, HEAD otherwise), checks a name and a digest before it
-// touches the disk, resolves a name only through os.OpenRoot(root), so
-// no symlink leads out of root, and opens the layout's store per
-// request, so a push shows up without a restart. A blob or a manifest
-// by digest is served only when the layout's index.json reaches it: one
-// of its descriptors, or recursively a content.Successors of one. Every
-// response carries Docker-Distribution-API-Version: registry/2.0 and no
-// CORS header; Range is ignored.
+// Allow: GET, HEAD otherwise), and checks a name and a digest before it
+// touches the disk. A name is at most 255 bytes and 16 segments, else
+// 400 NAME_INVALID.
+//
+// A name resolves one directory at a time through os.OpenRoot(root), so
+// no symlink leads out of root, and a symlink in a name resolves only
+// inside the directory that holds it. A layout's store is opened per
+// request, so a push shows up without a restart. The handler keeps each
+// layout's last index.json that opened, and reads the file again only
+// when its modification time or size changes; when the new one does not
+// open (oras-go rewrites it in place, so a reader can find it cut
+// short), the last good one serves.
+//
+// A blob or a manifest by digest is served only when the layout's
+// index.json reaches it: one of its descriptors, or recursively a
+// content.Successors of one. The bytes of a blob are sent as they are on
+// disk, not hashed again: the client checks the digest and the size,
+// and the root belongs to the publisher.
+//
+// Every response carries Docker-Distribution-API-Version: registry/2.0
+// and no CORS header; Range is ignored. A 500 says only "internal
+// error"; its cause goes to the log package's output.
 func Handler(root string) http.Handler {
-	return handler{root: root}
+	return &handler{root: root, good: map[string]goodIndex{}}
 }
 
-type handler struct{ root string }
+type handler struct {
+	root string
+	mu   sync.Mutex
+	good map[string]goodIndex // by name: the last index.json that opened
+}
+
+// goodIndex is an index.json that opened, and the modification time and
+// size it had when it was read.
+type goodIndex struct {
+	mod  time.Time
+	size int64
+	data []byte
+}
 
 type apiError struct {
 	status  int
@@ -65,7 +106,7 @@ func fail(status int, code, format string, args ...any) *apiError {
 	return &apiError{status: status, code: code, message: fmt.Sprintf(format, args...)}
 }
 
-func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+func (h *handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Docker-Distribution-API-Version", "registry/2.0")
 	var err error
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -79,7 +120,8 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	var ae *apiError
 	if !errors.As(err, &ae) {
-		ae = fail(http.StatusInternalServerError, "UNKNOWN", "%v", err)
+		log.Printf("gooey-registry: %s %s: %v", r.Method, r.URL.Path, err)
+		ae = fail(http.StatusInternalServerError, "UNKNOWN", "internal error")
 	}
 	type entry struct {
 		Code    string `json:"code"`
@@ -90,7 +132,7 @@ func (h handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}{[]entry{{ae.code, ae.message}}})
 }
 
-func (h handler) route(w http.ResponseWriter, r *http.Request) error {
+func (h *handler) route(w http.ResponseWriter, r *http.Request) error {
 	p := r.URL.Path
 	if p == "/v2/" {
 		writeJSON(w, r, http.StatusOK, struct{}{})
@@ -127,6 +169,9 @@ func (h handler) route(w http.ResponseWriter, r *http.Request) error {
 }
 
 func checkName(name string) error {
+	if len(name) > maxNameBytes || strings.Count(name, "/") >= maxNameSegments {
+		return fail(http.StatusBadRequest, "NAME_INVALID", "repository name is longer than %d bytes or %d segments", maxNameBytes, maxNameSegments)
+	}
 	if !nameRe.MatchString(name) {
 		return fail(http.StatusBadRequest, "NAME_INVALID", "repository %q is not lowercase segments of letters and digits joined by \"/\", with \".\", \"_\" or \"-\" inside a segment", name)
 	}
@@ -144,59 +189,131 @@ func checkDigest(ref string) error {
 type layout struct {
 	root  *os.Root
 	store *oci.ReadOnlyStore
-	fsys  fs.FS
+	index ocispec.Index
 }
 
 func (l *layout) Close() error { return l.root.Close() }
 
-// open resolves a checked name to its layout. A name with a proper
-// prefix that holds an oci-layout file crosses into a layout, and a
-// final directory without one is no layout: both are NAME_UNKNOWN, as
-// is a path os.Root refuses (a symlink out of root among them) and a
-// layout oci.NewFromFS refuses.
-func (h handler) open(ctx context.Context, name string) (*layout, error) {
+// Fetch opens a blob of the layout. A blob that cannot be opened (it
+// is missing, or os.Root refuses it) is errdef.ErrNotFound.
+func (l *layout) Fetch(ctx context.Context, d ocispec.Descriptor) (io.ReadCloser, error) {
+	rc, err := l.store.Fetch(ctx, d)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", errdef.ErrNotFound, err)
+	}
+	return rc, nil
+}
+
+// open resolves a checked name to its layout, one segment at a time. A
+// proper prefix that holds an oci-layout file crosses into a layout, and
+// a final directory without one is no layout: both are NAME_UNKNOWN, as
+// is a directory that does not exist (the walk stops there), a path
+// os.Root refuses, and a layout that does not open.
+func (h *handler) open(ctx context.Context, name string) (*layout, error) {
 	unknown := fail(http.StatusNotFound, "NAME_UNKNOWN", "repository %q is not known", name)
-	top, err := os.OpenRoot(h.root)
+	dir, err := os.OpenRoot(h.root)
 	if err != nil {
 		return nil, err
 	}
-	defer top.Close()
 	segs := strings.Split(name, "/")
-	for i := 1; i < len(segs); i++ {
-		if _, err := top.Stat(path.Join(path.Join(segs[:i]...), ocispec.ImageLayoutFile)); err == nil {
+	for i, seg := range segs {
+		next, err := dir.OpenRoot(seg)
+		dir.Close()
+		if err != nil {
+			return nil, unknown
+		}
+		dir = next
+		_, err = dir.Stat(ocispec.ImageLayoutFile)
+		holdsLayout, isLast := err == nil, i == len(segs)-1
+		if holdsLayout != isLast {
+			dir.Close()
 			return nil, unknown
 		}
 	}
-	sub, err := top.OpenRoot(name)
+	l, ok := h.load(ctx, name, dir)
+	if !ok {
+		dir.Close()
+		return nil, unknown
+	}
+	return l, nil
+}
+
+// load opens the store of the layout in dir. It reads index.json only
+// when the file's modification time or size differs from the last good
+// one's, and falls back to the last good one when the file does not
+// open. With no last good one, it reads the file up to loadTries times,
+// loadRetry apart, so a first request during a push still finds it
+// whole. index.json is read once per try: the store reads the same
+// bytes.
+func (h *handler) load(ctx context.Context, name string, dir *os.Root) (*layout, bool) {
+	h.mu.Lock()
+	last, haveLast := h.good[name]
+	h.mu.Unlock()
+	for try := 1; ; try++ {
+		info, err := dir.Stat(ocispec.ImageIndexFile)
+		if err == nil && haveLast && info.ModTime().Equal(last.mod) && info.Size() == last.size {
+			l, err := openWith(ctx, dir, last.data)
+			return l, err == nil
+		}
+		if err == nil {
+			if data, err := fs.ReadFile(dir.FS(), ocispec.ImageIndexFile); err == nil {
+				if l, err := openWith(ctx, dir, data); err == nil {
+					// Keyed by the stat taken before the read: when the file
+					// changed in between, the next request reads it again.
+					h.mu.Lock()
+					h.good[name] = goodIndex{mod: info.ModTime(), size: info.Size(), data: data}
+					h.mu.Unlock()
+					return l, true
+				}
+			}
+		}
+		if haveLast {
+			l, err := openWith(ctx, dir, last.data)
+			return l, err == nil
+		}
+		if try == loadTries {
+			return nil, false
+		}
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-time.After(loadRetry):
+		}
+	}
+}
+
+// openWith opens the store of the layout in dir with index as its
+// index.json.
+func openWith(ctx context.Context, dir *os.Root, index []byte) (*layout, error) {
+	var ix ocispec.Index
+	if err := json.Unmarshal(index, &ix); err != nil {
+		return nil, err
+	}
+	store, err := oci.NewFromFS(ctx, indexFS{FS: dir.FS(), index: index})
 	if err != nil {
-		return nil, unknown
+		return nil, err
 	}
-	if _, err := sub.Stat(ocispec.ImageLayoutFile); err != nil {
-		sub.Close()
-		return nil, unknown
+	return &layout{root: dir, store: store, index: ix}, nil
+}
+
+// indexFS is a layout's files with index.json replaced by index.
+type indexFS struct {
+	fs.FS
+	index []byte
+}
+
+func (f indexFS) Open(name string) (fs.File, error) {
+	if name == ocispec.ImageIndexFile {
+		return fstest.MapFS{name: {Data: f.index}}.Open(name)
 	}
-	fsys := sub.FS()
-	store, err := oci.NewFromFS(ctx, fsys)
-	if err != nil {
-		sub.Close()
-		return nil, unknown
-	}
-	return &layout{root: sub, store: store, fsys: fsys}, nil
+	return f.FS.Open(name)
 }
 
 // reachable returns every descriptor the layout's index.json reaches,
 // by digest: its own descriptors and, recursively, their
-// content.Successors. A descriptor whose content is missing is kept
+// content.Successors. A descriptor whose content does not open is kept
 // and not walked, as the store's own indexing does.
 func (l *layout) reachable(ctx context.Context) (map[digest.Digest][]ocispec.Descriptor, error) {
-	b, err := fs.ReadFile(l.fsys, ocispec.ImageIndexFile)
-	if err != nil {
-		return nil, err
-	}
-	var index ocispec.Index
-	if err := json.Unmarshal(b, &index); err != nil {
-		return nil, err
-	}
 	seen := map[digest.Digest][]ocispec.Descriptor{}
 	var visit func(ocispec.Descriptor) error
 	visit = func(d ocispec.Descriptor) error {
@@ -206,7 +323,7 @@ func (l *layout) reachable(ctx context.Context) (map[digest.Digest][]ocispec.Des
 			}
 		}
 		seen[d.Digest] = append(seen[d.Digest], ocispec.Descriptor{MediaType: d.MediaType, Digest: d.Digest, Size: d.Size})
-		succ, err := content.Successors(ctx, l.store, d)
+		succ, err := content.Successors(ctx, l, d)
 		if errors.Is(err, errdef.ErrNotFound) {
 			return nil
 		}
@@ -220,7 +337,7 @@ func (l *layout) reachable(ctx context.Context) (map[digest.Digest][]ocispec.Des
 		}
 		return nil
 	}
-	for _, d := range index.Manifests {
+	for _, d := range l.index.Manifests {
 		if err := visit(d); err != nil {
 			return nil, err
 		}
@@ -238,7 +355,7 @@ func isManifest(mediaType string) bool {
 	return false
 }
 
-func (h handler) manifest(w http.ResponseWriter, r *http.Request, name, ref string) error {
+func (h *handler) manifest(w http.ResponseWriter, r *http.Request, name, ref string) error {
 	unknown := fail(http.StatusNotFound, "MANIFEST_UNKNOWN", "manifest %q is not known in %q", ref, name)
 	byDigest := strings.Contains(ref, ":")
 	if byDigest {
@@ -274,7 +391,7 @@ func (h handler) manifest(w http.ResponseWriter, r *http.Request, name, ref stri
 	if !found {
 		return unknown
 	}
-	b, err := content.FetchAll(ctx, l.store, desc)
+	b, err := content.FetchAll(ctx, l, desc)
 	if errors.Is(err, errdef.ErrNotFound) {
 		return unknown
 	}
@@ -292,7 +409,7 @@ func (h handler) manifest(w http.ResponseWriter, r *http.Request, name, ref stri
 	return nil
 }
 
-func (h handler) blob(w http.ResponseWriter, r *http.Request, name, ref string) error {
+func (h *handler) blob(w http.ResponseWriter, r *http.Request, name, ref string) error {
 	if err := checkDigest(ref); err != nil {
 		return err
 	}
@@ -312,12 +429,9 @@ func (h handler) blob(w http.ResponseWriter, r *http.Request, name, ref string) 
 		return unknown
 	}
 	desc := descs[0]
-	rc, err := l.store.Fetch(ctx, desc)
-	if errors.Is(err, errdef.ErrNotFound) {
-		return unknown
-	}
+	rc, err := l.Fetch(ctx, desc)
 	if err != nil {
-		return err
+		return unknown
 	}
 	defer rc.Close()
 	hdr := w.Header()
@@ -331,7 +445,7 @@ func (h handler) blob(w http.ResponseWriter, r *http.Request, name, ref string) 
 	return nil
 }
 
-func (h handler) tags(w http.ResponseWriter, r *http.Request, name string) error {
+func (h *handler) tags(w http.ResponseWriter, r *http.Request, name string) error {
 	if err := checkName(name); err != nil {
 		return err
 	}

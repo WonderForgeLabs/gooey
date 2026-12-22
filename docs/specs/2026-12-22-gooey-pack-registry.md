@@ -166,6 +166,9 @@ The host and name are as in "The document"; a tag is
 - It checks names and digests before touching the disk (no `..`, no
   absolute paths, the layout's own index decides what exists), sets
   `Docker-Distribution-API-Version: registry/2.0`, and sends no CORS.
+- A name is at most 255 bytes (the distribution clients' limit) and 16
+  segments; a longer one is 400 `NAME_INVALID` (Task 1 review,
+  2026-12-22: an uncapped name made the prefix walk take seconds).
 
 ## Tests that prove it
 

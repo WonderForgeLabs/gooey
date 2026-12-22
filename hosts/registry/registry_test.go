@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -13,7 +15,9 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -428,4 +432,142 @@ func TestARangeHeaderGetsTheWholeBlob(t *testing.T) {
 	if resp.StatusCode != http.StatusOK || !bytes.Equal(body, p.layerBytes) {
 		t.Errorf("Range bytes=0-1: %d %q, want 200 %q", resp.StatusCode, body, p.layerBytes)
 	}
+}
+
+func TestALongNameIs400Fast(t *testing.T) {
+	root := t.TempDir()
+	pushPack(t, root, "acme/str", []byte("wasm"), "v1")
+	h := registry.Handler(root)
+	get := func(name string) (*httptest.ResponseRecorder, time.Duration) {
+		req := httptest.NewRequest(http.MethodGet, "/v2/"+name+"/manifests/v1", nil)
+		rec := httptest.NewRecorder()
+		start := time.Now()
+		h.ServeHTTP(rec, req)
+		return rec, time.Since(start)
+	}
+	segments := func(n int) string { return strings.TrimSuffix(strings.Repeat("a/", n), "/") }
+
+	for _, c := range []struct {
+		what string
+		name string
+	}{
+		{"256 bytes", strings.Repeat("a", 256)},
+		{"17 segments", segments(17)},
+		{"10,000 segments", segments(10000)},
+	} {
+		rec, took := get(c.name)
+		resp := rec.Result()
+		wantError(t, c.what, resp, rec.Body.Bytes(), http.StatusBadRequest, "NAME_INVALID")
+		if took > 50*time.Millisecond {
+			t.Errorf("%s: answered in %v, want 50 ms or less", c.what, took)
+		}
+	}
+	for _, c := range []struct {
+		what string
+		name string
+	}{
+		{"255 bytes", strings.Repeat("a", 255)},
+		{"16 segments", segments(16)},
+	} {
+		rec, _ := get(c.name)
+		wantError(t, c.what, rec.Result(), rec.Body.Bytes(), http.StatusNotFound, "NAME_UNKNOWN")
+	}
+}
+
+// oras-go rewrites index.json in place on every Tag, so a reader can
+// find it empty or cut short; the tag v1 exists the whole time.
+func TestAPullRacingAPushNeverMisses(t *testing.T) {
+	root := t.TempDir()
+	p := pushPack(t, root, "acme/str", []byte("wasm"), "v1")
+	srv := serve(t, root)
+	if resp, body := do(t, http.MethodGet, srv.URL+"/v2/acme/str/manifests/v1"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("first request: %d %s", resp.StatusCode, body)
+	}
+
+	ctx := context.Background()
+	stop := make(chan struct{})
+	var pusher sync.WaitGroup
+	pusher.Add(1)
+	go func() {
+		defer pusher.Done()
+		for i := 0; ; i++ {
+			select {
+			case <-stop:
+				return
+			default:
+			}
+			// A few names, so index.json stays small and each rewrite quick.
+			p.store.Tag(ctx, p.manifest, fmt.Sprintf("t%d", i%8))
+		}
+	}()
+	var mu sync.Mutex
+	misses := map[string]int{}
+	var readers sync.WaitGroup
+	for range 4 {
+		readers.Add(1)
+		go func() {
+			defer readers.Done()
+			for range 100 {
+				for _, path := range []string{"/manifests/v1", "/blobs/" + p.layer.Digest.String(), "/tags/list"} {
+					resp, err := http.Get(srv.URL + "/v2/acme/str" + path)
+					if err != nil {
+						mu.Lock()
+						misses[path+" "+err.Error()]++
+						mu.Unlock()
+						continue
+					}
+					body, _ := io.ReadAll(resp.Body)
+					resp.Body.Close()
+					if resp.StatusCode != http.StatusOK {
+						mu.Lock()
+						misses[path+" "+resp.Status+" "+string(body)]++
+						mu.Unlock()
+					}
+				}
+			}
+		}()
+	}
+	readers.Wait()
+	close(stop)
+	pusher.Wait()
+	if len(misses) != 0 {
+		t.Errorf("requests that missed while index.json was rewritten: %v", misses)
+	}
+}
+
+func TestAnInternalErrorNamesNoPath(t *testing.T) {
+	var logged bytes.Buffer
+	log.SetOutput(&logged)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	missing := filepath.Join(t.TempDir(), "no-such-root")
+	srv := serve(t, missing)
+	resp, body := do(t, http.MethodGet, srv.URL+"/v2/acme/str/manifests/v1")
+	wantError(t, "missing root", resp, body, http.StatusInternalServerError, "UNKNOWN")
+	if strings.Contains(string(body), missing) || strings.Contains(string(body), "no-such-root") {
+		t.Errorf("the 500 body names the root: %s", body)
+	}
+	if !strings.Contains(logged.String(), "no-such-root") {
+		t.Errorf("the log does not name the cause: %q", logged.String())
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	root := t.TempDir()
+	p := pushPack(t, root, "acme/str", []byte("wasm"), "v1")
+	outside := filepath.Join(t.TempDir(), "layer")
+	if err := os.WriteFile(outside, p.layerBytes, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	blob := filepath.Join(p.dir, "blobs", "sha256", p.layer.Digest.Encoded())
+	if err := os.Remove(blob); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, blob); err != nil {
+		t.Fatal(err)
+	}
+	srv = serve(t, root)
+	resp, body = do(t, http.MethodGet, srv.URL+"/v2/acme/str/blobs/"+p.layer.Digest.String())
+	wantError(t, "a layer symlinked out of the root", resp, body, http.StatusNotFound, "BLOB_UNKNOWN")
 }
