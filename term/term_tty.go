@@ -4,7 +4,6 @@ package term
 
 import (
 	"os"
-	"sync/atomic"
 
 	"golang.org/x/term"
 )
@@ -38,7 +37,14 @@ func (s *Screen) restoreRaw(st *term.State) {
 // A native process has no such declaration.
 func hostSize() (cols, rows int, ok bool) { return 0, 0, false }
 
-func readFile(f *os.File, p []byte, _ *atomic.Bool) (int, error) { return f.Read(p) }
+// probeTerminal is true: Detect sends its queries and reads the replies
+// under a read deadline.
+const probeTerminal = true
 
-// closeInput closes the tty, which also ends a pending read.
-func (s *Screen) closeInput() { s.tty.Close() }
+// inputState is empty on a tty: Close cancels a pending Read.
+type inputState struct{}
+
+func (s *Screen) readInput(p []byte) (int, error) { return s.tty.Read(p) }
+
+// stopInput closes the tty, which cancels the decoder's pending Read.
+func (s *Screen) stopInput() { s.tty.Close() }

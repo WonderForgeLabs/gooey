@@ -57,6 +57,30 @@ func waitForFile(t *testing.T, path string) string {
 	return ""
 }
 
+// waitForFileHolding waits until path holds every fragment in want and
+// returns what it holds then, or at the deadline. A child that writes in
+// more than one write leaves the file non-empty but incomplete between
+// them, so waitForFile would return too early (#621).
+func waitForFileHolding(t *testing.T, path string, want ...string) string {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	got := ""
+	for time.Now().Before(deadline) {
+		if b, err := os.ReadFile(path); err == nil {
+			got = strings.TrimSpace(string(b))
+			all := true
+			for _, w := range want {
+				all = all && strings.Contains(got, w)
+			}
+			if all {
+				return got
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return got
+}
+
 // companionPage builds src and returns the composition plus the named
 // companion component, so a test can drive the lifetime the Composer owns.
 func companionPage(t *testing.T, src string, ctx *Context) (*gooey.Composer, *gooey.Dispatcher, *components.Companion) {
@@ -344,7 +368,7 @@ func TestCompanionLogCapturesOutput(t *testing.T) {
 	    <Companion Name="worker" Path="sh" Log="worker.log">
 	      <Companion.Args>
 	        <Arg>-c</Arg>
-	        <Arg>echo out; echo err 1>&amp;2</Arg>
+	        <Arg>echo out; sleep 0.2; echo err 1>&amp;2</Arg>
 	      </Companion.Args>
 	    </Companion>
 	    <Text>ui</Text>
@@ -352,7 +376,9 @@ func TestCompanionLogCapturesOutput(t *testing.T) {
 	</Gooey>`
 	companionPage(t, src, &Context{Dir: dir})
 
-	got := waitForFile(t, filepath.Join(dir, "worker.log"))
+	// The child writes twice, with a pause between, so a read after the
+	// first write must not pass for the whole log (#621).
+	got := waitForFileHolding(t, filepath.Join(dir, "worker.log"), "out", "err")
 	for _, want := range []string{"out", "err"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the log holds %q, which is missing %q", got, want)
