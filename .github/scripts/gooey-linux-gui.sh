@@ -6,9 +6,12 @@
 # cargo build); the build lands in hosts/rust/target/, which the mounted
 # checkout keeps. The container runs as the caller, so the checkout stays
 # deletable by the runner. --shm-size=1g: WebKitGTK needs more than Docker's
-# 64 MB default (the window tests). The host's passwd and group are mounted
-# because dbus-run-session refuses a uid the container does not know. Its Cargo home (the registry) is outside the
-# checkout (the root module's tests read every .md file under it).
+# 64 MB default (the window tests). dbus-run-session refuses a uid the
+# container does not know, so the image's passwd and group, plus one line for
+# the caller, are written to a temporary folder and mounted read-only: not the
+# host's /etc files, which a remote Docker daemon would not share with the
+# runner. The container's Cargo home (the registry) is outside the checkout
+# (the root module's tests read every .md file under it).
 set -euo pipefail
 
 image="${1:?usage: gooey-linux-gui.sh IMAGE}"
@@ -20,13 +23,22 @@ page_dir="$(dirname "$GOOEY_WEB_PAGE")"
 # GOOEY_CARGO_HOME, when set, is Cargo's home (registry) kept between runs.
 cargo_home="${GOOEY_CARGO_HOME:-$(mktemp -d)}"
 mkdir -p "$cargo_home"
-if [ -z "${GOOEY_CARGO_HOME:-}" ]; then trap 'rm -rf "$cargo_home"' EXIT; fi
+etc_dir="$(mktemp -d)"
+cleanup() {
+  rm -rf "$etc_dir"
+  if [ -z "${GOOEY_CARGO_HOME:-}" ]; then rm -rf "$cargo_home"; fi
+}
+trap cleanup EXIT
+docker run --rm "$image" cat /etc/passwd > "$etc_dir/passwd"
+echo "runner:x:$(id -u):$(id -g)::/tmp:/bin/bash" >> "$etc_dir/passwd"
+docker run --rm "$image" cat /etc/group > "$etc_dir/group"
+echo "runner:x:$(id -g):" >> "$etc_dir/group"
 
 docker run --rm \
   --user "$(id -u):$(id -g)" \
   --shm-size=1g \
-  --volume /etc/passwd:/etc/passwd:ro \
-  --volume /etc/group:/etc/group:ro \
+  --volume "$etc_dir/passwd:/etc/passwd:ro" \
+  --volume "$etc_dir/group:/etc/group:ro" \
   --volume "$work:/work" \
   --volume "$player_dir:/inputs/player:ro" \
   --volume "$page_dir:/inputs/page:ro" \
