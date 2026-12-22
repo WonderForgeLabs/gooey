@@ -34,7 +34,14 @@ echo "runner:x:$(id -u):$(id -g)::/tmp:/bin/bash" >> "$etc_dir/passwd"
 docker run --rm "$image" cat /etc/group > "$etc_dir/group"
 echo "runner:x:$(id -g):" >> "$etc_dir/group"
 
+# The job summary file, so the desktop tests' note reaches it from the container.
+summary_args=()
+if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+  summary_args=(--volume "$GITHUB_STEP_SUMMARY:/gh-summary" --env GITHUB_STEP_SUMMARY=/gh-summary)
+fi
+
 docker run --rm \
+  ${summary_args[@]+"${summary_args[@]}"} \
   --user "$(id -u):$(id -g)" \
   --shm-size=1g \
   --volume "$etc_dir/passwd:/etc/passwd:ro" \
