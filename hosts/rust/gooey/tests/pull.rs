@@ -140,8 +140,14 @@ fn gooey_pull_of_a_tag_with_a_malformed_header_exits_one() {
     let arg = format!("gooey://127.0.0.1:{}/{NAME}:v1", server.port());
     let out = gooey(&cache.0, &[], &["pull", &arg]);
     assert_eq!(out.status.code(), Some(1));
-    let want = format!("gooey: {arg}: the server's Docker-Content-Digest for v1 does not parse: ");
-    assert!(stderr(&out).starts_with(&want), "{}", stderr(&out));
+    // oci-client's `DigestError::MissingAlgorithm`: the header has no `:`.
+    assert_eq!(
+        stderr(&out),
+        format!(
+            "gooey: {arg}: the server's Docker-Content-Digest for v1 does not parse: \
+             Missing digest algorithm\n"
+        )
+    );
 }
 
 #[test]
