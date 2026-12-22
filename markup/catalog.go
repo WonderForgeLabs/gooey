@@ -1203,6 +1203,8 @@ func declKind(t string) Kind {
 		return KindDuration
 	case "color":
 		return KindColor
+	case "records":
+		return KindBinding
 	}
 	return KindText
 }

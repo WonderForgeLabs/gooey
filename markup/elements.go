@@ -772,6 +772,7 @@ var defItemsView = &ElementDef{
 		{Name: "Activate", Kind: KindCommand, Binds: BindsEither, Origin: OriginBuiltin},
 		{Name: "Focusable", Kind: KindBool, Binds: BindsLiteral, Origin: OriginBuiltin},
 		{Name: "Items", Kind: KindBinding, Binds: BindsBinding, GoType: "components.ItemSource", Required: true, Origin: OriginBuiltin},
+		{Name: "Key", Kind: KindString, Binds: BindsLiteral, Origin: OriginBuiltin},
 		{Name: "Selected", Kind: KindBinding, Binds: BindsBinding, GoType: "int", Origin: OriginBuiltin},
 		{Name: "SelectionChanged", Kind: KindCommand, Binds: BindsEither, Origin: OriginBuiltin},
 	},
