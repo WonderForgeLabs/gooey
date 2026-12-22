@@ -20,6 +20,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"testing/fstest"
 	"time"
 
@@ -28,6 +29,14 @@ import (
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/errdef"
+)
+
+// The file system calls the handler makes on a layout; tests replace
+// them to inject I/O errors.
+var (
+	openSub   = (*os.Root).OpenRoot
+	statIn    = (*os.Root).Stat
+	readIndex = func(dir *os.Root) ([]byte, error) { return fs.ReadFile(dir.FS(), ocispec.ImageIndexFile) }
 )
 
 const (
@@ -235,7 +244,11 @@ func (l *layout) Fetch(ctx context.Context, d ocispec.Descriptor) (io.ReadCloser
 // proper prefix that holds an oci-layout file crosses into a layout, and
 // a final directory without one is no layout: both are NAME_UNKNOWN, as
 // is a directory that does not exist (the walk stops there), a path
-// os.Root refuses, and a layout that does not open.
+// os.Root refuses, and a layout that does not open. Only a layout found
+// gone (gone and notADirectory tell it) drops its cache entry, and
+// never during a request whose context has ended: a transient error or
+// a client that left keeps the last good index.json for the next
+// request.
 func (h *handler) open(ctx context.Context, name string) (*layout, error) {
 	unknown := fail(http.StatusNotFound, "NAME_UNKNOWN", "repository %q is not known", name)
 	dir, err := os.OpenRoot(h.root)
@@ -244,18 +257,25 @@ func (h *handler) open(ctx context.Context, name string) (*layout, error) {
 	}
 	segs := strings.Split(name, "/")
 	for i, seg := range segs {
-		next, err := dir.OpenRoot(seg)
-		dir.Close()
+		next, err := openSub(dir, seg)
 		if err != nil {
-			h.forget(name)
+			// os.Root's "not a directory" is no syscall.ENOTDIR, so ask.
+			isGone := gone(err) || notADirectory(dir, seg)
+			dir.Close()
+			h.forgetIf(ctx, name, isGone)
 			return nil, unknown
 		}
+		dir.Close()
 		dir = next
-		_, err = dir.Stat(ocispec.ImageLayoutFile)
-		holdsLayout, isLast := err == nil, i == len(segs)-1
-		if holdsLayout != isLast {
+		_, err = statIn(dir, ocispec.ImageLayoutFile)
+		isLast := i == len(segs)-1
+		switch {
+		case err == nil && !isLast: // crosses into a layout
 			dir.Close()
-			h.forget(name)
+			return nil, unknown
+		case err != nil && isLast:
+			dir.Close()
+			h.forgetIf(ctx, name, gone(err))
 			return nil, unknown
 		}
 	}
@@ -263,10 +283,10 @@ func (h *handler) open(ctx context.Context, name string) (*layout, error) {
 	if err != nil {
 		key, dirStamp = "name "+name, ""
 	}
-	l, ok := h.load(ctx, key, dirStamp, name, dir)
-	if !ok {
+	l, err := h.load(ctx, key, dirStamp, name, dir)
+	if err != nil {
 		dir.Close()
-		h.forget(name)
+		h.forgetIf(ctx, name, gone(err))
 		return nil, unknown
 	}
 	h.mu.Lock()
@@ -275,9 +295,25 @@ func (h *handler) open(ctx context.Context, name string) (*layout, error) {
 	return l, nil
 }
 
-// forget drops the cache entry name last loaded, once name no longer
-// opens.
-func (h *handler) forget(name string) {
+// gone reports whether err says a file or directory of the layout does
+// not exist.
+func gone(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR)
+}
+
+// notADirectory reports whether seg, in dir, is there and is not a
+// directory.
+func notADirectory(dir *os.Root, seg string) bool {
+	fi, err := statIn(dir, seg)
+	return err == nil && !fi.IsDir()
+}
+
+// forgetIf drops the cache entry name last loaded when isGone says the
+// layout is gone and the request is still live.
+func (h *handler) forgetIf(ctx context.Context, name string, isGone bool) {
+	if ctx.Err() != nil || !isGone {
+		return
+	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if key, ok := h.names[name]; ok {
@@ -286,17 +322,24 @@ func (h *handler) forget(name string) {
 	}
 }
 
+// errNotLoaded is load's answer when index.json is there but did not
+// open and no last good copy stands in for it.
+var errNotLoaded = errors.New("index.json did not open")
+
 // load opens the store of the layout in dir, whose cache entry is key
 // and whose own stamp is dirStamp; an entry kept for another dirStamp is
-// dropped first. It reads index.json only when the file's stamp differs from the last
-// good one's. When the file exists and does not read or parse, the last
-// good one serves; when it does not exist, the entry is dropped and the
-// layout is unknown. With no last good one, it reads the file up to
-// loadTries times, loadRetry apart, so a first request during a push
-// usually finds it whole; a cold cache that finds it torn on every try
-// is unknown, which no reader of a file rewritten in place can avoid.
-// index.json is read once per try: the store reads the same bytes.
-func (h *handler) load(ctx context.Context, key, dirStamp, name string, dir *os.Root) (*layout, bool) {
+// dropped first. It reads index.json only when the file's stamp differs
+// from the last good one's. When the file exists and does not read or
+// parse, the last good one serves. When it does not exist, load returns
+// that error, which gone reports, and open drops the entry. With no last
+// good one, it reads the file up to loadTries times, loadRetry apart, so
+// a first request during a push usually finds it whole; a cold cache
+// that finds it torn on every try is errNotLoaded, which no reader of a
+// file rewritten in place can avoid. index.json is read once per try:
+// the store reads the same bytes. The store is opened without the
+// request's cancel, so a client that leaves cannot make a good read
+// look like a broken one.
+func (h *handler) load(ctx context.Context, key, dirStamp, name string, dir *os.Root) (*layout, error) {
 	h.mu.Lock()
 	last, haveLast := h.good[key]
 	if haveLast && last.dir != dirStamp {
@@ -304,45 +347,41 @@ func (h *handler) load(ctx context.Context, key, dirStamp, name string, dir *os.
 		haveLast = false
 	}
 	h.mu.Unlock()
+	octx := context.WithoutCancel(ctx)
 	for try := 1; ; try++ {
 		var now stamp
-		info, err := dir.Stat(ocispec.ImageIndexFile)
+		info, err := statIn(dir, ocispec.ImageIndexFile)
 		if err == nil {
 			now = stampOf(info)
 			if haveLast && now == last.stamp {
-				l, err := openWith(ctx, dir, last.data)
-				return l, err == nil
+				return openWith(octx, dir, last.data)
 			}
 			var data []byte
-			if data, err = fs.ReadFile(dir.FS(), ocispec.ImageIndexFile); err == nil {
+			if data, err = readIndex(dir); err == nil {
 				var l *layout
-				if l, err = openWith(ctx, dir, data); err == nil {
+				if l, err = openWith(octx, dir, data); err == nil {
 					// Stamped before the read: when the file changed in
 					// between, the next request reads it again.
 					h.mu.Lock()
 					h.good[key] = goodIndex{dir: dirStamp, stamp: now, data: data}
 					h.mu.Unlock()
-					return l, true
+					return l, nil
 				}
 			}
 		}
 		if errors.Is(err, fs.ErrNotExist) {
-			h.mu.Lock()
-			delete(h.good, key)
-			h.mu.Unlock()
-			return nil, false
+			return nil, err
 		}
 		if haveLast {
 			h.noteBroken(key, name, now, err)
-			l, err := openWith(ctx, dir, last.data)
-			return l, err == nil
+			return openWith(octx, dir, last.data)
 		}
 		if try == loadTries {
-			return nil, false
+			return nil, errNotLoaded
 		}
 		select {
 		case <-ctx.Done():
-			return nil, false
+			return nil, errNotLoaded
 		case <-time.After(loadRetry):
 		}
 	}
