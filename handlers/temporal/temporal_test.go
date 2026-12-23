@@ -64,6 +64,14 @@ func (h *fakeHandle) Describe(context.Context, client.DescribeActivityOptions) (
 }
 func (h *fakeHandle) Cancel(context.Context, client.CancelActivityOptions) error       { return nil }
 func (h *fakeHandle) Terminate(context.Context, client.TerminateActivityOptions) error { return nil }
+func (h *fakeHandle) Pause(context.Context, client.PauseActivityOptions) error         { return nil }
+func (h *fakeHandle) Unpause(context.Context, client.UnpauseActivityOptions) error     { return nil }
+func (h *fakeHandle) UpdateOptions(context.Context, client.ActivityOptionsUpdate) (*client.ActivityExecutionOptions, error) {
+	return nil, errors.New("not implemented")
+}
+func (h *fakeHandle) RestoreOriginalOptions(context.Context) (*client.ActivityExecutionOptions, error) {
+	return nil, errors.New("not implemented")
+}
 
 const page = `<Gooey xmlns="wonderforge.io/gooey/2026"
        xmlns:temporal="gooey.dev/handlers/temporal">

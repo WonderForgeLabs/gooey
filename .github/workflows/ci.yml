@@ -966,6 +966,7 @@ jobs:
             https://github.com/bytecodealliance/componentize-go/releases/download/v0.5.4/componentize-go-linux-amd64.tar.gz
           echo "$COMPONENTIZE_GO_SHA256  $dir/componentize-go.tar.gz" | sha256sum -c -
           tar -xzf "$dir/componentize-go.tar.gz" -C "$dir" componentize-go
+          chmod +x "$dir/componentize-go"   # the archive holds it as 0644
           echo "$dir" >> "$GITHUB_PATH"
 
       - name: Build the player
