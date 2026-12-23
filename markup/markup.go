@@ -298,6 +298,17 @@ type Context struct {
 	// recursive template, because `controls` cannot: see
 	// MaxTemplateDepth.
 	rowDepth int
+	// wrapCommand, when set, wraps every command InvokeCommand resolves.
+	// A <ToastHost.ToastTemplate> instance sets it to its toast's
+	// wrapper, so that INVOKING an element inside a toast — a click, a
+	// key binding, a menu item, a list's Activate — dismisses that toast
+	// after its command runs, whether the command is bound to the
+	// toast's values, names a code-behind handler or calls a handler
+	// namespace. Change notifications and timer ticks go through Command
+	// and are not wrapped. Nil everywhere else. It reaches everything built inside the toast,
+	// rows and controls included, because a command inside them is
+	// still inside the toast.
+	wrapCommand func(gooey.Action) gooey.Action
 }
 
 // MaxTemplateDepth is how many <ItemsView.ItemTemplate> seams one load
@@ -1242,6 +1253,7 @@ func attachProp(parent, e *Element) error {
 // child that silently disappeared.
 var propElements = map[string]map[string]bool{
 	"ItemsView": {"ItemTemplate": true},
+	"ToastHost": {"ToastTemplate": true},
 	"StatusBar": {"Left": true, "Center": true, "Right": true},
 	"Companion": {"Args": true, "Env": true},
 }
@@ -2174,7 +2186,7 @@ func buildMenuBar(e Element, ctx *Context) (gooey.Component, error) {
 			if err := menuItemIcon(ic, ctx, &it); err != nil {
 				return nil, err
 			}
-			cmd, err := ctx.Command(ic.Attrs["Command"])
+			cmd, err := ctx.InvokeCommand(ic.Attrs["Command"])
 			if err != nil {
 				return nil, fmt.Errorf("markup: <MenuItem Command=%q>: %w", ic.Attrs["Command"], err)
 			}

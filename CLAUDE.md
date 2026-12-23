@@ -492,7 +492,7 @@ the click to the button. Under the retired "declare it last" rule the two
 planes agreed, which is why the divergence arrived with the ranks — the
 freedom is what made it reachable.
 
-`FocusManager.HitTest` (`mouse.go:178`) now returns the component that
+`FocusManager.HitTest` (`mouse.go:216`) now returns the component that
 PAINTS LAST among those whose arranged bounds — AND EVERY ANCESTOR'S
 BOUNDS — contain the cell, comparing candidates on exactly what
 `appendByRank` orders by, and it gets there by asking `overlayOf` — the
@@ -568,7 +568,7 @@ on click. The `fs.FS` seam is what makes `os.DirFS` + watcher (dev) and
 interleaved on one wire and stay on one ordered stream — ONE channel,
 `evs` (`term/term.go:61`), fed by a single decoder — because two channels
 could reorder them. `FocusManager.Dispatch`
-(`input.go:787`) routes a key in phases, and it **tunnels before it
+(`input.go:841`) routes a key in phases, and it **tunnels before it
 bubbles**: every `PreviewKeyHandler` from the root *down* to the focused
 component is offered the event first, and the first that takes it ends
 dispatch. Then the bubble, focused → ancestors, **three steps per level**
@@ -578,8 +578,8 @@ middle step's position is load-bearing and silently breakable: swapping it
 past `HandleKey` still compiles and still passes most tests, and only
 `TestAttachmentKeysPrecedeHost` notices. After the bubble the mnemonics get
 the leftovers, in tree order; only then do tab/shift+tab and an unclaimed
-arrow fall through to focus navigation (`FocusDir`, `input.go:915`).
-`DispatchMouse` (`mouse.go:579`) bubbles the same way from the
+arrow fall through to focus navigation (`FocusDir`, `input.go:969`).
+`DispatchMouse` (`mouse.go:629`) bubbles the same way from the
 captor-or-hit component. KeyBindings are scoped by their host component, so
 one only fires while the focused chain passes through it. Focus and hover
 are ordinary source properties (`FocusState`, `input.go:155`; `HoverState`,
@@ -854,7 +854,7 @@ needs justifying rather than updating.
 `gooey.Command(...)` or `gooey.NewCommand(...).When(canProp)`. Never test
 one with `!= nil`; use `gooey.CanExecute(a)` (`input.go:49`), which is
 nil-tolerant and also consults `CanExecute()`. A disabled binding keeps
-bubbling rather than being consumed (`input.go:816` — the `CanExecute`
+bubbling rather than being consumed (`input.go:870` — the `CanExecute`
 conjunct simply falls through to the next binding, then the next
 ancestor).
 
@@ -869,8 +869,7 @@ writing their own
 `done`/`stopped` channels. `gooey.Delays` (`startable.go:80`) owns the same
 contract for a group of one-shot delays that stop together — Tooltip and
 ToastHost each hold one as a field (`components/tooltip.go:66`,
-`components/toast.go:55`) for
-per-hover shows and per-toast dismissals, where the count in flight is
+`components/toast.go:179`) for per-hover shows and per-toast dismissals, where the count in flight is
 unbounded and a single ticker doesn't fit. It was written out by hand in
 seven controls until
 [PR #281](https://github.com/WonderForgeLabs/gooey/pull/281) collapsed

@@ -40,6 +40,25 @@ func TestFocusOrderIsTreeOrder(t *testing.T) {
 	}
 }
 
+func TestClearFocusLeavesNothingFocusedAndTabStartsOver(t *testing.T) {
+	a, b, c := btn("a", nil), btn("b", nil), btn("c", nil)
+	m := gooey.NewFocusManager(&VStack{Children: []gooey.Component{a, b, c}})
+	m.SetFocus(b)
+	m.ClearFocus()
+	if got := m.Focused(); got != nil {
+		t.Fatalf("focus is on %v after ClearFocus", got)
+	}
+	m.FocusNext()
+	if got := m.Focused(); got != gooey.Component(a) {
+		t.Fatalf("FocusNext from nothing = %v, want the first stop", got)
+	}
+	m.ClearFocus()
+	m.FocusPrev()
+	if got := m.Focused(); got != gooey.Component(c) {
+		t.Fatalf("FocusPrev from nothing = %v, want the last stop", got)
+	}
+}
+
 func TestFocusSkipsCollapsedSubtrees(t *testing.T) {
 	a, b, c := btn("a", nil), btn("b", nil), btn("c", nil)
 	hidden := &VStack{Children: []gooey.Component{b}}
