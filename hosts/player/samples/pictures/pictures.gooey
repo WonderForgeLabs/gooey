@@ -1,0 +1,49 @@
+<!-- Pictures and see-through color. The pictures are PNG files beside this
+     page: pixels in a terminal that draws sixel (Windows Terminal 1.22 or
+     newer) and in the Web window, half blocks in any other. A color written
+     #aarrggbb lets what is under it show: aa is 00 for none of it to ff for
+     all of it. -->
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x">
+  <Gooey.Resources>
+    <Style Key="title" Fg="#ffffff" Bold="true"/>
+    <Style Key="dim" Fg="#8a8aa0"/>
+    <Style Key="panel" Fg="#8a8aa0"/>
+    <Style Key="ink" Fg="#ffffff" Bold="true"/>
+    <Style Key="faint" Fg="#80ffffff"/>
+  </Gooey.Resources>
+
+  <x:Property Name="Moon" Type="bool" Default="true"/>
+
+  <VStack Margin="2,0" Gap="1">
+    <Text Style="title">Pictures and see-through colour</Text>
+    <HStack Gap="3">
+      <Border Title="harbor.png" Style="panel">
+        <Image Src="harbor.png" Cols="48" Rows="15"/>
+      </Border>
+      <VStack Gap="1">
+        <Border Title="wheel.png" Style="panel">
+          <Image Src="wheel.png" Cols="24" Rows="12"/>
+        </Border>
+        <Toggle Checked="{{.Moon}}" Label="show the moon"/>
+      </VStack>
+      <Image Src="moon.png" Cols="16" Rows="8" Visibility="{{.Moon}}"/>
+    </HStack>
+    <Canvas Width="84" Height="7">
+      <VStack Canvas.Left="0"  Canvas.Top="0" Background="#1f4e8c" Width="28" Height="7"/>
+      <VStack Canvas.Left="28" Canvas.Top="0" Background="#d9822b" Width="28" Height="7"/>
+      <VStack Canvas.Left="56" Canvas.Top="0" Background="#0f6b5c" Width="28" Height="7"/>
+      <Text Canvas.Left="1" Canvas.Top="3" Style="ink">this line lies under three panes of glass, and each lets a different part of it show</Text>
+      <VStack Canvas.Left="6" Canvas.Top="1" Background="#40ffffff" Width="20" Height="5">
+        <Text Style="faint"> #40ffffff</Text>
+      </VStack>
+      <VStack Canvas.Left="32" Canvas.Top="1" Background="#80d93a6a" Width="20" Height="5">
+        <Text Style="faint"> #80d93a6a</Text>
+      </VStack>
+      <VStack Canvas.Left="58" Canvas.Top="1" Background="#c0101018" Width="20" Height="5">
+        <Text Style="faint"> #c0101018</Text>
+      </VStack>
+    </Canvas>
+    <Text Style="dim">space: the moon · ctrl+c quits</Text>
+  </VStack>
+</Gooey>
