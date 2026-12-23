@@ -106,12 +106,12 @@ const PLANS = {
     S(click("Apple"), { has: ["your AAPLx: 5 at"] }),
     S(click("Sell all"), { has: [/Sold 5 AAPLx for \$\d/, "your AAPLx: none yet"] }),
     S(click("New game"), { has: ["cash $10,000.00", "no sales yet"] }),
-    S(click("Get prices"), { has: [/Prices from/, /Apple \(AAPLx\) +\$\d/, /SPYx .*\$\d/], lacks: ["Couldn't get prices", "ERROR"], pictures: 9, slow: true, digits: true }),
+    S(click("[ Get prices ]"), { has: [/Prices from/, /Apple \(AAPLx\) +\$\d/, /SPYx .*\$\d/], lacks: ["Couldn't get prices", "ERROR"], pictures: 9, slow: true, digits: true }),
   ],
   // The same page asking the same service for something it does not have.
   "stocks-error": [
     S({}, { has: ["No prices yet"] }),
-    S(click("Get prices"), { has: ["Couldn't get prices", "404"], lacks: ["Prices from"], slow: true }),
+    S(click("[ Get prices ]"), { has: ["Couldn't get prices", "404"], lacks: ["Prices from"], slow: true }),
     S(click("[ Buy ]"), { has: ["Nothing traded", "cash $10,000.00"] }),
   ],
   hello: [S({}, { has: ["hello"] })],

@@ -37,7 +37,7 @@
       <Button Content="open" Click="{{fs:Read .Path | into .Content}}"/>
       <Button Content="details" Click="{{fs:Stat .Path | into .Info}}"/>
     </HStack>
-    <Border Title="{{.Path}}" Style="panel" Height="14">
+    <Border Title="what it says" Style="panel" Height="14">
       <Text Margin="1,0">{{.Content}}</Text>
     </Border>
     <Text Style="dim">{{.Info}}</Text>
