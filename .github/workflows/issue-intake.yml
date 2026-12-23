@@ -216,8 +216,9 @@ jobs:
       # This checkout path plus `plugins/project-ops/scripts/project-ops` is the
       # single literal path in `--allowedTools` and in the prompt below. The
       # dispatcher resolves its own scripts relative to itself, so adding or
-      # moving a script upstream does not touch this workflow — only changing
-      # THIS checkout path does (see the allowlist note on the intake step).
+      # moving another script upstream does not touch this workflow. Changing
+      # THIS checkout path does, and so does moving the dispatcher itself, as
+      # in #648 (see the allowlist note on the intake step).
       #
       # The scripts locate `.claude/project-ops.yaml` via $CLAUDE_PROJECT_DIR
       # and then `git rev-parse --show-toplevel`. They inherit the job's cwd
@@ -232,6 +233,18 @@ jobs:
           path: .project-ops
           token: ${{ steps.plugin-token.outputs.token }}
           fetch-depth: 1
+
+      # A wrong path is silent otherwise: every board step fails and the run
+      # stays green (#648). Called as the agent calls it, so a lost executable
+      # bit fails here too. No pipe: the output is read whole, so grep cannot
+      # close it early.
+      - name: Verify the project-ops dispatcher runs
+        run: |
+          d=./.project-ops/plugins/project-ops/scripts/project-ops
+          if ! commands="$("$d" --list)" || ! grep -qw add-item <<<"$commands"; then
+            echo "::error::$d is missing, not executable, or has no add-item. Did the dispatcher move upstream (#648)?"
+            exit 1
+          fi
 
       # Stamp the issue with a link to THIS job before the agent starts, so
       # every intake is traceable back to the exact run that produced it —
