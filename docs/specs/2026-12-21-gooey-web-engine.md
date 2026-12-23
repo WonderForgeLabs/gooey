@@ -600,9 +600,9 @@ make no request there.
 
 The Linux desktop build links WebKitGTK and GTK dynamically (runner design
 §3); the console-only build is the static one. A macOS binary links only
-the system's frameworks and `libSystem`, which every macOS has. The
-self-hosted pools have no Mac, so the macOS artifact is the one job on a
-hosted runner (free for a public repository). `hosts/web/build.sh` writes
+the system's frameworks and `libSystem`, which every macOS has. CI
+builds each artifact on a standard GitHub-hosted runner (free for a public
+repository). `hosts/web/build.sh` writes
 `hosts/web/dist/page.html`, which `GOOEY_WEB_PAGE` names.
 
 ## Left to the builders
