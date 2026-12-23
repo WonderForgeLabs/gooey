@@ -471,23 +471,28 @@ func TestTheScrollWindowIsWalkedNotResummed(t *testing.T) {
 //	100,000   558 µs    99 µs
 //	200,000   997 µs    94 µs
 //
-// A RATIO BETWEEN TWO LENGTHS, not a budget in milliseconds, for
-// TestTheScrollWindowIsWalkedNotResummed's reason one file up: the ratio
-// measures the algorithm and a millisecond measures the runner. Before
-// the fix it is 11x for 200x the value; the budget of 4 is 4x above the
-// flat measurement and 2.8x below the defect.
+// A COUNT, NOT A CLOCK (#679). This was a ratio of two wall-clock
+// times, 11x for 200x the value before the fix against a budget of 4x.
+// It went red at 4.1x on a loaded CI runner with nothing broken, the
+// flake TestARepaintDoesNotWalkAZeroWidthRun had first (#620). It now
+// counts the runes one repaint hands to the segmenter, through the
+// segmentedRunes seam, and a bounded walk hands it the same number at
+// 1,000 runes and at 200,000. Measured with Render's bound removed
+// (spanForCols replaced by len(runes)): 100,851 runes against 1,351.
+// The cost is scope: segmentedRunes' doc names the walks it cannot see.
 //
 // THE ROW FIRST, because a budget over a field painting nothing is
 // trivially met — the exact hazard spanForCols introduces, since a span
 // guessed short paints a short row rather than failing.
 func TestARepaintDoesNotWalkTheWholeValue(t *testing.T) {
-	cost := func(n int) (time.Duration, string, string) {
+	cost := func(n int) (int, string, string) {
 		v := prop.NewSource(strings.Repeat("a", n))
 		st := prop.NewSource(render.Style{})
 		tb := &TextBox{Text: v, Style: st}
 		tb.SetFocused(true)
 		tb.setCaret(n / 2)
 		c := gooey.NewComposer(tb, 40, 1)
+		defer c.Close()
 		f, _ := c.Frame()
 		row := render.RowText(f.Cells, 0)
 		// THROUGH THE HELPER, which is the file's one inventory of
@@ -499,17 +504,15 @@ func TestARepaintDoesNotWalkTheWholeValue(t *testing.T) {
 		// the caret is on, and a wide one occupies two. Raised in
 		// review of #521.
 		caret := reversedText(t, f)
-		const frames = 100
-		start := time.Now()
-		for i := range frames {
-			// A REAL REPAINT, not a re-read of a clean node: Render is
-			// a paint node, so a Frame() over an unchanged graph paints
-			// nothing at all and would time the Composer's damage
-			// bookkeeping instead.
-			st.Set(render.Style{Bold: i%2 == 0})
-			c.Frame()
-		}
-		return time.Since(start) / frames, row, caret
+		walked := 0
+		segmentedRunes = func(k int) { walked += k }
+		defer func() { segmentedRunes = nil }()
+		// A REAL REPAINT, not a re-read of a clean node: Render is a
+		// paint node, so a Frame() over an unchanged graph paints
+		// nothing at all and would count nothing.
+		st.Set(render.Style{Bold: true})
+		c.Frame()
+		return walked, row, caret
 	}
 	short, shortRow, shortCaret := cost(1000)
 	long, longRow, longCaret := cost(200000)
@@ -529,12 +532,16 @@ func TestARepaintDoesNotWalkTheWholeValue(t *testing.T) {
 			"short of it would paint a full row with the caret nowhere on screen "+
 			"— which the row assertion above cannot see", shortCaret, longCaret, onCaret)
 	}
-	if long > 4*short {
-		t.Errorf("a repaint costs %v at 200,000 runes against %v at 1,000 — "+
-			"%.1fx for two hundred times the value, want under 4x. Render is "+
+	if long != short {
+		t.Errorf("a repaint segments %d runes at 200,000 runes against %d at "+
+			"1,000; a bounded walk segments the same number for both. Render is "+
 			"segmenting the whole tail rather than the span spanForCols bounds, "+
 			"which is O(len(value)) on the paint path, per keystroke, on the UI "+
-			"goroutine", long, short, float64(long)/float64(short))
+			"goroutine", long, short)
+	}
+	if short == 0 {
+		t.Errorf("a repaint segmented nothing, so segmentedRunes no longer sees " +
+			"Render's walk and this test asserts nothing")
 	}
 }
 
