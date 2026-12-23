@@ -239,12 +239,23 @@ jobs:
       # bit fails here too. No pipe: the output is read whole, so grep cannot
       # close it early.
       - name: Verify the project-ops dispatcher runs
+        shell: bash
         run: |
           d=./.project-ops/plugins/project-ops/scripts/project-ops
-          if ! commands="$("$d" --list)" || ! grep -qw add-item <<<"$commands"; then
-            echo "::error::$d is missing, not executable, or has no add-item. Did the dispatcher move upstream (#648)?"
+          if ! commands="$("$d" --list)"; then
+            echo "::error::$d is missing or not executable. Did the dispatcher move upstream (#648)?"
             exit 1
           fi
+          # The subcommands the prompt below calls, matched as a whole line. A
+          # skill's script is listed as "name   (skill)", and groom-backlog has
+          # its own set-field, which the dispatcher would run in place of a
+          # missing one.
+          for sub in add-item set-field get-iterations; do
+            if ! grep -qxE -- "[[:space:]]*$sub" <<<"$commands"; then
+              echo "::error::$d has no $sub, which the intake prompt calls (#648)."
+              exit 1
+            fi
+          done
 
       # Stamp the issue with a link to THIS job before the agent starts, so
       # every intake is traceable back to the exact run that produced it —
