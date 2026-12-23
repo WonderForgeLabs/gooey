@@ -316,6 +316,8 @@ async function settle(con, web, step) {
       diff = missing.length || extra.length ? [`      only in the console: ${missing.join(" ") || "-"}`, `      only in the window: ${extra.join(" ") || "-"}`] : [];
     } else diff = differ(c, w, step.digits);
     wants = [];
+    // The window takes the console's size a moment after it opens.
+    if (!old && (c.cols !== w.cols || c.rows !== w.rows)) wants.push(`      the window is ${w.cols}x${w.rows} cells, the console ${c.cols}x${c.rows}`);
     for (const [name, text] of [["console", flat(c)], ["web", flat(w)]]) {
       for (const h of step.has ?? []) if (!holds(text, h)) wants.push(`      ${name} does not show "${h}"`);
       if (step.some && !step.some.some((t) => text.includes(t))) wants.push(`      ${name} shows none of ${step.some.join(", ")}`);
