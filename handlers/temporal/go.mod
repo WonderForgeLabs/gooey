@@ -9,7 +9,7 @@
 // which is the mechanical proof that core builds without the SDK.
 module github.com/WonderForgeLabs/gooey/handlers/temporal
 
-go 1.26.0
+go 1.27.5
 
 require (
 	github.com/WonderForgeLabs/gooey v0.0.0-20260913132232-e5cdb56ececd

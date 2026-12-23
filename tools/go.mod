@@ -1,6 +1,6 @@
 module github.com/WonderForgeLabs/gooey/tools
 
-go 1.26.0
+go 1.27.5
 
 tool github.com/bufbuild/buf/cmd/buf
 
