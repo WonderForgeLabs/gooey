@@ -334,14 +334,14 @@ not a shortcut.
 Inside an evaluating node — a paint node's `Render`, a validator, a style
 computed — `Get` subscribes. Anywhere else — `Measure`/`Arrange`, an event
 handler, a Composer sweep — the identical call is a plain read. Layout runs
-deliberately outside any evaluation context (`composer.go:1093`, in
+deliberately outside any evaluation context (`composer.go:1097`, in
 `Composer.Frame`), which is why `MeasureChild` can sync `Layout.Visibility`
 from a bound source without creating a dependency; the Composer arms a
-separate observer for that (`Composer.armVisibility`, `composer.go:805`).
+separate observer for that (`Composer.armVisibility`, `composer.go:809`).
 
 **Every component's `Render` is its own paint node.** `Composer.build`
-(`composer.go:677`) wraps each `Render` in a `prop.NewComputed`
-(`composer.go:708`), so reading a property while painting *is* the damage
+(`composer.go:678`) wraps each `Render` in a `prop.NewComputed`
+(`composer.go:709`), so reading a property while painting *is* the damage
 declaration — there is no `AffectsRender` and no `InvalidateVisual`. A
 change repaints exactly the components that read it.
 
@@ -349,7 +349,7 @@ change repaints exactly the components that read it.
 `ArrangeChild`.** The interface is `Container { ChildComponents() []Component }`
 (`component.go:39`) — the framework walks children, never the container.
 Parents never call `child.Measure`/`child.Arrange`; `MeasureChild`
-(`layout.go:301`) and `ArrangeChild` (`layout.go:358`) apply the
+(`layout.go:303`) and `ArrangeChild` (`layout.go:360`) apply the
 margin/size/align/visibility sandwich, and skipping them silently drops all
 four. A component calling `Base.Arrange(b)` on *itself* is fine and common.
 A cycle no longer kills the process, and the fix is bigger than the issue
@@ -394,19 +394,28 @@ were eleven sites of one missing idea — the framework has no single
 record is `docs/specs/2026-08-23-layout-cycle-bounds.md`.
 
 Pre-clearing is the subtle half, and it is no longer a two-case rule
-(`composer.go:711-748`; the design record is the container-backgrounds and
+(`composer.go:712-752`; the design record is the container-backgrounds and
 z-order epic [#26](https://github.com/WonderForgeLabs/gooey/issues/26),
 landed in [PR #88](https://github.com/WonderForgeLabs/gooey/pull/88)):
 
 - leaves pre-clear their bounds — to **the nearest ancestor's background**
   (`clearStyle`), not the terminal default, so a Text in a colored panel
   does not punch a hole;
+- a **hidden component pre-clears and fills nothing**, leaf or container,
+  and stays uncovered, so it writes no cells and forces nothing above it
+  ([#508](https://github.com/WonderForgeLabs/gooey/issues/508) for a
+  leaf, [#591](https://github.com/WonderForgeLabs/gooey/issues/591) for
+  a container). A clear there would erase any EARLIER sibling it
+  overlaps, and forcing cannot reach that sibling. Its old cells leave
+  the screen through `Composer.Frame`'s visibility sweep on the frame it
+  turns `Hidden`: the sweep clears the rect and calls `restoreUnder`,
+  which also repaints a hidden container's still-visible children.
+  `gooey.Compose`'s `paintOne` applies the same rule;
 - a **chrome-only container pre-clears nothing**, because its bounds
   enclose children whose own clean nodes will not repaint;
-- a **hidden** container and a container with a declared `HasBackground`
-  handle *do* fill their bounds, and are marked `covered` — which makes the
-  z-ordered pass force their subtree to repaint above them in the same
-  frame.
+- a container with a declared `HasBackground` handle *does* fill its
+  bounds, and is marked `covered` — which makes the z-ordered pass force
+  its subtree to repaint above it in the same frame.
 
 **Z-order is document order in TWO layers, and "declare it last" was never
 the second one.** `Composer.orderPaint` walks the tree in depth-first
@@ -434,7 +443,7 @@ about layers and never needed to — none of them paints.
 `docs/specs/2026-09-05-overlay-ranks.md`). `gooey.OverlayRanker` is an
 optional companion to the marker — `OverlayRankPopup` 0,
 `OverlayRankToast` 10, `OverlayRankAdornment` 20, spaced so an app can sit
-between two — and `appendByRank` (`composer.go:481`, a package-level
+between two — and `appendByRank` (`composer.go:482`, a package-level
 function, not a method) buckets by it, so equal ranks
 keep document order and nothing else does. An `Overlay` that does not
 implement it is rank 0, and `overlayRank` **clamps**: a negative rank
@@ -482,7 +491,7 @@ the click to the button. Under the retired "declare it last" rule the two
 planes agreed, which is why the divergence arrived with the ranks — the
 freedom is what made it reachable.
 
-`FocusManager.HitTest` (`mouse.go:178`) now returns the component that
+`FocusManager.HitTest` (`mouse.go:216`) now returns the component that
 PAINTS LAST among those whose arranged bounds — AND EVERY ANCESTOR'S
 BOUNDS — contain the cell, comparing candidates on exactly what
 `appendByRank` orders by, and it gets there by asking `overlayOf` — the
@@ -490,11 +499,12 @@ same membership-and-rank rule `orderPaint` and `gooey.Compose` ask.
 
 RENDERS is literal, and that half arrived a round later: a `Hidden`
 component occupies space and renders no content, so it is not hit
-either. Read that as `Render`, not as the cell plane — a hidden LEAF
-still pre-clears its own bounds, which erases a visible sibling
-underneath it
-([#508](https://github.com/WonderForgeLabs/gooey/issues/508)), so
-"paints nothing" is the wrong word and was measurably false.
+either. Read that as `Render`, not as the cell plane — a hidden
+CONTAINER still fills its bounds, so "paints nothing" is retired wording
+for `Hidden` in general. A hidden LEAF pre-cleared its bounds too, and
+so erased a visible sibling underneath it, until
+[#508](https://github.com/WonderForgeLabs/gooey/issues/508) removed that
+clear.
 `hitTest` asks `paintable()` rather than testing `Visibility` a second
 way — the same question the paint path asks, which is what keeps the two
 from drifting — and it skips the NODE, not the subtree, because a hidden
@@ -555,9 +565,9 @@ on click. The `fs.FS` seam is what makes `os.DirFS` + watcher (dev) and
 
 **One ordered `input.Event` stream.** Keys and SGR mouse reports arrive
 interleaved on one wire and stay on one ordered stream — ONE channel,
-`evs` (`term/term.go:61`), fed by a single decoder — because two channels
+`evs` (`term/term.go:69`), fed by a single decoder — because two channels
 could reorder them. `FocusManager.Dispatch`
-(`input.go:787`) routes a key in phases, and it **tunnels before it
+(`input.go:841`) routes a key in phases, and it **tunnels before it
 bubbles**: every `PreviewKeyHandler` from the root *down* to the focused
 component is offered the event first, and the first that takes it ends
 dispatch. Then the bubble, focused → ancestors, **three steps per level**
@@ -567,8 +577,8 @@ middle step's position is load-bearing and silently breakable: swapping it
 past `HandleKey` still compiles and still passes most tests, and only
 `TestAttachmentKeysPrecedeHost` notices. After the bubble the mnemonics get
 the leftovers, in tree order; only then do tab/shift+tab and an unclaimed
-arrow fall through to focus navigation (`FocusDir`, `input.go:915`).
-`DispatchMouse` (`mouse.go:581`) bubbles the same way from the
+arrow fall through to focus navigation (`FocusDir`, `input.go:969`).
+`DispatchMouse` (`mouse.go:630`) bubbles the same way from the
 captor-or-hit component. KeyBindings are scoped by their host component, so
 one only fires while the focused chain passes through it. Focus and hover
 are ordinary source properties (`FocusState`, `input.go:155`; `HoverState`,
@@ -586,7 +596,8 @@ posts a closure (`Dispatcher.Post`, safe anywhere) and the loop runs it
 in the framework will catch a violation.
 
 **No `Screen` teardown may leave a goroutine reading the terminal.**
-`Screen.Restore` (`term/term.go:272`) restores modes, closes the tty, then
+`Screen.Restore` (`term/term.go:283`) restores modes, closes the tty (on
+WASI it stops the read instead: stdin cannot be opened again), then
 **joins** the decoder while draining its channel, bounded by
 `term.DecoderTimeout`, with `Screen.DecoderLeaked` as the tripwire.
 
@@ -843,7 +854,7 @@ needs justifying rather than updating.
 `gooey.Command(...)` or `gooey.NewCommand(...).When(canProp)`. Never test
 one with `!= nil`; use `gooey.CanExecute(a)` (`input.go:49`), which is
 nil-tolerant and also consults `CanExecute()`. A disabled binding keeps
-bubbling rather than being consumed (`input.go:816` — the `CanExecute`
+bubbling rather than being consumed (`input.go:870` — the `CanExecute`
 conjunct simply falls through to the next binding, then the next
 ancestor).
 
@@ -858,8 +869,7 @@ writing their own
 `done`/`stopped` channels. `gooey.Delays` (`startable.go:80`) owns the same
 contract for a group of one-shot delays that stop together — Tooltip and
 ToastHost each hold one as a field (`components/tooltip.go:66`,
-`components/toast.go:55`) for
-per-hover shows and per-toast dismissals, where the count in flight is
+`components/toast.go:179`) for per-hover shows and per-toast dismissals, where the count in flight is
 unbounded and a single ticker doesn't fit. It was written out by hand in
 seven controls until
 [PR #281](https://github.com/WonderForgeLabs/gooey/pull/281) collapsed
@@ -874,7 +884,7 @@ case, joining a subprocess `Wait()` rather than a ticker.
 **Never call `Fd()` on the tty.** `os.File.Fd()` puts the file in blocking
 mode and removes it from Go's netpoller; after that a pending `Read` is an
 uninterruptible syscall that `Close` cannot cancel, and `SetReadDeadline`
-fails with `ErrNoDeadline`. `Screen.control` (`term/term.go:104`) routes
+fails with `ErrNoDeadline`. `Screen.control` (`term/term.go:119`) routes
 every ioctl through `SyscallConn().Control` for exactly this reason. The
 bug record, including the A/B evidence and the ordering subtlety that made
 it look intermittent, is `docs/specs/2026-08-10-tty-read-lifecycle.md`.

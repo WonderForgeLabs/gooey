@@ -44,9 +44,11 @@ const (
 	// step.
 	//
 	// Hidden renders no content and is NOT HIT-TESTED, rather than
-	// "does not paint", which is what this said and is wrong in both
-	// halves. A hidden LEAF still pre-clears its own bounds, so it
-	// erases a visible sibling it overlaps (#508); and since #465
+	// "does not paint", which is what this said. A hidden node writes
+	// no cells of its own: a hidden LEAF since #508 removed its
+	// pre-clear, a hidden CONTAINER since #591 removed its fill. But a
+	// hidden container's Visible children still paint, and the frame a
+	// node turns Hidden clears its old rect. And since #465
 	// FocusManager.HitTest skips a hidden NODE, so a press over a
 	// hidden button lands on whatever is beneath it. Only the node —
 	// a Visible child of a Hidden parent is still hittable.
@@ -401,15 +403,15 @@ func ArrangeChild(w Component, slot Rect) {
 	w.Arrange(final)
 }
 
-// paintable reports whether w's Render runs (Visible only). It is not a
-// claim that a non-Visible node leaves the cell plane alone. This
-// sentence used to say that "Hidden and Collapsed elements keep their
-// state but produce no cells" — no longer true, and review of #458
-// round 14 read it against the composer: a hidden LEAF has its bounds
-// pre-cleared before any paintable test (composer.go), so it writes
-// blanks over a sibling beneath it (#508), and a hidden CONTAINER's
-// bounds are filled deliberately. Collapsed is the one that truly
-// contributes nothing, because its bounds are zero. See Hidden's own
+// paintable reports whether w's Render runs (Visible only). The
+// pre-clear and the fill are gated on it too, so a non-Visible node's
+// own paint node writes no cells: #508 gated a hidden LEAF's clear, and
+// #591 a hidden CONTAINER's fill. The cells a node leaves behind when it
+// turns Hidden are the visibility sweep's job, not its paint node's.
+// Review of #458 round 14 found an older form of this sentence false,
+// because the composer then cleared a hidden leaf and filled a hidden
+// container. Collapsed contributes nothing, because its bounds are
+// zero. See Hidden's own
 // contract in the Visibility const block; this function is what hitTest
 // reads, so the two planes ask the visibility question the same way.
 func paintable(w Component) bool {

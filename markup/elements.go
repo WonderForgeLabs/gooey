@@ -1,6 +1,7 @@
 package markup
 
 import (
+	"errors"
 	"fmt"
 	"io/fs"
 	"strconv"
@@ -149,7 +150,7 @@ var defButton = &ElementDef{
 		if content == nil {
 			content = components.Str(e.Attrs["Content"])
 		}
-		click, err := ctx.Command(e.Attrs["Click"])
+		click, err := ctx.InvokeCommand(e.Attrs["Click"])
 		if err != nil {
 			return nil, fmt.Errorf("markup: <Button Click=%q>: %w", e.Attrs["Click"], err)
 		}
@@ -1458,13 +1459,24 @@ var defToastHost = &ElementDef{
 	Proto: &components.ToastHost{},
 	Known: true,
 	Attrs: []AttrSpec{
+		{Name: "Corner", Kind: KindEnum, Binds: BindsLiteral, Enum: components.ToastCornerNames, Origin: OriginBuiltin,
+			Doc: "The corner of the host the toasts stack in. Absent means TopRight."},
 		{Name: "Duration", Kind: KindDuration, Binds: BindsLiteral, Origin: OriginBuiltin},
+		{Name: "Inset", Kind: KindString, Binds: BindsLiteral, Origin: OriginBuiltin,
+			Doc: "The gap between the stack and the host's edges, in Margin's thickness syntax. Not Margin, which places the host itself. Absent means 0."},
+		{Name: "MaxVisible", Kind: KindInt, Binds: BindsLiteral, Origin: OriginBuiltin,
+			Doc: "How many toasts may be up at once; one more dismisses the oldest. Absent or 0 means no cap."},
+		{Name: "Stack", Kind: KindEnum, Binds: BindsLiteral, Enum: components.ToastStackNames, Origin: OriginBuiltin,
+			Doc: "Down puts each new toast below the ones already up; Up puts it above them. Absent means Down."},
 		{Name: "Style", Kind: KindStyle, Binds: BindsLiteral, Origin: OriginBuiltin},
+	},
+	Slots: []SlotSpec{
+		{Name: "ToastTemplate"},
 	},
 	Children: ChildSpec{Mode: ModeNone},
 	Build: func(e Element, ctx *Context) (gooey.Component, error) {
 		if len(e.Children) > 0 {
-			return nil, fmt.Errorf("markup: <ToastHost> takes no children; toasts are shown from code (Show), not declared")
+			return nil, fmt.Errorf("markup: <ToastHost> takes no children; toasts are shown from code (Show, ShowWith), and their shape is a <ToastHost.ToastTemplate>")
 		}
 		st, err := styleValue(e, ctx, "Style", e.Attrs["Style"])
 		if err != nil {
@@ -1487,6 +1499,56 @@ var defToastHost = &ElementDef{
 			return nil, err
 		}
 		h.Duration = d
+		if raw, ok := e.Attrs["Corner"]; ok {
+			c, ok := components.ParseToastCorner(raw)
+			if !ok {
+				return nil, fmt.Errorf("markup: <ToastHost Corner=%q>: unknown corner; want one of %s",
+					raw, strings.Join(components.ToastCornerNames, ", "))
+			}
+			h.Corner = c
+		}
+		if raw, ok := e.Attrs["Stack"]; ok {
+			s, ok := components.ParseToastStack(raw)
+			if !ok {
+				return nil, fmt.Errorf("markup: <ToastHost Stack=%q>: unknown stack order; want one of %s",
+					raw, strings.Join(components.ToastStackNames, ", "))
+			}
+			h.Stack = s
+		}
+		if raw, ok := e.Attrs["Inset"]; ok {
+			if strings.Contains(raw, "{{") {
+				return nil, fmt.Errorf("markup: <ToastHost Inset=%q>: Inset is written literally — it is not bindable", raw)
+			}
+			if h.Inset, err = thickness(e, "Inset", raw); err != nil {
+				return nil, err
+			}
+		}
+		if h.MaxVisible, err = litInt(e, "MaxVisible"); err != nil {
+			return nil, err
+		}
+		if h.MaxVisible < 0 {
+			return nil, fmt.Errorf("markup: <ToastHost MaxVisible=%q>: a cap cannot be negative; 0 means no cap", e.Attrs["MaxVisible"])
+		}
+		if tmpl, ok := e.Props["ToastTemplate"]; ok {
+			if len(tmpl.Children) != 1 {
+				return nil, fmt.Errorf("markup: <ToastHost.ToastTemplate> needs exactly one child element, got %d", len(tmpl.Children))
+			}
+			// The ItemsView row machinery, not a copy of it: a toast is
+			// built per Show the way a row is built per realization, with
+			// dot bound to the toast's own values and the page's out of
+			// reach. Unlike a row there is nothing to validate against at
+			// load — the values arrive with ShowWith — so a template
+			// binding that does not resolve surfaces at Show, as the
+			// toast's Err and on the toast itself.
+			factory := templateFactory(tmpl.Children[0], ctx)
+			h.Template = func(values map[string]any, wrap func(gooey.Action) gooey.Action) (gooey.Component, error) {
+				w, err := factory(values, wrap)
+				if err != nil && !errors.Is(err, errTemplateTooDeep) {
+					err = fmt.Errorf("markup: <ToastHost.ToastTemplate>: %w", err)
+				}
+				return w, err
+			}
+		}
 		return h, nil
 	},
 }
@@ -1606,7 +1668,7 @@ var defKeyBinding = &ElementDef{
 		if err != nil {
 			return nil, fmt.Errorf("markup: <KeyBinding Gesture=%q>: %w", e.Attrs["Gesture"], err)
 		}
-		cmd, err := ctx.Command(e.Attrs["Command"])
+		cmd, err := ctx.InvokeCommand(e.Attrs["Command"])
 		if err != nil {
 			return nil, fmt.Errorf("markup: <KeyBinding Gesture=%q>: %w", e.Attrs["Gesture"], err)
 		}
