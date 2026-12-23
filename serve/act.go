@@ -89,7 +89,7 @@ func (s *Session) Apply(a Act) (Result, error) {
 
 func (s *Session) apply(a Act) (Result, error) {
 	if a.SurfaceID != s.id {
-		return Result{}, fmt.Errorf("serve: the act is for surface %q; this session serves %q", a.SurfaceID, s.id)
+		return Result{}, refuse("serve: the act is for surface %q; this session serves %q", a.SurfaceID, s.id)
 	}
 	kinds := 0
 	for _, set := range []bool{a.Invoke != "", a.SetValue != nil, a.CapabilityResult != nil, a.Dismissed} {
@@ -98,18 +98,18 @@ func (s *Session) apply(a Act) (Result, error) {
 		}
 	}
 	if kinds != 1 {
-		return Result{}, fmt.Errorf("serve: an act needs exactly one of invoke, set_value, capability_result and dismissed; it has %d", kinds)
+		return Result{}, refuse("serve: an act needs exactly one of invoke, set_value, capability_result and dismissed; it has %d", kinds)
 	}
 	if a.Dismissed {
 		return Result{Revision: s.rev}, nil
 	}
 	if a.CapabilityResult != nil {
-		t, ok := s.pending[a.CapabilityResult.RequestID]
+		p, ok := s.pending[a.CapabilityResult.RequestID]
 		if !ok {
 			return Result{Revision: s.rev}, fmt.Errorf("%w: %q", ErrUnknownRequest, a.CapabilityResult.RequestID)
 		}
 		delete(s.pending, a.CapabilityResult.RequestID)
-		t.Deliver(a.CapabilityResult.Value)
+		p.target.Deliver(a.CapabilityResult.Value)
 		s.settle()
 		return s.commit(), nil
 	}
@@ -131,15 +131,15 @@ func (s *Session) apply(a Act) (Result, error) {
 	}
 	t, ok := s.targets[a.NodeID]
 	if !ok {
-		return Result{Revision: s.rev}, fmt.Errorf("serve: node %q has no action", a.NodeID)
+		return Result{Revision: s.rev}, refuse("serve: node %q has no action", a.NodeID)
 	}
 	if t.node.States.Disabled {
-		return Result{Revision: s.rev}, fmt.Errorf("serve: node %q is disabled", a.NodeID)
+		return Result{Revision: s.rev}, refuse("serve: node %q is disabled", a.NodeID)
 	}
 
 	if a.Invoke != "" {
 		if !hasAction(t.node, ActionInvoke, a.Invoke) {
-			return Result{Revision: s.rev}, fmt.Errorf("serve: node %q has no invoke action %q", a.NodeID, a.Invoke)
+			return Result{Revision: s.rev}, refuse("serve: node %q has no invoke action %q", a.NodeID, a.Invoke)
 		}
 		err := invoke(t)
 		s.settle()
@@ -148,10 +148,10 @@ func (s *Session) apply(a Act) (Result, error) {
 
 	name := setName(t.node)
 	if name == "" {
-		return Result{Revision: s.rev}, fmt.Errorf("serve: node %q takes no value", a.NodeID)
+		return Result{Revision: s.rev}, refuse("serve: node %q takes no value", a.NodeID)
 	}
 	if err := setValue(t.c, name, *a.SetValue); err != nil {
-		return Result{Revision: s.rev}, fmt.Errorf("serve: node %q: %w", a.NodeID, err)
+		return Result{Revision: s.rev}, refuse("serve: node %q: %v", a.NodeID, err)
 	}
 	s.settle()
 	return s.commit(), nil
@@ -229,12 +229,12 @@ func invoke(t actTarget) error {
 	switch c := t.c.(type) {
 	case *components.Button:
 		if !gooey.CanExecute(c.Click) {
-			return fmt.Errorf("serve: the command cannot run now")
+			return refuse("serve: the command cannot run now")
 		}
 		c.Click.Run()
 	case *components.ItemsView:
 		if !gooey.CanExecute(c.Activate) {
-			return fmt.Errorf("serve: the command cannot run now")
+			return refuse("serve: the command cannot run now")
 		}
 		if c.Selected != nil && c.Selected.Settable() && c.Selected.Get() != t.item {
 			c.Selected.Set(t.item)
@@ -244,7 +244,7 @@ func invoke(t actTarget) error {
 		}
 		c.Activate.Run()
 	default:
-		return fmt.Errorf("serve: %T has no command", t.c)
+		return refuse("serve: %T has no command", t.c)
 	}
 	return nil
 }

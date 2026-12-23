@@ -2,10 +2,13 @@ package serve
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/xml"
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/WonderForgeLabs/gooey"
@@ -74,7 +77,25 @@ var (
 	ErrUnknownRequest = errors.New("serve: unknown or answered capability request")
 	// ErrClosed is the error of an act on a closed session.
 	ErrClosed = errors.New("serve: the session is closed")
+	// ErrRefused is what errors.Is finds in a refusal the client caused:
+	// an act on a node that has no such action or is disabled, a value
+	// that does not parse, a client on an old role set, markup or a
+	// namespace the role set does not allow. The error's own text says
+	// why and is safe to show the client. Any other error is the host's
+	// or the server's.
+	ErrRefused = errors.New("serve: refused")
 )
+
+// refusedError is an error that Is ErrRefused and unwraps to its cause.
+type refusedError struct{ err error }
+
+func (e *refusedError) Error() string        { return e.err.Error() }
+func (e *refusedError) Unwrap() error        { return e.err }
+func (e *refusedError) Is(target error) bool { return target == ErrRefused }
+
+func refuse(format string, a ...any) error {
+	return &refusedError{fmt.Errorf(format, a...)}
+}
 
 // graphMu serializes property graph work across every session in the
 // process. Package prop keeps its evaluation stack in a package
@@ -120,7 +141,7 @@ type Session struct {
 	actErr   error
 	calls    []commandCall
 	requests []CapabilityRequest
-	pending  map[string]markup.Target
+	pending  map[string]pendingRequest
 	nextReq  int64
 }
 
@@ -141,7 +162,7 @@ type commandCall struct {
 // Sealed).
 func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 	if h.RoleSetVersion < RoleSetVersion {
-		return nil, fmt.Errorf("serve: client %q draws role set v%d; this server needs role set v%d", h.Client, h.RoleSetVersion, RoleSetVersion)
+		return nil, refuse("serve: client %q draws role set v%d; this server needs role set v%d", h.Client, h.RoleSetVersion, RoleSetVersion)
 	}
 	if err := checkNamespaces(s.Markup, h); err != nil {
 		return nil, err
@@ -149,7 +170,7 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 	ss := &Session{
 		id: s.ID, cfg: cfg, disp: gooey.NewDispatcher(), async: gooey.NewDispatcher(),
 		quit: make(chan struct{}), stopped: make(chan struct{}),
-		rev: s.Revision, pending: map[string]markup.Target{},
+		rev: s.Revision, pending: map[string]pendingRequest{},
 	}
 	go ss.loop()
 	var err error
@@ -159,6 +180,9 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 			return
 		}
 		if err = Validate(s.Markup, s.Kind, vctx); err != nil {
+			// The stored markup is the host's, not the client's: the
+			// error is no refusal of the client, and its chain is cut.
+			err = fmt.Errorf("serve: the surface's markup is refused: %s", err)
 			return
 		}
 		// A fresh context, so the session's handles are the ones the
@@ -214,7 +238,10 @@ func checkNamespaces(src []byte, h Hello) error {
 				}
 			case a.Name.Space == "xmlns":
 				if !granted[a.Value] {
-					return fmt.Errorf("serve: <%s> declares xmlns:%s=%q, which this session does not grant; a served document may declare %s and %s<capability> for a capability the client listed", el.Name.Local, a.Name.Local, a.Value, ServeURI, CapabilityURIPrefix)
+					if !strings.HasPrefix(a.Value, CapabilityURIPrefix) {
+						return fmt.Errorf("serve: <%s> declares xmlns:%s=%q, which a served document may not declare", el.Name.Local, a.Name.Local, a.Value)
+					}
+					return refuse("serve: <%s> declares xmlns:%s=%q, which this session does not grant; a served document may declare %s and %s<capability> for a capability the client listed", el.Name.Local, a.Name.Local, a.Value, ServeURI, CapabilityURIPrefix)
 				}
 			}
 		}
@@ -288,6 +315,31 @@ func (s *Session) Snapshot() (*Node, int64) {
 		n, rev = s.tree, s.rev
 	})
 	return n, rev
+}
+
+// pendingRequest is one unanswered capability request: the request the
+// client was sent, the call's `into` target, and its order.
+type pendingRequest struct {
+	req    CapabilityRequest
+	target markup.Target
+	seq    int64
+}
+
+// Pending returns the capability requests that are not answered yet, in
+// the order they were made. Otherwise a request reaches the client only
+// in the diff of the act that made it, so a client that resyncs from a
+// snapshot would never see it. After Close it returns nil.
+func (s *Session) Pending() []CapabilityRequest {
+	var ps []pendingRequest
+	s.run(func() { ps = slices.Collect(maps.Values(s.pending)) })
+	slices.SortFunc(ps, func(a, b pendingRequest) int { return cmp.Compare(a.seq, b.seq) })
+	var out []CapabilityRequest
+	for _, p := range ps {
+		r := p.req
+		r.Args = slices.Clone(r.Args)
+		out = append(out, r)
+	}
+	return out
 }
 
 // Values returns a copy of the surface's current values, the ones a
