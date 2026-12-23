@@ -47,10 +47,10 @@ depends on is wasmtime-wasi's, in `hosts/wit/deps`.
   call fails when it runs, with the namespace's `ERROR: …` result; the
   document still loads.
 - The player's environment is `COLUMNS`, `LINES`, `TERM`, and those of
-  the colour variables in `gooey-host` `terminal::COLOR_ENV` that are set
-  (`COLORTERM` and the terminals' identity variables, which
-  `term/color.go` `colorDepthFrom` reads), so a 24-bit terminal draws in
-  24-bit colour. When `TERM` is unset, `gooey` passes
+  the colour variables that `term/color.go` `colorDepthFrom` reads and
+  that are set (`gooey-host` `terminal::color_env`): the value where it
+  names a terminal or a version, and only `1` where it is a path or an
+  identifier. So a 24-bit terminal draws in 24-bit colour. When `TERM` is unset, `gooey` passes
   `TERM=xterm-256color`, so the app still picks 256 colours: Windows
   consoles set no `TERM`. `gooey-host` passes `TERM` only when it is set.
 - Exit codes: 0 on a normal run; 1 when the document fails to load, the
@@ -115,8 +115,8 @@ every goroutine until a key arrived.
   `gooey-host APP.wasm [DIR]` does the steps above itself: raw mode and
   the size through `crossterm`, the reset when the module returns, on a
   panic and on the signals under Cleanup, DIR read-only as `/`, and only
-  `COLUMNS`, `LINES`, `TERM` (when it is set) and the set
-  `terminal::COLOR_ENV` variables in the module's environment.
+  `COLUMNS`, `LINES`, `TERM` (when it is set) and the colour variables
+  as `gooey` passes them (above) in the module's environment.
   - `gooey-host` takes no `--allow-process`: a Preview 1 module has no
     process import. `host.Run` on `wasip1` calls the runner registered
     with `host.SetRunner`, and the player component registers one that
