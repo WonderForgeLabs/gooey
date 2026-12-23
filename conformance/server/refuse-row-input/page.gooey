@@ -1,0 +1,5 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <ItemsView Name="rows" Items="{{.Rows}}" Key="ID">
+    <ItemsView.ItemTemplate><TextBox Text="{{.Label}}"/></ItemsView.ItemTemplate>
+  </ItemsView>
+</Gooey>

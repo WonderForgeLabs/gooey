@@ -1,0 +1,69 @@
+{
+  "node": {
+    "children": [
+      {
+        "actions": [
+          {
+            "kind": "set",
+            "name": "Selected"
+          }
+        ],
+        "children": [
+          {
+            "children": [
+              {
+                "id": "r/n:tabs/0/0",
+                "name": "first",
+                "role": "text",
+                "states": {}
+              }
+            ],
+            "id": "r/n:tabs/0",
+            "name": "One",
+            "role": "tab",
+            "states": {
+              "selected": true
+            }
+          },
+          {
+            "children": [
+              {
+                "id": "r/n:tabs/1/0",
+                "name": "second",
+                "role": "text",
+                "states": {}
+              }
+            ],
+            "id": "r/n:tabs/1",
+            "name": "Two",
+            "role": "tab",
+            "states": {}
+          }
+        ],
+        "id": "r/n:tabs",
+        "role": "tabs",
+        "states": {},
+        "value": {
+          "intValue": "0"
+        }
+      }
+    ],
+    "hints": {
+      "axis": {
+        "stringValue": "vertical"
+      },
+      "gap": {
+        "intValue": "0"
+      }
+    },
+    "id": "r",
+    "role": "stack",
+    "states": {}
+  },
+  "revision": "1",
+  "surface": {
+    "id": "s1",
+    "kind": "page",
+    "version": "1"
+  }
+}
