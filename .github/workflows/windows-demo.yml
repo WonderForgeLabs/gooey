@@ -107,10 +107,58 @@ jobs:
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
+          name: packs
+          path: ${{ runner.temp }}/packs
+          if-no-files-found: error
+          retention-days: 7
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
           name: parts
           path: ${{ runner.temp }}/parts
           if-no-files-found: error
           retention-days: 7
+
+  # The Rust host's own tests, as ci.yml's `rust` job runs them, for a
+  # branch ci.yml does not run on.
+  host-tests:
+    name: Test the Rust host
+    needs: parts
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: parts
+          path: ${{ runner.temp }}/parts
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: packs
+          path: ${{ runner.temp }}/packs
+      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6
+        with:
+          go-version: 1.27.5
+          cache: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: hosts/rust
+          cache-on-failure: true
+      - name: Test
+        working-directory: hosts/rust
+        run: |
+          set -euo pipefail
+          export GOOEY_PLAYER_WASM="$RUNNER_TEMP/parts/player.wasm" GOOEY_PACKS_DIR="$RUNNER_TEMP/packs"
+          rustup component add clippy rustfmt
+          cargo test --workspace --exclude gooey-web --no-default-features --locked --no-fail-fast
+          cargo clippy --workspace --exclude gooey-web --all-targets --no-default-features --locked -- -D warnings
+      - name: Format
+        if: ${{ !cancelled() }}
+        working-directory: hosts/rust
+        run: cargo fmt --all --check
 
   windows:
     name: Build, register and open on Windows
