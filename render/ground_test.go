@@ -31,3 +31,16 @@ func TestTextKeepsTheGroundItIsWrittenOn(t *testing.T) {
 		t.Errorf("over reversed text the ground is %+v", got)
 	}
 }
+
+// A menu writes its highlighted label reversed, then its shortcut letter
+// again, underlined. The letter must differ from what is behind it.
+func TestReversedInkWrittenTwiceStaysVisible(t *testing.T) {
+	b := NewBuffer(6, 1)
+	hot := Style{Fg: RGB(1, 2, 3), Reverse: true}
+	b.SetString(0, 0, " Open ", hot)
+	hot.Underline = true
+	b.Set(1, 0, 'O', hot)
+	if got := b.At(1, 0); got.Rune != 'O' || got.Style != hot {
+		t.Errorf("the shortcut letter is %+v, want %+v", got, hot)
+	}
+}

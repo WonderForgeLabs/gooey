@@ -227,7 +227,9 @@ class Web {
         w: Math.round(parseFloat(i.style.width) / cw), h: Math.round(parseFloat(i.style.height) / ch), ok: i.complete && i.naturalWidth > 0,
         // What a module's picture that failed is drawn as: a red cross, 64 by 32.
         cross: i.naturalWidth === 64 && i.naturalHeight === 32 }));
-      return { cols, rows: lines.length, cw, ch, lines, pictures };
+      // Text in the very color behind it is there and cannot be read.
+      const unseen = [...document.querySelectorAll(".row > *")].filter((e) => { const c = getComputedStyle(e); return e.textContent.trim() && c.color === c.backgroundColor; }).map((e) => e.textContent);
+      return { cols, rows: lines.length, cw, ch, lines, pictures, unseen };
     })()`);
   }
   async key(name, code, mods = 0, text) {
@@ -319,6 +321,7 @@ async function settle(con, web, step) {
       for (const l of step.lacks ?? []) if (holds(text, l)) wants.push(`      ${name} shows "${l}"`);
     }
     if (step.pictures !== undefined && !old && w.pictures.filter((p) => p.ok).length !== step.pictures) wants.push(`      the window shows ${w.pictures.filter((p) => p.ok).length} pictures, not ${step.pictures}`);
+    if (w.unseen?.length) wants.push(`      text in the color behind it: ${w.unseen.slice(0, 5).map((t) => JSON.stringify(t)).join(" ")}`);
     if (w.pictures.some((p) => p.cross)) wants.push("      a picture is the red cross of a call that failed");
     if (!diff.length && !wants.length || Date.now() > end) return { c, w, diff, wants };
     await sleep(250);

@@ -217,7 +217,10 @@ func (b *Buffer) blend(i int, c Cell, glass bool) Cell {
 	// a colored panel keeps the panel's color behind it, where the unset
 	// color would be a strip of the terminal's own. A lone blank through
 	// Set (glass) with no ground is how a rect is cleared, and clears.
-	if under := b.Cells[i].Style; !c.Style.Bg.Set && !(glass && c.Rune == ' ' && c.Cluster == "") {
+	// Reversed ink brings its own ground, its Fg: taking the one there as
+	// Bg would draw the glyph in the color behind it, as a menu's shortcut
+	// letter is when it is written over its highlighted label.
+	if under := b.Cells[i].Style; !c.Style.Bg.Set && !c.Style.Reverse && !(glass && c.Rune == ' ' && c.Cluster == "") {
 		if under.Reverse {
 			c.Style.Bg = under.Fg
 		} else {
