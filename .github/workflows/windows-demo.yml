@@ -158,7 +158,13 @@ jobs:
           rustup component add clippy rustfmt
           cargo test --workspace --exclude gooey-web --no-default-features --locked --no-fail-fast -- --skip the_stocks_pack
           cargo test -p gooey-host --locked --test packs the_stocks_pack -- --nocapture
-          cargo clippy --workspace --exclude gooey-web --all-targets --no-default-features --locked -- -D warnings
+      - name: Clippy
+        if: ${{ !cancelled() }}
+        working-directory: hosts/rust
+        env:
+          CARGO_PROFILE_DEV_OPT_LEVEL: 1
+          GOOEY_PLAYER_WASM: ${{ runner.temp }}/parts/player.wasm
+        run: cargo clippy --workspace --exclude gooey-web --all-targets --no-default-features --locked -- -D warnings
       - name: Format
         if: ${{ !cancelled() }}
         working-directory: hosts/rust
