@@ -124,9 +124,9 @@ updates:
     # under load — a workspace this size has more than three dependencies
     # behind on some version at any moment, so expect a steady three open and
     # a queue behind them. That is the intended shape: each grouped PR carries
-    # a whole dependency across the tree and costs a full CI run on
-    # self-hosted pools that do not autoscale (see ci.yml on why legs are
-    # packed per tier). Raise it deliberately, knowing that is the cost.
+    # a whole dependency across the tree and costs a full CI run
+    # from a capped number of concurrent hosted jobs (see ci.yml on why legs
+    # are packed per tier). Raise it deliberately, knowing that is the cost.
     open-pull-requests-limit: 3
 
 # ── THE PART THIS FILE DOES NOT SOLVE ───────────────────────────────────────
