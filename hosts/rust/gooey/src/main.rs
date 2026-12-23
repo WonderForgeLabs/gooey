@@ -332,7 +332,7 @@ fn gui(gui: gooey_web::Gui, offline: bool) -> ! {
             dir,
             processes: None,
             packs: pack_policy(offline, |k| std::env::var(k).ok()),
-        net: net_policy(offline, |k| std::env::var(k).ok()),
+            net: net_policy(offline, |k| std::env::var(k).ok()),
             view: Some(view),
             stdin: Some(terminal::no_input()),
             stdout: Some(terminal::no_output()),

@@ -86,6 +86,14 @@ test("a span is at its cell, in its style", () => {
   assert.equal(span(1, 2).style.color, "var(--term-ink)");
 });
 
+test("bold text in no color of its own is brighter, its reverse too", () => {
+  const { g, doc } = setup();
+  g.tree(msg(empty, { styles: [{ bold: true }, { bold: true, reverse: true }], rows: [[at(0, "a", 1), at(1, "b", 2)]] }));
+  const [a, b] = [...doc.querySelectorAll(".row")[0]!.children] as HTMLElement[];
+  assert.equal(a!.style.color, "var(--term-bright)");
+  assert.equal(b!.style.backgroundColor, "var(--term-bright)");
+});
+
 test("a wide glyph keeps its cells and a block fills its own", () => {
   const { g, doc } = setup();
   g.tree(msg(empty, { styles: [{ fg: "#00ff00" }], rows: [[{ x: 0, w: 2, t: "世" }, at(2, "▄▄", 1), at(4, "▌", 1)]] }));

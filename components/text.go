@@ -18,7 +18,7 @@ type Text struct {
 }
 
 func (t *Text) Measure(avail gooey.Size) gooey.Size {
-	lines := strings.Split(getStr(t.Content), "\n")
+	lines := textLines(getStr(t.Content))
 	w := 0
 	for _, l := range lines {
 		// DISPLAY COLUMNS, not runes. A rune count under-reports any line
@@ -35,12 +35,43 @@ func (t *Text) Measure(avail gooey.Size) gooey.Size {
 
 func (t *Text) Render(f *gooey.Frame) {
 	style := getSty(t.Style)
-	for i, line := range strings.Split(getStr(t.Content), "\n") {
+	for i, line := range textLines(getStr(t.Content)) {
 		if i >= t.Bounds().H {
 			break
 		}
 		f.Cells.SetString(t.Bounds().X, t.Bounds().Y+i, clipCols(line, t.Bounds().W), style)
 	}
+}
+
+// textLines is s as the rows a terminal would show: a CRLF or a lone
+// carriage return ends a line as a newline does, a tab reaches the next
+// eighth column, and any other control character is dropped. Files from a
+// Windows editor and answers from the web hold all three.
+func textLines(s string) []string {
+	control := func(r rune) bool { return r < 0x20 && r != '\n' || r >= 0x7f && r < 0xa0 }
+	if strings.IndexFunc(s, control) < 0 {
+		return strings.Split(s, "\n")
+	}
+	lines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(s, "\r\n", "\n"), "\r", "\n"), "\n")
+	for i, l := range lines {
+		if strings.IndexFunc(l, control) < 0 {
+			continue
+		}
+		var b strings.Builder
+		for j, part := range strings.Split(l, "\t") {
+			if j > 0 {
+				b.WriteString(strings.Repeat(" ", 8-render.StringWidth(b.String())%8))
+			}
+			b.WriteString(strings.Map(func(r rune) rune {
+				if control(r) {
+					return -1
+				}
+				return r
+			}, part))
+		}
+		lines[i] = b.String()
+	}
+	return lines
 }
 
 // Semantics reports the text as the Name.

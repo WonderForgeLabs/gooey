@@ -53,7 +53,7 @@ body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 #app { min-height: 100vh; outline: none; }
 /* A document is drawn on a terminal's dark ground in either color scheme:
    its colors were chosen on one, and an unset color means the terminal's. */
-#app.live { --term-ink: #cccccc; --term-bg: #0c0c0c; background: var(--term-bg); color: var(--term-ink); height: 100vh; overflow: hidden; }
+#app.live { --term-ink: #cccccc; --term-bright: #f2f2f2; --term-bg: #0c0c0c; background: var(--term-bg); color: var(--term-ink); height: 100vh; overflow: hidden; }
 #view.wait { padding: 20px 24px; }
 #screen { position: relative; font: 15px/normal "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
   font-variant-ligatures: none; font-kerning: none; cursor: default; }
@@ -190,7 +190,8 @@ export function mount(win: Window & typeof globalThis): void {
   // The colors a style draws in. Dim is the foreground part way to the
   // ground, as a terminal shows it.
   function colors(st: Style): { fg: string; bg: string } {
-    let fg = st.fg || "var(--term-ink)", bg = st.bg || "";
+    // Bold text in no color of its own is brighter, as Windows' consoles draw it.
+    let fg = st.fg || (st.bold ? "var(--term-bright)" : "var(--term-ink)"), bg = st.bg || "";
     if (st.reverse) [fg, bg] = [bg || "var(--term-bg)", fg];
     if (st.dim) fg = `color-mix(in srgb, ${fg} 60%, ${bg || "var(--term-bg)"})`;
     return { fg, bg };

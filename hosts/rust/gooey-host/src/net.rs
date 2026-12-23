@@ -361,17 +361,55 @@ mod tests {
         let at = serve(ok("secret"));
         let url = format!("http://{at}/");
         for (policy, url, hosts, want) in [
-            (NetPolicy::default(), url.as_str(), vec![at.as_str()], "offline"),
-            (policy(&[&at]), &url, vec![], "does not say that it uses 127.0.0.1"),
+            (
+                NetPolicy::default(),
+                url.as_str(),
+                vec![at.as_str()],
+                "offline",
+            ),
+            (
+                policy(&[&at]),
+                &url,
+                vec![],
+                "does not say that it uses 127.0.0.1",
+            ),
             (policy(&[]), &url, vec![&at], "over http"),
-            (policy(&[]), "https://127.0.0.1/", vec!["127.0.0.1"], "private network"),
-            (policy(&[]), "https://[::1]/", vec!["[::1]"], "private network"),
-            (policy(&[]), "https://localhost/", vec!["localhost"], "private network"),
-            (policy(&[]), "https://u:p@example.com/", vec!["example.com"], "password"),
-            (policy(&[]), "ftp://example.com/", vec!["example.com"], "not ftp"),
+            (
+                policy(&[]),
+                "https://127.0.0.1/",
+                vec!["127.0.0.1"],
+                "private network",
+            ),
+            (
+                policy(&[]),
+                "https://[::1]/",
+                vec!["[::1]"],
+                "private network",
+            ),
+            (
+                policy(&[]),
+                "https://localhost/",
+                vec!["localhost"],
+                "private network",
+            ),
+            (
+                policy(&[]),
+                "https://u:p@example.com/",
+                vec!["example.com"],
+                "password",
+            ),
+            (
+                policy(&[]),
+                "ftp://example.com/",
+                vec!["example.com"],
+                "not ftp",
+            ),
         ] {
             let got = ask(policy, url, &hosts)["error"].to_string();
-            assert!(got.contains(want), "{url} with {hosts:?}: {got}, want {want}");
+            assert!(
+                got.contains(want),
+                "{url} with {hosts:?}: {got}, want {want}"
+            );
         }
     }
 
@@ -383,7 +421,11 @@ mod tests {
         ));
         let got = ask(policy(&[&at]), &format!("http://{at}/"), &[&at, &inside]);
         assert!(got["error"].to_string().contains("redirected: "), "{got}");
-        let got = ask(policy(&["127.0.0.1"]), &format!("http://{at}/"), &[&at, &inside]);
+        let got = ask(
+            policy(&["127.0.0.1"]),
+            &format!("http://{at}/"),
+            &[&at, &inside],
+        );
         assert_eq!(got["body"], "secret");
     }
 

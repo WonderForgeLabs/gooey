@@ -72,7 +72,7 @@ const PLANS = {
   signup: [
     S({}, { has: ["Not ready yet", "no email yet"], lacks: ["Everything checks out"] }),
     S(click("name     ")), S(type("Ada")), S(keys("tab")), S(type("ada@example")), S(keys("tab")),
-    S(click("nickname ")), S(type("ada")), S(keys("tab")), S(type("ad"), { has: ["the two nicknames differ"] }),
+    S(keys("tab", "tab", "tab")), S(type("ada")), S(keys("tab")), S(type("ad"), { has: ["the two nicknames differ"] }),
     S(type("a"), { lacks: ["the two nicknames differ"] }),
     S(click("I read the house rules")),
     S(click("Studio")),
@@ -132,7 +132,7 @@ const vt = (g) => {
 class Console {
   constructor(page) { this.pid = +this.run("launch", COLS, ROWS, exe, "--engine", "console", page); }
   run(...a) {
-    try { return execFileSync(conio, a.map(String), { encoding: "utf8", maxBuffer: 1 << 26 }).replace(/\r/g, ""); }
+    try { return execFileSync(conio, a.map(String), { encoding: "utf8", maxBuffer: 1 << 26, timeout: 30000 }).replace(/\r/g, ""); }
     catch (e) { throw new Error(`conio ${a[0]}: ${e.stdout?.trim() || e.message}`); }
   }
   read() {
@@ -167,7 +167,7 @@ class Web {
   async open() {
     for (let i = 0; ; i++) {
       try {
-        const list = await (await fetch(`http://127.0.0.1:${this.port}/json`)).json();
+        const list = await (await fetch(`http://127.0.0.1:${this.port}/json`, { signal: AbortSignal.timeout(5000) })).json();
         const t = list.find((p) => p.type === "page" && p.webSocketDebuggerUrl);
         if (t) { this.ws = new WebSocket(t.webSocketDebuggerUrl); break; }
       } catch { /* not up yet */ }
@@ -182,12 +182,20 @@ class Web {
       const w = this.waiting.get(m.id);
       if (w) { this.waiting.delete(m.id); m.error ? w.no(new Error(m.error.message)) : w.ok(m.result); }
     };
+    // A window that ends answers nothing more, so what waits on it ends too.
+    const gone = () => { this.closed = true; for (const w of this.waiting.values()) w.no(new Error("the window closed")); this.waiting.clear(); };
     await new Promise((ok, no) => { this.ws.onopen = ok; this.ws.onerror = no; });
+    this.ws.onclose = this.ws.onerror = gone;
     await this.cdp("Runtime.enable");
   }
   cdp(method, params = {}) {
     const id = this.next++;
-    return new Promise((ok, no) => { this.waiting.set(id, { ok, no }); this.ws.send(JSON.stringify({ id, method, params })); });
+    if (this.closed) return Promise.reject(new Error(`${method}: the window closed`));
+    return new Promise((ok, no) => {
+      const late = setTimeout(() => { this.waiting.delete(id); no(new Error(`${method}: no answer in 20 seconds`)); }, 20000);
+      this.waiting.set(id, { ok: (v) => { clearTimeout(late); ok(v); }, no: (e) => { clearTimeout(late); no(e); } });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
   }
   async eval(js) {
     const r = await this.cdp("Runtime.evaluate", { expression: js, returnByValue: true });
@@ -216,7 +224,9 @@ class Web {
         return line.join("");
       });
       const pictures = [...document.querySelectorAll("img")].map((i) => ({ x: Math.round(parseFloat(i.style.left) / cw), y: Math.round(parseFloat(i.style.top) / ch),
-        w: Math.round(parseFloat(i.style.width) / cw), h: Math.round(parseFloat(i.style.height) / ch), ok: i.complete && i.naturalWidth > 0 }));
+        w: Math.round(parseFloat(i.style.width) / cw), h: Math.round(parseFloat(i.style.height) / ch), ok: i.complete && i.naturalWidth > 0,
+        // What a module's picture that failed is drawn as: a red cross, 64 by 32.
+        cross: i.naturalWidth === 64 && i.naturalHeight === 32 }));
       return { cols, rows: lines.length, cw, ch, lines, pictures };
     })()`);
   }
@@ -265,7 +275,7 @@ class Web {
 // A closed window's browser lets go of the port a moment later.
 async function portFree() {
   for (let i = 0; i < 60; i++) {
-    try { await fetch("http://127.0.0.1:9333/json"); await sleep(250); } catch { return; }
+    try { await fetch("http://127.0.0.1:9333/json", { signal: AbortSignal.timeout(5000) }); await sleep(250); } catch { return; }
   }
   throw new Error("the last window still holds the debugging port");
 }
@@ -309,6 +319,7 @@ async function settle(con, web, step) {
       for (const l of step.lacks ?? []) if (holds(text, l)) wants.push(`      ${name} shows "${l}"`);
     }
     if (step.pictures !== undefined && !old && w.pictures.filter((p) => p.ok).length !== step.pictures) wants.push(`      the window shows ${w.pictures.filter((p) => p.ok).length} pictures, not ${step.pictures}`);
+    if (w.pictures.some((p) => p.cross)) wants.push("      a picture is the red cross of a call that failed");
     if (!diff.length && !wants.length || Date.now() > end) return { c, w, diff, wants };
     await sleep(250);
   }
@@ -337,6 +348,7 @@ function colors(name, c, w) {
 async function page(name, plan) {
   const file = join(pages, `${name}.gooey`);
   if (name === "stocks-error") writeFileSync(file, readFileSync(join(pages, "stocks.gooey"), "utf8").replace("/api/v3/coins/markets", "/api/v3/no-such-list"));
+  const from = Date.now();
   await portFree();
   const con = new Console(file), web = new Web(file);
   try {
@@ -378,7 +390,7 @@ async function page(name, plan) {
       n++;
     }
     await con.keys("ctrl+c");
-    await web.keys("ctrl+c");
+    await web.keys("ctrl+c").catch(() => {}); // it may end before it answers
     for (let i = 0; i < 40 && (con.alive() || web.alive()); i++) await sleep(250);
     check(`${name}: ctrl+c ends it in the console`, !con.alive());
     check(`${name}: ctrl+c ends it in the window`, !web.alive() && web.code === 0, `      ${web.alive() ? "still open" : `exit ${web.code}`}`);
@@ -387,6 +399,7 @@ async function page(name, plan) {
   } finally {
     con.kill(); web.kill();
     if (name === "stocks-error") rmSync(file);
+    say(`      ${name}: ${Math.round((Date.now() - from) / 1000)} s`);
   }
 }
 

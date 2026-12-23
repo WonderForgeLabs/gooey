@@ -263,8 +263,19 @@ jobs:
 
   # Beside the steps above, on a machine of its own, with the exe as built.
   compare:
-    name: Compare the window with the console
+    name: "Compare the window with the console: ${{ matrix.pages }}"
     needs: exe
+    strategy:
+      fail-fast: false
+      matrix:
+        # The pages that call a service are together, so its calls stay few.
+        include:
+          - { part: 1, pages: 'quest,pizza' }
+          - { part: 2, pages: 'files,colors,pictures,budget' }
+          - { part: 3, pages: 'web,stocks,stocks-error' }
+          - { part: 4, pages: 'signup,diner,trip,secret,hello' }
+          - { part: 5, pages: 'the earlier exe' }
+          - { part: 6, pages: 'Windows Terminal' }
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -283,8 +294,12 @@ jobs:
       # Every page in both engines, driven alike and compared cell by cell
       # (parity.mjs), with the runner's own Node and C# compiler.
       - name: Compare every page in the window with the console
-        if: ${{ !cancelled() }}
+        if: matrix.part < 6
         shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PART: ${{ matrix.part }}
+          PARITY_PAGES: ${{ matrix.part == 5 && 'quest,pizza,files' || matrix.pages }}
         run: |
           $ErrorActionPreference = 'Stop'
           & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /r:System.Drawing.dll "/out:$env:RUNNER_TEMP\conio.exe" .github\scripts\parity\conio.cs
@@ -305,47 +320,42 @@ jobs:
           New-ItemProperty -Force $policy -Name 'gooey.exe' -Value '--remote-debugging-port=9333' | Out-Null
           $kit = "$env:RUNNER_TEMP\gooey"
           $server = Start-Process "$kit\gooey-registry.exe" -ArgumentList '-addr', '127.0.0.1:5000', "`"$kit\modules`"" -PassThru -WindowStyle Hidden
-          & $node .github\scripts\parity\parity.mjs "$kit\gooey.exe" $kit "$env:RUNNER_TEMP\conio.exe" "$env:RUNNER_TEMP\evidence\parity"
+          $exe = "$kit\gooey.exe"; $old = @()
+          if ($env:PART -eq '5') {
+            # The same checks on the exe before this work, whose window was
+            # wrong: they must find that, or they check nothing.
+            gh run download 51263615944 --repo $env:GITHUB_REPOSITORY --name gooey-windows-x64 --dir "$env:RUNNER_TEMP\before"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $exe = "$env:RUNNER_TEMP\before\gooey.exe"; $old = @('--old')
+          }
+          Get-FileHash $exe
+          & $node .github\scripts\parity\parity.mjs $exe $kit "$env:RUNNER_TEMP\conio.exe" "$env:RUNNER_TEMP\evidence\parity-$env:PART" @old
           $code = $LASTEXITCODE
           Stop-Process -Id $server.Id
+          if ($env:PART -eq '5') {
+            if (-not $code) { Write-Error 'the comparison passes the exe that is known to be wrong'; exit 1 }
+            exit 0
+          }
           exit $code
 
-      # The same checks on the exe before this work, whose window was wrong:
-      # they must find that, or they check nothing.
-      - name: The same comparison finds the faults of the earlier exe
-        if: ${{ !cancelled() }}
-        shell: pwsh
-        env:
-          GH_TOKEN: ${{ github.token }}
-          PARITY_PAGES: quest,pizza,files
-        run: |
-          $before = "$env:RUNNER_TEMP\before"
-          gh run download 51263615944 --repo $env:GITHUB_REPOSITORY --name gooey-windows-x64 --dir $before
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $node = (Get-ChildItem C:\hostedtoolcache\windows\node\*\x64\node.exe | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1).FullName
-          Get-FileHash "$before\gooey.exe"
-          & $node .github\scripts\parity\parity.mjs "$before\gooey.exe" "$env:RUNNER_TEMP\gooey" "$env:RUNNER_TEMP\conio.exe" "$env:RUNNER_TEMP\evidence\parity-before" --old
-          if (-not $LASTEXITCODE) { Write-Error 'the comparison passes the exe that is known to be wrong'; exit 1 }
-          exit 0
-
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
+        if: always() && matrix.part < 6
         with:
-          name: evidence-compare
+          name: evidence-compare-${{ matrix.part }}
           path: ${{ runner.temp }}/evidence
           if-no-files-found: warn
           retention-days: 7
 
       # Sixel needs a terminal that draws it: Windows Terminal, unpacked.
       - name: Pictures in Windows Terminal
-        if: ${{ !cancelled() }}
+        if: matrix.part == 6
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
         run: .github\scripts\windows-sixel.ps1 -Kit "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\sixel\sixel"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
+        if: always() && matrix.part == 6
         with:
           name: evidence-sixel
           path: ${{ runner.temp }}/sixel

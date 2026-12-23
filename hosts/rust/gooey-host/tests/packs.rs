@@ -914,9 +914,11 @@ fn the_stocks_pack_leaves_fuel_over() {
         ("Demo", vec![&prices]),
     ];
     let limit = PackLimits::default().call_fuel;
+    let mut over = Vec::new();
     for (name, args) in calls {
-        // The least fuel, to 2%, that the call runs on.
-        let (mut low, mut high) = (0, limit);
+        // The least fuel, to 2%, that the call runs on. The search goes past
+        // the limit, to say by how much a call misses it.
+        let (mut low, mut high) = (0, limit * 16);
         while high - low > high / 50 {
             let mid = low + (high - low) / 2;
             // Loading describes the functions under the same limit.
@@ -927,7 +929,14 @@ fn the_stocks_pack_leaves_fuel_over() {
                 low = mid;
             }
         }
-        println!("{name}: {:.1} of {} million", high as f64 / 1e6, limit / 1_000_000);
-        assert!(high < limit / 2, "{name} needs {high} of {limit}");
+        println!(
+            "{name}: {:.1} of {} million",
+            high as f64 / 1e6,
+            limit / 1_000_000
+        );
+        if high >= limit / 2 {
+            over.push(name);
+        }
     }
+    assert!(over.is_empty(), "over half the limit: {over:?}");
 }

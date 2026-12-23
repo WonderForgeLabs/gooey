@@ -187,12 +187,23 @@ func (b *Buffer) Restore(x, y int, c Cell) { b.store(y*b.W+x, c) }
 func (b *Buffer) HealSeam(x, y int) { b.healSeam(x, y) }
 
 // store is every write to Cells but a seam's repair: it stamps the cell.
+//
+// A control character has no glyph, and the flusher sends a cell's text as
+// it is: a carriage return in a file from Windows moved the cursor, and an
+// escape in a web answer reached the terminal as a command. So no cell
+// holds one. It is a blank here, whatever wrote it.
 func (b *Buffer) store(i int, c Cell) {
+	if isControl(c.Rune) {
+		c.Rune, c.Cluster = ' ', ""
+	}
 	b.Cells[i] = c
 	if b.written != nil {
 		b.written[i] = b.tick
 	}
 }
+
+// isControl reports whether r is a C0 or C1 control character or DEL.
+func isControl(r rune) bool { return r >= 0 && r < 0x20 || r >= 0x7f && r < 0xa0 }
 
 // blend is c as it lands on cell i. A translucent background tints what is
 // under it, and a blank with one is glass: the glyph beneath stays, tinted
