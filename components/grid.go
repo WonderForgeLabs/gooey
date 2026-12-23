@@ -95,6 +95,13 @@ func cellOf(w gooey.Component, nRows, nCols int) (r, c, rs, cs int) {
 	return
 }
 
+// Cell is the cell child occupies: its Grid.Row, Grid.Col, Grid.RowSpan
+// and Grid.ColSpan, clamped into the grid's tracks the way layout clamps
+// them. A span is at least 1.
+func (g *Grid) Cell(child gooey.Component) (row, col, rowSpan, colSpan int) {
+	return cellOf(child, len(g.rows()), len(g.cols()))
+}
+
 // Measure measures every child once (caching its desired size — star-
 // track children need this too, both for alignment and for nested
 // grids to compute their own tracks), then sizes Auto tracks to the

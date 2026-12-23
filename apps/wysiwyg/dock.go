@@ -70,12 +70,11 @@ package main
 //
 // # The one sharp edge: gooey.Hidden on a CONTAINER hides only its chrome
 //
-// composer.go's build gives a hidden container the `covered` treatment —
-// it fills its own bounds and the z-ordered pass repaints its subtree
-// ABOVE it. That is correct for an overlay and wrong for a pane: a
-// hidden pane whose children are still Visible paints its children over
-// its own erasure, so the pane "vanishes" and its contents stay on
-// screen.
+// Hidden is one node's property. A hidden container writes no cells of
+// its own, and composer.go's visibility sweep erases its old rect on
+// the frame it turns Hidden. But each child is its own paint node, so a
+// hidden pane whose children are still Visible keeps painting them:
+// the pane "vanishes" and its contents stay on screen.
 //
 // So hiding a pane is TWO facts, not one, and the pane owns both: its own
 // Visibility goes Hidden (the framework's erase-and-restore sweep runs,

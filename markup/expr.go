@@ -39,6 +39,33 @@ type handlerExpr struct {
 // expression, so callers can pick this path over the value-binding one.
 func isHandlerExpr(attr string) bool { return handlerExprRe.MatchString(attr) }
 
+// IsHandlerExpr reports whether attr is a whole handler expression,
+// {{ns:Func …}}. Context.Command asks this before anything else, so an
+// event attribute that passes it resolves through a namespace.
+func IsHandlerExpr(attr string) bool { return isHandlerExpr(attr) }
+
+// ExpressionPrefixes returns the namespace prefix of each {{ns:Func …}}
+// expression in s, in order: a whole handler expression, and each
+// value-namespace call that s holds as interpolated text. A prefix can
+// repeat. Text that the scanner cannot split adds no call; building it
+// as text fails with the scanner's error.
+func ExpressionPrefixes(s string) []string {
+	var out []string
+	if m := handlerExprRe.FindStringSubmatch(s); m != nil {
+		out = append(out, m[1])
+	}
+	segs, err := scanBindings(s)
+	if err != nil {
+		return out
+	}
+	for _, sg := range segs {
+		if sg.kind == segCall {
+			out = append(out, sg.call.Prefix)
+		}
+	}
+	return out
+}
+
 func parseHandlerExpr(attr string) (*handlerExpr, error) {
 	m := handlerExprRe.FindStringSubmatch(attr)
 	if m == nil {
