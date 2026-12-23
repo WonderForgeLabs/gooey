@@ -233,6 +233,27 @@ type HoverWatcher interface {
 	Interrupted()
 }
 
+// InputStateWatcher is told, on the UI goroutine, every time focus moves
+// or the pointer reaches a new cell — the two pieces of input state that
+// a component OUTSIDE the focused chain and under no hit can still need
+// to follow. It reads them itself (Focused, PreviouslyFocused, Pointer):
+// the notification carries nothing, so it cannot disagree with them.
+//
+// ToastHost is the customer: a toast's timer pauses while the pointer is
+// on it or focus is inside it, and neither question can be answered from
+// the seams that already exist. A toast is PointerSparse, so the pointer
+// over its empty area hits whatever is beneath it and HoverWatcher never
+// sees it enter; and focus moves through a dozen paths — tab, a click, a
+// SetFocus from an app — none of which passes through the toast.
+//
+// Registered by the input-tree walk on COMPONENTS, not attachments, and
+// regardless of what a frozen ancestor withholds: like FocusHost wiring
+// it is a notification to the component, not a route to it, so there is
+// nothing for freezing to close. It is called from inside SetFocus, so
+// a watcher that moves focus itself is re-entered and must be
+// idempotent.
+type InputStateWatcher interface{ InputStateChanged() }
+
 // hoverWatch pairs a watcher with the host it was attached to, plus the
 // edge-detection state that turns per-event containment into
 // enter/leave notifications.
@@ -272,6 +293,7 @@ type FocusManager struct {
 	bindings  map[Component][]*KeyBinding
 	watchers  []*hoverWatch
 	mnemonics []Component // MnemonicHandlers in tree order
+	stateWs   []InputStateWatcher
 	cur       int
 	prev      Component // what held focus before the last real move
 
@@ -375,6 +397,7 @@ func (m *FocusManager) Resync() {
 	m.bindings = map[Component][]*KeyBinding{}
 	m.watchers = clearToCap(m.watchers)
 	m.mnemonics = clearToCap(m.mnemonics)
+	m.stateWs = clearToCap(m.stateWs)
 	m.walk(m.root, nil, AllowAll)
 	clear(m.order[len(m.order):cap(m.order)])
 	for _, hw := range m.watchers {
@@ -512,6 +535,9 @@ func (m *FocusManager) walk(w, parent Component, allow Allow) {
 	if h, ok := w.(FocusHost); ok {
 		h.SetFocusManager(m)
 	}
+	if sw, ok := w.(InputStateWatcher); ok {
+		m.stateWs = append(m.stateWs, sw)
+	}
 	// A mnemonic is the one route into a frozen subtree that freezing
 	// FOCUS does not already close, and the contrast with the KeyBinding
 	// skip below is worth stating: a scoped binding only fires while the
@@ -644,6 +670,13 @@ func (m *FocusManager) within(root, w Component) bool {
 	return false
 }
 
+// Within reports whether w is root or lives under it in this input tree.
+// It is the question a component outside the focused chain asks to learn
+// whether focus is inside something it owns — ToastHost asks it of each
+// toast to pause the toast's timer — and it answers from the parent links
+// the walk already recorded, so asking it walks no ChildComponents.
+func (m *FocusManager) Within(root, w Component) bool { return m.within(root, w) }
+
 // Root is the component this input tree was built over. Exposed for the
 // pieces of the framework that hang off the tree without being able to
 // see it — an AdornmentLayer checking that an anchor is still reachable,
@@ -703,6 +736,13 @@ func (m *FocusManager) SetFocus(w Component) bool {
 	return false
 }
 
+// ClearFocus leaves nothing focused, so a key starts at the root and tab
+// starts at the first focus stop. It is for a component that has to give
+// focus up when there is nowhere better for it to go; SetFocus is the
+// usual answer. A Resync that finds nothing focused picks the first stop
+// again.
+func (m *FocusManager) ClearFocus() { m.focusIndex(-1) }
+
 func (m *FocusManager) focusIndex(i int) {
 	if i == m.cur {
 		return
@@ -717,6 +757,16 @@ func (m *FocusManager) focusIndex(i int) {
 	if now, ok := m.Focused().(FocusTarget); ok {
 		now.SetFocused(true)
 	}
+	m.inputStateChanged()
+}
+
+// inputStateChanged tells every InputStateWatcher that focus or the
+// pointer moved. Indexed rather than ranged so a watcher that moves focus
+// itself — and so re-enters here — reads the live slice.
+func (m *FocusManager) inputStateChanged() {
+	for i := 0; i < len(m.stateWs); i++ {
+		m.stateWs[i].InputStateChanged()
+	}
 }
 
 // FocusNext and FocusPrev move focus in tree order, wrapping, skipping
@@ -729,8 +779,12 @@ func (m *FocusManager) move(d int) {
 	if n == 0 {
 		return
 	}
+	from := m.cur
+	if from < 0 && d < 0 {
+		from = 0 // nothing is focused: backwards starts at the last stop
+	}
 	for i := 1; i <= n; i++ {
-		next := ((m.cur+d*i)%n + n) % n
+		next := ((from+d*i)%n + n) % n
 		if m.reachable(m.order[next]) {
 			m.focusIndex(next)
 			return

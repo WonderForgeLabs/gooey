@@ -96,7 +96,9 @@ jobs:
     # exceeds the cap: the container is OOM-killed, so the step records a null
     # conclusion with no logs retained and merge-gate then fails CLOSED on a
     # review that never posted — a red required check with nothing to fix.
-    runs-on: forge-runners-default-vsphere
+    # Set by runs_on in this repo's config in forge. Any reason given
+    # above for another runner is about forge's own runs.
+    runs-on: ubuntu-latest
     # Job-level ceiling above the review step's own 30-minute timeout. A step
     # timeout is enforced by the runner, so a LOST runner (the null-conclusion,
     # no-logs failure above) enforces nothing and the required check would sit
@@ -202,7 +204,7 @@ jobs:
         # put the previous review back over that placeholder too, and
         # merge-gate fails closed on "review did not complete".
         timeout-minutes: 30
-        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296 (agent SDK ^0.3.337)
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         env:
           CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1"
         with:
@@ -815,7 +817,9 @@ jobs:
     # Runs claude-code-action (the classification agent), so it belongs on
     # default-vsphere for the same reason as pr-review above — see that job's
     # note. #3030 swept both onto the 2Gi small pool as 'script-shaped'.
-    runs-on: forge-runners-default-vsphere
+    # Set by runs_on in this repo's config in forge. Any reason given
+    # above for another runner is about forge's own runs.
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       # write (not read): the Enforce merge gate step calls `gh pr ready` /
@@ -921,7 +925,7 @@ jobs:
         if: >-
           !cancelled() && steps.ctx.outputs.force_pass != 'true' && github.actor != 'dependabot[bot]' &&
           !(steps.ctx.outputs.mode == 'recheck' && github.event.action == 'labeled')
-        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296 (agent SDK ^0.3.337)
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # allowed_bots must match pr-review's list (dependabot[bot] intentionally
@@ -1071,7 +1075,7 @@ jobs:
         # a real verdict, a genuine evaluator failure, a skip — is left alone, so
         # this can never turn a fail-closed into a second chance at passing.
         if: ${{ !cancelled() && steps.gate_triage.outputs.retry == 'true' }}
-        uses: anthropics/claude-code-action@d305b0f28abc435c6c13fb5a49abec683fbfc74f # v1.0.296 (agent SDK ^0.3.337)
+        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           # allowed_bots must match pr-review's list (dependabot[bot] intentionally
@@ -1417,7 +1421,9 @@ jobs:
     # this job is a single `gh` label-removal call with no agent, no Node and no
     # build toolchain — exactly the script-shaped workload #3030 sized that pool
     # for. Nothing here can approach the 2Gi cap.
-    runs-on: forge-runners-small-vsphere
+    # Set by runs_on in this repo's config in forge. Any reason given
+    # above for another runner is about forge's own runs.
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       pull-requests: write
