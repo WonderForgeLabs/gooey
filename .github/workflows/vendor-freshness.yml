@@ -130,8 +130,10 @@ jobs:
           # WHICH Go produced these bytes is part of the answer, not trivia:
           # vendor/modules.txt's format has changed across Go releases, so a
           # Go upgrade is a plausible cause of a red guard on a tree nobody
-          # touched. vendor-autofix.yml takes the same Go from go.work, so what
-          # it commits passes here. Raised in review of #452.
+          # touched. vendor-autofix.yml uses the Go main's go.work names. This
+          # job reads the merge of the PR into main, so the two agree unless
+          # the PR changes go.work or main moved since autofix ran.
+          # Raised in review of #452.
           go env GOVERSION
           go work vendor
 
