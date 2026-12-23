@@ -14,6 +14,11 @@ using System.Runtime.InteropServices;
 public static class Win {
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+  [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
+  [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint flags, int x, int y, uint data, IntPtr extra);
 }
 '@
 New-Item -ItemType Directory -Force $Evidence | Out-Null
@@ -51,13 +56,26 @@ try { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null; Start-Sl
 catch { Say "the desktop keeps its size: $_" }
 
 $p = Start-Process $exe -PassThru -ArgumentList '--engine', 'web', "`"$Kit\stocks.gooey`""
-for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Seconds 1; $p.Refresh() }
-$h = $p.MainWindowHandle
-if ($h -eq 0) { Say 'FAIL  no window'; Shot 'stocks-desktop'; exit 1 }
+# The window by its title: gooey's main window is the console it started in.
+$h = [IntPtr]::Zero
+for ($i = 0; $i -lt 60 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $h = [Win]::FindWindow([NullString]::Value, 'stocks.gooey') }
+if ($h -eq [IntPtr]::Zero) { Say 'FAIL  no window'; Shot 'stocks-desktop'; exit 1 }
 [void](Wait-Text $h 'Get prices' 30)
+# The consoles behind it out of the way, and the page's window back.
+(New-Object -ComObject Shell.Application).MinimizeAll()
+Start-Sleep -Seconds 2
+[void][Win]::ShowWindow($h, 9)
 [void][Win]::SetForegroundWindow($h)
-Start-Sleep -Seconds 1
-[System.Windows.Forms.SendKeys]::SendWait('{ENTER}') # Get prices has the focus
+Start-Sleep -Seconds 2
+# One mouse click in the middle of Get prices.
+$r = New-Object Win+RECT
+[void][Win]::GetWindowRect($h, [ref]$r)
+Say "the window is $($r.R - $r.L) x $($r.B - $r.T) at $($r.L), $($r.T)"
+[void][Win]::SetCursorPos($r.L + 65, $r.T + 76)
+Start-Sleep -Milliseconds 300
+[Win]::mouse_event(2, 0, 0, 0, [IntPtr]::Zero)
+Start-Sleep -Milliseconds 80
+[Win]::mouse_event(4, 0, 0, 0, [IntPtr]::Zero)
 $t = Wait-Text $h 'Prices from' 30
 $ok = $t -match 'Prices from'
 Say "$(if ($ok) { 'PASS' } else { 'FAIL' })  live prices: $t"
