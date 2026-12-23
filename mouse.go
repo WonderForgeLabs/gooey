@@ -508,8 +508,9 @@ func hitTest(w Component, x, y, depth int, parentOverlay bool, parentRank int, s
 	// Raised in review of #478.
 	//
 	// "RENDERS NO CONTENT", NOT "PAINTS NOTHING" (retired wording),
-	// because a hidden CONTAINER still fills its bounds. A hidden LEAF did write its
-	// cells as well, until #508: Composer.build pre-cleared every
+	// because a hidden CONTAINER's Visible children still paint. The
+	// hidden node itself did write cells, until #508 for a leaf and
+	// #591 for a container's fill: Composer.build pre-cleared every
 	// LEAF's bounds before any paintable test and marked the node
 	// covered, so a hidden leaf wrote its rect LAST. Measured on #458's
 	// branch, same fixture, reading the cells rather than the hit:
@@ -530,8 +531,8 @@ func hitTest(w Component, x, y, depth int, parentOverlay bool, parentRank int, s
 	// THE NODE, NOT THE SUBTREE, and that difference is the whole reason
 	// this is not the Collapsed check thirty lines up. Collapsed is out
 	// of layout and takes its children with it. Hidden is one node's
-	// property: a hidden CONTAINER still has its children painted over
-	// its own erasure — apps/wysiwyg/dock.go's "one sharp edge"
+	// property: a hidden CONTAINER's Visible children still paint
+	// where its chrome used to be — apps/wysiwyg/dock.go's "one sharp edge"
 	// paragraph is about exactly that — so a Visible child of a Hidden
 	// parent is on screen and must stay hittable. Skipping the subtree
 	// here would take it out of input while it is still under the
