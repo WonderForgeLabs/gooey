@@ -337,9 +337,9 @@ func closedTtyAttempt(t *testing.T) attemptOutcome {
 		// This one matters most: closedTtyAttempt is the only place in
 		// the tree that tears a Screen down with a HELD MARKER PREFIX
 		// still in pend, which is exactly the drain(drainFinal)
-		// chunks-closed path this PR changes. term/lifecycle_test.go
-		// reads DecoderLeaked four times and never in that shape. Raised
-		// in review of #445.
+		// chunks-closed path this PR changes. The lifecycle
+		// tests read DecoderLeaked too, but never in that shape. Raised in
+		// review of #445.
 		if s.DecoderLeaked() {
 			t.Errorf("the decoder was still reading the tty %v after Restore "+
 				"returned, with a paste-marker prefix held in pend — the close "+

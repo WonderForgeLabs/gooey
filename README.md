@@ -259,7 +259,7 @@ Dispatcher (`Post` from anywhere, `Drain` on the loop).
 ## Architecture decisions, one line each
 
 - **Not N renderers — one cell renderer plus N graphics protocols**, on separate planes the terminal composites; halfblock is the universal cell-plane fallback: [the two rendering planes](docs/architecture.md#the-two-rendering-planes)
-- **Capability detection is a handshake, not config** — Kitty query + XTWINOPS + DA1, preference kitty > sixel > iterm2 > halfblock: [detection](docs/architecture.md#capability-detection-is-a-handshake-not-config)
+- **Capability detection is a handshake, not config** — a burst of queries that ends in DA1, preference kitty > sixel > iterm2 > halfblock, and no sixel inside tmux: [detection](docs/architecture.md#capability-detection-is-a-handshake-not-config)
 - **Properties are lazy, not eager** — a set marks dirty and computes nothing; evaluation records its own dependencies, so conditional reads watch only the taken branch: [the property system](docs/architecture.md#the-property-system)
 - **"AffectsRender" is discovered, not declared** — each component's paint is a computed node, so whatever it reads is its damage set: [the Composer](docs/architecture.md#the-composer)
 - **The flush diffs cells, not paint nodes** — components overpaint each other and a chrome-only container pre-clears nothing, so only a buffer comparison is trustworthy; damage counts decide the byte total, never the correctness. An idle frame writes zero bytes, a keystroke writes about thirty: [damage reaches the wire](docs/architecture.md#damage-reaches-the-wire-renderflusher)
