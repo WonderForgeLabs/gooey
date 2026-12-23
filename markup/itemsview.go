@@ -61,6 +61,112 @@ func buildItemsView(e Element, ctx *Context) (gooey.Component, error) {
 		return nil, fmt.Errorf("markup: <ItemsView> takes no visual children; its rows come from <ItemsView.ItemTemplate>")
 	}
 
+	factory := templateFactory(row, ctx)
+
+	key, err := litString(e, "Key")
+	if err != nil {
+		return nil, err
+	}
+	v := &components.ItemsView{
+		Items:    items,
+		Key:      key,
+		Template: func(values map[string]any) (gooey.Component, error) { return factory(values, nil) },
+		// The house highlight steps aside for a template that names the
+		// reserved value: mentioning _selected is how a template says it
+		// is drawing selection itself.
+		Highlight: !mentions(row, components.SelectedKey),
+	}
+	if suppliedAttr(e, "Selected") {
+		if v.Selected, err = Bound[int](e, ctx, "Selected"); err != nil {
+			return nil, err
+		}
+	}
+	if v.Activate, err = ctx.InvokeCommand(e.Attrs["Activate"]); err != nil {
+		return nil, fmt.Errorf("markup: <ItemsView Activate=%q>: %w", e.Attrs["Activate"], err)
+	}
+	if v.SelectionChanged, err = ctx.Command(e.Attrs["SelectionChanged"]); err != nil {
+		return nil, fmt.Errorf("markup: <ItemsView SelectionChanged=%q>: %w", e.Attrs["SelectionChanged"], err)
+	}
+	// Focusable is XAML's spelling; the Go field is the zero-defaulted
+	// inverse. Only the two boolean words are accepted — a typo here
+	// would otherwise silently leave the view in the tab order.
+	//
+	// Through litBool since review of #470, which is the same two words
+	// and one more agreement: this accepted Focusable="" as true while
+	// every other literal bool in the vocabulary now refuses an empty
+	// value. It was written before that helper existed, and the hand-rolled
+	// switch is exactly how one attribute comes to answer differently from
+	// its siblings.
+	focusable, err := litBool(e, "Focusable")
+	if err != nil {
+		return nil, err
+	}
+	if _, ok := e.Attrs["Focusable"]; ok {
+		v.NoFocus = !focusable
+	}
+	if err := attachAll(e, v, attach); err != nil {
+		return nil, err
+	}
+	// One throwaway row against the first item, so a template binding
+	// that does not resolve fails the LOAD like every other binding here.
+	// An empty collection has nothing to check against; those errors
+	// surface at first realization and are painted into the view.
+	if err := v.Validate(); err != nil {
+		// ALREADY ATTRIBUTED, and unwrapped once rather than sixty-four
+		// times. The depth refusal is raised at the INNERMOST seam and
+		// passes back out through every enclosing template, so wrapping
+		// it here put "markup: <ItemsView.ItemTemplate>: " in front of
+		// it once per level — a message whose first usable word is 2KB
+		// in. attributedErr does the same job for the control path,
+		// which is why "control node.gooey" appears once. Raised in
+		// review of #490.
+		if errors.Is(err, errTemplateTooDeep) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("markup: <ItemsView.ItemTemplate>: %w", err)
+	}
+	return v, nil
+}
+
+// mentions reports whether name appears anywhere in an element subtree —
+// in an attribute value, in text content, or in a property element. It is
+// a textual test on purpose: the question is whether the template AUTHOR
+// referred to a reserved value, and at this point the bindings inside it
+// have not been resolved against anything.
+func mentions(e Element, name string) bool {
+	if strings.Contains(e.Text, name) {
+		return true
+	}
+	for _, v := range e.Attrs {
+		if strings.Contains(v, name) {
+			return true
+		}
+	}
+	for _, p := range e.Props {
+		if mentions(p, name) {
+			return true
+		}
+	}
+	for _, c := range e.Children {
+		if mentions(c, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// templateFactory captures a template's single child and returns the
+// function that builds one instance of it per call, against a Context
+// whose Values are the instance's own: the item for an
+// <ItemsView.ItemTemplate> row, the toast for a <ToastHost.ToastTemplate>.
+// It is buildItemsView's row machinery, lifted out unchanged so a toast
+// template gets the same partition — rowPartition in
+// boundaryfields_test.go — rather than a second one.
+//
+// wrap is the command wrapper the instance's Context carries
+// (Context.wrapCommand); nil inherits the one ctx had when the template
+// was captured.
+func templateFactory(row Element, ctx *Context) func(values map[string]any, wrap func(gooey.Action) gooey.Action) (gooey.Component, error) {
 	// The namespace table is captured HERE, at build time, for the same
 	// reason Build saves and restores it: a row is instantiated long
 	// after this document finished loading, and a handler expression
@@ -153,7 +259,15 @@ func buildItemsView(e Element, ctx *Context) (gooey.Component, error) {
 	// down without running Screen.Restore and leaves the terminal in
 	// raw mode. A local costs nothing. Raised in review of #490.
 	rowDepth := ctx.rowDepth
-	factory := func(values map[string]any) (gooey.Component, error) {
+	// AND THE TOAST'S COMMAND WRAPPER, captured like the rest. A row of
+	// a list inside a <ToastHost.ToastTemplate> is still inside the
+	// toast, so its commands dismiss the toast too; see
+	// Context.wrapCommand.
+	outerWrap := ctx.wrapCommand
+	return func(values map[string]any, wrap func(gooey.Action) gooey.Action) (gooey.Component, error) {
+		if wrap == nil {
+			wrap = outerWrap
+		}
 		// THE ROW SEAM IS COUNTED, not judged by identity. See
 		// MaxTemplateDepth for why a recursive template is a legitimate
 		// shape and the control cycle check is the wrong instrument for
@@ -357,6 +471,10 @@ func buildItemsView(e Element, ctx *Context) (gooey.Component, error) {
 			// <FileWatcher Paths> read the same seam. Raised in review of
 			// #490.
 			fsys: docFS,
+			// The toast's wrapper when this factory is a toast template,
+			// the enclosing toast's when it is a list inside one, nil
+			// otherwise. See Context.wrapCommand.
+			wrapCommand: wrap,
 		}
 		w, err := build(row, item)
 		if err != nil {
@@ -383,95 +501,4 @@ func buildItemsView(e Element, ctx *Context) (gooey.Component, error) {
 		}
 		return w, nil
 	}
-
-	key, err := litString(e, "Key")
-	if err != nil {
-		return nil, err
-	}
-	v := &components.ItemsView{
-		Items:    items,
-		Key:      key,
-		Template: factory,
-		// The house highlight steps aside for a template that names the
-		// reserved value: mentioning _selected is how a template says it
-		// is drawing selection itself.
-		Highlight: !mentions(row, components.SelectedKey),
-	}
-	if suppliedAttr(e, "Selected") {
-		if v.Selected, err = Bound[int](e, ctx, "Selected"); err != nil {
-			return nil, err
-		}
-	}
-	if v.Activate, err = ctx.Command(e.Attrs["Activate"]); err != nil {
-		return nil, fmt.Errorf("markup: <ItemsView Activate=%q>: %w", e.Attrs["Activate"], err)
-	}
-	if v.SelectionChanged, err = ctx.Command(e.Attrs["SelectionChanged"]); err != nil {
-		return nil, fmt.Errorf("markup: <ItemsView SelectionChanged=%q>: %w", e.Attrs["SelectionChanged"], err)
-	}
-	// Focusable is XAML's spelling; the Go field is the zero-defaulted
-	// inverse. Only the two boolean words are accepted — a typo here
-	// would otherwise silently leave the view in the tab order.
-	//
-	// Through litBool since review of #470, which is the same two words
-	// and one more agreement: this accepted Focusable="" as true while
-	// every other literal bool in the vocabulary now refuses an empty
-	// value. It was written before that helper existed, and the hand-rolled
-	// switch is exactly how one attribute comes to answer differently from
-	// its siblings.
-	focusable, err := litBool(e, "Focusable")
-	if err != nil {
-		return nil, err
-	}
-	if _, ok := e.Attrs["Focusable"]; ok {
-		v.NoFocus = !focusable
-	}
-	if err := attachAll(e, v, attach); err != nil {
-		return nil, err
-	}
-	// One throwaway row against the first item, so a template binding
-	// that does not resolve fails the LOAD like every other binding here.
-	// An empty collection has nothing to check against; those errors
-	// surface at first realization and are painted into the view.
-	if err := v.Validate(); err != nil {
-		// ALREADY ATTRIBUTED, and unwrapped once rather than sixty-four
-		// times. The depth refusal is raised at the INNERMOST seam and
-		// passes back out through every enclosing template, so wrapping
-		// it here put "markup: <ItemsView.ItemTemplate>: " in front of
-		// it once per level — a message whose first usable word is 2KB
-		// in. attributedErr does the same job for the control path,
-		// which is why "control node.gooey" appears once. Raised in
-		// review of #490.
-		if errors.Is(err, errTemplateTooDeep) {
-			return nil, err
-		}
-		return nil, fmt.Errorf("markup: <ItemsView.ItemTemplate>: %w", err)
-	}
-	return v, nil
-}
-
-// mentions reports whether name appears anywhere in an element subtree —
-// in an attribute value, in text content, or in a property element. It is
-// a textual test on purpose: the question is whether the template AUTHOR
-// referred to a reserved value, and at this point the bindings inside it
-// have not been resolved against anything.
-func mentions(e Element, name string) bool {
-	if strings.Contains(e.Text, name) {
-		return true
-	}
-	for _, v := range e.Attrs {
-		if strings.Contains(v, name) {
-			return true
-		}
-	}
-	for _, p := range e.Props {
-		if mentions(p, name) {
-			return true
-		}
-	}
-	for _, c := range e.Children {
-		if mentions(c, name) {
-			return true
-		}
-	}
-	return false
 }

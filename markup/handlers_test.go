@@ -559,3 +559,28 @@ func TestContextProviderIsInheritedByAControl(t *testing.T) {
 		t.Fatalf("provider built %d commands inside the control, want 1", len(r.calls))
 	}
 }
+
+func TestExpressionHelpersMatchTheBuilders(t *testing.T) {
+	for s, want := range map[string]bool{"{{.Logo}}": true, "a {{ .Logo }} b": true, "{{ x }}": false, "logo.png": false} {
+		if got := IsBinding(s); got != want {
+			t.Errorf("IsBinding(%q) = %v, want %v", s, got, want)
+		}
+	}
+	if !IsHandlerExpr("{{net:Get .Url | into .Body}}") || IsHandlerExpr("{{.Save}}") || IsHandlerExpr("Save") {
+		t.Error("IsHandlerExpr disagrees with the handler grammar")
+	}
+	for s, want := range map[string]string{
+		"{{net:Get .Url | into .Body}}":             "net,net",
+		"a {{env:Get `HOME`}} {{.X}} {{str:Up .S}}": "env,str",
+		"{{.X}} plain":     "",
+		"{{env:Get `HOME`": "",
+	} {
+		if got := strings.Join(ExpressionPrefixes(s), ","); got != want {
+			t.Errorf("ExpressionPrefixes(%q) = %q, want %q", s, got, want)
+		}
+	}
+	ns, err := Namespaces([]byte(`<Gooey xmlns:a="urn:a"><VStack xmlns:b="urn:b"/></Gooey>`))
+	if err != nil || len(ns) != 2 || ns["a"] != "urn:a" || ns["b"] != "urn:b" {
+		t.Fatalf("Namespaces = %v, %v", ns, err)
+	}
+}
