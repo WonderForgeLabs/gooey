@@ -104,6 +104,8 @@ Say "$($os.Caption) $($os.Version)"
 Say "gooey.exe sha256 $((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()), $((Get-Item $exe).Length) bytes, signature: $((Get-AuthenticodeSignature $exe).Status)"
 $wv = Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue
 Say "WebView2 runtime: $(if ($wv) { $wv.pv } else { 'not found in the registry' })"
+$cb = Get-AuthenticodeSignature "$env:SystemRoot\System32\combase.dll"
+Say "combase.dll in System32: $($cb.Status), $($cb.SignerCertificate.Subject)"
 $ErrorActionPreference = 'Continue'
 Say "gooey --version: $(& $exe --version)"
 & $exe --check $doc

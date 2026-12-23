@@ -99,6 +99,11 @@ jobs:
           name: parts
           path: ${{ runner.temp }}/parts
 
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: hosts/rust
+          cache-on-failure: true
+
       - name: Build gooey.exe
         shell: pwsh
         working-directory: hosts/rust
@@ -132,7 +137,7 @@ jobs:
           name: gooey-windows-x64
           path: ${{ runner.temp }}/gooey
           if-no-files-found: error
-          retention-days: 30
+          retention-days: 7
 
       # Windows PowerShell, not pwsh: it has UI Automation and System.Drawing.
       - name: Register, open a document from Explorer, unregister
@@ -145,7 +150,7 @@ jobs:
           name: evidence
           path: ${{ runner.temp }}/evidence
           if-no-files-found: warn
-          retention-days: 30
+          retention-days: 7
 
   # The pictures and the log, on a branch of their own, so they can be read
   # with git. Only this job may write, and it runs none of the built code.
