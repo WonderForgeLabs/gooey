@@ -1,0 +1,6 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack>
+    <Image Name="logo" Ref="{{.Logo}}" Cols="4" Rows="2"/>
+    <Image Name="none" Ref="{{.Missing}}" Cols="4" Rows="2"/>
+  </VStack>
+</Gooey>

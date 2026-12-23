@@ -1,0 +1,21 @@
+{
+  "diff": {
+    "fromRevision": "3",
+    "ops": [
+      {
+        "fields": {
+          "states": {
+            "invalid": "required"
+          },
+          "value": {
+            "stringValue": ""
+          }
+        },
+        "id": "r/n:who",
+        "op": "OP_KIND_UPDATE"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "4"
+  }
+}

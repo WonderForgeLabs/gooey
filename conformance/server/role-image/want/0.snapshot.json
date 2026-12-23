@@ -1,0 +1,36 @@
+{
+  "node": {
+    "children": [
+      {
+        "id": "r/n:logo",
+        "role": "image",
+        "states": {},
+        "value": {
+          "anyJson": "eyJtZWRpYVR5cGUiOiJpbWFnZS9wbmciLCJuYW1lIjoibG9nby5wbmcifQ=="
+        }
+      },
+      {
+        "id": "r/n:none",
+        "role": "image",
+        "states": {}
+      }
+    ],
+    "hints": {
+      "axis": {
+        "stringValue": "vertical"
+      },
+      "gap": {
+        "intValue": "0"
+      }
+    },
+    "id": "r",
+    "role": "stack",
+    "states": {}
+  },
+  "revision": "1",
+  "surface": {
+    "id": "s1",
+    "kind": "page",
+    "version": "1"
+  }
+}

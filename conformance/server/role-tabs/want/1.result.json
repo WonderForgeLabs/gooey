@@ -1,0 +1,34 @@
+{
+  "diff": {
+    "fromRevision": "1",
+    "ops": [
+      {
+        "fields": {
+          "value": {
+            "intValue": "1"
+          }
+        },
+        "id": "r/n:tabs",
+        "op": "OP_KIND_UPDATE"
+      },
+      {
+        "fields": {
+          "states": {}
+        },
+        "id": "r/n:tabs/0",
+        "op": "OP_KIND_UPDATE"
+      },
+      {
+        "fields": {
+          "states": {
+            "selected": true
+          }
+        },
+        "id": "r/n:tabs/1",
+        "op": "OP_KIND_UPDATE"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "2"
+  }
+}

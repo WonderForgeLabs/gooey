@@ -6,7 +6,7 @@
 
 **Architecture:** The Gooey core runs as a Go WebAssembly component, the *player* (`hosts/player`), built by componentize-go and exporting `wasi:cli/run`. The Rust runner (`hosts/rust/gooey`) embeds it, owns the terminal, preopens the document's directory read-only as `/`, and provides the `gooey:host` imports. The player builds the document with Gooey's built-in namespaces and supplies the page's own `<x:Property>` declarations as its state.
 
-**Tech Stack:** Go 1.27.1 or later for the whole workspace, componentize-go v0.5.4, Rust 1.100.1, wasmtime 52 and wasmtime-wasi 52 (WASI 0.2), crossterm, cargo-zigbuild with Zig for cross builds.
+**Tech Stack:** Go 1.27.5 or later for the workspace (`hosts/player` itself needs 1.27.1, componentize-go's minimum), componentize-go v0.5.4, Rust 1.100.1, wasmtime 52 and wasmtime-wasi 52 (WASI 0.2), crossterm, cargo-zigbuild with Zig for cross builds.
 
 **Spec:** `docs/specs/2026-12-21-gooey-runner-design.md` (PR #651), §4.1–4.4 and §9 step 1; `docs/ADR/001-wasm-core-and-rust-host.md`.
 

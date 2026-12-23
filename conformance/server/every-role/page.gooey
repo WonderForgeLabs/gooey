@@ -1,0 +1,23 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack Gap="1">
+    <Text Name="title">{{.Title}}</Text>
+    <Border Name="group" Title="Details"><HStack><Text>left</Text><Text>right</Text></HStack></Border>
+    <Grid Name="grid" Rows="1*,1*" Cols="1*,1*">
+      <Text Grid.Row="0" Grid.Col="0">a</Text>
+      <Text Grid.Row="1" Grid.Col="1">b</Text>
+    </Grid>
+    <Tabs Name="tabs" Selected="{{.Tab}}">
+      <Tab Header="One"><Text>first</Text></Tab>
+      <Tab Header="Two"><Text>second</Text></Tab>
+    </Tabs>
+    <Checkbox Name="agree" Label="I agree" Checked="{{.Agree}}"/>
+    <Segmented Name="size" Options="S|M|L" Selected="{{.Size}}"/>
+    <TextBox Name="who" Text="{{.Who}}"><Validate Required="true" MinLen="2" Pattern="^[a-z]+$"/></TextBox>
+    <Image Name="logo" Ref="{{.Logo}}" Cols="4" Rows="2"/>
+    <ProgressBar Name="load" Value="{{.Load}}"/>
+    <ItemsView Name="rows" Items="{{.Rows}}" Key="ID" Selected="{{.Row}}">
+      <ItemsView.ItemTemplate><Text>{{.Label}}</Text></ItemsView.ItemTemplate>
+    </ItemsView>
+    <Button Name="go" Content="Approve" Click="{{serve:Command `approve` .Who}}"/>
+  </VStack>
+</Gooey>

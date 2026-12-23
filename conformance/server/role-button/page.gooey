@@ -1,0 +1,6 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack>
+    <TextBox Name="who" Text="{{.Who}}"/>
+    <Button Name="go" Content="Approve" Click="{{serve:Command `approve` .Who}}"/>
+  </VStack>
+</Gooey>

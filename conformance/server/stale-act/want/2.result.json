@@ -1,0 +1,45 @@
+{
+  "stale_snapshot": {
+    "node": {
+      "children": [
+        {
+          "actions": [
+            {
+              "kind": "set",
+              "name": "Checked"
+            }
+          ],
+          "hints": {
+            "switch": {
+              "boolValue": false
+            }
+          },
+          "id": "r/n:show",
+          "name": "More",
+          "role": "check",
+          "states": {},
+          "value": {
+            "boolValue": false
+          }
+        }
+      ],
+      "hints": {
+        "axis": {
+          "stringValue": "vertical"
+        },
+        "gap": {
+          "intValue": "0"
+        }
+      },
+      "id": "r",
+      "role": "stack",
+      "states": {}
+    },
+    "revision": "2",
+    "surface": {
+      "id": "s1",
+      "kind": "page",
+      "version": "1"
+    }
+  }
+}
