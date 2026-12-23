@@ -27,13 +27,13 @@
         </Border>
         <Toggle Checked="{{.Moon}}" Label="show the moon"/>
       </VStack>
-      <Image Src="moon.png" Cols="16" Rows="8" Visibility="{{.Moon}}"/>
+      <Image Src="moon.png" Cols="16" Rows="8" HAlign="Start" VAlign="Start" Visibility="{{.Moon}}"/>
     </HStack>
     <Canvas Width="84" Height="7">
       <VStack Canvas.Left="0"  Canvas.Top="0" Background="#1f4e8c" Width="28" Height="7"/>
       <VStack Canvas.Left="28" Canvas.Top="0" Background="#d9822b" Width="28" Height="7"/>
       <VStack Canvas.Left="56" Canvas.Top="0" Background="#0f6b5c" Width="28" Height="7"/>
-      <Text Canvas.Left="1" Canvas.Top="3" Style="ink">this line lies under three panes of glass, and each lets a different part of it show</Text>
+      <Text Canvas.Left="1" Canvas.Top="3" Style="ink">one line of text runs under three panes of glass, and each hides it more than the last</Text>
       <VStack Canvas.Left="6" Canvas.Top="1" Background="#40ffffff" Width="20" Height="5">
         <Text Style="faint"> #40ffffff</Text>
       </VStack>

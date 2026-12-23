@@ -1,0 +1,375 @@
+// parity.mjs EXE PAGES CONIO EVIDENCE [--old]: opens every page in a console
+// and in the Web window, does the same things to both, and compares what they
+// show after each step: every cell of every row, the color behind every blank,
+// and what each step names must show and must not. Then ctrl+c must end both.
+//
+// --old is for a gooey whose window draws the element tree: it compares the
+// words the two show, not the cells.
+import { execFileSync, spawn } from "node:child_process";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
+
+const [exe, pages, conio, evidence, flag] = process.argv.slice(2);
+const old = flag === "--old";
+const COLS = 124, ROWS = 42;
+mkdirSync(evidence, { recursive: true });
+const log = join(evidence, "log.txt");
+const say = (t) => { console.log(t); appendFileSync(log, t + "\n"); };
+let passed = 0;
+const failed = [];
+const check = (what, ok, more = "") => {
+  if (ok) passed++; else failed.push(what);
+  say(`${ok ? "PASS" : "FAIL"}  ${what}${ok || !more ? "" : "\n" + more}`);
+};
+
+const ENDINGS = ["The ticking does not wait", "says the cat, disappointed", "Your pockets are empty", "purrs like a wound spring",
+  "too dark to see", "The lamp finds the great clock", "The path leads back"];
+const only = (text) => ({ has: [text], lacks: ENDINGS.filter((e) => e !== text) });
+const S = (does, wants = {}) => ({ ...does, ...wants });
+const click = (label) => ({ click: label }), keys = (...k) => ({ keys: k }), type = (t) => ({ type: t });
+
+// What is done to each page. The first entry is the page as it opens.
+const PLANS = {
+  quest: [
+    S({}, { has: [ENDINGS[0]], lacks: [...ENDINGS.slice(1), "brass cat", "dry well"] }),
+    S(click("push the gate"), { has: ["brass cat"], lacks: [...ENDINGS, "dry well"] }),
+    S(click("say 'tick'"), only(ENDINGS[1])),
+    S(click("offer lunch"), only(ENDINGS[2])),
+    S(click("pack a dried fish"), only(ENDINGS[3])),
+    S(click("climb the wall"), { has: ["dry well"], lacks: [...ENDINGS, "brass cat"] }),
+    S(click("climb down"), only(ENDINGS[4])),
+    S(click("pack a lamp"), only(ENDINGS[5])),
+    S(click("walk on"), only(ENDINGS[6])),
+    S(click("your name"), { has: ["Robin"] }),
+    S(keys("end")), S(type("!"), { has: ["Robin! stands"] }),
+  ],
+  pizza: [
+    S({}, { has: ["1 medium, 8 slices", "+ pepperoni", "ready at the counter"], lacks: ["1 small", "1 large", "pan crust", "+ chili", "which street", "just cheese", "a word"] }),
+    S(click("Large"), { has: ["1 large, 12 slices"], lacks: ["1 medium"] }),
+    S(click("Stuffed"), { has: ["stuffed crust"], lacks: ["pan crust"] }),
+    S(click("mushrooms"), { has: ["+ mushrooms"] }),
+    S(click("chili"), { has: ["+ chili"], lacks: ["a word"] }),
+    S(click("pineapple"), { has: ["+ pineapple", "the kitchen would like a word"] }),
+    S(click("Deliver"), { has: ["which street?"], lacks: ["ready at the counter"] }),
+    S(click("street  ")), S(type("5 Elm Row"), { has: ["to 5 Elm Row"], lacks: ["which street?"] }),
+  ],
+  files: [
+    S({}, { has: ["Open", "Find", "press find"], lacks: ["Haiku", "All pages"] }),
+    S(click("Open"), { has: ["Read me", "Haiku", "ctrl+u"], lacks: ["All pages"] }),
+    S(click("Haiku"), { lacks: ["Read me", "pick a file above"] }),
+    S(keys("alt+f"), { has: ["All pages", "All text files"], lacks: ["Haiku"] }),
+    S(keys("down", "enter"), { lacks: ["All pages", "press find"] }),
+    S(keys("ctrl+u"), { has: ["Reads the folder it sits in"] }),
+    S(click("details"), { has: ["readme.txt"] }),
+  ],
+  colors: [
+    S({}, { has: ["Paint a poster", "sky #1f4e8c"] }),
+    S(keys("tab", "right", "right", "right"), { lacks: ["sky #1f4e8c"] }),
+    S(keys("tab", "down", "left"), { lacks: ["sun #d9822b"] }),
+    S(click("show the colour codes")),
+  ],
+  signup: [
+    S({}, { has: ["Not ready yet", "no email yet"], lacks: ["Everything checks out"] }),
+    S(click("name     ")), S(type("Ada")), S(keys("tab")), S(type("ada@example")), S(keys("tab")),
+    S(click("nickname ")), S(type("ada")), S(keys("tab")), S(type("ad"), { has: ["the two nicknames differ"] }),
+    S(type("a"), { lacks: ["the two nicknames differ"] }),
+    S(click("I read the house rules")),
+    S(click("Studio")),
+  ],
+  pictures: [
+    S({}, { has: ["Pictures and see-through colour", "#80d93a6a"], pictures: 3 }),
+    S(click("show the moon"), { pictures: 2 }),
+    S(click("show the moon"), { pictures: 3 }),
+  ],
+  budget: [S({}, { has: ["left over $550.00"] }), S(click("food  $ ")), S(keys("end", "backspace"), { lacks: ["left over $550.00"] })],
+  diner: [S({}, { has: ["TABLE 6", "pancake stack  $11.00"], lacks: ["milkshake       $6.50"] }), S(click("milkshake"), { has: ["milkshake       $6.50"] })],
+  trip: [S({}, { has: ["nights away: 7"] })],
+  secret: [S({}, { has: ["Phhw ph dw qrrq"] })],
+  web: [
+    S({}, { has: ["press fetch"] }),
+    S(click("fetch"), { has: ["module github.com/WonderForgeLabs/gooey"], slow: true }),
+    // Its free tier may be spent for the runner's address: then its answer is a 429.
+    S(click("prices"), { lacks: ["press prices"], some: ['{"bitcoin":{"usd":', "429"], slow: true }),
+    S(click("elsewhere"), { has: ["ERROR: "], lacks: ["press elsewhere"], slow: true }),
+  ],
+  hello: [S({}, { has: ["hello"] })],
+};
+
+// Gestures as a terminal sends them, and as the window's keys.
+const VT = { tab: "\t", "shift+tab": "\x1b[Z", enter: "\r", space: " ", backspace: "\x7f", up: "\x1b[A", down: "\x1b[B", right: "\x1b[C", left: "\x1b[D",
+  home: "\x1b[H", end: "\x1b[F", "shift+home": "\x1b[1;2H", esc: "\x1b" };
+const KEY = { tab: ["Tab", 9], enter: ["Enter", 13], space: [" ", 32], backspace: ["Backspace", 8], up: ["ArrowUp", 38], down: ["ArrowDown", 40],
+  right: ["ArrowRight", 39], left: ["ArrowLeft", 37], home: ["Home", 36], end: ["End", 35], esc: ["Escape", 27] };
+const vt = (g) => {
+  if (VT[g] !== undefined) return VT[g];
+  const m = /^(ctrl|alt)\+([a-z])$/.exec(g);
+  if (!m) throw new Error(`no terminal keys for ${g}`);
+  return m[1] === "ctrl" ? String.fromCharCode(m[2].charCodeAt(0) - 96) : "\x1b" + m[2];
+};
+
+class Console {
+  constructor(page) { this.pid = +this.run("launch", COLS, ROWS, exe, "--engine", "console", page); }
+  run(...a) { return execFileSync(conio, a.map(String), { encoding: "utf8", maxBuffer: 1 << 26 }).replace(/\r/g, ""); }
+  read() {
+    const [size, ...rows] = this.run("read", this.pid).split("\n");
+    const [cols, n, cw, ch] = size.split(" ").map(Number);
+    return { cols, rows: n, cw, ch, lines: rows.slice(0, n) };
+  }
+  send(text) { this.run("send", this.pid, [...Array(text.length).keys()].map((i) => text.charCodeAt(i).toString(16).padStart(4, "0")).join("")); }
+  async keys(g) { this.send(vt(g)); }
+  async type(t) { this.send(t); }
+  async click(x, y) {
+    this.send(`\x1b[<0;${x + 1};${y + 1}M\x1b[<0;${x + 1};${y + 1}m`);
+    this.send("\x1b[<35;1;1M"); // the pointer leaves
+  }
+  shot(file) { this.run("shot", this.pid, file); }
+  alive() { try { process.kill(this.pid, 0); return true; } catch { return false; } }
+  kill() { try { process.kill(this.pid); } catch { /* it ended */ } }
+}
+
+// The Web window, through WebView2's own debugging port.
+class Web {
+  static port = 9333;
+  constructor(page) {
+    this.port = Web.port++;
+    this.err = "";
+    this.child = spawn(exe, ["--engine", "web", page], {
+      env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${this.port}` }, stdio: ["ignore", "ignore", "pipe"] });
+    this.child.stderr.on("data", (d) => { this.err += d; });
+    this.ended = new Promise((r) => this.child.on("exit", (code) => { this.code = code; r(code); }));
+  }
+  async open() {
+    for (let i = 0; ; i++) {
+      try {
+        const list = await (await fetch(`http://127.0.0.1:${this.port}/json`)).json();
+        const t = list.find((p) => p.type === "page" && p.webSocketDebuggerUrl);
+        if (t) { this.ws = new WebSocket(t.webSocketDebuggerUrl); break; }
+      } catch { /* not up yet */ }
+      if (i > 150 || this.code !== undefined) throw new Error(`the window did not open (exit ${this.code}) ${this.err}`);
+      await sleep(200);
+    }
+    this.next = 1;
+    this.waiting = new Map();
+    this.ws.onmessage = (e) => {
+      const m = JSON.parse(e.data);
+      if (m.method === "Runtime.exceptionThrown") say(`  page error: ${JSON.stringify(m.params.exceptionDetails).slice(0, 600)}`);
+      const w = this.waiting.get(m.id);
+      if (w) { this.waiting.delete(m.id); m.error ? w.no(new Error(m.error.message)) : w.ok(m.result); }
+    };
+    await new Promise((ok, no) => { this.ws.onopen = ok; this.ws.onerror = no; });
+    await this.cdp("Runtime.enable");
+  }
+  cdp(method, params = {}) {
+    const id = this.next++;
+    return new Promise((ok, no) => { this.waiting.set(id, { ok, no }); this.ws.send(JSON.stringify({ id, method, params })); });
+  }
+  async eval(js) {
+    const r = await this.cdp("Runtime.evaluate", { expression: js, returnByValue: true });
+    if (r.exceptionDetails) throw new Error(JSON.stringify(r.exceptionDetails).slice(0, 500));
+    return r.result.value;
+  }
+  async fit(cols, rows) {
+    if (old) return;
+    const [cw, ch] = await this.cell();
+    await this.cdp("Emulation.setDeviceMetricsOverride", { width: Math.ceil(cols * cw + 1), height: rows * ch + 1, deviceScaleFactor: 1, mobile: false });
+  }
+  cell() { return this.eval(`(() => { const s = document.querySelector("#screen"), r = document.querySelectorAll(".row"); return s && r.length ? [s.dataset.cw, s.dataset.ch].map(Number) : [0, 0]; })()`); }
+  async read() {
+    if (old) return { lines: (await this.eval("document.body.innerText")).split("\n"), pictures: [] };
+    return this.eval(`(() => {
+      const s = document.querySelector("#screen");
+      if (!s) return { lines: document.body.innerText.split("\\n"), pictures: [], cols: 0, rows: 0 };
+      const cw = +s.dataset.cw, ch = +s.dataset.ch;
+      const cols = Math.round(s.offsetWidth / cw);
+      const lines = [...document.querySelectorAll(".row")].map((row) => {
+        const line = Array(cols).fill(" ");
+        for (const e of row.children) {
+          const x = Math.round(parseFloat(e.style.left) / cw), w = Math.round(parseFloat(e.style.width) / cw), t = [...e.textContent];
+          for (let i = 0; i < w; i++) line[x + i] = t.length === w ? t[i] : i ? "" : e.textContent;
+        }
+        return line.join("");
+      });
+      const pictures = [...document.querySelectorAll("img")].map((i) => ({ x: Math.round(parseFloat(i.style.left) / cw), y: Math.round(parseFloat(i.style.top) / ch),
+        w: Math.round(parseFloat(i.style.width) / cw), h: Math.round(parseFloat(i.style.height) / ch), ok: i.complete && i.naturalWidth > 0 }));
+      return { cols, rows: lines.length, cw, ch, lines, pictures };
+    })()`);
+  }
+  async key(name, code, mods = 0, text) {
+    const p = { key: name, windowsVirtualKeyCode: code, nativeVirtualKeyCode: code, modifiers: mods, ...(text && { text }) };
+    await this.cdp("Input.dispatchKeyEvent", { type: text ? "keyDown" : "rawKeyDown", ...p });
+    await this.cdp("Input.dispatchKeyEvent", { type: "keyUp", ...p, text: undefined });
+  }
+  async keys(g) {
+    const parts = g.split("+"), last = parts.pop();
+    const mods = parts.reduce((m, p) => m | { alt: 1, ctrl: 2, shift: 8 }[p], 0);
+    const [name, code] = KEY[last] ?? [last, last.toUpperCase().charCodeAt(0)];
+    await this.key(name, code, mods);
+  }
+  async type(t) { for (const c of t) await this.key(c, c.toUpperCase().charCodeAt(0), 0, c); }
+  async mouse(px, py) {
+    const at = { x: px, y: py, button: "left", clickCount: 1 };
+    await this.cdp("Input.dispatchMouseEvent", { ...at, type: "mouseMoved", button: "none" });
+    await this.cdp("Input.dispatchMouseEvent", { ...at, type: "mousePressed" });
+    await this.cdp("Input.dispatchMouseEvent", { ...at, type: "mouseReleased" });
+    await this.cdp("Input.dispatchMouseEvent", { x: 2, y: 2, type: "mouseMoved", button: "none" });
+  }
+  async click(x, y, label) {
+    if (old) {
+      const at = await this.eval(`(() => {
+        const want = ${JSON.stringify(label.trim())}, all = [...document.querySelectorAll("#view *")].filter((e) => e.textContent.trim() === want || (e.classList.contains("check") && e.textContent.includes(want)));
+        const e = all.at(-1); if (!e) return null; const r = e.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+      if (!at) return false;
+      await this.mouse(...at);
+      return true;
+    }
+    const [cw, ch] = await this.cell();
+    await this.mouse((x + 0.5) * cw, (y + 0.5) * ch);
+    return true;
+  }
+  async shot(file) {
+    const r = await this.cdp("Page.captureScreenshot", { format: "png" });
+    writeFileSync(file, Buffer.from(r.data, "base64"));
+  }
+  alive() { return this.code === undefined; }
+  kill() { if (this.alive()) this.child.kill(); }
+}
+
+// A glyph a console may keep as something else (outside the plane it stores
+// in one unit) is compared as a mark.
+const plain = (s) => s.replace(/[\u{10000}-\u{10ffff}]/gu, "\u25a1").trimEnd();
+const words = (lines) => new Set(lines.join(" ").match(/[A-Za-z][A-Za-z']{3,}/g) ?? []);
+
+// The first rows where the two differ, cells under a picture left out: the
+// console draws those as blocks.
+function differ(con, web) {
+  const out = [];
+  for (let y = 0; y < Math.max(con.rows, web.rows); y++) {
+    const blot = (line) => {
+      const cells = [...(line ?? "")];
+      for (const p of web.pictures) if (y >= p.y && y < p.y + p.h) for (let x = p.x; x < p.x + p.w; x++) cells[x] = " ";
+      return plain(cells.map((c) => c ?? " ").join(""));
+    };
+    const a = blot(con.lines[y]), b = blot(web.lines[y]);
+    if (a !== b) out.push(`      row ${y}\n        console |${a}|\n        web     |${b}|`);
+  }
+  return out;
+}
+const flat = (r) => r.lines.map((l) => l.trimEnd()).join("\n");
+
+async function settle(con, web, step) {
+  let c, w, diff, wants;
+  for (const end = Date.now() + (step.slow ? 40000 : 9000); ;) {
+    c = con.read();
+    w = await web.read();
+    if (old) {
+      const a = words(c.lines), b = words(w.lines);
+      const missing = [...a].filter((x) => !b.has(x)), extra = [...b].filter((x) => !a.has(x));
+      diff = missing.length || extra.length ? [`      only in the console: ${missing.join(" ") || "-"}`, `      only in the window: ${extra.join(" ") || "-"}`] : [];
+    } else diff = differ(c, w);
+    wants = [];
+    for (const [name, text] of [["console", flat(c)], ["web", flat(w)]]) {
+      for (const h of step.has ?? []) if (!text.includes(h)) wants.push(`      ${name} does not show "${h}"`);
+      if (step.some && !step.some.some((t) => text.includes(t))) wants.push(`      ${name} shows none of ${step.some.join(", ")}`);
+      for (const l of step.lacks ?? []) if (text.includes(l)) wants.push(`      ${name} shows "${l}"`);
+    }
+    if (step.pictures !== undefined && !old && w.pictures.filter((p) => p.ok).length !== step.pictures) wants.push(`      the window shows ${w.pictures.filter((p) => p.ok).length} pictures, not ${step.pictures}`);
+    if (!diff.length && !wants.length || Date.now() > end) return { c, w, diff, wants };
+    await sleep(250);
+  }
+}
+
+// The color behind every blank cell of both pictures.
+function colors(name, c, w) {
+  const read = (engine, r) => execFileSync(conio, ["pixels", join(evidence, `${name}-${engine}.png`), r.cw, r.ch, c.cols, c.rows].map(String), { encoding: "utf8", maxBuffer: 1 << 26 }).replace(/\r/g, "").split("\n");
+  const a = read("console", c), b = read("web", w);
+  let seen = 0;
+  const off = [];
+  for (let y = 0; y < c.rows; y++) {
+    const line = [...w.lines[y]];
+    if (line.length !== c.cols) continue; // a wide glyph moves the count
+    for (let x = 0; x < c.cols; x++) {
+      if (line[x] !== " " || w.pictures.some((p) => x >= p.x && x < p.x + p.w && y >= p.y && y < p.y + p.h)) continue;
+      const at = (r) => [0, 2, 4].map((i) => parseInt(r[y].slice(x * 6 + i, x * 6 + i + 2), 16));
+      const p = at(a), q = at(b);
+      seen++;
+      if (p.some((v, i) => Math.abs(v - q[i]) > 4)) off.push(`(${x},${y}) console ${a[y].slice(x * 6, x * 6 + 6)}, web ${b[y].slice(x * 6, x * 6 + 6)}`);
+    }
+  }
+  return { seen, off };
+}
+
+async function page(name, plan) {
+  const file = join(pages, `${name}.gooey`);
+  const con = new Console(file), web = new Web(file);
+  try {
+    await web.open();
+    if (!old) {
+      for (let i = 0; i < 100 && !(await web.cell())[0]; i++) await sleep(150);
+      for (let i = 0; i < 40 && !con.read().lines.some((l) => l.trim()); i++) await sleep(250);
+      const c = con.read();
+      await web.fit(c.cols, c.rows);
+    } else await sleep(4000);
+    let n = 0;
+    for (const step of plan) {
+      const what = step.click ? `click "${step.click.trim()}"` : step.type ? `type "${step.type}"` : step.keys ? `keys ${step.keys.join(" ")}` : "opens";
+      let did = true;
+      if (step.click) {
+        const { lines } = con.read();
+        const y = lines.findIndex((l) => l.includes(step.click));
+        if (y < 0) { check(`${name}: ${what}: the console shows it`, false); continue; }
+        const x = [...lines[y].slice(0, lines[y].indexOf(step.click))].length + Math.floor(step.click.length / 2);
+        await con.click(x, y);
+        did = await web.click(x, y, step.click);
+      } else if (step.type) { await con.type(step.type); await web.type(step.type); }
+      else for (const k of step.keys ?? []) { await con.keys(k); await web.keys(k); await sleep(60); }
+      const r = await settle(con, web, step);
+      if (!did) r.wants.push(`      the window has nothing to click for "${step.click}"`);
+      const ok = !r.diff.length && !r.wants.length;
+      check(`${name}: ${what}: the window shows what the console shows`, ok, [...r.wants, ...r.diff.slice(0, 6)].join("\n"));
+      if (n === 0 || n === plan.length - 1 || !ok || name === "quest" || name === "files") {
+        const pic = `${name}-${n}`;
+        con.shot(join(evidence, `${pic}-console.png`));
+        await web.shot(join(evidence, `${pic}-web.png`));
+        if (name === "web") say(flat(r.c).split("\n").filter((l) => /ERROR|bitcoin/.test(l)).map((l) => "  " + l).join("\n"));
+        if (!old && (n === 0 || n === plan.length - 1)) {
+          const k = colors(pic, r.c, r.w);
+          check(`${name}: ${what}: the ground is the same color in all ${k.seen} blank cells`, k.seen > 200 && k.off.length === 0, `      ${k.off.length} differ: ${k.off.slice(0, 6).join("; ")}`);
+        }
+      }
+      n++;
+    }
+    await con.keys("ctrl+c");
+    await web.keys("ctrl+c");
+    for (let i = 0; i < 40 && (con.alive() || web.alive()); i++) await sleep(250);
+    check(`${name}: ctrl+c ends it in the console`, !con.alive());
+    check(`${name}: ctrl+c ends it in the window`, !web.alive() && web.code === 0, `      ${web.alive() ? "still open" : `exit ${web.code}`}`);
+  } catch (e) {
+    check(`${name}: runs`, false, `      ${e.stack}`);
+  } finally { con.kill(); web.kill(); }
+}
+
+// ctrl+c with text selected copies it and leaves the window open.
+async function copies() {
+  const web = new Web(join(pages, "signup.gooey"));
+  try {
+    await web.open();
+    await sleep(3000);
+    await web.type("Grace");
+    await web.keys("shift+home");
+    await sleep(500);
+    execFileSync("powershell", ["-NoProfile", "-Command", "Set-Clipboard 'before'"]);
+    await web.keys("ctrl+c");
+    await web.eval(`document.execCommand("copy")`); // a synthetic key runs no browser command of its own
+    await sleep(700);
+    const got = execFileSync("powershell", ["-NoProfile", "-Command", "Get-Clipboard"], { encoding: "utf8" }).trim();
+    check("ctrl+c copies the selected text to the clipboard and leaves the window open", got === "Grace" && web.alive(), `      the clipboard holds "${got}"`);
+  } catch (e) { check("ctrl+c copies", false, `      ${e.stack}`); } finally { web.kill(); }
+}
+
+say(`node ${process.version}, ${exe}`);
+const names = (process.env.PARITY_PAGES ?? "").split(",").filter(Boolean);
+for (const [name, plan] of Object.entries(PLANS)) if (!names.length || names.includes(name)) await page(name, plan);
+if (!names.length || names.includes("signup")) await copies();
+say(failed.length ? `${failed.length} of ${passed + failed.length} checks failed:\n  ${failed.join("\n  ")}` : `every check passed (${passed})`);
+process.exit(failed.length ? 1 : 0);

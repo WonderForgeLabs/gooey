@@ -87,7 +87,7 @@ jobs:
           git diff --exit-code hosts/packs/wit
           kit="$RUNNER_TEMP/parts/kit"
           cp hosts/player/samples/modules/* "$kit/"
-          cp hosts/player/samples/pictures/pictures.gooey "$kit/"
+          cp hosts/player/samples/pictures/pictures.gooey hosts/player/samples/web/web.gooey "$kit/"
           (cd hosts/player && go run ./samples/pictures/gen "$kit")
           while read -r digest file; do
             name=${file%.wasm}
@@ -165,6 +165,9 @@ jobs:
     needs: parts
     runs-on: windows-latest
     timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read # an earlier run's exe, to compare
     env:
       CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
     steps:
@@ -235,6 +238,49 @@ jobs:
         if: ${{ !cancelled() }}
         shell: powershell
         run: .github\scripts\windows-pages.ps1 -Exe "$env:RUNNER_TEMP\gooey\gooey.exe" -Pages hosts\player\samples\more -Evidence "$env:RUNNER_TEMP\evidence\pages"
+
+      # Every page in both engines, driven alike and compared cell by cell
+      # (parity.mjs), with the runner's own Node and C# compiler.
+      - name: Compare every page in the window with the console
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /r:System.Drawing.dll "/out:$env:RUNNER_TEMP\conio.exe" .github\scripts\parity\conio.cs
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $node = (Get-ChildItem C:\hostedtoolcache\windows\node\*\x64\node.exe | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1).FullName
+          $kit = "$env:RUNNER_TEMP\gooey"
+          $server = Start-Process "$kit\gooey-registry.exe" -ArgumentList '-addr', '127.0.0.1:5000', "`"$kit\modules`"" -PassThru -WindowStyle Hidden
+          & $node .github\scripts\parity\parity.mjs "$kit\gooey.exe" $kit "$env:RUNNER_TEMP\conio.exe" "$env:RUNNER_TEMP\evidence\parity"
+          $code = $LASTEXITCODE
+          Stop-Process -Id $server.Id
+          exit $code
+
+      # The same checks on the exe before this work, whose window was wrong:
+      # they must find that, or they check nothing.
+      - name: The same comparison finds the faults of the earlier exe
+        if: ${{ !cancelled() }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PARITY_PAGES: quest,pizza,files
+        run: |
+          $before = "$env:RUNNER_TEMP\before"
+          gh run download 51263615944 --repo $env:GITHUB_REPOSITORY --name gooey-windows-x64 --dir $before
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $node = (Get-ChildItem C:\hostedtoolcache\windows\node\*\x64\node.exe | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1).FullName
+          Get-FileHash "$before\gooey.exe"
+          & $node .github\scripts\parity\parity.mjs "$before\gooey.exe" "$env:RUNNER_TEMP\gooey" "$env:RUNNER_TEMP\conio.exe" "$env:RUNNER_TEMP\evidence\parity-before" --old
+          if (-not $LASTEXITCODE) { Write-Error 'the comparison passes the exe that is known to be wrong'; exit 1 }
+          exit 0
+
+      # Sixel needs a terminal that draws it: Windows Terminal, unpacked.
+      - name: Pictures in Windows Terminal
+        if: ${{ !cancelled() }}
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github\scripts\windows-sixel.ps1 -Kit "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\evidence\sixel"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
