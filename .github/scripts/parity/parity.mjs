@@ -151,12 +151,13 @@ class Console {
 
 // The Web window, through WebView2's own debugging port.
 class Web {
-  static port = 9333;
+  // The runner's scripts run elevated, where WebView2 takes no options from
+  // the environment; the workflow gives this port in its machine policy.
+  port = 9333;
   constructor(page) {
-    this.port = Web.port++;
     this.err = "";
     this.child = spawn(exe, ["--engine", "web", page], {
-      env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${this.port}` }, stdio: ["ignore", "ignore", "pipe"] });
+      stdio: ["ignore", "ignore", "pipe"] });
     this.child.stderr.on("data", (d) => { this.err += d; });
     this.ended = new Promise((r) => this.child.on("exit", (code) => { this.code = code; r(code); }));
   }
@@ -167,7 +168,7 @@ class Web {
         const t = list.find((p) => p.type === "page" && p.webSocketDebuggerUrl);
         if (t) { this.ws = new WebSocket(t.webSocketDebuggerUrl); break; }
       } catch { /* not up yet */ }
-      if (i > 150 || this.code !== undefined) throw new Error(`the window did not open (exit ${this.code}) ${this.err}`);
+      if (i > 100 || this.code !== undefined) throw new Error(`the window did not open (exit ${this.code}) ${this.err}`);
       await sleep(200);
     }
     this.next = 1;
@@ -258,6 +259,15 @@ class Web {
 
 // A glyph a console may keep as something else (outside the plane it stores
 // in one unit) is compared as a mark.
+// A closed window's browser lets go of the port a moment later.
+async function portFree() {
+  for (let i = 0; i < 60; i++) {
+    try { await fetch("http://127.0.0.1:9333/json"); await sleep(250); } catch { return; }
+  }
+  throw new Error("the last window still holds the debugging port");
+}
+let opened = false;
+
 const plain = (s, digits) => { const t = s.replace(/[\u{10000}-\u{10ffff}]/gu, "\u25a1").trimEnd(); return digits ? t.replace(/\d/g, "0") : t; };
 const words = (lines) => new Set(lines.join(" ").match(/[A-Za-z][A-Za-z']{3,}/g) ?? []);
 
@@ -324,9 +334,11 @@ function colors(name, c, w) {
 async function page(name, plan) {
   const file = join(pages, `${name}.gooey`);
   if (name === "stocks-error") writeFileSync(file, readFileSync(join(pages, "stocks.gooey"), "utf8").replace("/api/v3/coins/markets", "/api/v3/no-such-list"));
+  await portFree();
   const con = new Console(file), web = new Web(file);
   try {
     await web.open();
+    opened = true;
     if (!old) {
       for (let i = 0; i < 100 && !(await web.cell())[0]; i++) await sleep(150);
       for (let i = 0; i < 40 && !con.read().lines.some((l) => l.trim()); i++) await sleep(250);
@@ -377,6 +389,7 @@ async function page(name, plan) {
 
 // ctrl+c with text selected copies it and leaves the window open.
 async function copies() {
+  await portFree();
   const web = new Web(join(pages, "signup.gooey"));
   try {
     await web.open();
@@ -395,7 +408,10 @@ async function copies() {
 
 say(`node ${process.version}, ${exe}`);
 const names = (process.env.PARITY_PAGES ?? "").split(",").filter(Boolean);
-for (const [name, plan] of Object.entries(PLANS)) if (!names.length || names.includes(name)) await page(name, plan);
+for (const [name, plan] of Object.entries(PLANS)) if (!names.length || names.includes(name)) {
+  await page(name, plan);
+  if (!opened) { say("no window can be read: the rest is not run"); process.exit(1); }
+}
 if (!names.length || names.includes("signup")) await copies();
 say(failed.length ? `${failed.length} of ${passed + failed.length} checks failed:\n  ${failed.join("\n  ")}` : `every check passed (${passed})`);
 process.exit(failed.length ? 1 : 0);

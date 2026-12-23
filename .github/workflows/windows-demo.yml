@@ -251,6 +251,10 @@ jobs:
           & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /r:System.Drawing.dll "/out:$env:RUNNER_TEMP\conio.exe" .github\scripts\parity\conio.cs
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           $node = (Get-ChildItem C:\hostedtoolcache\windows\node\*\x64\node.exe | Sort-Object { [version]$_.Directory.Parent.Name } | Select-Object -Last 1).FullName
+          # WebView2's debugging port, on this runner only.
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item -Force $policy | Out-Null
+          New-ItemProperty -Force $policy -Name 'gooey.exe' -Value '--remote-debugging-port=9333' | Out-Null
           $kit = "$env:RUNNER_TEMP\gooey"
           $server = Start-Process "$kit\gooey-registry.exe" -ArgumentList '-addr', '127.0.0.1:5000', "`"$kit\modules`"" -PassThru -WindowStyle Hidden
           & $node .github\scripts\parity\parity.mjs "$kit\gooey.exe" $kit "$env:RUNNER_TEMP\conio.exe" "$env:RUNNER_TEMP\evidence\parity"
@@ -276,19 +280,27 @@ jobs:
           if (-not $LASTEXITCODE) { Write-Error 'the comparison passes the exe that is known to be wrong'; exit 1 }
           exit 0
 
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: evidence
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: warn
+          retention-days: 7
+
       # Sixel needs a terminal that draws it: Windows Terminal, unpacked.
       - name: Pictures in Windows Terminal
         if: ${{ !cancelled() }}
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
-        run: .github\scripts\windows-sixel.ps1 -Kit "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\evidence\sixel"
+        run: .github\scripts\windows-sixel.ps1 -Kit "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\sixel\sixel"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
         with:
-          name: evidence
-          path: ${{ runner.temp }}/evidence
+          name: evidence-sixel
+          path: ${{ runner.temp }}/sixel
           if-no-files-found: warn
           retention-days: 7
 
@@ -305,7 +317,8 @@ jobs:
     steps:
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
-          name: evidence
+          pattern: evidence*
+          merge-multiple: true
           path: evidence
       - name: Push to demo/windows-evidence
         env:

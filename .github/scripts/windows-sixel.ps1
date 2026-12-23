@@ -19,7 +19,7 @@ Say "Windows Terminal $($wt.VersionInfo.ProductVersion) $($wt.Directory.Name)"
 New-Item -ItemType File -Force (Join-Path $wt.DirectoryName '.portable') | Out-Null
 $failed = 0
 foreach ($page in 'pictures', 'colors', 'stocks') {
-  Start-Process $wt.FullName -ArgumentList '--maximized', "`"$Kit\gooey.exe`"", '--engine', 'console', "`"$Kit\$page.gooey`""
+  $term = Start-Process $wt.FullName -PassThru -ArgumentList '--maximized', "`"$Kit\gooey.exe`"", '--engine', 'console', "`"$Kit\$page.gooey`""
   Start-Sleep -Seconds 15
   if ($page -eq 'stocks') { # the first button has the focus: Get prices
     [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
@@ -39,7 +39,7 @@ foreach ($page in 'pictures', 'colors', 'stocks') {
   }
   $g.Dispose(); $bmp.Dispose()
   Get-Process gooey -ErrorAction SilentlyContinue | Stop-Process -Force
-  Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Stop-Process -Force
+  Stop-Process -Id $term.Id -Force -ErrorAction SilentlyContinue
   Start-Sleep -Seconds 2
 }
 exit $failed
