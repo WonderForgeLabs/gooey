@@ -29,7 +29,8 @@ name: Vendor autofix
 #     PR would have `go` download that toolchain and re-exec itself under it —
 #     PR-controlled code running under a writable token, through a door with
 #     nothing to do with vendoring. Raised in review of #452, where the claim
-#     above was stated as absolute and was not.
+#     above was stated as absolute and was not. For the same reason the Go it
+#     installs is the one MAIN's go.work names, never the PR's.
 #   * The checkout is pinned to the head SHA, never a ref name.
 #   * permissions is contents: write and nothing else.
 #   * The push stages a NARROW pathspec, not the whole tree.
@@ -86,9 +87,14 @@ jobs:
     if: >-
       github.actor == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository
-    # default, not small, for the reason given in vendor-freshness.yml:
-    # this runs the Go toolchain, not a shell one-liner.
-    runs-on: forge-runners-default-vsphere
+    # GitHub-hosted, like vendor-freshness.yml, so that both use the Go that
+    # main's go.work names. On a pool image with another Go, this job could commit a vendor/
+    # that the guard rejects. Raised in review of #698.
+    runs-on: ubuntu-latest
+    env:
+      # On the whole job, so setup-go's own `go` calls obey it too: see the
+      # header for what a `toolchain` line in the PR would do without it.
+      GOTOOLCHAIN: local
     steps:
       # SHA, not ref: github.event.pull_request.head.ref is attacker-shaped
       # input in the general case, and a SHA is a hex string that cannot be
@@ -103,11 +109,33 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           # 1, not 0. A single-commit push needs no history, and on a repo
-          # with LFS a full fetch is real time on a shared pool. The earlier
+          # with LFS a full fetch is real time. The earlier
           # 0 was the only undefended decision in this file, which is its own
           # reason to have changed it. Raised in review of #452.
           fetch-depth: 1
           lfs: true
+
+      # From main's go.work, not the checkout's: that file is the PR's, and
+      # the header says why a PR must not choose the toolchain. It is also the
+      # Go vendor-freshness.yml uses, because that job checks out the merge of
+      # the PR into main. For pull_request_target, GITHUB_SHA is main's tip.
+      # Raised in review of #698.
+      - name: Read the Go version from main
+        id: go
+        run: |
+          set -euo pipefail
+          git fetch --quiet --depth=1 origin "$GITHUB_SHA"
+          version=$(git show "$GITHUB_SHA:go.work" | awk '
+            $1 == "go" { v = $2 }
+            $1 == "toolchain" { t = $2; sub(/^go/, "", t) }
+            END { print t ? t : v }')
+          [ -n "$version" ] || { echo "::error::main's go.work names no Go version"; exit 1; }
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ steps.go.outputs.version }}
+          cache: false
 
       # NEEDS EGRESS, which is worth knowing because the rest of this repo's
       # Go story is built on not needing it. vendor/ makes BUILDS network-free;
@@ -119,23 +147,10 @@ jobs:
       # the proxy this fails rather than silently vendoring the old version,
       # which is the right failure and the same class of outage as #448.
       - name: Regenerate the vendor directory
-        env:
-          GOTOOLCHAIN: local
         run: |
-          # WHICH Go produced these bytes is part of the answer, not trivia.
-          # ci.yml spends ~70 lines (its "Check the image's Go satisfies both
-          # modules" step) on the fact that these pools ship their own Go and
-          # export GOROOT, so actions/setup-go breaks rather than helps and
-          # the version is CHECKED instead of pinned. These jobs inherit the
-          # unpinned half of that trade, and GOTOOLCHAIN=local removes the
-          # download that would otherwise paper over a drifted image.
-          #
-          # Two things then need this line. A toolchain-drift failure dies
-          # inside `go work vendor` with a message that never says what the
-          # image shipped; and vendor/modules.txt's format has changed across
-          # Go releases, so an image upgrade is a plausible cause of a red
-          # guard on a tree nobody touched. Without this the reader has
-          # nothing to suspect it with. Raised in review of #452.
+          # WHICH Go produced these bytes is part of the answer, not trivia:
+          # vendor/modules.txt's format has changed across Go releases.
+          # Raised in review of #452.
           go env GOVERSION
           go work vendor
 
