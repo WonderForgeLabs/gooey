@@ -6,7 +6,8 @@ name: Cancel PR Workflows on Close
 # left all of them behind. On 2026-12-22 that was 28 runs for merged PRs,
 # holding the org's self-hosted pools ahead of live work here and in forge.
 #
-# Ported from WonderForgeLabs/forge's workflow of the same name.
+# Ported from WonderForgeLabs/forge's workflow of the same name. Unlike
+# forge's, it leaves the Claude review of a closed PR running.
 on:
   pull_request:
     types: [closed]
@@ -39,12 +40,19 @@ jobs:
         run: |
           set -euo pipefail
 
-          # By display name. "Create Follow-Up Issues from PR" is started by a
-          # label that goes on just before a merge, so it is often still running
-          # at the close, and cancelling it loses the issues it was filing.
+          # Never cancelled, by display name: this workflow, and every workflow
+          # that runs Claude. A review or an `@claude` answer is still worth
+          # reading after a merge, and "Create Follow-Up Issues from PR" is
+          # started by a label that goes on just before one, so cancelling it
+          # loses the issues it was filing. TestPRCloseLeavesClaudeRunsAlone
+          # fails when a workflow that runs Claude is missing here.
           SKIP_WORKFLOWS=(
             "Cancel PR Workflows on Close"
+            "Claude Code"
             "Create Follow-Up Issues from PR"
+            "Issue Intake"
+            "Issue Reopen Audit"
+            "PR Review with Progress Tracking"
           )
 
           # Only runs a pull request started. A PR's head can be a long-lived
