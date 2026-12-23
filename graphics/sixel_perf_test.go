@@ -130,8 +130,8 @@ func plainSixel(img image.Image, cols, rows, cellW, cellH int) []byte {
 
 // TestEncodeMatchesThePlainEncoder holds the fast encoder to the plain
 // one byte for byte, over the cases the speed-up could get wrong: a
-// picture whose bounds do not start at the origin (read from Pix), runs
-// of transparent and half-transparent pixels next to opaque runs of the
+// picture whose bounds do not start at the origin (read from Pix), a crop
+// whose Stride is wider than its row, runs of transparent and half-transparent pixels next to opaque runs of the
 // same RGB (the run cache), a cut-out, more colours than registers (the
 // median cut), and a size that still has to be scaled.
 func TestEncodeMatchesThePlainEncoder(t *testing.T) {
@@ -140,6 +140,15 @@ func TestEncodeMatchesThePlainEncoder(t *testing.T) {
 
 	offset := image.NewRGBA(image.Rect(7, 5, 7+w, 5+h))
 	copy(offset.Pix, chromePanel(w, h).Pix)
+
+	// A crop of a larger canvas, so Stride is wider than the picture's own
+	// row. NewRGBA packs its rows, and no other case here would notice a
+	// read that used the width instead.
+	big := chromePanel(w+13, h+9)
+	cropped := big.SubImage(image.Rect(4, 3, 4+w, 3+h)).(*image.RGBA)
+	if cropped.Stride <= 4*w {
+		t.Fatalf("the crop's Stride is %d, not wider than its %d-byte row", cropped.Stride, 4*w)
+	}
 
 	// Runs of 5 pixels cycling through opaque, under-half and over-half
 	// alpha, all the same straight colour, so a run of one state is
@@ -165,6 +174,7 @@ func TestEncodeMatchesThePlainEncoder(t *testing.T) {
 	for name, img := range map[string]image.Image{
 		"chrome": chromePanel(w, h),
 		"offset": offset,
+		"crop":   cropped,
 		"runs":   runs,
 		"cutout": cutout,
 		"many":   nColors(w, h, 400),
