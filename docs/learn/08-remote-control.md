@@ -191,7 +191,7 @@ curl -s http://127.0.0.1:7778/mcp \
 names, bounds, layout, visibility, focus and hover flags — and, for
 every element with a `Name=` attribute, that name. You will find
 `NewTitle`, `AddBtn`, `TodoList`, `DoingList`, `DoneList`, each
-column's buttons, `McpTabBtn`, `LogTabBtn`, `LogPanel`.
+column's buttons, `PanelTabs`, `LogPanel`.
 
 Those names are the point. **Everything you named in markup for your
 own sanity is an address a client can act on.** Nothing in

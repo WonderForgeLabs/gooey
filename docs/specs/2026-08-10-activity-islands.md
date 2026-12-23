@@ -1,5 +1,8 @@
 # Activity islands: server-driven UI without a workflow (design)
 
+**Status:** proposed, not built — tracked as
+[#107](https://github.com/WonderForgeLabs/gooey/issues/107).
+
 Direction from Elan 2026-08-10 (his build, dictated across two
 messages): a Temporal server-driven UI "without a workflow, but with
 only the standalone activities" — then composed as "multiple instances
@@ -53,10 +56,10 @@ last-served markup property.
 
 ## Build notes
 
-- Lives in handlers/temporal (SDK dependency) — WAIT for the
-  companion-services agent's restructure to land first (workers moving
-  to workers/, wizardui gaining --with-worker) to avoid collision.
-- The worker side is a natural CompanionFunc once that lands: the
+- Lives in handlers/temporal (SDK dependency). The companion-services
+  restructure has landed (workers under `workers/`, wizardui has
+  `--with-worker`), so nothing blocks the build.
+- The worker side is a natural CompanionFunc: the
   islands app self-hosts its activity worker, one shell + dev server.
 - Elan may build this one himself; this spec records the dictated
   design either way. Tracked as [#107](https://github.com/WonderForgeLabs/gooey/issues/107).
