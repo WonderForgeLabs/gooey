@@ -560,6 +560,37 @@ func TestContextProviderIsInheritedByAControl(t *testing.T) {
 	}
 }
 
+func TestASealedContextIgnoresTheGlobalRegistries(t *testing.T) {
+	const handlerURI, valueURI = "urn:test:sealed-handler", "urn:test:sealed-value"
+	RegisterHandlers(handlerURI, &recorder{})
+	t.Cleanup(func() { RegisterHandlers(handlerURI, nil) })
+	RegisterValues(valueURI, ValueFunc(func(c *Call) (*prop.Property[string], error) { return prop.NewSource("v"), nil }))
+	t.Cleanup(func() { RegisterValues(valueURI, nil) })
+
+	docs := map[string]string{
+		"handler": `<Gooey xmlns:h="` + handlerURI + `"><Button Content="go" Click="{{h:Go}}"/></Gooey>`,
+		"value":   `<Gooey xmlns:v="` + valueURI + `"><Text>{{v:Get}}</Text></Gooey>`,
+	}
+	for name, doc := range docs {
+		open := &Context{Values: map[string]any{}, Dispatcher: gooey.NewDispatcher()}
+		if _, err := Build([]byte(doc), open); err != nil {
+			t.Fatalf("%s: an unsealed context: %v", name, err)
+		}
+		sealed := &Context{Values: map[string]any{}, Dispatcher: gooey.NewDispatcher(), Sealed: true}
+		_, err := Build([]byte(doc), sealed)
+		if err == nil || !strings.Contains(err.Error(), "sealed") {
+			t.Errorf("%s: a sealed context gave %v, want a sealed refusal", name, err)
+		}
+	}
+
+	r := &recorder{}
+	granted := &Context{Values: map[string]any{}, Dispatcher: gooey.NewDispatcher(), Sealed: true,
+		Providers: map[string]HandlerProvider{handlerURI: r}}
+	if _, err := Build([]byte(docs["handler"]), granted); err != nil || len(r.calls) != 1 {
+		t.Errorf("a sealed context's own grant: err %v, %d calls", err, len(r.calls))
+	}
+}
+
 func TestExpressionHelpersMatchTheBuilders(t *testing.T) {
 	for s, want := range map[string]bool{"{{.Logo}}": true, "a {{ .Logo }} b": true, "{{ x }}": false, "logo.png": false} {
 		if got := IsBinding(s); got != want {
