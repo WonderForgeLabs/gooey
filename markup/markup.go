@@ -970,6 +970,24 @@ func Build(src []byte, ctx *Context) (gooey.Component, error) {
 	return doc.build(ctx)
 }
 
+// Parse reads src into its element tree without building anything, so a
+// host can inspect the elements a document uses as they are written. The
+// root is the <Gooey> element; its parse errors are Build's. It does not
+// run checkElementNames, so it says nothing about the context.
+func Parse(src []byte) (Element, error) {
+	root, _, err := parse(src)
+	return root, err
+}
+
+// Namespaces returns src's xmlns prefix → URI table: every prefixed
+// declaration, on any element, merged in document order. It is the
+// table Build resolves the prefix of a {{prefix:Func …}} expression
+// through. Its parse errors are Parse's.
+func Namespaces(src []byte) (map[string]string, error) {
+	_, ns, err := parse(src)
+	return ns, err
+}
+
 // Find retrieves a named component with its concrete type.
 func Find[T gooey.Component](ctx *Context, name string) (T, error) {
 	var zero T
@@ -2301,6 +2319,13 @@ func named(e Element, ctx *Context, w gooey.Component, err ...error) (gooey.Comp
 }
 
 var bindRe = regexp.MustCompile(`\{\{\s*\.([A-Za-z0-9_.]+)\s*\}\}`)
+
+// IsBinding reports whether s holds a {{.Path}} binding. It is the test
+// the builders use to read an attribute as a binding rather than a
+// literal: buildImage reads a Src that fails it as a file path, and
+// Command resolves a value that fails it (and is no handler expression)
+// against Context.Handlers.
+func IsBinding(s string) bool { return bindRe.MatchString(s) }
 
 // wholeBindRe is bindRe anchored to the whole value: an attribute that
 // IS one {{.Path}} binding, not one that contains one.
