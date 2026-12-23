@@ -66,9 +66,9 @@ func FlushCells(w io.Writer, b *Buffer, depth ColorDepth, sync bool) error {
 //
 // It appends rather than returning a string because it runs once per
 // style change on every flush, and a half-block picture changes style on
-// nearly every cell. Built from fmt.Sprintf and strings.Join it cost six
-// allocations a change, and a full 147x41 half-block frame spent 3.5 ms
-// here against 0.27 ms appended (arm64). The bytes are the same:
+// nearly every cell. Built from fmt.Sprintf and strings.Join, each change
+// allocated; appended, none does. BenchmarkFlushHalfblockFrame measures a
+// frame that is all style changes. The bytes are the same:
 // TestAppendSGRMatchesThePlainSGR keeps the old version as its reference.
 func appendSGR(dst []byte, s Style, depth ColorDepth) []byte {
 	dst = append(dst, "\x1b[0"...)

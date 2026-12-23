@@ -1037,9 +1037,8 @@ func cell(img image.Image, col, row int) (rune, render.Color, bool) {
 	var sr, sg, sb, sa uint64
 	x0, y0 := col*nominalCellW, row*nominalCellH
 	// The raster is gg's *image.RGBA, so its bytes are read directly: At
-	// boxed a color.Color for every pixel, which on an 80x24 figure was
-	// about 246,000 allocations and 4.3 ms a paint against 0.29 ms here
-	// (arm64).
+	// boxed a color.Color for every pixel. BenchmarkCellTier80x24 measures
+	// a paint.
 	// p*0x101 is exactly what color.RGBA.RGBA returns, so the sums are
 	// the same (TestCellReadsTheSameSumsAsAt). Any other image type, or a
 	// cell not wholly inside the picture, still goes through At.
