@@ -227,8 +227,9 @@ class Web {
         w: Math.round(parseFloat(i.style.width) / cw), h: Math.round(parseFloat(i.style.height) / ch), ok: i.complete && i.naturalWidth > 0,
         // What a module's picture that failed is drawn as: a red cross, 64 by 32.
         cross: i.naturalWidth === 64 && i.naturalHeight === 32 }));
-      // Text in the very color behind it is there and cannot be read.
-      const unseen = [...document.querySelectorAll(".row > *")].filter((e) => { const c = getComputedStyle(e); return e.textContent.trim() && c.color === c.backgroundColor; }).map((e) => e.textContent);
+      // Text in the very color behind it is there and cannot be read. A
+      // block, like the caret, is a shape and its text is transparent.
+      const unseen = [...document.querySelectorAll(".row > *")].filter((e) => { const c = getComputedStyle(e); return e.textContent.trim() && c.color !== "rgba(0, 0, 0, 0)" && c.color === c.backgroundColor; }).map((e) => e.textContent);
       return { cols, rows: lines.length, cw, ch, lines, pictures, unseen };
     })()`);
   }

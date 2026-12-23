@@ -156,7 +156,7 @@ jobs:
           set -euo pipefail
           export GOOEY_PLAYER_WASM="$RUNNER_TEMP/parts/player.wasm" GOOEY_PACKS_DIR="$RUNNER_TEMP/packs"
           rustup component add clippy rustfmt
-          cargo test --workspace --exclude gooey-web --no-default-features --locked --no-fail-fast
+          cargo test --workspace --exclude gooey-web --no-default-features --locked --no-fail-fast -- --skip the_stocks_pack
           cargo test -p gooey-host --locked --test packs the_stocks_pack -- --nocapture
           cargo clippy --workspace --exclude gooey-web --all-targets --no-default-features --locked -- -D warnings
       - name: Format
@@ -212,6 +212,14 @@ jobs:
           objdump=$(find "$(cygpath -u "$sysroot")" -name 'llvm-objdump.exe' -type f | head -n 1)
           test -n "$objdump"
           .github/scripts/check-windows-imports.sh "$objdump" "$(cygpath -u "$RUNNER_TEMP")/gooey/gooey.exe"
+
+      - name: List every file's digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/gooey"
+          find . -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 sha256sum | tee /tmp/SHA256SUMS
+          mv /tmp/SHA256SUMS .
 
       # The exe, the sample and the file it reads, before anything is opened:
       # a failed demo still leaves the build to look at.
