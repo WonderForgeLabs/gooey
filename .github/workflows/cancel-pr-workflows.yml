@@ -21,9 +21,7 @@ concurrency:
 jobs:
   cancel-runs:
     name: Cancel the closed PR's runs
-    # A fork PR's token is read-only, so every cancel would 403. Its branch can
-    # also share a name with one of ours (`main`), and the lookup below is by
-    # branch name.
+    # A fork PR's token is read-only, so every cancel would 403.
     if: github.event.pull_request.head.repo.full_name == github.repository
     # GitHub-hosted on purpose: this job frees the self-hosted pools, so it must
     # not wait in their queue. It is a few API calls, with no checkout.
@@ -49,15 +47,19 @@ jobs:
             "Create Follow-Up Issues from PR"
           )
 
+          # Only runs a pull request started. A PR's head can be a long-lived
+          # branch (`main` into a release branch), and the lookup is by branch
+          # name, so without this its push and tag runs would be cancelled too.
+          #
           # The API filters on one status at a time. A temp file rather than
           # `< <(...)`, where `set -e` can't see a failed call and an API error
           # would read as "no active runs".
           runs="$(mktemp)"
           trap 'rm -f "$runs"' EXIT
-          for status in queued in_progress pending; do
+          for status in requested waiting pending queued in_progress; do
             gh run list --repo "$REPO" --branch "$BRANCH" --status "$status" \
-              --limit 200 --json databaseId,createdAt,workflowName \
-              --jq '.[] | "\(.databaseId)\t\(.createdAt)\t\(.workflowName)"' >>"$runs"
+              --limit 200 --json databaseId,createdAt,workflowName,event \
+              --jq '.[] | select(.event | startswith("pull_request")) | "\(.databaseId)\t\(.createdAt)\t\(.workflowName)"' >>"$runs"
           done
 
           sort -u "$runs" | while IFS=$'\t' read -r id created name; do
