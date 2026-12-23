@@ -157,8 +157,11 @@ The page clicks option `i` at `{"x": x + ⌊w/2⌋, "y": bounds.y +
 
 **A password field's value.** A `field` whose `hints.kind` is `"password"`
 carries `value` with each rune replaced by `•` (U+2022), so the clear text
-never leaves the player; `caret` and `selection` are unchanged (they count
-runes, and the mask has as many). No component reports that kind on
+is never in the tree; `caret` and `selection` are unchanged (they count
+runes, and the mask has as many). `screen` is what the component drew, cell
+for cell, and nothing masks it: a component that reports `"password"` must
+paint bullets itself, on every frame, as it must for a terminal. With both,
+the clear text never leaves the player. No component reports that kind on
 2026-12-21 (`components/textbox.go` `TextBox.Semantics` reports `"text"`);
 the rule binds the first one that does.
 
@@ -192,6 +195,9 @@ the rule binds the first one that does.
 - `mouse` is what a terminal reports: `kind` is `press`, `release`, `move`,
   `wheelup` or `wheeldown`, `button` `left`, `middle` or `right` (omitted for
   none), with `ctrl`, `alt` and `shift`. The page sends a move once per cell.
+  When 32 events or more wait for the player, the host keeps only the last
+  of consecutive moves with the same button and modifiers; it drops nothing
+  else.
 - `resize` is the App's new size, what fits in the window.
 - `ctrl+c` ends the App when nothing in it takes the key, as in a terminal.
   The page also puts a focused field's selection on the clipboard with it,
