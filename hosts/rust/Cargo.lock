@@ -649,6 +649,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gooey"
+version = "0.1.0"
+dependencies = [
+ "gooey-host",
+ "libc",
+]
+
+[[package]]
 name = "gooey-host"
 version = "0.1.0"
 dependencies = [

@@ -1,0 +1,22 @@
+<!-- A markup-only document: no Go of its own. Its state is the
+     <x:Property> declarations below; the player gives each one a value,
+     and every binding to it shares that value. -->
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x"
+       xmlns:str="gooey.dev/handlers/str"
+       xmlns:fs="gooey.dev/handlers/fs">
+  <x:Property Name="Who"   Type="string" Default="world"/>
+  <x:Property Name="Rush"  Type="bool"/>
+  <x:Property Name="Size"  Type="int"    Default="1"/>
+  <x:Property Name="Notes" Type="string" Default="press the button to read notes.txt"/>
+
+  <VStack Margin="1,0">
+    <Text>hello, {{str:Upper .Who}}</Text>
+    <TextBox Prompt="name: " Text="{{.Who}}"/>
+    <Checkbox Checked="{{.Rush}}" Label="rush"/>
+    <Segmented Options="Small | Medium | Large" Selected="{{.Size}}"/>
+    <Button Content="read notes.txt" Click="{{fs:Read `notes.txt` | into .Notes}}"/>
+    <Text>{{.Notes}}</Text>
+    <Text>tab moves focus · ctrl+c quits</Text>
+  </VStack>
+</Gooey>

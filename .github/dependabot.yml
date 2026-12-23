@@ -102,6 +102,7 @@ updates:
       - '/apps/*'
       - '/grpc'
       - '/handlers/*'
+      - '/hosts/*'
       - '/imagefmt/*'
       - '/mcp'
       - '/packs/*'

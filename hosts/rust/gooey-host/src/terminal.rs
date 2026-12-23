@@ -20,23 +20,39 @@ use crate::process::Handoff;
 const RESET: &[u8] = b"\x1b[?1000l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1049l\x1b[?25h\x1b[0m";
 
 /// Raw mode for as long as it lives; the reset and cooked mode when it
-/// drops, on every way out of its scope, a panic included.
-pub struct RawTerminal;
+/// drops, on every way out of its scope, a panic included. On Windows it
+/// also turns on virtual-terminal input and output, and the drop puts
+/// both console modes back as they were before `enter`.
+pub struct RawTerminal {
+    #[cfg(windows)]
+    modes: windows_vt::Modes,
+}
 
 impl RawTerminal {
     pub fn enter() -> Result<Self> {
+        #[cfg(windows)]
+        let modes = windows_vt::Modes::save();
         terminal::enable_raw_mode().context("raw mode")?;
-        Ok(RawTerminal)
+        #[cfg(windows)]
+        modes.enable_vt();
+        Ok(RawTerminal {
+            #[cfg(windows)]
+            modes,
+        })
     }
 }
 
 impl Drop for RawTerminal {
     fn drop(&mut self) {
         restore();
+        // crossterm's disable_raw_mode sets back only the raw-mode bits.
+        #[cfg(windows)]
+        self.modes.restore();
     }
 }
 
-/// The reset and cooked mode: all that dropping a [`RawTerminal`] does.
+/// The reset and cooked mode: all that dropping a [`RawTerminal`] does on
+/// unix.
 fn restore() {
     restore_to(&mut std::io::stdout());
 }
@@ -48,40 +64,44 @@ fn restore_to(out: &mut impl Write) {
     let _ = terminal::disable_raw_mode();
 }
 
-/// On SIGTERM, SIGHUP or SIGINT, does what dropping a [`RawTerminal`]
+/// On SIGTERM, SIGHUP, SIGINT or SIGQUIT, does what dropping a [`RawTerminal`]
 /// does and exits with 128 plus the signal's number, the code a shell
 /// gives a process that a signal ended. Without it a signal ends the
 /// process with no drop run, and the terminal stays raw, on the alternate
-/// screen and in mouse mode. In raw mode ctrl+c is a key, so SIGINT comes
-/// from `kill`. While a child holds the terminal (`--allow-process`)
-/// SIGINT does nothing here: the terminal sends a ctrl+c to every process
-/// in the foreground, and that one was meant for the child, as in Go's
-/// `App.Suspend`. The wait is on a thread of its own, so a guest
+/// screen and in mouse mode. In raw mode ctrl+c and `ctrl+\` are keys, so
+/// SIGINT and SIGQUIT come from `kill`. While a child holds the terminal
+/// (`--allow-process`) those two do nothing here, as in `system(3)`: the
+/// terminal sends them to every process in the foreground, and they were
+/// meant for the child (#658). The wait is on a thread of its own, so a guest
 /// that never returns still ends. The guest keeps running until the
 /// exit, so the reset goes out only after [`take_terminal`] has taken the
 /// terminal from it: nothing it writes, on stdout or stderr, can follow
 /// the reset. The signal path prints nothing of its own.
 #[cfg(unix)]
 pub fn restore_on_signal() -> Result<()> {
-    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
     // Read when the signal arrives, not when the thread wakes: by then the
     // child can have ended and given the terminal back. Registered before
     // `Signals`, so it has run when the thread is told.
-    // SAFETY: the action only touches atomics.
-    unsafe {
-        signal_hook::low_level::register(SIGINT, || {
-            if !CHILD_HAS_TERMINAL.load(Ordering::SeqCst) {
-                INTERRUPTED.store(true, Ordering::SeqCst);
-            }
-        })
+    for signo in [SIGINT, SIGQUIT] {
+        // SAFETY: the action only touches atomics.
+        unsafe {
+            signal_hook::low_level::register(signo, || {
+                if !CHILD_HAS_TERMINAL.load(Ordering::SeqCst) {
+                    INTERRUPTED.store(true, Ordering::SeqCst);
+                }
+            })
+        }
+        .context("signals")?;
     }
-    .context("signals")?;
-    let mut signals =
-        signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT]).context("signals")?;
+    let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT, SIGQUIT])
+        .context("signals")?;
     std::thread::Builder::new()
         .name("gooey-signals".into())
         .spawn(move || {
-            let ends = |&signo: &i32| signo != SIGINT || INTERRUPTED.load(Ordering::SeqCst);
+            let ends = |&signo: &i32| {
+                !matches!(signo, SIGINT | SIGQUIT) || INTERRUPTED.load(Ordering::SeqCst)
+            };
             if let Some(signo) = signals.forever().find(ends) {
                 match take_terminal() {
                     Some(mut tty) => restore_to(&mut tty),
@@ -99,7 +119,7 @@ pub fn restore_on_signal() -> Result<()> {
 #[cfg(unix)]
 static CHILD_HAS_TERMINAL: AtomicBool = AtomicBool::new(false);
 
-/// A SIGINT arrived while no child had the terminal.
+/// A SIGINT or SIGQUIT arrived while no child had the terminal.
 #[cfg(unix)]
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
@@ -161,9 +181,51 @@ pub fn size() -> Result<(u16, u16)> {
     terminal::size().context("terminal size")
 }
 
+/// The variables besides `TERM` that `term/color.go` `colorDepthFrom`
+/// reads to choose a colour depth, split by what the guest needs of each.
+/// A guest sees only the environment its host passes, so without them a
+/// 24-bit terminal draws in 256 colours. The test
+/// `color_env_names_every_variable_color_go_reads` keeps the two lists
+/// together covering that file.
+///
+/// Variables whose value is the capability: `color.go` compares the value
+/// (`COLORTERM` to truecolor or 24bit, `TERM_PROGRAM` to a terminal name,
+/// `LC_TERMINAL` to iTerm2, `VTE_VERSION` to a number). The value names a
+/// terminal or a version, never a path or an identifier.
+pub const VALUE_ENV: &[&str] = &["COLORTERM", "TERM_PROGRAM", "LC_TERMINAL", "VTE_VERSION"];
+
+/// Variables whose presence is the capability: `color.go` only checks that
+/// each is not empty. Their values are paths, sockets or identifiers (the
+/// user's runtime directory, an install path under `$HOME`, a session
+/// GUID), so the guest gets `"1"`, never the host's value.
+pub const PRESENCE_ENV: &[&str] = &[
+    "WT_SESSION",
+    "KITTY_WINDOW_ID",
+    "ALACRITTY_SOCKET",
+    "ALACRITTY_WINDOW_ID",
+    "KONSOLE_VERSION",
+    "WEZTERM_EXECUTABLE",
+    "GHOSTTY_RESOURCES_DIR",
+];
+
+/// What the guest's environment gets for the colour variables that `get`
+/// finds: [`VALUE_ENV`] with their values, then [`PRESENCE_ENV`] as `"1"`.
+/// A variable that is set but empty is not forwarded: `color.go` treats it
+/// as absent.
+pub fn color_env(get: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> {
+    let values = VALUE_ENV
+        .iter()
+        .filter_map(|k| get(k).map(|v| (k.to_string(), v)));
+    let presence = PRESENCE_ENV
+        .iter()
+        .filter(|k| get(k).is_some_and(|v| !v.is_empty()))
+        .map(|k| (k.to_string(), "1".to_string()));
+    values.chain(presence).collect()
+}
+
 /// What a process grant needs: the handoff for
-/// [`Options::processes`](crate::Options) and the stdin it pauses, for
-/// [`Options::stdin`](crate::Options).
+/// [`PlayerOptions::processes`](crate::PlayerOptions) and the stdin it
+/// pauses, for [`PlayerOptions::stdin`](crate::PlayerOptions).
 pub struct ProcessGrant {
     pub processes: Arc<dyn Handoff>,
     pub stdin: AsyncStdinStream,
@@ -221,5 +283,145 @@ impl Handoff for TerminalHandoff {
         let _ = terminal::enable_raw_mode();
         self.input.resume();
         CHILD_HAS_TERMINAL.store(false, Ordering::SeqCst);
+    }
+}
+
+#[cfg(windows)]
+mod windows_vt {
+    //! Windows consoles send escape sequences for keys and the mouse only
+    //! with virtual-terminal input on, and draw them only with
+    //! virtual-terminal processing on; Gooey speaks those sequences.
+
+    const STD_INPUT_HANDLE: u32 = -10i32 as u32;
+    const STD_OUTPUT_HANDLE: u32 = -11i32 as u32;
+    const ENABLE_VIRTUAL_TERMINAL_INPUT: u32 = 0x0200;
+    const ENABLE_VIRTUAL_TERMINAL_PROCESSING: u32 = 0x0004;
+
+    unsafe extern "system" {
+        fn GetStdHandle(n: u32) -> *mut core::ffi::c_void;
+        fn GetConsoleMode(h: *mut core::ffi::c_void, mode: *mut u32) -> i32;
+        fn SetConsoleMode(h: *mut core::ffi::c_void, mode: u32) -> i32;
+    }
+
+    /// Each standard handle's console mode, or `None` when it is not a
+    /// console.
+    pub struct Modes([(u32, Option<u32>); 2]);
+
+    fn get(std: u32) -> Option<u32> {
+        let mut mode = 0u32;
+        // SAFETY: a plain console call on this process's standard handle.
+        (unsafe { GetConsoleMode(GetStdHandle(std), &mut mode) } != 0).then_some(mode)
+    }
+
+    fn set(std: u32, mode: u32) {
+        // SAFETY: a plain console call on this process's standard handle.
+        unsafe {
+            SetConsoleMode(GetStdHandle(std), mode);
+        }
+    }
+
+    impl Modes {
+        pub fn save() -> Self {
+            Modes([STD_INPUT_HANDLE, STD_OUTPUT_HANDLE].map(|std| (std, get(std))))
+        }
+
+        /// Turns virtual-terminal input and processing on, over whatever
+        /// mode the console has now.
+        pub fn enable_vt(&self) {
+            for (std, flag) in [
+                (STD_INPUT_HANDLE, ENABLE_VIRTUAL_TERMINAL_INPUT),
+                (STD_OUTPUT_HANDLE, ENABLE_VIRTUAL_TERMINAL_PROCESSING),
+            ] {
+                if let Some(mode) = get(std) {
+                    set(std, mode | flag);
+                }
+            }
+        }
+
+        /// Sets each console's mode back to the saved one.
+        pub fn restore(&self) {
+            for (std, mode) in self.0 {
+                if let Some(mode) = mode {
+                    set(std, mode);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn color_env_names_every_variable_color_go_reads() {
+        let src = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../../term/color.go"
+        ));
+        // Every quoted upper-case name in color.go is a variable it reads,
+        // but "TERM", which hosts pass on their own, and "RGB", a
+        // capability name.
+        let mut missing = Vec::new();
+        for part in src.split('"').skip(1).step_by(2) {
+            let is_name =
+                part.len() > 1 && part.chars().all(|c| c.is_ascii_uppercase() || c == '_');
+            if is_name
+                && part != "TERM"
+                && part != "RGB"
+                && !VALUE_ENV.contains(&part)
+                && !PRESENCE_ENV.contains(&part)
+            {
+                missing.push(part);
+            }
+        }
+        assert!(
+            missing.is_empty(),
+            "VALUE_ENV and PRESENCE_ENV lack {missing:?}"
+        );
+    }
+
+    #[test]
+    fn color_env_never_forwards_an_identity_value() {
+        let sentinel = "/run/user/1000/SENTINEL";
+        let env = color_env(|_| Some(sentinel.to_string()));
+        for k in PRESENCE_ENV {
+            let (_, v) = env.iter().find(|(n, _)| n == k).expect("forwarded");
+            assert!(!v.contains("SENTINEL"), "{k} forwards the host's value");
+            assert!(
+                env.contains(&(k.to_string(), "1".to_string())),
+                "{k} is not forwarded as a presence marker"
+            );
+        }
+    }
+
+    #[test]
+    fn color_env_forwards_capability_values() {
+        let env = color_env(|k| match k {
+            "COLORTERM" => Some("truecolor".into()),
+            "TERM_PROGRAM" => Some("iTerm.app".into()),
+            "LC_TERMINAL" => Some("iTerm2".into()),
+            "VTE_VERSION" => Some("7600".into()),
+            _ => None,
+        });
+        assert_eq!(env.len(), 4);
+        assert!(env.contains(&("VTE_VERSION".to_string(), "7600".to_string())));
+        assert!(env.contains(&("TERM_PROGRAM".to_string(), "iTerm.app".to_string())));
+    }
+
+    #[test]
+    fn color_env_passes_only_what_is_set() {
+        let env = color_env(|k| match k {
+            "COLORTERM" => Some("truecolor".into()),
+            "WT_SESSION" => Some("{guid}".into()),
+            _ => None,
+        });
+        assert_eq!(
+            env,
+            vec![
+                ("COLORTERM".to_string(), "truecolor".to_string()),
+                ("WT_SESSION".to_string(), "1".to_string()),
+            ]
+        );
     }
 }

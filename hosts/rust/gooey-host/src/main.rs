@@ -1,8 +1,6 @@
-//! gooey-host [--allow-process] APP.wasm [DIR]: runs a Gooey terminal app
-//! built for WASI in this terminal, with DIR (default: the current
-//! directory) as its `/`. --allow-process lets it run programs on this
-//! machine (gooey_host.process_run), each given the terminal until it
-//! exits.
+//! gooey-host APP.wasm [DIR]: runs a Gooey terminal app built for WASI
+//! preview 1 in this terminal, with DIR (default: the current directory)
+//! as its `/`.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -14,7 +12,7 @@ use wasmtime::{Result, bail};
 
 fn main() -> ExitCode {
     match real_main() {
-        Ok(code) => ExitCode::from(code as u8),
+        Ok(code) => ExitCode::from(gooey_host::exit_code(code)),
         Err(e) => {
             eprintln!("gooey-host: {e:#}");
             ExitCode::FAILURE
@@ -23,10 +21,9 @@ fn main() -> ExitCode {
 }
 
 fn real_main() -> Result<i32> {
-    let mut args = std::env::args().skip(1).peekable();
-    let allow_process = args.next_if(|a| a == "--allow-process").is_some();
+    let mut args = std::env::args().skip(1);
     let Some(path) = args.next() else {
-        bail!("usage: gooey-host [--allow-process] APP.wasm [DIR]");
+        bail!("usage: gooey-host APP.wasm [DIR]");
     };
     let dir = match args.next() {
         Some(d) => PathBuf::from(d),
@@ -42,24 +39,18 @@ fn real_main() -> Result<i32> {
     if let Ok(t) = std::env::var("TERM") {
         env.push(("TERM".to_string(), t));
     }
+    env.extend(terminal::color_env(|k| std::env::var(k).ok()));
 
-    let (stdin, processes) = if allow_process {
-        let grant = terminal::process_grant()?;
-        (Some(grant.stdin), Some(grant.processes))
-    } else {
-        // Off unix the module reads wasmtime's inherited stdin.
-        #[cfg(unix)]
-        let stdin = Some(gooey_host::tty::start().1);
-        #[cfg(not(unix))]
-        let stdin = None;
-        (stdin, None)
-    };
+    // Off unix the module reads wasmtime's inherited stdin.
+    #[cfg(unix)]
+    let stdin = Some(gooey_host::tty::start().1);
+    #[cfg(not(unix))]
+    let stdin = None;
     let opts = Options {
         args: vec![path],
         env,
         dir: Some(dir),
         stdin,
-        processes,
     };
     #[cfg(unix)]
     terminal::restore_on_signal()?;

@@ -4,7 +4,6 @@
 
 use std::io::Read;
 use std::os::fd::{FromRawFd, OwnedFd};
-use std::path::Path;
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -50,51 +49,56 @@ fn after_a_signal_the_reset_follows_the_guests_stderr() {
 }
 
 /// As [`after_a_signal_the_reset_follows_the_guests_stdout`], for a SIGINT
-/// with no child running, which ends the host like the others.
+/// and a SIGQUIT with no child running, which end the host like the others.
 #[test]
 fn an_interrupt_ends_the_host() {
     reset_is_last_after_a_signal(1, libc::SIGINT);
+    reset_is_last_after_a_signal(1, libc::SIGQUIT);
 }
 
-/// A guest that has the host run `sh -c SCRIPT`, and exits with the
+/// What [`gives_the_terminal_to_a_child`] runs, when it is a process of
+/// its own.
+const SCRIPT: &str = "GOOEY_TEST_CHILD_SCRIPT";
+
+/// Not a test of its own: the process that
+/// [`a_signal_meant_for_a_child_leaves_the_host_running`] starts. It does
+/// what `gooey --allow-process` does around a child, and exits with the
 /// child's exit code plus 100.
-fn runs(script: &str) -> String {
-    let request = format!("/\0sh\0-c\0{script}\0");
-    let data: String = request.bytes().map(|b| format!("\\{b:02x}")).collect();
-    format!(
-        r#"(module
-  (import "gooey_host" "process_run" (func $run (param i32 i32 i32) (result i32)))
-  (import "wasi_snapshot_preview1" "proc_exit" (func $exit (param i32)))
-  (memory (export "memory") 1)
-  (data (i32.const 16) "{data}")
-  (func (export "_start")
-    (drop (call $run (i32.const 16) (i32.const {}) (i32.const 0)))
-    (call $exit (i32.add (i32.load (i32.const 0)) (i32.const 100)))))"#,
-        request.len()
-    )
+#[test]
+#[ignore = "a helper process of another test"]
+fn gives_the_terminal_to_a_child() {
+    let script = std::env::var(SCRIPT).expect("started by another test");
+    gooey_host::terminal::restore_on_signal().unwrap();
+    let grant = gooey_host::terminal::process_grant().unwrap();
+    grant.processes.before();
+    let status = Command::new("sh").arg("-c").arg(script).status().unwrap();
+    grant.processes.after();
+    std::process::exit(100 + status.code().unwrap());
 }
 
-/// ctrl+c while a child has the terminal is the child's: the terminal
-/// sends it to the host too, and the host stays up, waits for the child
-/// and goes on. The child here ignores it, as a pager or a REPL does.
+/// ctrl+c and ctrl+\ while a child has the terminal are the child's: the
+/// terminal sends them to the host too, and the host stays up, waits for
+/// the child and goes on (#658). The child here ignores them, as a pager
+/// or a REPL does ctrl+c.
 #[test]
-fn an_interrupt_meant_for_a_child_leaves_the_host_running() {
-    let pty = Pty::open();
-    let dir = scratch("child");
-    let wat = dir.join("runs.wat");
-    std::fs::write(
-        &wat,
-        runs("trap '' INT; echo child-up; sleep 1; echo child-done; exit 7"),
-    )
-    .unwrap();
-    let mut host = pty.host(&["--allow-process"], &wat, &dir);
-    pty.wait_for(b"child-up");
-    // SAFETY: a plain kill of the child this test started.
-    unsafe { libc::kill(host.id() as libc::pid_t, libc::SIGINT) };
-    let status = ended(&mut host);
-    std::fs::remove_dir_all(&dir).unwrap();
-    assert_eq!(status.code(), Some(107), "{status}");
-    pty.wait_for(b"child-done");
+fn a_signal_meant_for_a_child_leaves_the_host_running() {
+    for signo in [libc::SIGINT, libc::SIGQUIT] {
+        let pty = Pty::open();
+        let mut host = Command::new(std::env::current_exe().unwrap());
+        host.args(["--exact", "gives_the_terminal_to_a_child"])
+            .args(["--ignored", "--nocapture"])
+            .env(
+                SCRIPT,
+                "trap '' INT QUIT; echo child-up; sleep 1; echo child-done; exit 7",
+            );
+        let mut host = pty.spawn(&mut host);
+        pty.wait_for(b"child-up");
+        // SAFETY: a plain kill of the child this test started.
+        unsafe { libc::kill(host.id() as libc::pid_t, signo) };
+        let status = ended(&mut host);
+        assert_eq!(status.code(), Some(107), "signal {signo}: {status}");
+        pty.wait_for(b"child-done");
+    }
 }
 
 /// A directory of the test's own.
@@ -170,14 +174,10 @@ impl Pty {
         Pty { slave, screen }
     }
 
-    /// `gooey-host FLAGS WAT DIR` on this terminal.
-    fn host(&self, flags: &[&str], wat: &Path, dir: &Path) -> Child {
+    /// Starts `cmd` on this terminal.
+    fn spawn(&self, cmd: &mut Command) -> Child {
         let tty = || Stdio::from(self.slave.try_clone().unwrap());
-        Command::new(env!("CARGO_BIN_EXE_gooey-host"))
-            .args(flags)
-            .arg(wat)
-            .arg(dir)
-            .env("TERM", "xterm-256color")
+        cmd.env("TERM", "xterm-256color")
             .stdin(tty())
             .stdout(tty())
             .stderr(tty())
@@ -210,7 +210,7 @@ fn reset_is_last_after_a_signal(fd: u32, signo: i32) {
     let wat = dir.join("flood.wat");
     std::fs::write(&wat, flood(fd)).unwrap();
     let pty = Pty::open();
-    let mut child = pty.host(&[], &wat, &dir);
+    let mut child = pty.spawn(Command::new(env!("CARGO_BIN_EXE_gooey-host")).args([&wat, &dir]));
     pty.wait_for(&[FLOOD_BYTES, FLOOD_BYTES].concat());
     // SAFETY: a plain kill of the child this test started.
     unsafe { libc::kill(child.id() as libc::pid_t, signo) };

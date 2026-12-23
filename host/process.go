@@ -1,8 +1,9 @@
 // Package host holds the calls Gooey makes into the program that runs it.
 //
 // A native build calls the operating system. A WASI build (GOOS=wasip1)
-// calls the imports of the Rust host, gooey-host (hosts/rust), which
-// decides whether the module may make each call at all
+// calls the runner registered with SetRunner. The player component
+// (hosts/player) supplies one over the gooey:host process import, and the
+// host decides whether the module may make the call at all
 // (docs/ADR/001-wasm-core-and-rust-host.md).
 package host
 
@@ -11,8 +12,8 @@ import (
 	"fmt"
 )
 
-// ErrNotGranted means the host refused the call: under gooey-host,
-// running processes needs --allow-process.
+// ErrNotGranted means the host refused the call: the host grants running
+// processes only with gooey --allow-process.
 var ErrNotGranted = errors.New("host: not granted")
 
 // ExitError is a child that ended with a non-zero code. A native child

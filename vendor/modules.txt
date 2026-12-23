@@ -745,6 +745,11 @@ github.com/tidwall/btree
 # github.com/yosida95/uritemplate/v3 v3.0.2
 ## explicit; go 1.14
 github.com/yosida95/uritemplate/v3
+# go.bytecodealliance.org/pkg v0.4.1
+## explicit; go 1.27.1
+go.bytecodealliance.org/pkg/wit/async
+go.bytecodealliance.org/pkg/wit/runtime
+go.bytecodealliance.org/pkg/wit/types
 # go.lsp.dev/jsonrpc2 v0.10.0
 ## explicit; go 1.17
 go.lsp.dev/jsonrpc2

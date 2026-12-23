@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["gooey-host"]
+members = ["gooey", "gooey-host"]
 
 [workspace.package]
 edition = "2024"
@@ -13,3 +13,10 @@ signal-hook = "0.3"
 tokio = { version = "1", features = ["sync"] }
 wasmtime = "52"
 wasmtime-wasi = "52"
+
+# The dependencies are optimized in debug builds too. wasmtime compiles the
+# player when gooey starts, and its compiler built with no optimization takes
+# minutes for that: on a 4-core CI runner the tests that wait two minutes for
+# the first frame ran out of time.
+[profile.dev.package."*"]
+opt-level = 1
