@@ -33,7 +33,7 @@ impl fmt::Display for Usage {
     }
 }
 
-pub const USAGE: &str = "usage: gooey [--allow-process] [--offline] FILE.gooey\n       gooey --check [--offline] FILE.gooey\n       gooey pull gooey://HOST[:PORT]/NAME:TAG\n       gooey --version";
+pub const USAGE: &str = "usage: gooey [--allow-process] [--offline] FILE.gooey\n       gooey --check [--offline] FILE.gooey\n       gooey pull gooey://HOST[:PORT]/NAME:TAG\n       gooey pull gooey://HOST[:PORT]/NAME@sha256:HEX\n       gooey --version";
 
 fn usage(msg: impl Into<String>) -> Usage {
     Usage(format!("{}\n{USAGE}", msg.into()))

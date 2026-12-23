@@ -200,7 +200,7 @@ CI=true cargo test --workspace --locked
 
 The pack registry's end-to-end check runs real `oras` against
 `gooey-registry` and the `gooey` binary, which no test above does. Put
-`oras` on `PATH` (`ci.yml`'s `rust` job, step "Install oras", pins the
+`oras` on `PATH` (`ci.yml`'s `rust` job installs it, and pins the
 version and its sha256), build `gooey`, and run it from the repo root with
 `GOOEY_PACKS_DIR` still set; it prints `cross-check: ok`
 (`hosts/README.md`, "Pack registry"):
