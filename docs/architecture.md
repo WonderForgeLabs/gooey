@@ -301,8 +301,8 @@ terminal, exploiting the one query every terminal answers:
 
 ```go
 // Kitty query (tiny 1×1 RGB transmit, q=1 → responds if supported),
-// then cell size, then the color capability, then the terminal's name,
-// then DA1 terminator.
+// then cell size, then XTGETTCAP (color), then XTVERSION (tmux
+// check), then DA1 terminator.
 fmt.Fprint(s.tty, "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\")
 fmt.Fprint(s.tty, "\x1b[16t")
 fmt.Fprint(s.tty, xtgettcapQuery)
