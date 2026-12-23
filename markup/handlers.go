@@ -171,15 +171,30 @@ func RegisteredHandlers() []string {
 }
 
 // providerFor resolves a namespace URI: the context's own grant first,
-// then the process-global registry. A nil ctx consults only the
-// registry.
+// then the process-global registry unless the context is Sealed. A nil
+// ctx consults only the registry.
 func (ctx *Context) providerFor(uri string) (HandlerProvider, bool) {
 	if ctx != nil {
 		if p, ok := ctx.Providers[uri]; ok && p != nil {
 			return p, true
 		}
+		if ctx.Sealed {
+			return nil, false
+		}
 	}
 	return lookupProvider(uri)
+}
+
+// grantedHandlers lists a sealed context's handler namespaces, sorted,
+// for the error a document gets when it asks for one that was not
+// granted.
+func (ctx *Context) grantedHandlers() []string {
+	uris := make([]string, 0, len(ctx.Providers))
+	for u := range ctx.Providers {
+		uris = append(uris, u)
+	}
+	sort.Strings(uris)
+	return uris
 }
 
 func lookupProvider(uri string) (HandlerProvider, bool) {
@@ -207,6 +222,9 @@ func (ctx *Context) handlerCommand(x *handlerExpr) (gooey.Command, error) {
 		return nil, fmt.Errorf("markup: undeclared namespace prefix %q — add xmlns:%s=\"…\" to an element of this document", x.Prefix, x.Prefix)
 	}
 	p, ok := ctx.providerFor(uri)
+	if !ok && ctx.Sealed {
+		return nil, fmt.Errorf("markup: namespace %q (prefix %q) is not granted to this sealed context. Granted: %v", uri, x.Prefix, ctx.grantedHandlers())
+	}
 	if !ok {
 		return nil, fmt.Errorf("markup: namespace %q (prefix %q) has no registered handler provider; the host app must call markup.RegisterHandlers(%q, …). Granted: %v",
 			uri, x.Prefix, uri, RegisteredHandlers())

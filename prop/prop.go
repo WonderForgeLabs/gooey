@@ -156,3 +156,19 @@ func (p *Property[T]) OnInvalidate(fn func()) { p.n.onInvalid = fn }
 // Evals reports how many times a computed property has evaluated —
 // exposed so the POC can prove laziness.
 func (p *Property[T]) Evals() int { return p.evals }
+
+// EvalDepth reports how many computed evaluations are running on the
+// graph's goroutine. A host that recovers a panic from graph work reads it
+// before the work and hands it to ResetEval after the panic.
+func EvalDepth() int { return len(evalStack) }
+
+// ResetEval drops the evaluations a recovered panic left running, down to
+// depth, so later reads stop recording edges to them. Call it on the
+// graph's goroutine with a depth EvalDepth returned.
+func ResetEval(depth int) {
+	if depth < 0 || depth >= len(evalStack) {
+		return
+	}
+	clear(evalStack[depth:])
+	evalStack = evalStack[:depth]
+}

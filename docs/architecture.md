@@ -303,20 +303,30 @@ terminal, exploiting the one query every terminal answers:
 
 ```go
 // Kitty query (tiny 1×1 RGB transmit, q=1 → responds if supported),
-// then cell size, then the color capability, then DA1 terminator.
-fmt.Fprint(s.tty, "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\")
-fmt.Fprint(s.tty, "\x1b[16t")
-fmt.Fprint(s.tty, xtgettcapQuery)
-fmt.Fprint(s.tty, "\x1b[c")
+// then cell size, then XTGETTCAP (color), then XTVERSION (tmux
+// check), then DA1 terminator.
+fmt.Fprint(s.writer(), "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\")
+fmt.Fprint(s.writer(), "\x1b[16t")
+fmt.Fprint(s.writer(), xtgettcapQuery)
+fmt.Fprint(s.writer(), xtversionQuery)
+fmt.Fprint(s.writer(), "\x1b[c")
 ```
 
-Four queries go out in one burst: a Kitty graphics probe (a terminal
+The queries go out in one burst: a Kitty graphics probe (a terminal
 that supports the protocol echoes an APC response containing `i=31`),
 XTWINOPS 16 (cell size in pixels, needed for sixel scaling), XTGETTCAP
-for the `RGB`/`Tc` terminfo capability, and DA1 (primary device
-attributes). DA1 is the terminator: terminals answer it
-unconditionally, so whatever arrived before it is the answer set.
-Sixel support is DA1 attribute `4`. iTerm2's protocol has no query, so
+for the `RGB`/`Tc` terminfo capability, XTVERSION (the terminal's name
+and version), and DA1 (primary device attributes). DA1 is the
+terminator: terminals answer it unconditionally, so whatever arrived
+before it is the answer set.
+Sixel support is DA1 attribute `4`, except inside tmux. tmux sets
+attribute `4` when it was built with sixel, whatever the terminal it is
+attached to can show, and draws a placeholder for each image a client
+without sixel cannot show. The XTVERSION reply names tmux, and
+`sixelFrom` then answers no. No query reaches the client's own features,
+so the trade-off is that a tmux client that does support sixel loses
+sixel detection too; `cmd/pixels --mode=sixel` (or `WithGraphics`)
+restores it by naming the protocol outright. iTerm2's protocol has no query, so
 it is detected from `TERM_PROGRAM`/`LC_TERMINAL` environment variables.
 Color depth is a ladder rather than a single answer —
 `colorDepthFrom(osEnv, parseXTGETTCAP(resp))` takes `COLORTERM`, then a

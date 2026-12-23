@@ -348,6 +348,7 @@ func templateFactory(row Element, ctx *Context) func(values map[string]any, wrap
 			Elements:  ctx.Elements,
 			Rules:     ctx.Rules,
 			Providers: ctx.Providers,
+			Sealed:    ctx.Sealed,
 			Dir:       ctx.Dir,
 			Variant:   ctx.Variant,
 			// THE ROW'S ARM SCOPE, CONSTRUCTED rather than inherited,
