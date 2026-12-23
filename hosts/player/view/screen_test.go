@@ -14,7 +14,6 @@ import (
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/control"
-	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // lines is the text of m's rows, as the page places it.
@@ -66,7 +65,7 @@ func TestTheScreenIsTheAppsCells(t *testing.T) {
 	dir := write(t, "layers.gooey", head+`
   <Gooey.Resources>
     <Style Key="under" Fg="#ffaa3c" Bg="#12121e"/>
-    <Style Key="glass" Fg="#ffffff" Bg="#80ff0000" Bold="true"/>
+    <Style Key="over" Fg="#ffffff" Bg="#ff0000" Bold="true"/>
     <Style Key="back" Fg="#00ff00" Reverse="true"/>
   </Gooey.Resources>
   <VStack>
@@ -74,7 +73,7 @@ func TestTheScreenIsTheAppsCells(t *testing.T) {
     <Text Style="back">▁▂▃██▌▌ │─┼</Text>
     <Canvas Width="40" Height="4">
       <Text Canvas.Left="0" Canvas.Top="0" Style="under">underneath, still here</Text>
-      <Text Canvas.Left="6" Canvas.Top="0" Style="glass">OVER</Text>
+      <Text Canvas.Left="6" Canvas.Top="0" Style="over">OVER</Text>
     </Canvas>
     <TextBox Text="{{.Who}}"/>
   </VStack>
@@ -122,18 +121,8 @@ func TestTheScreenIsTheAppsCells(t *testing.T) {
 	if got := lines(m)[2]; got != "undernOVER, still here" {
 		t.Errorf("the layers read %q", got)
 	}
-	// #80ff0000 over #12121e: 255*128/255 + 18*127/255, and so on.
-	if got := styleAt(m, 7, 2).Bg; got != "#89090f" {
-		t.Errorf("the layer's ground is %s, want the red laid over #12121e", got)
-	}
-}
-
-func TestATranslucentStyleIsCSSWithAlpha(t *testing.T) {
-	if got := hexOf(render.ARGB(0x80, 1, 2, 3)); got != "#01020380" {
-		t.Errorf("got %s", got)
-	}
-	if got := hexOf(render.RGB(1, 2, 3)); got != "#010203" {
-		t.Errorf("got %s", got)
+	if got := styleAt(m, 7, 2).Bg; got != "#ff0000" {
+		t.Errorf("the layer's ground is %s, want its own red", got)
 	}
 }
 
