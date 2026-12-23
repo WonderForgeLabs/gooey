@@ -181,7 +181,7 @@ jobs:
           done
 
       # Whether the `rust` job runs. A cold build of wasmtime and cranelift
-      # takes a 4Gi runner for up to its whole timeout, so a pull request
+      # takes a runner for up to its whole timeout, so a pull request
       # runs it only when it changes a file under hosts/rust, hosts/player,
       # hosts/wit, hosts/testdata (the escape vectors gooey-host's tests
       # read) or vendor/, a Go file, a go.mod or go.sum, go.work or
@@ -879,23 +879,22 @@ jobs:
   # The player comes first: the `gooey` crate embeds hosts/player's
   # player.wasm (GOOEY_PLAYER_WASM), and its build.rs fails without it, so
   # even clippy needs it. The same variable switches on the gooey-host tests
-  # that run a document in the player. The player builds with the runner
-  # image's own Go (go1.27.5 in the `test` job's `image toolchain` line,
-  # 2026-12-20; hosts/player needs 1.27.1 or later) and with componentize-go,
+  # that run a document in the player. The player builds with the
+  # Go that go.work names (hosts/player needs 1.27.1 or later) and with
+  # componentize-go,
   # which is downloaded as a release asset pinned by sha256: `go install`
   # would fetch its binary unpinned at run time.
   #
   # The `gui` feature (the Web engine: gooey-web, wry, WebKitGTK) is on by
-  # default, and it needs WebKitGTK's development files, which this runner
-  # image is not known to hold. So this job checks the workspace without it
+  # default, and it needs WebKitGTK's development files, which the hosted
+  # image does not promise. So this job checks the workspace without it
   # (`--exclude gooey-web --no-default-features`), and `gooey-linux` checks the
   # whole workspace with it, inside a container that has them. This job also
   # builds the Web engine's page (hosts/web/build.sh, `GOOEY_WEB_PAGE`) once,
   # for every job that builds gooey with `gui`, and runs the page's tests.
   rust:
-    # Compiles wasmtime and cranelift: the 4Gi default tier, as the module
-    # legs use, not small's 2Gi.
-    runs-on: forge-runners-default-vsphere
+    # GitHub-hosted for the reason given at the first job.
+    runs-on: ubuntu-latest
     # 45, not 30: the job also builds the player (Go, then componentize-go)
     # before the Rust steps, which are the 30 minutes the budget was set for.
     timeout-minutes: 45
@@ -909,6 +908,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           lfs: true
+
+      # The Go that go.work names, as in the `test` job.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: false
 
       # A tool the image lacks fails here, by name, not in a later step.
       - name: Check the tools this job uses
@@ -1068,17 +1073,15 @@ jobs:
   # where their development files are: a container, not the runner image,
   # which `rust` and `gooey-binaries` do not assume holds them.
   #
-  # Why `docker run` on this tier, and not `container:` or `apt-get install`:
-  # no step of the default tier uses Docker, and `apt-get` needs a root the
-  # steps are not known to have. The `image` job builds with Docker on the
-  # medium tier, so that is the one place this repo has shown it works. The
-  # base image and Go are pinned in .github/scripts/gooey-linux-image.sh
+  # Why `docker run`, and not `apt-get install` on the runner: the same two
+  # scripts give the same build on a developer's machine (CLAUDE.md, Verify).
+  # The base image and Go are pinned in .github/scripts/gooey-linux-image.sh
   # (digest and sha256). The Debian packages are not: apt installs the
   # newest in the image's Debian release, so a security update can change
   # WebKitGTK between runs. That is a known gap, not a pin.
   gooey-linux:
     needs: rust
-    runs-on: forge-runners-medium-vsphere
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1146,8 +1149,7 @@ jobs:
   # LLVM's tarballs also by sha256.
   gooey-binaries:
     needs: rust
-    # The same tier as `rust`: it compiles the same wasmtime.
-    runs-on: forge-runners-default-vsphere
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       ZIG_VERSION: 0.17.1
@@ -1313,11 +1315,10 @@ jobs:
           path: hosts/rust/target/x86_64-pc-windows-msvc/release/gooey.exe
           if-no-files-found: error
 
-  # The macOS `gooey` (the Web engine on), built natively. This is the one job
-  # on a GitHub-hosted runner: the self-hosted pools have no Mac, and the
-  # repository is public, so hosted minutes cost nothing. The runner executes
-  # this repository's code, as every job does; it holds no secret and the
-  # workflow's token is read-only. The binary links only system frameworks and
+  # The macOS `gooey` (the Web engine on), built natively, on a
+  # standard GitHub-hosted Mac, which is free for a public repository. The
+  # runner executes this repository's code, as every job does; it holds no
+  # secret and the workflow's token is read-only. The binary links only system frameworks and
   # libSystem, which every macOS has.
   gooey-macos:
     needs: rust
@@ -1396,7 +1397,7 @@ jobs:
   gooey-runner:
     needs: [rust, gooey-linux, gooey-binaries, gooey-macos]
     if: always()
-    runs-on: forge-runners-small-vsphere
+    runs-on: ubuntu-latest
     steps:
       - name: Every build and check passed
         env:
