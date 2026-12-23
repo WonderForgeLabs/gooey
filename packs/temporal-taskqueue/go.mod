@@ -9,7 +9,7 @@
 // it with the packs/* discovery step.
 module github.com/WonderForgeLabs/gooey/packs/temporal-taskqueue
 
-go 1.25.6
+go 1.27.5
 
 require (
 	go.temporal.io/api v1.63.5
