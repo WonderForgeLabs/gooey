@@ -57,8 +57,9 @@ depends on is wasmtime-wasi's, in `hosts/wit/deps`.
   player exits non-zero for any reason, or the terminal cannot enter raw
   mode (the error prints after the terminal is restored); 2 for a usage
   error, a missing file, or no terminal on stdin or stdout; 128 plus the
-  signal's number when SIGTERM, SIGHUP or SIGINT ends it on unix (the
-  terminal is restored first). The player's own non-zero code does not
+  signal's number when SIGTERM, SIGHUP, SIGINT or SIGQUIT ends it on unix
+  (the terminal is restored first). A SIGINT or SIGQUIT that comes while a
+  child has the terminal is the child's, and `gooey` goes on. The player's own non-zero code does not
   reach `gooey`. The component imports `wasi:cli/exit`'s `exit`, which
   carries only success or failure, and not `exit-with-code` (measured
   2026-12-21 with componentize-go v0.5.4: the names in the built
@@ -96,7 +97,7 @@ the program that launches the module does that part:
   bracketed paste, the alternate screen and the hidden cursor, then
   restores the terminal. An app that is killed never runs its own
   cleanup. On unix, `gooey` and `gooey-host` also do this when SIGTERM,
-  SIGHUP or SIGINT ends them, then exit with 128 plus the signal's
+  SIGHUP, SIGINT or SIGQUIT ends them, then exit with 128 plus the signal's
   number (`terminal::restore_on_signal`). SIGKILL leaves the terminal as
   the app left it.
 - **Files.** The app's own files (for `cmd/state`, `state.gooey`) come
