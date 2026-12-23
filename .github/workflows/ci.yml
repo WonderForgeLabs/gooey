@@ -1139,13 +1139,15 @@ jobs:
   # cargo-xwin downloads Microsoft's CRT and Windows SDK (it needs the licence
   # accepted: XWIN_ACCEPT_LICENSE=1 below; the owner chose MSVC through
   # cargo-xwin, which means accepting it, 2026-12-21). It compiles the C of
-  # the dependencies (zstd-sys) with clang-cl, so clang is installed from
-  # LLVM's release tarball; lld-link and llvm-ar come from the Rust toolchain's
+  # the dependencies (zstd-sys) with clang-cl, which it links to the runner
+  # image's own clang; lld-link and llvm-ar come from the Rust toolchain's
   # `llvm-tools`. The Linux desktop build is `gooey-linux` above, and the macOS
   # one is `gooey-macos` below.
   #
-  # Zig, cargo-xwin, cargo-zigbuild and LLVM are pinned by version; Zig's and
-  # LLVM's tarballs also by sha256.
+  # Zig, cargo-xwin and cargo-zigbuild are pinned by version, Zig's tarball
+  # also by sha256. clang is the image's: LLVM's own tarball of the version
+  # used before is built for Ubuntu 18.04 and needs its libtinfo.so.5, which
+  # ubuntu-latest no longer has.
   gooey-binaries:
     needs: rust
     runs-on: ubuntu-latest
@@ -1163,8 +1165,6 @@ jobs:
       XWIN_VERSION: "17"
       XWIN_CRT_VERSION: 14.44.17.14
       XWIN_SDK_VERSION: 10.0.26100
-      LLVM_VERSION: 18.1.8
-      LLVM_SHA256: 54ec30358afcc9fb8aa74307db3046f5187f9fb89fb37064cdde906e062ebf36
     defaults:
       run:
         working-directory: hosts/rust
@@ -1176,9 +1176,10 @@ jobs:
       # A tool the image lacks fails here, by name, not in a later step.
       - name: Check the tools this job uses
         run: |
-          for t in curl file xz tar sha256sum; do
+          for t in clang curl file xz tar sha256sum; do
             command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 1; }
           done
+          clang --version
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -1224,23 +1225,6 @@ jobs:
           echo "$ZIG_SHA256  $dir/zig.tar.xz" | sha256sum -c -
           tar -xJf "$dir/zig.tar.xz" -C "$dir"
           echo "$dir/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
-
-      # Only clang (and its builtin headers) of the tarball is kept: cargo-xwin
-      # links it as clang-cl.
-      - name: Install clang
-        run: |
-          set -euo pipefail
-          dir="$RUNNER_TEMP/llvm"
-          major="${LLVM_VERSION%%.*}"
-          mkdir -p "$dir"
-          curl -fsSL -o "$dir/llvm.tar.xz" \
-            "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/clang+llvm-${LLVM_VERSION}-x86_64-linux-gnu-ubuntu-18.04.tar.xz"
-          echo "$LLVM_SHA256  $dir/llvm.tar.xz" | sha256sum -c -
-          tar -xJf "$dir/llvm.tar.xz" -C "$dir" --strip-components=1 --wildcards \
-            '*/bin/clang' "*/bin/clang-${major}" "*/lib/clang/${major}/include/*"
-          rm "$dir/llvm.tar.xz"
-          "$dir/bin/clang" --version
-          echo "$dir/bin" >> "$GITHUB_PATH"
 
       - name: Install cargo-zigbuild and cargo-xwin
         run: |
