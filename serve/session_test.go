@@ -597,7 +597,7 @@ func TestSetValueFiresChangedCommandsWithItsNode(t *testing.T) {
 // what markup cannot build from plain values.
 func sessionOver(t *testing.T, root gooey.Component) *Session {
 	t.Helper()
-	s := &Session{id: "s", disp: gooey.NewDispatcher(), quit: make(chan struct{}), stopped: make(chan struct{}), pending: map[string]markup.Target{}}
+	s := &Session{id: "s", disp: gooey.NewDispatcher(), async: gooey.NewDispatcher(), quit: make(chan struct{}), stopped: make(chan struct{}), pending: map[string]markup.Target{}}
 	go s.loop()
 	t.Cleanup(s.Close)
 	if err := s.run(func() { s.root = root; s.tree, s.targets = treeAndTargets(root, nil) }); err != nil {
@@ -709,5 +709,60 @@ func TestSetOnARowInputIsRefused(t *testing.T) {
 				t.Errorf("a refused set wrote %q into a row", b.Text.Get())
 			}
 		}
+	})
+}
+
+// TestAnActAfterALateResultReadsTheGraphAsItIs: a handler's result can
+// reach the graph between two acts, from the handler's own goroutine and
+// with no commit. The next act must run on the graph as that result left
+// it, not on the targets of the last commit.
+func TestAnActAfterALateResultReadsTheGraphAsItIs(t *testing.T) {
+	row := func(id string) map[string]any { return map[string]any{"ID": id, "Label": id} }
+
+	t.Run("an activated row keeps its record when the rows move", func(t *testing.T) {
+		s := open(t, Surface{ID: "s", Kind: KindPage, Markup: served(
+			`<ItemsView Name="rows" Items="{{.Rows}}" Key="ID" Selected="{{.Row}}" Activate="{{serve:Command ` + "`open`" + `}}">` +
+				`<ItemsView.ItemTemplate><Text>{{.Label}}</Text></ItemsView.ItemTemplate></ItemsView>`),
+			Values: map[string]any{"Row": 0, "Rows": []map[string]any{row("a"), row("b")}},
+		}, hello(), Config{OnCommand: func(string, string, []string) error { return nil }})
+		rows := s.handles["Rows"].(*prop.Property[[]map[string]any])
+
+		// b moves to the third row; c takes its place.
+		s.async.Post(func() { rows.Set([]map[string]any{row("a"), row("c"), row("b")}) })
+		res, err := s.Apply(Act{SurfaceID: "s", NodeID: "r/k:b", Invoke: "Activate"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := s.Values()["Row"]; got != 2 {
+			t.Errorf("activating b selected row %v, want 2, where b is now", got)
+		}
+		// The diff also brings the client up to the late result.
+		if len(res.Ops) == 0 {
+			t.Error("the act's diff leaves out the rows that arrived before it")
+		}
+		if n, _ := s.Snapshot(); findNode(n, "r/k:c") == nil {
+			t.Error("the current tree has no row c")
+		}
+
+		// b leaves the list: the act on it is stale, and selects nothing.
+		s.async.Post(func() { rows.Set([]map[string]any{row("a"), row("c")}) })
+		if _, err := s.Apply(Act{SurfaceID: "s", NodeID: "r/k:b", Invoke: "Activate"}); !errors.Is(err, ErrStale) {
+			t.Errorf("activating a row that is gone gave %v, want ErrStale", err)
+		}
+	})
+
+	t.Run("a button the result disabled refuses the click", func(t *testing.T) {
+		ran, can := false, prop.NewSource(true)
+		s := sessionOver(t, &components.Button{Content: prop.NewSource("go"), Click: gooey.NewCommand(func() { ran = true }).When(can)})
+		s.async.Post(func() { can.Set(false) })
+		_, err := s.Apply(Act{SurfaceID: "s", NodeID: "r", Invoke: "Click"})
+		if err == nil || !strings.Contains(err.Error(), "disabled") {
+			t.Errorf("the click gave %v, want a refusal that says disabled", err)
+		}
+		s.run(func() {
+			if ran {
+				t.Error("the command ran")
+			}
+		})
 	})
 }
