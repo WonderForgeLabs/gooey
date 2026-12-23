@@ -7,15 +7,16 @@
 # redistributables and the GCC runtime are not in the list below on purpose.
 #
 # The list is what an MSVC build of the Web engine (wry, tao, wasmtime) is
-# expected to import, written before any real build: the first CI run of
-# `gooey-binaries` must be checked against it, and a failure there is either a
-# DLL to add (after confirming it ships with Windows) or a real leak.
+# expected to import. The first real build (2026-12-23, native MSVC on GitHub's
+# Windows image) added combase.dll, COM's own, in System32 since Windows 8. A
+# new failure is either a DLL to add (after confirming it ships with Windows)
+# or a real leak.
 set -euo pipefail
 
 objdump="${1:?usage: check-windows-imports.sh OBJDUMP EXE}"
 exe="${2:?usage: check-windows-imports.sh OBJDUMP EXE}"
 
-allowed='^(kernel32|ntdll|user32|gdi32|advapi32|ole32|oleaut32|shell32|shlwapi|comctl32|dwmapi|imm32|uxtheme|version|ws2_32|bcrypt|bcryptprimitives|userenv|propsys|crypt32|secur32|iphlpapi|winmm|uiautomationcore|shcore|api-ms-win-core-[a-z0-9-]+)\.dll$'
+allowed='^(kernel32|ntdll|user32|gdi32|advapi32|ole32|oleaut32|shell32|shlwapi|comctl32|dwmapi|imm32|uxtheme|version|ws2_32|bcrypt|bcryptprimitives|userenv|propsys|crypt32|secur32|iphlpapi|winmm|uiautomationcore|shcore|combase|api-ms-win-core-[a-z0-9-]+)\.dll$'
 
 imports="$("$objdump" -p "$exe" | sed -n 's/^[[:space:]]*DLL Name: //p' | tr -d '\r' | sort -u)"
 if [ -z "$imports" ]; then
