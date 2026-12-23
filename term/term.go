@@ -53,8 +53,16 @@ func (c Caps) Best() string {
 }
 
 type Screen struct {
-	tty      *os.File
+	tty *os.File
+	// out is where output goes when it is not tty: a WASI module reads
+	// stdin and writes stdout, which are two files (Open in
+	// term_wasip1.go). Nil means tty carries both directions.
+	out      *os.File
 	oldState *term.State
+	// in is what this build needs to read and stop reading the input:
+	// nothing on a tty (term_tty.go), the stop flag and the descriptor
+	// on WASI (term_wasip1.go).
+	in inputState
 
 	// Decoder ownership. A Screen that started a decoder must be able to
 	// prove it died before teardown returns — see Events and Restore.
@@ -71,20 +79,27 @@ type Screen struct {
 	decErr error
 }
 
-func Open() (*Screen, error) {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
-		return nil, err
-	}
-	return FromFile(tty), nil
-}
+func Open() (*Screen, error) { return openTerminal() }
 
 // FromFile wraps an already-open terminal file. It is the seam for hosts
 // that obtained their tty some other way and for tests, which drive a
 // Screen over a pty slave instead of /dev/tty.
 func FromFile(f *os.File) *Screen { return &Screen{tty: f} }
 
-func (s *Screen) File() *os.File { return s.tty }
+// FromFiles wraps a terminal whose input and output are separate files,
+// as a WASI module's stdin and stdout are.
+func FromFiles(in, out *os.File) *Screen { return &Screen{tty: in, out: out} }
+
+// File is the file the Screen writes to: the terminal, or its output
+// half when the input arrives on another file (FromFiles).
+func (s *Screen) File() *os.File { return s.writer() }
+
+func (s *Screen) writer() *os.File {
+	if s.out != nil {
+		return s.out
+	}
+	return s.tty
+}
 
 // control runs fn with the tty's file descriptor WITHOUT detaching the
 // file from the runtime poller.
@@ -127,7 +142,7 @@ func (s *Screen) SizeOK() (cols, rows int, ok bool) {
 		return e
 	})
 	if err != nil || c <= 0 || r <= 0 {
-		return 0, 0, false
+		return hostSize()
 	}
 	return c, r, true
 }
@@ -141,18 +156,12 @@ func (s *Screen) Size() (cols, rows int) {
 
 // Raw enters raw mode + alternate screen with hidden cursor.
 func (s *Screen) Raw() error {
-	err := s.control(func(fd int) error {
-		st, e := term.MakeRaw(fd)
-		if e != nil {
-			return e
-		}
-		s.oldState = st
-		return nil
-	})
+	st, err := s.makeRaw()
 	if err != nil {
 		return err
 	}
-	fmt.Fprint(s.tty, "\x1b[?1049h\x1b[?25l") // alt screen, hide cursor
+	s.oldState = st
+	fmt.Fprint(s.writer(), "\x1b[?1049h\x1b[?25l") // alt screen, hide cursor
 	return nil
 }
 
@@ -166,11 +175,11 @@ func (s *Screen) Raw() error {
 // when the pointer moves. Apps that decode with input.Decode call this;
 // the rest are unaffected.
 func (s *Screen) EnableMouse() {
-	fmt.Fprint(s.tty, "\x1b[?1000h\x1b[?1003h\x1b[?1006h")
+	fmt.Fprint(s.writer(), "\x1b[?1000h\x1b[?1003h\x1b[?1006h")
 }
 
 func (s *Screen) DisableMouse() {
-	fmt.Fprint(s.tty, "\x1b[?1006l\x1b[?1003l\x1b[?1000l")
+	fmt.Fprint(s.writer(), "\x1b[?1006l\x1b[?1003l\x1b[?1000l")
 }
 
 // EnablePaste turns on bracketed paste (DECSET 2004), which makes the
@@ -187,11 +196,11 @@ func (s *Screen) DisableMouse() {
 // Without it there is no defect message and no error — a multi-line
 // paste simply arrives as keystrokes, and every newline in it is Enter.
 func (s *Screen) EnablePaste() {
-	fmt.Fprint(s.tty, "\x1b[?2004h")
+	fmt.Fprint(s.writer(), "\x1b[?2004h")
 }
 
 func (s *Screen) DisablePaste() {
-	fmt.Fprint(s.tty, "\x1b[?2004l")
+	fmt.Fprint(s.writer(), "\x1b[?2004l")
 }
 
 // Events starts the input decoder on this Screen's tty and returns the
@@ -260,7 +269,9 @@ func (s *Screen) joinDecoder() bool {
 //
 // The ORDER is the contract. Escapes and termios state have to be put
 // back while the fd is still open; Close comes next and is what cancels
-// the decoder's pending Read; the join is last. That establishes the
+// the decoder's pending Read; the join is last. On WASI, stopInput sets a
+// flag instead of closing stdin, which the module cannot open again
+// (term_wasip1.go). That establishes the
 // invariant this package now guarantees:
 //
 //	no Screen teardown leaves a goroutine reading the terminal.
@@ -272,12 +283,12 @@ func (s *Screen) joinDecoder() bool {
 func (s *Screen) Restore() {
 	s.DisableMouse()
 	s.DisablePaste()
-	fmt.Fprint(s.tty, "\x1b[?25h\x1b[?1049l\x1b[0m")
+	fmt.Fprint(s.writer(), "\x1b[?25h\x1b[?1049l\x1b[0m")
 	if s.oldState != nil {
-		s.control(func(fd int) error { return term.Restore(fd, s.oldState) })
+		s.restoreRaw(s.oldState)
 		s.oldState = nil
 	}
-	s.tty.Close()
+	s.stopInput()
 	s.decLeaked = !s.joinDecoder()
 }
 
@@ -341,23 +352,26 @@ func (s *Screen) Detect() (Caps, error) {
 		caps.ITerm2 = true
 	}
 
-	var st *term.State
-	err := s.control(func(fd int) error {
-		var e error
-		st, e = term.MakeRaw(fd)
-		return e
-	})
+	if !probeTerminal {
+		caps.Color = DetectColorDepth()
+		caps.CellW, caps.CellH = DefaultCellW, DefaultCellH
+		return caps, nil
+	}
+
+	st, err := s.makeRaw()
 	if err != nil {
 		return caps, err
 	}
-	defer s.control(func(fd int) error { return term.Restore(fd, st) })
+	if st != nil {
+		defer s.restoreRaw(st)
+	}
 
 	// Kitty query (tiny 1×1 RGB transmit, q=1 → responds if supported),
 	// then cell size, then DA1 terminator.
-	fmt.Fprint(s.tty, "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\")
-	fmt.Fprint(s.tty, "\x1b[16t")
-	fmt.Fprint(s.tty, xtgettcapQuery)
-	fmt.Fprint(s.tty, "\x1b[c")
+	fmt.Fprint(s.writer(), "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\")
+	fmt.Fprint(s.writer(), "\x1b[16t")
+	fmt.Fprint(s.writer(), xtgettcapQuery)
+	fmt.Fprint(s.writer(), "\x1b[c")
 
 	resp := s.readUntilDA1(500 * time.Millisecond)
 
@@ -423,7 +437,7 @@ func (s *Screen) readUntilDA1(timeout time.Duration) string {
 	var sb strings.Builder
 	buf := make([]byte, 256)
 	for time.Now().Before(deadline) {
-		n, err := s.tty.Read(buf)
+		n, err := s.readInput(buf)
 		if n > 0 {
 			sb.Write(buf[:n])
 			// DA1 response ends with 'c' following CSI ?.
@@ -444,7 +458,7 @@ func (s *Screen) readUntilDA1(timeout time.Duration) string {
 // DA1 unconditionally, so in practice this returns.
 func (s *Screen) readOnceBounded() string {
 	buf := make([]byte, 256)
-	n, err := s.tty.Read(buf)
+	n, err := s.readInput(buf)
 	if n <= 0 || err != nil {
 		return ""
 	}
