@@ -10,11 +10,12 @@ concurrency:
   # A second push to a pull request makes the first run's result
   # unusable: required checks are matched against the PR's HEAD SHA, so
   # an older run can only ever produce rows for a commit nobody is going
-  # to merge. Without this stanza it still ran to completion, and on a
-  # pool of ephemeral VMs that is not free — it holds a runner the newer
+  # to merge. Without this stanza it still ran to completion, and with a
+  # limit on concurrent jobs that is not free — it holds a slot the newer
   # run is queued behind.
   #
-  # Measured on 2026-08-25, before this existed: `land/ide-shell` alone
+  # Measured on 2026-08-25, before this existed and on the self-hosted pool
+  # these jobs used then: `land/ide-shell` alone
   # had FOUR CI runs queued simultaneously, three of them for superseded
   # commits, against a pool serving three or four jobs at a time. Two
   # legs of an unrelated PR sat 45 minutes without ever being assigned a
@@ -338,9 +339,8 @@ jobs:
   # One leg per TIER — vet, test, race — each looping the modules
   # discovery put in that tier. It used to be a leg per module, which read
   # better (`apps/gitui (vet)` red by name) and cost 25 runner slots per
-  # push to say it. On the shared, non-elastic vSphere pool this repo now
-  # schedules on, that is 25 pods competing with production for a job
-  # whose slowest leg is two minutes.
+  # push to say it. Hosted runners are capped per account, so one push could
+  # take most of the slots every other open PR is waiting for.
   #
   # What the per-module shape actually bought was FAILURE ATTRIBUTION, and
   # that is kept rather than traded: the loop below records every failing
@@ -382,10 +382,8 @@ jobs:
       # than a plain value because it has to be. This job has one
       # `steps:` block and three legs — discovery packs one per tier,
       # `vet`, `test` and `race` — so an unconditional fetch-depth pays
-      # the full-history fetch three times per push, on the shared
-      # non-autoscaling pool this file spends four paragraphs justifying
-      # pod counts for, and two of those three legs never run the suite
-      # that wants it.
+      # the full-history fetch three times per push, and two of those
+      # three legs never run the suite that wants it.
       #
       # THE TIER NAME IS NOT THE RULE, which is what this heading said
       # until #497's review: it read "on the `test` leg ONLY" and "the

@@ -108,7 +108,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           # 1, not 0. A single-commit push needs no history, and on a repo
-          # with LFS a full fetch is real time on a shared pool. The earlier
+          # with LFS a full fetch is real time. The earlier
           # 0 was the only undefended decision in this file, which is its own
           # reason to have changed it. Raised in review of #452.
           fetch-depth: 1

@@ -121,8 +121,8 @@ forge's reusable workflows and inherit `forge-runners-default-vsphere`
 (ADR-048), so when the homelab ARC listener is down they queue forever rather
 than failing — a job pending a long time with no log is that, not your PR.
 
-`ci.yml`'s and `vendor-freshness.yml`'s jobs are GitHub-hosted
-(`ubuntu-latest`), so a pending `race (N modules)` is never the ARC listener.
+The jobs of `ci.yml`, `vendor-freshness.yml` and `vendor-autofix.yml` are
+GitHub-hosted (`ubuntu-latest`), so a pending `race (N modules)` is never the ARC listener.
 Look at GitHub's status page or the account's limit on concurrent hosted jobs.
 
 The `review-with-tracking` mirror is `ubuntu-latest` ("Trivially cheap
