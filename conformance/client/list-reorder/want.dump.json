@@ -1,0 +1,62 @@
+[
+  {
+    "id": "r",
+    "name": "",
+    "role": "stack",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:rows",
+    "name": "",
+    "role": "list",
+    "states": {},
+    "value": {
+      "intValue": "0"
+    }
+  },
+  {
+    "id": "r/n:rows/k:c",
+    "name": "",
+    "role": "item",
+    "states": {
+      "selected": true
+    },
+    "value": null
+  },
+  {
+    "id": "r/n:rows/k:c/0",
+    "name": "Gamma",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:rows/k:d",
+    "name": "",
+    "role": "item",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:rows/k:d/0",
+    "name": "Delta",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:rows/k:a",
+    "name": "",
+    "role": "item",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:rows/k:a/0",
+    "name": "Alpha",
+    "role": "text",
+    "states": {},
+    "value": null
+  }
+]

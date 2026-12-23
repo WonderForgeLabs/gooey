@@ -1,0 +1,19 @@
+{
+  "diff": {
+    "fromRevision": "2",
+    "ops": [
+      {
+        "fields": {
+          "states": {},
+          "value": {
+            "stringValue": "abc"
+          }
+        },
+        "id": "r/n:who",
+        "op": "OP_KIND_UPDATE"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "3"
+  }
+}

@@ -1,0 +1,12 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack>
+    <Text Name="title">Print finished</Text>
+    <Text Name="body">The plate is ready to clear.</Text>
+    <Image Name="pic" Ref="{{.Pic}}" Cols="4" Rows="2"/>
+    <ProgressBar Name="pct" Value="{{.Pct}}"/>
+    <HStack>
+      <Button Name="clear" Content="Clear plate" Click="{{serve:Command `clear` `plate`}}"/>
+      <Button Name="later" Content="Later" Click="{{serve:Command `snooze`}}"/>
+    </HStack>
+  </VStack>
+</Gooey>

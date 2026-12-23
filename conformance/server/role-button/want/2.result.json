@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "INVALID_ARGUMENT",
+    "message": "serve: node \"r/n:go\" has no invoke action \"Activate\""
+  }
+}
