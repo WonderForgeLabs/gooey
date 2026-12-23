@@ -3,6 +3,8 @@
 
 use std::io::Write;
 use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm::terminal;
 use wasmtime::Result;
@@ -51,8 +53,10 @@ fn restore_to(out: &mut impl Write) {
 /// gives a process that a signal ended. Without it a signal ends the
 /// process with no drop run, and the terminal stays raw, on the alternate
 /// screen and in mouse mode. In raw mode ctrl+c is a key, so SIGINT comes
-/// from `kill`, or from ctrl+c while a child holds the terminal
-/// (`--allow-process`). The wait is on a thread of its own, so a guest
+/// from `kill`. While a child holds the terminal (`--allow-process`)
+/// SIGINT does nothing here: the terminal sends a ctrl+c to every process
+/// in the foreground, and that one was meant for the child, as in Go's
+/// `App.Suspend`. The wait is on a thread of its own, so a guest
 /// that never returns still ends. The guest keeps running until the
 /// exit, so the reset goes out only after [`take_terminal`] has taken the
 /// terminal from it: nothing it writes, on stdout or stderr, can follow
@@ -60,12 +64,25 @@ fn restore_to(out: &mut impl Write) {
 #[cfg(unix)]
 pub fn restore_on_signal() -> Result<()> {
     use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
+    // Read when the signal arrives, not when the thread wakes: by then the
+    // child can have ended and given the terminal back. Registered before
+    // `Signals`, so it has run when the thread is told.
+    // SAFETY: the action only touches atomics.
+    unsafe {
+        signal_hook::low_level::register(SIGINT, || {
+            if !CHILD_HAS_TERMINAL.load(Ordering::SeqCst) {
+                INTERRUPTED.store(true, Ordering::SeqCst);
+            }
+        })
+    }
+    .context("signals")?;
     let mut signals =
         signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT]).context("signals")?;
     std::thread::Builder::new()
         .name("gooey-signals".into())
         .spawn(move || {
-            if let Some(signo) = signals.forever().next() {
+            let ends = |&signo: &i32| signo != SIGINT || INTERRUPTED.load(Ordering::SeqCst);
+            if let Some(signo) = signals.forever().find(ends) {
                 match take_terminal() {
                     Some(mut tty) => restore_to(&mut tty),
                     None => restore(),
@@ -76,6 +93,15 @@ pub fn restore_on_signal() -> Result<()> {
         .context("starting the signal thread")?;
     Ok(())
 }
+
+/// A child has the terminal: between [`TerminalHandoff`]'s `before` and
+/// `after`.
+#[cfg(unix)]
+static CHILD_HAS_TERMINAL: AtomicBool = AtomicBool::new(false);
+
+/// A SIGINT arrived while no child had the terminal.
+#[cfg(unix)]
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 /// How long [`take_terminal`] waits for a write already under way through
 /// Rust's stdout or stderr to end.
@@ -186,6 +212,7 @@ struct TerminalHandoff {
 #[cfg(unix)]
 impl Handoff for TerminalHandoff {
     fn before(&self) {
+        CHILD_HAS_TERMINAL.store(true, Ordering::SeqCst);
         self.input.pause();
         let _ = terminal::disable_raw_mode();
     }
@@ -193,5 +220,6 @@ impl Handoff for TerminalHandoff {
     fn after(&self) {
         let _ = terminal::enable_raw_mode();
         self.input.resume();
+        CHILD_HAS_TERMINAL.store(false, Ordering::SeqCst);
     }
 }

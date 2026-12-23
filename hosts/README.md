@@ -39,8 +39,9 @@ every goroutine until a key arrived.
   `/`, and only `COLUMNS`, `LINES` and `TERM` in the module's
   environment. The reset runs when the module returns, on a panic, and
   on SIGTERM, SIGHUP or SIGINT, after which the host exits with 128 plus
-  the signal's number (`terminal::restore_on_signal`). SIGKILL leaves
-  the terminal as the app left it.
+  the signal's number (`terminal::restore_on_signal`). A SIGINT that
+  comes while a child has the terminal is the child's, and the host goes
+  on. SIGKILL leaves the terminal as the app left it.
   - `--allow-process` grants the `gooey_host.process_run` import (Go: the
     `host` package, `host.Run`). Off by default. It is no sandbox: the
     module may run any program on this machine with any arguments, and
