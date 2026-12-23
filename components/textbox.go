@@ -783,9 +783,10 @@ func eachClusterFrom(runes []rune, from, to int, fn func(at, n, w int) bool) {
 // eachClusterFrom. A walk that does not segment is invisible to it: the
 // regional-indicator runStart scan above, or a window bound that sums
 // widths with render.StringWidth or render.EachCluster directly. Such a
-// walk can be O(len(value)) while both arms of the test still report
-// equal counts, and the timed test it replaced caught any O(n) on the
-// paint path. The count pins only the eachClusterFrom walks.
+// walk can be O(len(value)) while both tests still report equal counts.
+// THAT IS A GAP: both tests were timed before, a timed test caught any
+// O(n) in a repaint, and no test times a repaint now. The counts pin only
+// the eachClusterFrom walks.
 var segmentedRunes func(n int)
 
 // clusterEndAt is the first cluster boundary strictly after i — the

@@ -462,8 +462,10 @@ func TestTheScrollWindowIsWalkedNotResummed(t *testing.T) {
 // span until the walk has passed the column asked for, so it never
 // guesses and never touches more than the window shows.
 //
-// Measured on this tree, a 40-column focused field with the caret
-// mid-value, one repaint per frame, 100 frames:
+// The times that found it, before and after that fix, for a 40-column
+// focused field with the caret mid-value, one repaint per frame, 100
+// frames. They are the history of the defect; this test no longer
+// measures time:
 //
 //	  runes   before    after
 //	  1,000    88 µs   103 µs
@@ -481,9 +483,9 @@ func TestTheScrollWindowIsWalkedNotResummed(t *testing.T) {
 // (spanForCols replaced by len(runes)): 100,851 runes against 1,351.
 // The cost is scope: segmentedRunes' doc names the walks it cannot see.
 //
-// THE ROW FIRST, because a budget over a field painting nothing is
-// trivially met — the exact hazard spanForCols introduces, since a span
-// guessed short paints a short row rather than failing.
+// THE ROW FIRST, because two equal counts over a field that paints too
+// little prove nothing — the exact hazard spanForCols introduces, since a
+// span guessed short paints a short row rather than failing.
 func TestARepaintDoesNotWalkTheWholeValue(t *testing.T) {
 	cost := func(n int) (int, string, string) {
 		v := prop.NewSource(strings.Repeat("a", n))
