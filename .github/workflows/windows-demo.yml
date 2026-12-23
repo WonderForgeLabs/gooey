@@ -150,6 +150,8 @@ jobs:
         working-directory: hosts/rust
         env:
           GOTOOLCHAIN: go1.27.5
+          # wasmtime's compiler, unoptimized, takes minutes for a module.
+          CARGO_PROFILE_DEV_OPT_LEVEL: 1
         run: |
           set -euo pipefail
           export GOOEY_PLAYER_WASM="$RUNNER_TEMP/parts/player.wasm" GOOEY_PACKS_DIR="$RUNNER_TEMP/packs"
