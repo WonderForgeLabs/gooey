@@ -230,7 +230,13 @@ class Web {
       // Text in the very color behind it is there and cannot be read. A
       // block, like the caret, is a shape and its text is transparent.
       const unseen = [...document.querySelectorAll(".row > *")].filter((e) => { const c = getComputedStyle(e); return e.textContent.trim() && c.color !== "rgba(0, 0, 0, 0)" && c.color === c.backgroundColor; }).map((e) => e.textContent);
-      return { cols, rows: lines.length, cw, ch, lines, pictures, unseen };
+      // Spans that meet must meet in whole pixels, or a line shows between them.
+      let gaps = 0;
+      for (const row of document.querySelectorAll(".row")) for (let e = row.firstElementChild; e; e = e.nextElementSibling) {
+        const n = e.nextElementSibling, end = e.getBoundingClientRect().right;
+        if (end % 1 || n && Math.abs(n.getBoundingClientRect().left - end) > 0 && Math.abs(n.getBoundingClientRect().left - end) < cw / 2) gaps++;
+      }
+      return { cols, rows: lines.length, cw, ch, lines, pictures, unseen, gaps };
     })()`);
   }
   async key(name, code, mods = 0, text) {
@@ -325,6 +331,7 @@ async function settle(con, web, step) {
     }
     if (step.pictures !== undefined && !old && w.pictures.filter((p) => p.ok).length !== step.pictures) wants.push(`      the window shows ${w.pictures.filter((p) => p.ok).length} pictures, not ${step.pictures}`);
     if (w.unseen?.length) wants.push(`      text in the color behind it: ${w.unseen.slice(0, 5).map((t) => JSON.stringify(t)).join(" ")}`);
+    if (w.gaps) wants.push(`      ${w.gaps} spans leave a gap beside them`);
     if (w.pictures.some((p) => p.cross)) wants.push("      a picture is the red cross of a call that failed");
     if (!diff.length && !wants.length || Date.now() > end) return { c, w, diff, wants };
     await sleep(250);

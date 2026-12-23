@@ -167,6 +167,11 @@ export function mount(win: Window & typeof globalThis): void {
   // One cell in CSS pixels, measured once the screen is in the page.
   let cw = 0, ch = 0;
   const px = (v: number): string => `${Math.round(v * 1000) / 1000}px`;
+  // From cell a to cell b, in whole pixels. A cell's width is a fraction of
+  // a pixel off one, and two colors that meet there would leave a line of
+  // the window's own color between them.
+  const edge = (a: number, size: number): string => `${Math.round(a * size)}px`;
+  const across = (a: number, n: number, size: number): string => `${Math.round((a + n) * size) - Math.round(a * size)}px`;
   function measure(): void {
     const probe = el("span", "", "M".repeat(100));
     probe.style.position = "absolute";
@@ -181,10 +186,10 @@ export function mount(win: Window & typeof globalThis): void {
     screen.dataset.ch = String(ch);
   }
   const place = (e: HTMLElement, b: Bounds): void => {
-    e.style.left = px(b.x * cw);
-    e.style.top = px(b.y * ch);
-    e.style.width = px(b.w * cw);
-    e.style.height = px(b.h * ch);
+    e.style.left = edge(b.x, cw);
+    e.style.top = edge(b.y, ch);
+    e.style.width = across(b.x, b.w, cw);
+    e.style.height = across(b.y, b.h, ch);
   };
 
   // The colors a style draws in. Dim is the foreground part way to the
@@ -212,9 +217,9 @@ export function mount(win: Window & typeof globalThis): void {
 
   function span(r: Span, st: Style): HTMLElement {
     const e = el("span", [...r.t].length === r.w ? "" : "wide", r.t);
-    e.style.left = px(r.x * cw);
-    e.style.width = px(r.w * cw);
-    e.style.height = px(ch);
+    e.style.left = edge(r.x, cw);
+    e.style.width = across(r.x, r.w, cw);
+    e.style.height = "100%";
     const { fg, bg } = colors(st);
     if (bg) e.style.backgroundColor = bg;
     const shape = block(r.t.codePointAt(0) ?? 0);
@@ -250,13 +255,13 @@ export function mount(win: Window & typeof globalThis): void {
     if (size !== sized) {
       sized = size;
       drawn = [];
-      screen.style.width = px(msg.cols * cw);
-      screen.style.height = px(msg.rows * ch);
+      screen.style.width = edge(msg.cols, cw);
+      screen.style.height = edge(msg.rows, ch);
       cells.replaceChildren(...s.rows.map((_, y) => {
         const row = el("div", "row");
-        row.style.top = px(y * ch);
-        row.style.width = px(msg.cols * cw);
-        row.style.height = px(ch);
+        row.style.top = edge(y, ch);
+        row.style.width = edge(msg.cols, cw);
+        row.style.height = across(y, 1, ch);
         return row;
       }));
     }
