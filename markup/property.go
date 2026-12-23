@@ -211,6 +211,13 @@ var propKinds = map[string]propKind{
 	// vocabulary is deliberately JSON's, this one is markup's.
 	"series": bindKindOf[[]float64]("series"),
 
+	// A list of rows, each a map of field name to value: what a list
+	// binds to when its items come from the host as data rather than as
+	// a typed slice. Bind-only for the same reason series is: a list of
+	// maps has no literal. Wrapped for an ItemsView by
+	// components.RecordsSource.
+	"records": bindKindOf[[]map[string]any]("records"),
+
 	// `any` is the escape hatch for app types the framework has never
 	// heard of: a bound attribute passes through whatever handle the
 	// parent holds, unchecked, exactly as an untyped Include attribute

@@ -1,7 +1,6 @@
 package components
 
 import (
-	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -2086,40 +2085,49 @@ func TestWordMotionAndDoubleClickLandOnClusterBoundaries(t *testing.T) {
 // goroutine inside a paint node, and reachable by paste — oneLine
 // strips control characters and not combining marks.
 //
-// A RATIO, NOT A FIGURE, for the reason the ASCII sibling gives: a
-// wall-clock threshold is a property of the machine. Raised in review
-// of #521.
+// A COUNT, NOT A CLOCK (#620). This was a wall-clock ratio, because a
+// wall-clock threshold is a property of the machine (review of #521).
+// The ratio was still a property of the runner's load: it went red at
+// 8.1x and 4.5x on loaded CI runners with nothing broken, after a
+// min-of-5 (#563) and interleaved samples (#571). It now counts the
+// runes one repaint hands to the segmenter, through the segmentedRunes
+// seam, and no runner can move a count. The cost is scope: the seam sees
+// only walks through eachClusterFrom, so an O(n) walk that does not
+// segment (a per-rune width sum, the regional-indicator runStart scan)
+// passes this test. segmentedRunes' doc names what it cannot see.
 //
-// TWO CARETS, BECAUSE THE TWO BOUNDS GUARD OPPOSITE DIRECTIONS and one
-// fixture cannot see both. With the caret at the END the window is
-// already at the tail, so spanForCols starts within clusterSlack of
-// len(runes) and returns on its first round however it is capped: that
-// arm sees only windowFloor's leftward expansion. With the caret at the
-// START the expansion has nowhere to go and the whole cost is the
-// rightward render walk, which is spanForCols'. Measured with the other
-// bound left in place, per repaint at 50,000 runes: removing
-// windowFloor's floor takes the caret-at-end arm to 0.68s, and removing
-// spanForCols' cap takes the caret-at-start arm to 15.2ms against
-// 0.66ms — while leaving the caret-at-end arm at 0.76ms, unchanged.
-// Delete either bound with only the other arm present and nothing goes
-// red.
+// TWO CARETS, BECAUSE THE TWO BOUNDS GUARD OPPOSITE DIRECTIONS. With
+// the caret at the END the window is already at the tail, and with the
+// caret at the START the leftward expansion has nowhere to go. Timed,
+// each arm saw only one bound: removing spanForCols' cap left the
+// caret-at-end arm at 0.76ms against 0.79ms. Counted, each removal
+// reddens BOTH arms, measured at 50,000 against 10,000 runes:
+//
+//	removed                caret at the end     caret at the start
+//	windowFloor's floor    105,937 vs 25,937    55,485 vs 15,485
+//	spanForCols' cap       144,167 vs 28,903    139,856 vs 24,592
+//
+// The two arms stay, because the bounds are separate code and a future
+// change could make one of them reachable from only one end.
 func TestARepaintDoesNotWalkAZeroWidthRun(t *testing.T) {
-	cost := func(n, caret int) (time.Duration, *gooey.Frame) {
-		v := prop.NewSource("a" + strings.Repeat("́", n))
+	// cost is how many runes ONE repaint hands to the segmenter, counted
+	// through segmentedRunes. The repaint is forced by a style change,
+	// which leaves the value and the caret where they are.
+	cost := func(n, caret int) (int, *gooey.Frame) {
+		v := prop.NewSource("a" + strings.Repeat("\u0301", n))
 		st := prop.NewSource(render.Style{})
 		tb := &TextBox{Text: v, Style: st}
 		tb.SetFocused(true)
 		tb.setCaret(caret)
 		c := gooey.NewComposer(tb, 20, 1)
+		defer c.Close()
 		c.Frame()
-		const frames = 40
-		var f *gooey.Frame
-		start := time.Now()
-		for i := range frames {
-			st.Set(render.Style{Bold: i%2 == 0})
-			f, _ = c.Frame()
-		}
-		return time.Since(start) / frames, f
+		walked := 0
+		segmentedRunes = func(k int) { walked += k }
+		defer func() { segmentedRunes = nil }()
+		st.Set(render.Style{Bold: true})
+		f, _ := c.Frame()
+		return walked, f
 	}
 	// A FRAME THAT PAINTS NOTHING IS CHEAP, which is how this test was
 	// green over the injury one level up. windowFloor returned a raw
@@ -2133,7 +2141,7 @@ func TestARepaintDoesNotWalkAZeroWidthRun(t *testing.T) {
 	// The rule is TestARepaintDoesNotWalkTheWholeValue's already; this
 	// is the same rule over the vocabulary that can violate it.
 	// Raised in review of #521.
-	measure := func(t *testing.T, n, caret int) time.Duration {
+	measure := func(t *testing.T, n, caret int) int {
 		t.Helper()
 		d, f := cost(n, caret)
 		row := render.RowText(f.Cells, 0)
@@ -2161,69 +2169,35 @@ func TestARepaintDoesNotWalkAZeroWidthRun(t *testing.T) {
 		}
 		return d
 	}
-	// costRepeats is how many times each side is measured before the
-	// smallest is taken. Five is enough that a single preemption cannot
-	// decide the result, and cheap: the whole test stays under a
-	// handful of seconds because `cost` is already batched.
-	const costRepeats = 5
-	// bestPair measures BOTH sides, INTERLEAVED, and keeps each side's
-	// minimum. It measured all five short samples and then all five
-	// long ones, which is two blocks of wall-clock separated in time: a
-	// neighbour's job starting between them lands on every long sample
-	// and no short one, and a minimum cannot remove noise that every
-	// sample of one side shares. That is how this arm went red at 8.1x
-	// on a PR touching neither this package nor anything it imports,
-	// with the min-of-5 from #563 already in place. Alternating puts
-	// both sides under the same load, so the ratio is the walk's and
-	// not the runner's. #571.
-	bestPair := func(t *testing.T, caret func(int) int) (short, long time.Duration) {
-		t.Helper()
-		short, long = time.Duration(math.MaxInt64), time.Duration(math.MaxInt64)
-		for range costRepeats {
-			short = min(short, measure(t, 1000, caret(1000)))
-			long = min(long, measure(t, 50000, caret(50000)))
-		}
-		return short, long
-	}
 	for _, tc := range []struct {
 		name  string
 		caret func(n int) int
-		bound string
 	}{
-		{"caret at the end", func(n int) int { return n }, "windowFloor's left expansion"},
-		{"caret at the start", func(int) int { return 0 }, "spanForCols' doubling"},
+		{"caret at the end", func(n int) int { return n }},
+		{"caret at the start", func(int) int { return 0 }},
 	} {
-		// THE MINIMUM OF SEVERAL RUNS, NOT ONE SAMPLE, and minimum
-		// rather than mean because interference is one-directional:
-		// a preempted goroutine measures SLOWER and never faster, so
-		// the smallest observation is the closest this can get to the
-		// cost without the runner's other tenants in it. `cost` already
-		// averages 40 frames, and a mean is exactly the estimator a
-		// single long preemption moves — averaging spreads the outlier
-		// over the sample instead of discarding it.
-		//
-		// MEASURED, and that is why this is here rather than a
-		// robustness flourish: on the shared vSphere pool this arm
-		// reported 5.2x and 10.8x against a ~600µs baseline while the
-		// same commit measured ~1x locally, and reddened a PR whose
-		// diff touched neither this package nor anything it imports
-		// (#563). A 600µs baseline cannot carry a 4x threshold off one
-		// observation.
-		//
-		// WHAT THE 4x ENCODES is the noise budget and nothing else. A
-		// walk that terminates on the bound is O(1) in n and should
-		// measure ~1x for a fifty-fold value; the defect this catches
-		// is O(len(value)) and measures in the tens. Everything between
-		// 1 and 4 is headroom, not tolerance for a partial fix.
-		short, long := bestPair(t, tc.caret)
-		if long > 4*short {
-			t.Errorf("with the %s, a repaint costs %v over a 50,000-rune "+
-				"zero-width run against %v over a 1,000-rune one — %.1fx for "+
-				"fifty times the value, want under 4x. A window bound that sums "+
+		// A COUNT, NOT A CLOCK (#620). Past the cap, a bounded walk
+		// reads the same runes at the caret's end of the value whatever
+		// the value's length, so 10,000 and 50,000 runes must segment
+		// EXACTLY the same number. An unbounded walk segments more as
+		// the value grows, so any difference is the defect. A wall-clock
+		// ratio stood here and went red at 4.5x and 8.1x on loaded
+		// runners with nothing broken (#563, #571, #620).
+		short := measure(t, 10000, tc.caret(10000))
+		long := measure(t, 50000, tc.caret(50000))
+		if long != short {
+			t.Errorf("with the %s, a repaint segments %d runes over a 50,000-rune "+
+				"zero-width run against %d over a 10,000-rune one; a bounded walk "+
+				"segments the same number for both. A window bound that sums "+
 				"rune WIDTHS does not terminate on a run of zero-width runes, so "+
 				"the walk is O(len(value)) on the paint path, per keystroke, on "+
-				"the UI goroutine; this arm is the one %s bounds",
-				tc.name, long, short, float64(long)/float64(short), tc.bound)
+				"the UI goroutine. Removing either bound reddens both arms, so "+
+				"check both: windowFloor's floor and spanForCols' cap",
+				tc.name, long, short)
+		}
+		if short == 0 {
+			t.Errorf("with the %s, a repaint segmented nothing, so segmentedRunes "+
+				"no longer sees the walk and this arm asserts nothing", tc.name)
 		}
 	}
 }

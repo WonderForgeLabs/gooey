@@ -42,7 +42,8 @@ app grows chrome, a wire surface, a durable backend, or a theme. Tutorials
 the repo root.
 
 Finished code for each is under [`examples/`](examples), beside these
-pages — one directory per tutorial. Run any of them from its own
+pages — one directory per tutorial for 1-7 and 10; tutorials 8 and 9 use the
+nested-module demos instead. Run any of them from its own
 directory, which is what makes `os.DirFS(".")` find the markup:
 
 ```sh
@@ -108,12 +109,11 @@ each is a working app you can run and read. Full walkthroughs are in
 | [`handlers/temporal/cmd/temporalops`](../demos.md#temporalops) | A real ops dashboard with every Temporal call declared in markup | [Tutorial 9](09-temporal.md), [how-to: lists](howto/howto-lists.md) |
 | [`handlers/temporal/cmd/wizardui`](../demos.md#wizardui) | A terminal with no application in it: the workflow serves the markup | [Tutorial 9](09-temporal.md), [how-to: handlers](howto/howto-handlers.md) |
 
-`cmd/browser` is the front door to most of it: it indexes exactly two
-groups — the demos under `cmd/` and the tutorial examples under
-`docs/learn/examples/` — shows each one's doc comment, and runs (or
-records) the one you pick. The nested-module demos in the last nine rows
-are absent from it by construction, since each must run from inside its
-own module's directory.
+`cmd/browser` is the front door to most of it: it indexes the demos
+under `cmd/`, the nested-module demo directories, `apps/` and the tutorial
+examples under `docs/learn/examples/` — shows each one's doc comment, and
+runs (or records) the one you pick. Nested-module demos run from inside
+their own module's directory. Only `paint/cmd/plates` is absent; run it by hand.
 
 ```sh
 go run ./cmd/browser

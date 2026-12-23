@@ -4,6 +4,8 @@
 
 **Date:** 2026-08-10
 
+**Paths:** this record predates the 2026-08-15 rename; `docs/specs/2026-08-15-apps-rename.md` maps old paths to current ones.
+
 ## What shipped
 
 Landed in [PR #180](https://github.com/WonderForgeLabs/gooey/pull/180), with nine review findings fixed in the follow-up [PR #186](https://github.com/WonderForgeLabs/gooey/pull/186).

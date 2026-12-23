@@ -498,3 +498,64 @@ func TestTheUndeclaredPrefixAdviceIsTheRemedyThatWorks(t *testing.T) {
 			"remedy the handler position gives", verr, want)
 	}
 }
+
+const grantedURI = "urn:test:nfc"
+
+const grantedPage = `<Gooey xmlns:n="urn:test:nfc">
+  <Button Content="scan" Click="{{n:Scan}}"/>
+</Gooey>`
+
+func loadGranted(t *testing.T, ctx *Context) error {
+	t.Helper()
+	ctx.Dispatcher = gooey.NewDispatcher()
+	_, err := Load(fstest.MapFS{"page.gooey": {Data: []byte(grantedPage)}}, "page.gooey", ctx)
+	return err
+}
+
+func TestContextProviderResolvesWithoutGlobalRegistration(t *testing.T) {
+	r := &recorder{}
+	ctx := &Context{Values: map[string]any{}, Providers: map[string]HandlerProvider{grantedURI: r}}
+	if err := loadGranted(t, ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.calls) != 1 || r.calls[0].Fn != "Scan" || r.calls[0].URI != grantedURI {
+		t.Fatalf("provider calls = %+v, want one Scan via %q", r.calls, grantedURI)
+	}
+}
+
+func TestContextProviderDoesNotLeakToAnotherContext(t *testing.T) {
+	granted := &Context{Values: map[string]any{}, Providers: map[string]HandlerProvider{grantedURI: &recorder{}}}
+	if err := loadGranted(t, granted); err != nil {
+		t.Fatal(err)
+	}
+	other := &Context{Values: map[string]any{}}
+	err := loadGranted(t, other)
+	if err == nil || !strings.Contains(err.Error(), "has no registered handler provider") {
+		t.Fatalf("err=%v, want the unregistered-namespace error", err)
+	}
+	if got := RegisteredHandlers(); len(got) != 0 {
+		for _, u := range got {
+			if u == grantedURI {
+				t.Fatalf("context grant reached the global registry: %v", got)
+			}
+		}
+	}
+}
+
+func TestContextProviderIsInheritedByAControl(t *testing.T) {
+	r := &recorder{}
+	fsys := fstest.MapFS{
+		"page.gooey": {Data: []byte(`<Gooey><Card/></Gooey>`)},
+		"card.gooey": {Data: []byte(grantedPage)},
+	}
+	ctx := &Context{
+		Values: map[string]any{}, Includes: fsys, Dispatcher: gooey.NewDispatcher(),
+		Providers: map[string]HandlerProvider{grantedURI: r},
+	}
+	if _, err := Load(fsys, "page.gooey", ctx); err != nil {
+		t.Fatal(err)
+	}
+	if len(r.calls) != 1 {
+		t.Fatalf("provider built %d commands inside the control, want 1", len(r.calls))
+	}
+}

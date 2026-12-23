@@ -70,6 +70,10 @@ const (
 	// has no file system, so <Image Src="logo.png"> cannot resolve, and
 	// before this there was no property type to bind Src to instead.
 	ValueKind_VALUE_KIND_IMAGE ValueKind = 8
+	// A list of rows, each a map of field name to TypedValue
+	// (TypedValue.records_value). The wire form of propKinds' bind-only
+	// `records` row, Go type []map[string]any.
+	ValueKind_VALUE_KIND_RECORDS ValueKind = 9
 )
 
 // Enum value maps for ValueKind.
@@ -84,6 +88,7 @@ var (
 		6: "VALUE_KIND_COLOR",
 		7: "VALUE_KIND_ANY",
 		8: "VALUE_KIND_IMAGE",
+		9: "VALUE_KIND_RECORDS",
 	}
 	ValueKind_value = map[string]int32{
 		"VALUE_KIND_UNSPECIFIED": 0,
@@ -95,6 +100,7 @@ var (
 		"VALUE_KIND_COLOR":       6,
 		"VALUE_KIND_ANY":         7,
 		"VALUE_KIND_IMAGE":       8,
+		"VALUE_KIND_RECORDS":     9,
 	}
 )
 
@@ -426,6 +432,7 @@ type TypedValue struct {
 	//	*TypedValue_ColorValue
 	//	*TypedValue_AnyJson
 	//	*TypedValue_ImageBytes
+	//	*TypedValue_RecordsValue
 	Kind          isTypedValue_Kind `protobuf_oneof:"kind"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -540,6 +547,15 @@ func (x *TypedValue) GetImageBytes() []byte {
 	return nil
 }
 
+func (x *TypedValue) GetRecordsValue() *Records {
+	if x != nil {
+		if x, ok := x.Kind.(*TypedValue_RecordsValue); ok {
+			return x.RecordsValue
+		}
+	}
+	return nil
+}
+
 type isTypedValue_Kind interface {
 	isTypedValue_Kind()
 }
@@ -589,6 +605,13 @@ type TypedValue_ImageBytes struct {
 	ImageBytes []byte `protobuf:"bytes,8,opt,name=image_bytes,json=imageBytes,proto3,oneof"`
 }
 
+type TypedValue_RecordsValue struct {
+	// A list of rows: the wire spelling of propKinds' `records`. A
+	// field's value is itself a TypedValue, so a row can carry any kind,
+	// records included.
+	RecordsValue *Records `protobuf:"bytes,9,opt,name=records_value,json=recordsValue,proto3,oneof"`
+}
+
 func (*TypedValue_StringValue) isTypedValue_Kind() {}
 
 func (*TypedValue_IntValue) isTypedValue_Kind() {}
@@ -605,6 +628,98 @@ func (*TypedValue_AnyJson) isTypedValue_Kind() {}
 
 func (*TypedValue_ImageBytes) isTypedValue_Kind() {}
 
+func (*TypedValue_RecordsValue) isTypedValue_Kind() {}
+
+// Records is a list of rows, in order.
+type Records struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Rows          []*Record              `protobuf:"bytes,1,rep,name=rows,proto3" json:"rows,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Records) Reset() {
+	*x = Records{}
+	mi := &file_gooey_control_v1_types_proto_msgTypes[1]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Records) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Records) ProtoMessage() {}
+
+func (x *Records) ProtoReflect() protoreflect.Message {
+	mi := &file_gooey_control_v1_types_proto_msgTypes[1]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Records.ProtoReflect.Descriptor instead.
+func (*Records) Descriptor() ([]byte, []int) {
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{1}
+}
+
+func (x *Records) GetRows() []*Record {
+	if x != nil {
+		return x.Rows
+	}
+	return nil
+}
+
+// Record is one row: field name to value.
+type Record struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Fields        map[string]*TypedValue `protobuf:"bytes,1,rep,name=fields,proto3" json:"fields,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *Record) Reset() {
+	*x = Record{}
+	mi := &file_gooey_control_v1_types_proto_msgTypes[2]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Record) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Record) ProtoMessage() {}
+
+func (x *Record) ProtoReflect() protoreflect.Message {
+	mi := &file_gooey_control_v1_types_proto_msgTypes[2]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Record.ProtoReflect.Descriptor instead.
+func (*Record) Descriptor() ([]byte, []int) {
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{2}
+}
+
+func (x *Record) GetFields() map[string]*TypedValue {
+	if x != nil {
+		return x.Fields
+	}
+	return nil
+}
+
 // Color mirrors render.Color, including its Set flag: a terminal color
 // is either an explicit RGB or "unset, use the terminal default", and
 // all-zero RGB (black) must stay distinguishable from unset.
@@ -620,7 +735,7 @@ type Color struct {
 
 func (x *Color) Reset() {
 	*x = Color{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[1]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -632,7 +747,7 @@ func (x *Color) String() string {
 func (*Color) ProtoMessage() {}
 
 func (x *Color) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[1]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -645,7 +760,7 @@ func (x *Color) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Color.ProtoReflect.Descriptor instead.
 func (*Color) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{1}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *Color) GetSet() bool {
@@ -695,7 +810,7 @@ type PropertyDeclaration struct {
 
 func (x *PropertyDeclaration) Reset() {
 	*x = PropertyDeclaration{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[2]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -707,7 +822,7 @@ func (x *PropertyDeclaration) String() string {
 func (*PropertyDeclaration) ProtoMessage() {}
 
 func (x *PropertyDeclaration) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[2]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -720,7 +835,7 @@ func (x *PropertyDeclaration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PropertyDeclaration.ProtoReflect.Descriptor instead.
 func (*PropertyDeclaration) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{2}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *PropertyDeclaration) GetName() string {
@@ -765,7 +880,7 @@ type ControlSchema struct {
 
 func (x *ControlSchema) Reset() {
 	*x = ControlSchema{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[3]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -777,7 +892,7 @@ func (x *ControlSchema) String() string {
 func (*ControlSchema) ProtoMessage() {}
 
 func (x *ControlSchema) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[3]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -790,7 +905,7 @@ func (x *ControlSchema) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ControlSchema.ProtoReflect.Descriptor instead.
 func (*ControlSchema) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{3}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *ControlSchema) GetControl() string {
@@ -824,7 +939,7 @@ type PropertyRegistration struct {
 
 func (x *PropertyRegistration) Reset() {
 	*x = PropertyRegistration{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[4]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -836,7 +951,7 @@ func (x *PropertyRegistration) String() string {
 func (*PropertyRegistration) ProtoMessage() {}
 
 func (x *PropertyRegistration) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[4]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -849,7 +964,7 @@ func (x *PropertyRegistration) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PropertyRegistration.ProtoReflect.Descriptor instead.
 func (*PropertyRegistration) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{4}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *PropertyRegistration) GetName() string {
@@ -892,7 +1007,7 @@ type ValueInfo struct {
 
 func (x *ValueInfo) Reset() {
 	*x = ValueInfo{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[5]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -904,7 +1019,7 @@ func (x *ValueInfo) String() string {
 func (*ValueInfo) ProtoMessage() {}
 
 func (x *ValueInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[5]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -917,7 +1032,7 @@ func (x *ValueInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ValueInfo.ProtoReflect.Descriptor instead.
 func (*ValueInfo) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{5}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ValueInfo) GetName() string {
@@ -966,7 +1081,7 @@ type PropertyChange struct {
 
 func (x *PropertyChange) Reset() {
 	*x = PropertyChange{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[6]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -978,7 +1093,7 @@ func (x *PropertyChange) String() string {
 func (*PropertyChange) ProtoMessage() {}
 
 func (x *PropertyChange) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[6]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -991,7 +1106,7 @@ func (x *PropertyChange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PropertyChange.ProtoReflect.Descriptor instead.
 func (*PropertyChange) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{6}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *PropertyChange) GetName() string {
@@ -1021,7 +1136,7 @@ type Rect struct {
 
 func (x *Rect) Reset() {
 	*x = Rect{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[7]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1033,7 +1148,7 @@ func (x *Rect) String() string {
 func (*Rect) ProtoMessage() {}
 
 func (x *Rect) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[7]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1046,7 +1161,7 @@ func (x *Rect) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Rect.ProtoReflect.Descriptor instead.
 func (*Rect) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{7}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *Rect) GetX() int32 {
@@ -1090,7 +1205,7 @@ type Margin struct {
 
 func (x *Margin) Reset() {
 	*x = Margin{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[8]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1102,7 +1217,7 @@ func (x *Margin) String() string {
 func (*Margin) ProtoMessage() {}
 
 func (x *Margin) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[8]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1115,7 +1230,7 @@ func (x *Margin) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Margin.ProtoReflect.Descriptor instead.
 func (*Margin) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{8}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *Margin) GetLeft() int32 {
@@ -1170,7 +1285,7 @@ type Layout struct {
 
 func (x *Layout) Reset() {
 	*x = Layout{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[9]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1182,7 +1297,7 @@ func (x *Layout) String() string {
 func (*Layout) ProtoMessage() {}
 
 func (x *Layout) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[9]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1195,7 +1310,7 @@ func (x *Layout) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Layout.ProtoReflect.Descriptor instead.
 func (*Layout) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{9}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *Layout) GetWidth() int32 {
@@ -1297,7 +1412,7 @@ type SemanticStates struct {
 
 func (x *SemanticStates) Reset() {
 	*x = SemanticStates{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[10]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1309,7 +1424,7 @@ func (x *SemanticStates) String() string {
 func (*SemanticStates) ProtoMessage() {}
 
 func (x *SemanticStates) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[10]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1322,7 +1437,7 @@ func (x *SemanticStates) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SemanticStates.ProtoReflect.Descriptor instead.
 func (*SemanticStates) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{10}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *SemanticStates) GetDisabled() bool {
@@ -1410,7 +1525,7 @@ type TreeNode struct {
 
 func (x *TreeNode) Reset() {
 	*x = TreeNode{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[11]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1422,7 +1537,7 @@ func (x *TreeNode) String() string {
 func (*TreeNode) ProtoMessage() {}
 
 func (x *TreeNode) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[11]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1435,7 +1550,7 @@ func (x *TreeNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TreeNode.ProtoReflect.Descriptor instead.
 func (*TreeNode) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{11}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *TreeNode) GetType() string {
@@ -1578,7 +1693,7 @@ type DeclaredValue struct {
 
 func (x *DeclaredValue) Reset() {
 	*x = DeclaredValue{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[12]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1590,7 +1705,7 @@ func (x *DeclaredValue) String() string {
 func (*DeclaredValue) ProtoMessage() {}
 
 func (x *DeclaredValue) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[12]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1603,7 +1718,7 @@ func (x *DeclaredValue) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeclaredValue.ProtoReflect.Descriptor instead.
 func (*DeclaredValue) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{12}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *DeclaredValue) GetName() string {
@@ -1654,7 +1769,7 @@ type StyleInfo struct {
 
 func (x *StyleInfo) Reset() {
 	*x = StyleInfo{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[13]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1666,7 +1781,7 @@ func (x *StyleInfo) String() string {
 func (*StyleInfo) ProtoMessage() {}
 
 func (x *StyleInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[13]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1679,7 +1794,7 @@ func (x *StyleInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StyleInfo.ProtoReflect.Descriptor instead.
 func (*StyleInfo) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{13}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *StyleInfo) GetName() string {
@@ -1744,7 +1859,7 @@ type PointerEvent struct {
 
 func (x *PointerEvent) Reset() {
 	*x = PointerEvent{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[14]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1756,7 +1871,7 @@ func (x *PointerEvent) String() string {
 func (*PointerEvent) ProtoMessage() {}
 
 func (x *PointerEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[14]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1769,7 +1884,7 @@ func (x *PointerEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PointerEvent.ProtoReflect.Descriptor instead.
 func (*PointerEvent) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{14}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *PointerEvent) GetKind() PointerKind {
@@ -1819,7 +1934,7 @@ type KeyEvent struct {
 
 func (x *KeyEvent) Reset() {
 	*x = KeyEvent{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[15]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1831,7 +1946,7 @@ func (x *KeyEvent) String() string {
 func (*KeyEvent) ProtoMessage() {}
 
 func (x *KeyEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[15]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1844,7 +1959,7 @@ func (x *KeyEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KeyEvent.ProtoReflect.Descriptor instead.
 func (*KeyEvent) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{15}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *KeyEvent) GetGesture() string {
@@ -1870,7 +1985,7 @@ type InputEvent struct {
 
 func (x *InputEvent) Reset() {
 	*x = InputEvent{}
-	mi := &file_gooey_control_v1_types_proto_msgTypes[16]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1882,7 +1997,7 @@ func (x *InputEvent) String() string {
 func (*InputEvent) ProtoMessage() {}
 
 func (x *InputEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_gooey_control_v1_types_proto_msgTypes[16]
+	mi := &file_gooey_control_v1_types_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1895,7 +2010,7 @@ func (x *InputEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InputEvent.ProtoReflect.Descriptor instead.
 func (*InputEvent) Descriptor() ([]byte, []int) {
-	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{16}
+	return file_gooey_control_v1_types_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *InputEvent) GetEvent() isInputEvent_Event {
@@ -1943,7 +2058,7 @@ var File_gooey_control_v1_types_proto protoreflect.FileDescriptor
 
 const file_gooey_control_v1_types_proto_rawDesc = "" +
 	"\n" +
-	"\x1cgooey/control/v1/types.proto\x12\x10gooey.control.v1\x1a\x1egoogle/protobuf/duration.proto\"\xdc\x02\n" +
+	"\x1cgooey/control/v1/types.proto\x12\x10gooey.control.v1\x1a\x1egoogle/protobuf/duration.proto\"\x9e\x03\n" +
 	"\n" +
 	"TypedValue\x12#\n" +
 	"\fstring_value\x18\x01 \x01(\tH\x00R\vstringValue\x12\x1d\n" +
@@ -1957,8 +2072,16 @@ const file_gooey_control_v1_types_proto_rawDesc = "" +
 	"colorValue\x12\x1b\n" +
 	"\bany_json\x18\a \x01(\fH\x00R\aanyJson\x12!\n" +
 	"\vimage_bytes\x18\b \x01(\fH\x00R\n" +
-	"imageBytesB\x06\n" +
-	"\x04kind\"U\n" +
+	"imageBytes\x12@\n" +
+	"\rrecords_value\x18\t \x01(\v2\x19.gooey.control.v1.RecordsH\x00R\frecordsValueB\x06\n" +
+	"\x04kind\"7\n" +
+	"\aRecords\x12,\n" +
+	"\x04rows\x18\x01 \x03(\v2\x18.gooey.control.v1.RecordR\x04rows\"\x9f\x01\n" +
+	"\x06Record\x12<\n" +
+	"\x06fields\x18\x01 \x03(\v2$.gooey.control.v1.Record.FieldsEntryR\x06fields\x1aW\n" +
+	"\vFieldsEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x122\n" +
+	"\x05value\x18\x02 \x01(\v2\x1c.gooey.control.v1.TypedValueR\x05value:\x028\x01\"U\n" +
 	"\x05Color\x12\x10\n" +
 	"\x03set\x18\x01 \x01(\bR\x03set\x12\x10\n" +
 	"\x03red\x18\x02 \x01(\rR\x03red\x12\x14\n" +
@@ -2068,7 +2191,7 @@ const file_gooey_control_v1_types_proto_rawDesc = "" +
 	"InputEvent\x12.\n" +
 	"\x03key\x18\x01 \x01(\v2\x1a.gooey.control.v1.KeyEventH\x00R\x03key\x12:\n" +
 	"\apointer\x18\x02 \x01(\v2\x1e.gooey.control.v1.PointerEventH\x00R\apointerB\a\n" +
-	"\x05event*\xd6\x01\n" +
+	"\x05event*\xee\x01\n" +
 	"\tValueKind\x12\x1a\n" +
 	"\x16VALUE_KIND_UNSPECIFIED\x10\x00\x12\x15\n" +
 	"\x11VALUE_KIND_STRING\x10\x01\x12\x12\n" +
@@ -2078,7 +2201,8 @@ const file_gooey_control_v1_types_proto_rawDesc = "" +
 	"\x13VALUE_KIND_DURATION\x10\x05\x12\x14\n" +
 	"\x10VALUE_KIND_COLOR\x10\x06\x12\x12\n" +
 	"\x0eVALUE_KIND_ANY\x10\a\x12\x14\n" +
-	"\x10VALUE_KIND_IMAGE\x10\b*\x86\x01\n" +
+	"\x10VALUE_KIND_IMAGE\x10\b\x12\x16\n" +
+	"\x12VALUE_KIND_RECORDS\x10\t*\x86\x01\n" +
 	"\tEntryKind\x12\x1a\n" +
 	"\x16ENTRY_KIND_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13ENTRY_KIND_PROPERTY\x10\x01\x12\x16\n" +
@@ -2123,7 +2247,7 @@ func file_gooey_control_v1_types_proto_rawDescGZIP() []byte {
 }
 
 var file_gooey_control_v1_types_proto_enumTypes = make([]protoimpl.EnumInfo, 6)
-var file_gooey_control_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_gooey_control_v1_types_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_gooey_control_v1_types_proto_goTypes = []any{
 	(ValueKind)(0),               // 0: gooey.control.v1.ValueKind
 	(EntryKind)(0),               // 1: gooey.control.v1.EntryKind
@@ -2132,62 +2256,69 @@ var file_gooey_control_v1_types_proto_goTypes = []any{
 	(PointerKind)(0),             // 4: gooey.control.v1.PointerKind
 	(MouseButton)(0),             // 5: gooey.control.v1.MouseButton
 	(*TypedValue)(nil),           // 6: gooey.control.v1.TypedValue
-	(*Color)(nil),                // 7: gooey.control.v1.Color
-	(*PropertyDeclaration)(nil),  // 8: gooey.control.v1.PropertyDeclaration
-	(*ControlSchema)(nil),        // 9: gooey.control.v1.ControlSchema
-	(*PropertyRegistration)(nil), // 10: gooey.control.v1.PropertyRegistration
-	(*ValueInfo)(nil),            // 11: gooey.control.v1.ValueInfo
-	(*PropertyChange)(nil),       // 12: gooey.control.v1.PropertyChange
-	(*Rect)(nil),                 // 13: gooey.control.v1.Rect
-	(*Margin)(nil),               // 14: gooey.control.v1.Margin
-	(*Layout)(nil),               // 15: gooey.control.v1.Layout
-	(*SemanticStates)(nil),       // 16: gooey.control.v1.SemanticStates
-	(*TreeNode)(nil),             // 17: gooey.control.v1.TreeNode
-	(*DeclaredValue)(nil),        // 18: gooey.control.v1.DeclaredValue
-	(*StyleInfo)(nil),            // 19: gooey.control.v1.StyleInfo
-	(*PointerEvent)(nil),         // 20: gooey.control.v1.PointerEvent
-	(*KeyEvent)(nil),             // 21: gooey.control.v1.KeyEvent
-	(*InputEvent)(nil),           // 22: gooey.control.v1.InputEvent
-	nil,                          // 23: gooey.control.v1.TreeNode.PropsEntry
-	(*durationpb.Duration)(nil),  // 24: google.protobuf.Duration
+	(*Records)(nil),              // 7: gooey.control.v1.Records
+	(*Record)(nil),               // 8: gooey.control.v1.Record
+	(*Color)(nil),                // 9: gooey.control.v1.Color
+	(*PropertyDeclaration)(nil),  // 10: gooey.control.v1.PropertyDeclaration
+	(*ControlSchema)(nil),        // 11: gooey.control.v1.ControlSchema
+	(*PropertyRegistration)(nil), // 12: gooey.control.v1.PropertyRegistration
+	(*ValueInfo)(nil),            // 13: gooey.control.v1.ValueInfo
+	(*PropertyChange)(nil),       // 14: gooey.control.v1.PropertyChange
+	(*Rect)(nil),                 // 15: gooey.control.v1.Rect
+	(*Margin)(nil),               // 16: gooey.control.v1.Margin
+	(*Layout)(nil),               // 17: gooey.control.v1.Layout
+	(*SemanticStates)(nil),       // 18: gooey.control.v1.SemanticStates
+	(*TreeNode)(nil),             // 19: gooey.control.v1.TreeNode
+	(*DeclaredValue)(nil),        // 20: gooey.control.v1.DeclaredValue
+	(*StyleInfo)(nil),            // 21: gooey.control.v1.StyleInfo
+	(*PointerEvent)(nil),         // 22: gooey.control.v1.PointerEvent
+	(*KeyEvent)(nil),             // 23: gooey.control.v1.KeyEvent
+	(*InputEvent)(nil),           // 24: gooey.control.v1.InputEvent
+	nil,                          // 25: gooey.control.v1.Record.FieldsEntry
+	nil,                          // 26: gooey.control.v1.TreeNode.PropsEntry
+	(*durationpb.Duration)(nil),  // 27: google.protobuf.Duration
 }
 var file_gooey_control_v1_types_proto_depIdxs = []int32{
-	24, // 0: gooey.control.v1.TypedValue.duration_value:type_name -> google.protobuf.Duration
-	7,  // 1: gooey.control.v1.TypedValue.color_value:type_name -> gooey.control.v1.Color
-	0,  // 2: gooey.control.v1.PropertyDeclaration.type:type_name -> gooey.control.v1.ValueKind
-	8,  // 3: gooey.control.v1.ControlSchema.properties:type_name -> gooey.control.v1.PropertyDeclaration
-	0,  // 4: gooey.control.v1.PropertyRegistration.kind:type_name -> gooey.control.v1.ValueKind
-	6,  // 5: gooey.control.v1.PropertyRegistration.initial:type_name -> gooey.control.v1.TypedValue
-	1,  // 6: gooey.control.v1.ValueInfo.kind:type_name -> gooey.control.v1.EntryKind
-	0,  // 7: gooey.control.v1.ValueInfo.type:type_name -> gooey.control.v1.ValueKind
-	6,  // 8: gooey.control.v1.ValueInfo.value:type_name -> gooey.control.v1.TypedValue
-	6,  // 9: gooey.control.v1.PropertyChange.value:type_name -> gooey.control.v1.TypedValue
-	14, // 10: gooey.control.v1.Layout.margin:type_name -> gooey.control.v1.Margin
-	2,  // 11: gooey.control.v1.Layout.h_align:type_name -> gooey.control.v1.Align
-	2,  // 12: gooey.control.v1.Layout.v_align:type_name -> gooey.control.v1.Align
-	3,  // 13: gooey.control.v1.Layout.visibility:type_name -> gooey.control.v1.Visibility
-	13, // 14: gooey.control.v1.TreeNode.bounds:type_name -> gooey.control.v1.Rect
-	15, // 15: gooey.control.v1.TreeNode.layout:type_name -> gooey.control.v1.Layout
-	23, // 16: gooey.control.v1.TreeNode.props:type_name -> gooey.control.v1.TreeNode.PropsEntry
-	17, // 17: gooey.control.v1.TreeNode.attached:type_name -> gooey.control.v1.TreeNode
-	17, // 18: gooey.control.v1.TreeNode.children:type_name -> gooey.control.v1.TreeNode
-	16, // 19: gooey.control.v1.TreeNode.states:type_name -> gooey.control.v1.SemanticStates
-	6,  // 20: gooey.control.v1.TreeNode.semantic_value:type_name -> gooey.control.v1.TypedValue
-	18, // 21: gooey.control.v1.TreeNode.declared:type_name -> gooey.control.v1.DeclaredValue
-	0,  // 22: gooey.control.v1.DeclaredValue.type:type_name -> gooey.control.v1.ValueKind
-	6,  // 23: gooey.control.v1.DeclaredValue.value:type_name -> gooey.control.v1.TypedValue
-	7,  // 24: gooey.control.v1.StyleInfo.fg:type_name -> gooey.control.v1.Color
-	7,  // 25: gooey.control.v1.StyleInfo.bg:type_name -> gooey.control.v1.Color
-	4,  // 26: gooey.control.v1.PointerEvent.kind:type_name -> gooey.control.v1.PointerKind
-	5,  // 27: gooey.control.v1.PointerEvent.button:type_name -> gooey.control.v1.MouseButton
-	21, // 28: gooey.control.v1.InputEvent.key:type_name -> gooey.control.v1.KeyEvent
-	20, // 29: gooey.control.v1.InputEvent.pointer:type_name -> gooey.control.v1.PointerEvent
-	6,  // 30: gooey.control.v1.TreeNode.PropsEntry.value:type_name -> gooey.control.v1.TypedValue
-	31, // [31:31] is the sub-list for method output_type
-	31, // [31:31] is the sub-list for method input_type
-	31, // [31:31] is the sub-list for extension type_name
-	31, // [31:31] is the sub-list for extension extendee
-	0,  // [0:31] is the sub-list for field type_name
+	27, // 0: gooey.control.v1.TypedValue.duration_value:type_name -> google.protobuf.Duration
+	9,  // 1: gooey.control.v1.TypedValue.color_value:type_name -> gooey.control.v1.Color
+	7,  // 2: gooey.control.v1.TypedValue.records_value:type_name -> gooey.control.v1.Records
+	8,  // 3: gooey.control.v1.Records.rows:type_name -> gooey.control.v1.Record
+	25, // 4: gooey.control.v1.Record.fields:type_name -> gooey.control.v1.Record.FieldsEntry
+	0,  // 5: gooey.control.v1.PropertyDeclaration.type:type_name -> gooey.control.v1.ValueKind
+	10, // 6: gooey.control.v1.ControlSchema.properties:type_name -> gooey.control.v1.PropertyDeclaration
+	0,  // 7: gooey.control.v1.PropertyRegistration.kind:type_name -> gooey.control.v1.ValueKind
+	6,  // 8: gooey.control.v1.PropertyRegistration.initial:type_name -> gooey.control.v1.TypedValue
+	1,  // 9: gooey.control.v1.ValueInfo.kind:type_name -> gooey.control.v1.EntryKind
+	0,  // 10: gooey.control.v1.ValueInfo.type:type_name -> gooey.control.v1.ValueKind
+	6,  // 11: gooey.control.v1.ValueInfo.value:type_name -> gooey.control.v1.TypedValue
+	6,  // 12: gooey.control.v1.PropertyChange.value:type_name -> gooey.control.v1.TypedValue
+	16, // 13: gooey.control.v1.Layout.margin:type_name -> gooey.control.v1.Margin
+	2,  // 14: gooey.control.v1.Layout.h_align:type_name -> gooey.control.v1.Align
+	2,  // 15: gooey.control.v1.Layout.v_align:type_name -> gooey.control.v1.Align
+	3,  // 16: gooey.control.v1.Layout.visibility:type_name -> gooey.control.v1.Visibility
+	15, // 17: gooey.control.v1.TreeNode.bounds:type_name -> gooey.control.v1.Rect
+	17, // 18: gooey.control.v1.TreeNode.layout:type_name -> gooey.control.v1.Layout
+	26, // 19: gooey.control.v1.TreeNode.props:type_name -> gooey.control.v1.TreeNode.PropsEntry
+	19, // 20: gooey.control.v1.TreeNode.attached:type_name -> gooey.control.v1.TreeNode
+	19, // 21: gooey.control.v1.TreeNode.children:type_name -> gooey.control.v1.TreeNode
+	18, // 22: gooey.control.v1.TreeNode.states:type_name -> gooey.control.v1.SemanticStates
+	6,  // 23: gooey.control.v1.TreeNode.semantic_value:type_name -> gooey.control.v1.TypedValue
+	20, // 24: gooey.control.v1.TreeNode.declared:type_name -> gooey.control.v1.DeclaredValue
+	0,  // 25: gooey.control.v1.DeclaredValue.type:type_name -> gooey.control.v1.ValueKind
+	6,  // 26: gooey.control.v1.DeclaredValue.value:type_name -> gooey.control.v1.TypedValue
+	9,  // 27: gooey.control.v1.StyleInfo.fg:type_name -> gooey.control.v1.Color
+	9,  // 28: gooey.control.v1.StyleInfo.bg:type_name -> gooey.control.v1.Color
+	4,  // 29: gooey.control.v1.PointerEvent.kind:type_name -> gooey.control.v1.PointerKind
+	5,  // 30: gooey.control.v1.PointerEvent.button:type_name -> gooey.control.v1.MouseButton
+	23, // 31: gooey.control.v1.InputEvent.key:type_name -> gooey.control.v1.KeyEvent
+	22, // 32: gooey.control.v1.InputEvent.pointer:type_name -> gooey.control.v1.PointerEvent
+	6,  // 33: gooey.control.v1.Record.FieldsEntry.value:type_name -> gooey.control.v1.TypedValue
+	6,  // 34: gooey.control.v1.TreeNode.PropsEntry.value:type_name -> gooey.control.v1.TypedValue
+	35, // [35:35] is the sub-list for method output_type
+	35, // [35:35] is the sub-list for method input_type
+	35, // [35:35] is the sub-list for extension type_name
+	35, // [35:35] is the sub-list for extension extendee
+	0,  // [0:35] is the sub-list for field type_name
 }
 
 func init() { file_gooey_control_v1_types_proto_init() }
@@ -2204,8 +2335,9 @@ func file_gooey_control_v1_types_proto_init() {
 		(*TypedValue_ColorValue)(nil),
 		(*TypedValue_AnyJson)(nil),
 		(*TypedValue_ImageBytes)(nil),
+		(*TypedValue_RecordsValue)(nil),
 	}
-	file_gooey_control_v1_types_proto_msgTypes[16].OneofWrappers = []any{
+	file_gooey_control_v1_types_proto_msgTypes[18].OneofWrappers = []any{
 		(*InputEvent_Key)(nil),
 		(*InputEvent_Pointer)(nil),
 	}
@@ -2215,7 +2347,7 @@ func file_gooey_control_v1_types_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_gooey_control_v1_types_proto_rawDesc), len(file_gooey_control_v1_types_proto_rawDesc)),
 			NumEnums:      6,
-			NumMessages:   18,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
