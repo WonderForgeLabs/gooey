@@ -821,6 +821,8 @@ var narrowerThanItsKind = map[string]struct {
 	"Validate.MaxValue": {lit("9"), "the other half of the same range"},
 	"Border.Margin": {lit("1"), "a thickness — one, two or four whole numbers of " +
 		"cells, the one universal literal whose grammar is not a single value"},
+	"ToastHost.Inset": {lit("1"), "a thickness in Margin's grammar, read by the " +
+		"same parser"},
 	// THE TEST BINARY, and it is the reason these are funcs rather than
 	// strings. <Companion Path> must name an executable that exists, and
 	// no constant does on every machine — TestNoSweepProbeDependsOnAn

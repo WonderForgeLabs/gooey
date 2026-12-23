@@ -121,6 +121,22 @@ func TestAMenuItemIconRuneIsExactlyOneRune(t *testing.T) {
 	}
 }
 
+// TestAMenuItemIconRuneIsNotAControl: XML 1.0 allows DEL and the C1
+// controls, and TrimSpace keeps them. A cell draws one as a placeholder,
+// so it measures a column and the width check alone would let it load.
+func TestAMenuItemIconRuneIsNotAControl(t *testing.T) {
+	for _, attr := range []string{`IconRune="&#x7f;"`, `IconRune="&#x9b;"`} {
+		_, err := menuPage(t, attr)
+		if err == nil || !strings.Contains(err.Error(), "control character") {
+			t.Errorf("%s gave %v, want a load error that says control character", attr, err)
+		}
+	}
+	// A combining mark still fails on its width.
+	if _, err := menuPage(t, `IconRune="&#x301;"`); err == nil || !strings.Contains(err.Error(), "zero columns") {
+		t.Errorf("a combining mark gave %v, want a load error that says zero columns", err)
+	}
+}
+
 // TestAWideIconRuneIsAccepted — the gutter is three cells and measured
 // in columns, so an emoji fits. This is the arm that would go red if
 // the loader validated with a rune-vs-cell mix-up.
