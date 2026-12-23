@@ -35,11 +35,15 @@ clients through one settle-barriered door.
 | `prop`, `input`, `render`, `graphics`, `term` | The layers underneath: property graph, decoded event stream, cell buffer and ANSI, pixel protocols, terminal capabilities |
 | `markup` | XML → tree, bindings, `UserControl`, `Include`, `<x:Property>`, handler and value namespaces |
 | `control` | The in-process control-plane service every remote transport fronts (see [the control plane](#the-control-plane)) |
+| `serve` | Serving a page to a semantic client such as a React or .NET MAUI app: the role set, markup validation for served markup, the semantic tree and its diffs, and the headless `Session` that applies a client's acts ([role set v1](specs/2026-12-19-role-set-v1.md)); `grpc`'s `NewServeServer` is its wire binding ([gooey.serve.v1](specs/2026-12-19-serve-contract.md)) |
+| `conformance/` | No Go package: the served-UI conformance fixtures that every `gooey.serve.v1` client must agree with, run by `grpc/conformance_test.go` (see its `README.md`) |
 | `format`, `imaging` | Display formatting (plain functions plus computed-property constructors, so a formatted string repaints itself); the image-decode registry (png/jpeg/gif/bmp/ico in core) |
 | `validate`, `settings` | The forms-validation vocabulary over the property graph, and external state — one flat JSON document of dotted keys — as ordinary bindable properties |
 | `handlers/net`, `handlers/fs`, `handlers/env`, `handlers/str`, `handlers/sets` | The in-tree capability packs behind markup's namespaces: `net`/`fs` behind handler namespaces (push), `env`/`str`/`sets` behind value namespaces (pull) |
 | `handlers/exec`, `handlers/temporal`, `mcp`, `grpc`, `imagefmt/svg`, `paint`, `packs/*`, `apps/*` | Nested Go modules — heavy dependencies quarantined so `go build ./...` at the root never sees them: the exec and Temporal packs, the MCP and gRPC control-plane transports, SVG rasterization, `paint`'s 2D vector drawing (a graphics library rather than an SDK, but the same doctrine), the `packs/temporal-*` activity packs (one module per Temporal API domain), and the example apps that carry deps of their own. CLAUDE.md's discovery `find` is the authority on the set — the list here is a sample and will go stale |
-| `proto`, `clients` | The `gooey.control.v1` proto contract and the committed generated clients — Go under `grpc/gen`, Python and TypeScript under `clients/` |
+| `host` | The calls Gooey makes into the program that runs it: `host.Run` starts a program attached to the terminal. Native builds call the OS; WASI builds call `gooey-host`'s `gooey_host.process_run` import, which needs `--allow-process` |
+| `hosts` | Programs that run a Gooey app built for WASI: `hosts/rust` (`gooey-host`, the reference host on wasmtime), and demos for the Wasmtime CLI and .NET. See [hosts/README.md](../hosts/README.md) and [ADR-001](ADR/001-wasm-core-and-rust-host.md) |
+| `proto`, `clients` | The `gooey.control.v1` and `gooey.serve.v1` proto contracts and the committed generated clients — Go under `grpc/gen`, Python and TypeScript under `clients/` |
 
 The dependency runs one way: **`components` imports the root, and the
 root never imports `components`.** That is what makes the component set
@@ -1933,6 +1937,12 @@ own. The committed generated
 clients live in `grpc/gen` (Go) and `clients/` (Python, TypeScript).
 
 ## Designed, not built
+
+Packs as WASM components behind `<Gooey.Packages>`, called through the
+Rust host's bridge and decided by the host's OPA policy — epic
+[#633](https://github.com/WonderForgeLabs/gooey/issues/633), decision
+[ADR-001](ADR/001-wasm-core-and-rust-host.md). What is built: the core
+runs on WASI and `gooey-host` runs it.
 
 `gooey gen` — compiling markup to Go at build time, with a typed
 per-control surface for compile-checked instantiation. `<x:Property>`

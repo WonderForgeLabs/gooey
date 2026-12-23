@@ -1,0 +1,37 @@
+name: 'Verify follow-up issues were filed'
+description: >
+  Fails the calling step when a pr-follow-up-issues run left no evidence that
+  the findings are tracked. label-on-agent-failure answers "did the agent
+  finish?"; an agent that finishes having filed nothing passes it
+  (WonderForgeLabs/gooey#554). This one reads the artefacts on GitHub: the
+  run's own summary comment, and a pr-feedback issue that comment links.
+
+inputs:
+  repo:
+    description: 'owner/repo'
+    required: true
+  pr-number:
+    description: 'The PR whose feedback was to be filed. Labelled on failure.'
+    required: true
+  marker:
+    description: 'Text that only this run''s summary comment contains'
+    required: true
+  label:
+    description: 'Label to apply to the PR on failure'
+    required: true
+  github-token:
+    description: 'Token with issues:write'
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # In check.sh so that check.test.sh can run it (ci.yml's discover job).
+    - shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.github-token }}
+        REPO: ${{ inputs.repo }}
+        PR_NUMBER: ${{ inputs.pr-number }}
+        MARKER: ${{ inputs.marker }}
+        LABEL: ${{ inputs.label }}
+      run: bash "${GITHUB_ACTION_PATH}/check.sh"

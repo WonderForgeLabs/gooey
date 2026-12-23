@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "NOT_FOUND",
+    "message": "serve: unknown or answered capability request: \"99\""
+  }
+}

@@ -1,0 +1,5 @@
+[
+  {"nodeId": "r/n:agree", "setValue": "true"},
+  {"nodeId": "r/n:wifi", "setValue": "false"},
+  {"nodeId": "r/n:agree", "setValue": "maybe"}
+]

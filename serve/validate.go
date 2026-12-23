@@ -118,7 +118,7 @@ func Validate(src []byte, kind Kind, ctx *markup.Context) error {
 	switch kind {
 	case KindPage, KindSheet, KindNotification:
 	default:
-		return fmt.Errorf("serve: %q is not a surface kind; a kind is %q, %q or %q", kind, KindPage, KindSheet, KindNotification)
+		return refuse("serve: %q is not a surface kind; a kind is %q, %q or %q", kind, KindPage, KindSheet, KindNotification)
 	}
 	root, err := markup.Parse(src)
 	if err != nil {
@@ -130,7 +130,7 @@ func Validate(src []byte, kind Kind, ctx *markup.Context) error {
 	}
 	for _, prefix := range slices.Sorted(maps.Keys(ns)) {
 		if uri := ns[prefix]; !granted(ctx, uri) {
-			return fmt.Errorf("serve: xmlns:%s=%q is not a handler namespace the context grants; served markup may declare only the namespaces in Context.Providers", prefix, uri)
+			return refuse("serve: xmlns:%s=%q is not a handler namespace the context grants; served markup may declare only the namespaces in Context.Providers", prefix, uri)
 		}
 	}
 	w := &walker{kind: kind, ctx: ctx, space: root.Space, ns: ns, counts: map[string]int{}, names: map[string]bool{}}
@@ -143,11 +143,11 @@ func Validate(src []byte, kind Kind, ctx *markup.Context) error {
 			max int
 		}{{"Text", 2}, {"Image", 1}, {"ProgressBar", 1}, {"Button", 3}} {
 			if w.counts[r.el] > r.max {
-				return fmt.Errorf("serve: a notification holds at most %d <%s>, the document has %d", r.max, r.el, w.counts[r.el])
+				return refuse("serve: a notification holds at most %d <%s>, the document has %d", r.max, r.el, w.counts[r.el])
 			}
 		}
 		if w.counts["Text"] == 0 {
-			return fmt.Errorf("serve: a notification needs a title <Text>")
+			return refuse("serve: a notification needs a title <Text>")
 		}
 	}
 	_, err = markup.Build(src, ctx)
@@ -187,7 +187,7 @@ func (w *walker) walk(e markup.Element, isRoot bool) error {
 	for slot, c := range e.Props {
 		owner, ok := propertySlots[slot]
 		if !ok || (owner != "" && owner != e.Name) {
-			return fmt.Errorf("serve: the property element <%s.%s> is not in role set v%d and cannot be served", e.Name, slot, RoleSetVersion)
+			return refuse("serve: the property element <%s.%s> is not in role set v%d and cannot be served", e.Name, slot, RoleSetVersion)
 		}
 		outer := w.inRow
 		w.inRow = outer || slot == "ItemTemplate"
@@ -207,16 +207,16 @@ func (w *walker) check(e markup.Element) error {
 	}
 	if name := e.Attrs["Name"]; name != "" {
 		if w.names[name] {
-			return fmt.Errorf("serve: the Name %q is given twice; a served Name identifies one node", name)
+			return refuse("serve: the Name %q is given twice; a served Name identifies one node", name)
 		}
 		w.names[name] = true
 	}
 	if _, ok := e.Attrs["Tooltip"]; ok {
-		return fmt.Errorf("serve: the Tooltip attribute on <%s> has no role in role set v%d and cannot be served", e.Name, RoleSetVersion)
+		return refuse("serve: the Tooltip attribute on <%s> has no role in role set v%d and cannot be served", e.Name, RoleSetVersion)
 	}
 	if e.Name == "Image" {
 		if src := strings.TrimSpace(e.Attrs["Src"]); src != "" && !markup.IsBinding(src) {
-			return fmt.Errorf("serve: <Image> Src %q is a file path; a served image names its blob with Ref", src)
+			return refuse("serve: <Image> Src %q is a file path; a served image names its blob with Ref", src)
 		}
 	}
 	if w.inRow {
@@ -232,7 +232,7 @@ func (w *walker) check(e markup.Element) error {
 		w.counts[e.Name]++
 	case "VStack", "HStack":
 	default:
-		return fmt.Errorf("serve: <%s> is not allowed in a notification: only Text, Image, ProgressBar and Button, in VStack or HStack", e.Name)
+		return refuse("serve: <%s> is not allowed in a notification: only Text, Image, ProgressBar and Button, in VStack or HStack", e.Name)
 	}
 	return nil
 }
@@ -243,12 +243,12 @@ func (w *walker) check(e markup.Element) error {
 func rowInput(e markup.Element) error {
 	for _, in := range inputs {
 		if _, ok := e.Attrs[in.attr]; ok && in.element == e.Name {
-			return fmt.Errorf("serve: <%s %s> is inside an <ItemsView.ItemTemplate>; inputs in a served row are read-only in role set v%d", e.Name, in.attr, RoleSetVersion)
+			return refuse("serve: <%s %s> is inside an <ItemsView.ItemTemplate>; inputs in a served row are read-only in role set v%d", e.Name, in.attr, RoleSetVersion)
 		}
 	}
 	for _, k := range slices.Sorted(maps.Keys(e.Attrs)) {
 		if v := e.Attrs[k]; delivers(v) {
-			return fmt.Errorf("serve: <%s %s=%q> delivers into a property inside an <ItemsView.ItemTemplate>; a served row cannot keep a value in role set v%d", e.Name, k, v, RoleSetVersion)
+			return refuse("serve: <%s %s=%q> delivers into a property inside an <ItemsView.ItemTemplate>; a served row cannot keep a value in role set v%d", e.Name, k, v, RoleSetVersion)
 		}
 	}
 	return nil
@@ -270,12 +270,12 @@ func (w *walker) expressions(e markup.Element) error {
 		case markup.IsHandlerExpr(v):
 			for _, p := range markup.ExpressionPrefixes(v) {
 				if uri, ok := w.ns[p]; !ok || !granted(w.ctx, uri) {
-					return fmt.Errorf("serve: <%s %s=%q> calls the prefix %q, which names no handler namespace the context grants", e.Name, attr, v, p)
+					return refuse("serve: <%s %s=%q> calls the prefix %q, which names no handler namespace the context grants", e.Name, attr, v, p)
 				}
 			}
 		case markup.IsBinding(v):
 		default:
-			return fmt.Errorf("serve: <%s %s=%q> names a code-behind handler; served markup binds an event through a granted namespace ({{ns:Func …}}) or a {{.Path}} value", e.Name, attr, v)
+			return refuse("serve: <%s %s=%q> names a code-behind handler; served markup binds an event through a granted namespace ({{ns:Func …}}) or a {{.Path}} value", e.Name, attr, v)
 		}
 	}
 	return w.noCalls(e.Text, fmt.Sprintf("the content of <%s>", e.Name))
@@ -285,7 +285,7 @@ func (w *walker) expressions(e markup.Element) error {
 // markup reads values only through {{.Path}}.
 func (w *walker) noCalls(s, where string) error {
 	if p := markup.ExpressionPrefixes(s); len(p) > 0 {
-		return fmt.Errorf("serve: %s calls the prefix %q in a value position; served markup reads values only through {{.Path}}", where, p[0])
+		return refuse("serve: %s calls the prefix %q in a value position; served markup reads values only through {{.Path}}", where, p[0])
 	}
 	return nil
 }
@@ -293,13 +293,13 @@ func (w *walker) noCalls(s, where string) error {
 // refusedName reports why e's name is not served, or nil.
 func (w *walker) refusedName(e markup.Element) error {
 	if e.Space != "" && e.Space != w.space {
-		return fmt.Errorf("serve: <%s> is in the namespace %q, which is not role set v%d, and cannot be served", e.Name, e.Space, RoleSetVersion)
+		return refuse("serve: <%s> is in the namespace %q, which is not role set v%d, and cannot be served", e.Name, e.Space, RoleSetVersion)
 	}
 	if kind := w.hostKind(e.Name); kind != "" {
-		return fmt.Errorf("serve: <%s> is %s, which is not in role set v%d and cannot be served", e.Name, kind, RoleSetVersion)
+		return refuse("serve: <%s> is %s, which is not in role set v%d and cannot be served", e.Name, kind, RoleSetVersion)
 	}
 	if !roleElements[e.Name] && !metaElements[e.Name] {
-		return fmt.Errorf("serve: <%s> is not in role set v%d and cannot be served", e.Name, RoleSetVersion)
+		return refuse("serve: <%s> is not in role set v%d and cannot be served", e.Name, RoleSetVersion)
 	}
 	return nil
 }

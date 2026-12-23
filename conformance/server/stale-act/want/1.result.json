@@ -1,0 +1,23 @@
+{
+  "diff": {
+    "fromRevision": "1",
+    "ops": [
+      {
+        "id": "r/n:extra",
+        "op": "OP_KIND_REMOVE"
+      },
+      {
+        "fields": {
+          "states": {},
+          "value": {
+            "boolValue": false
+          }
+        },
+        "id": "r/n:show",
+        "op": "OP_KIND_UPDATE"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "2"
+  }
+}

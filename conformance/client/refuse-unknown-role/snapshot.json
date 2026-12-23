@@ -1,0 +1,13 @@
+{
+  "node": {
+    "children": [
+      {"id": "r/n:title", "name": "Gallery", "role": "text", "states": {}},
+      {"id": "r/n:gallery", "name": "Photos", "role": "carousel", "states": {}}
+    ],
+    "id": "r",
+    "role": "stack",
+    "states": {}
+  },
+  "revision": "1",
+  "surface": {"id": "s1", "kind": "page", "version": "1"}
+}

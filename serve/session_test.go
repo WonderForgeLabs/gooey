@@ -597,7 +597,7 @@ func TestSetValueFiresChangedCommandsWithItsNode(t *testing.T) {
 // what markup cannot build from plain values.
 func sessionOver(t *testing.T, root gooey.Component) *Session {
 	t.Helper()
-	s := &Session{id: "s", disp: gooey.NewDispatcher(), async: gooey.NewDispatcher(), quit: make(chan struct{}), stopped: make(chan struct{}), pending: map[string]markup.Target{}}
+	s := &Session{id: "s", disp: gooey.NewDispatcher(), async: gooey.NewDispatcher(), quit: make(chan struct{}), stopped: make(chan struct{}), pending: map[string]pendingRequest{}}
 	go s.loop()
 	t.Cleanup(s.Close)
 	if err := s.run(func() { s.root = root; s.tree, s.targets = treeAndTargets(root, nil) }); err != nil {
@@ -685,6 +685,63 @@ func TestAPanicClosesOnlyItsSession(t *testing.T) {
 	}
 }
 
+func TestClientFaultRefusalsAreErrRefused(t *testing.T) {
+	// A disabled node and a computed binding.
+	btn := &components.Button{Content: prop.NewSource("go"), Click: gooey.NewCommand(func() {}).When(prop.NewSource(false))}
+	src := prop.NewSource("a")
+	box := &components.TextBox{Text: prop.NewComputed(func() string { return src.Get() + "!" })}
+	s := sessionOver(t, &components.VStack{Children: []gooey.Component{btn, box}})
+	for name, a := range map[string]Act{
+		"disabled":         {SurfaceID: "s", NodeID: "r/0", Invoke: "Click"},
+		"computed binding": {SurfaceID: "s", NodeID: "r/1", SetValue: strp("b")},
+	} {
+		if _, err := s.Apply(a); !errors.Is(err, ErrRefused) {
+			t.Errorf("%s: %v is not ErrRefused", name, err)
+		}
+	}
+
+	// A value that does not parse, an index out of range, no action.
+	f := open(t, formSurface(), hello(), Config{})
+	for name, a := range map[string]Act{
+		"bad bool":     {SurfaceID: "s1", NodeID: "r/n:ok", SetValue: strp("maybe")},
+		"out of range": {SurfaceID: "s1", NodeID: "r/n:size", SetValue: strp("9")},
+		"no action":    {SurfaceID: "s1", NodeID: "r/n:echo", SetValue: strp("x")},
+		"no kind":      {SurfaceID: "s1", NodeID: "r/n:ok"},
+	} {
+		if _, err := f.Apply(a); !errors.Is(err, ErrRefused) {
+			t.Errorf("%s: %v is not ErrRefused", name, err)
+		}
+	}
+
+	// Open: an old role set, a namespace not granted, a role the set lacks.
+	old := hello()
+	old.RoleSetVersion = 0
+	if _, err := Open(formSurface(), old, Config{}); !errors.Is(err, ErrRefused) {
+		t.Errorf("old role set: %v is not ErrRefused", err)
+	}
+	if _, err := Open(Surface{ID: "x", Kind: KindPage, Markup: servedNFC(`<Text>a</Text>`)}, hello(), Config{}); !errors.Is(err, ErrRefused) {
+		t.Errorf("a capability the hello does not list: %v is not ErrRefused", err)
+	}
+	// What does not depend on the client is the host's fault: markup the
+	// role set refuses, and a namespace no client could be granted.
+	for name, src := range map[string]string{
+		"validate":  `<Gooey><Canvas/></Gooey>`,
+		"namespace": `<Gooey xmlns:evil="example.com/x"><Text>a</Text></Gooey>`,
+		"default":   `<Gooey xmlns="example.com/x"><Text>a</Text></Gooey>`,
+	} {
+		if _, err := Open(Surface{ID: "x", Kind: KindPage, Markup: []byte(src)}, hello(), Config{}); err == nil || errors.Is(err, ErrRefused) {
+			t.Errorf("%s: %v must be an error that is not ErrRefused", name, err)
+		}
+	}
+
+	// The host's own faults are not refusals.
+	sf := formSurface()
+	delete(sf.Values, "Who")
+	if _, err := Open(sf, hello(), Config{}); err == nil || errors.Is(err, ErrRefused) {
+		t.Errorf("a missing value is the host's: %v", err)
+	}
+}
+
 // Ruling 33: a row's input carries no set action, so an act that sets it
 // is refused and writes nothing, rather than reporting success for a
 // value the next Tree would lose.
@@ -700,7 +757,7 @@ func TestSetOnARowInputIsRefused(t *testing.T) {
 	}
 	s := sessionOver(t, v)
 	_, err := s.Apply(Act{SurfaceID: "s", NodeID: "r/k:a/0", SetValue: strp("y")})
-	if err == nil || !strings.Contains(err.Error(), "has no action") {
+	if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "has no action") {
 		t.Fatalf("set on a row input gave %v, want a refusal", err)
 	}
 	s.run(func() {
@@ -710,6 +767,31 @@ func TestSetOnARowInputIsRefused(t *testing.T) {
 			}
 		}
 	})
+}
+
+// Pending lists the unanswered capability requests in the order they were
+// made, and drops one once it is answered. Review of #611.
+func TestPendingListsUnansweredRequestsInOrder(t *testing.T) {
+	s := open(t, scanSurface(), hello("nfc"), Config{})
+	var made []CapabilityRequest
+	for range 3 {
+		res, err := s.Apply(Act{SurfaceID: "s1", NodeID: "r/n:scan", Invoke: "Click"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		made = append(made, res.Requests...)
+	}
+	if got := s.Pending(); !slices.EqualFunc(got, made, func(a, b CapabilityRequest) bool {
+		return a.RequestID == b.RequestID && a.Fn == b.Fn && slices.Equal(a.Args, b.Args)
+	}) {
+		t.Fatalf("Pending = %+v, want %+v", got, made)
+	}
+	if _, err := s.Apply(Act{SurfaceID: "s1", CapabilityResult: &CapabilityResult{RequestID: made[1].RequestID, Value: "x"}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := s.Pending(); len(got) != 2 || got[0].RequestID != made[0].RequestID || got[1].RequestID != made[2].RequestID {
+		t.Errorf("after answering %s, Pending = %+v", made[1].RequestID, got)
+	}
 }
 
 // TestAnActAfterALateResultReadsTheGraphAsItIs: a handler's result can
