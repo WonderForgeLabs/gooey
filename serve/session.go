@@ -116,6 +116,10 @@ type Session struct {
 	id   string
 	cfg  Config
 	disp *gooey.Dispatcher
+	// async is the Dispatcher the document's handlers post on
+	// (markup.Target.Deliver, from any goroutine). It is not disp, so the
+	// session knows when work that was not a caller's changed the graph.
+	async *gooey.Dispatcher
 
 	callMu  sync.Mutex
 	quit    chan struct{}
@@ -128,7 +132,10 @@ type Session struct {
 	handles map[string]any
 	tree    *Node
 	// targets are the action targets of tree, from the same build.
-	targets  map[string]actTarget
+	targets map[string]actTarget
+	// dirty says a handler's result reached the graph after tree and
+	// targets were built, so neither describes the graph.
+	dirty    bool
 	rev      int64
 	actNode  string
 	actErr   error
@@ -161,7 +168,7 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 		return nil, err
 	}
 	ss := &Session{
-		id: s.ID, cfg: cfg, disp: gooey.NewDispatcher(),
+		id: s.ID, cfg: cfg, disp: gooey.NewDispatcher(), async: gooey.NewDispatcher(),
 		quit: make(chan struct{}), stopped: make(chan struct{}),
 		rev: s.Revision, pending: map[string]pendingRequest{},
 	}
@@ -274,7 +281,7 @@ func (s *Session) context(vals map[string]any, h Hello) (*markup.Context, error)
 			providers[CapabilityURIPrefix+c] = capabilityNamespace{s, c}
 		}
 	}
-	return &markup.Context{Values: values, Styles: s.cfg.Styles, Providers: providers, Dispatcher: s.disp, Sealed: true}, nil
+	return &markup.Context{Values: values, Styles: s.cfg.Styles, Providers: providers, Dispatcher: s.async, Sealed: true}, nil
 }
 
 // copyRecords copies a records slice and each of its rows.
@@ -359,7 +366,7 @@ func (s *Session) Close() {
 
 func (s *Session) stop() { s.once.Do(func() { close(s.quit) }) }
 
-// loop is the session's goroutine: it drains the Dispatcher, holding
+// loop is the session's goroutine: it drains both Dispatchers, holding
 // graphMu, until Close.
 func (s *Session) loop() {
 	defer close(s.stopped)
@@ -369,6 +376,8 @@ func (s *Session) loop() {
 			return
 		case <-s.disp.Wake():
 			s.drain()
+		case <-s.async.Wake():
+			s.drain()
 		}
 	}
 }
@@ -376,7 +385,18 @@ func (s *Session) loop() {
 func (s *Session) drain() {
 	graphMu.Lock()
 	defer graphMu.Unlock()
+	s.deliver()
 	s.disp.Drain()
+}
+
+// deliver runs the work handlers posted and marks the tree and targets
+// out of date when there was any. It returns how many it ran.
+func (s *Session) deliver() int {
+	n := s.async.Drain()
+	if n > 0 {
+		s.dirty = true
+	}
+	return n
 }
 
 // run posts fn to the session's goroutine and waits for it. It returns
@@ -418,8 +438,8 @@ func (s *Session) run(fn func()) error {
 
 // settle runs the work handlers posted while an act ran (an `into`
 // target's Set, for one), so the tree read next includes it. It runs on
-// the session's goroutine; callMu keeps callers' work out of the queue.
+// the session's goroutine.
 func (s *Session) settle() {
-	for s.disp.Drain() > 0 {
+	for s.deliver() > 0 {
 	}
 }
