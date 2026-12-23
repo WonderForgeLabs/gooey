@@ -15,6 +15,7 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path"
 	"slices"
@@ -206,10 +207,16 @@ type editor interface {
 }
 
 // scalar keeps the Value types the message carries (string, number,
-// bool) and drops the rest.
+// bool) and drops the rest, NaN and the infinities among them: JSON has
+// no text for those, and one would keep every tree from the view.
 func scalar(v any) any {
-	switch v.(type) {
-	case string, bool, int, int64, float64:
+	switch v := v.(type) {
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil
+		}
+		return v
+	case string, bool, int, int64:
 		return v
 	}
 	return nil

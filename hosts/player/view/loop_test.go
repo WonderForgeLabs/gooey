@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"strings"
 	"sync"
@@ -195,11 +196,15 @@ func TestATreeReadErrorIsWrittenOnce(t *testing.T) {
 type hinted struct {
 	components.TextBox
 	hints map[string]any
+	value any
 }
 
 func (h *hinted) Semantics() gooey.Semantics {
 	sem := h.TextBox.Semantics()
 	sem.Hints = h.hints
+	if h.value != nil {
+		sem.Value = h.value
+	}
 	return sem
 }
 
@@ -239,6 +244,22 @@ func TestAHintJSONCannotHoldIsLeftOut(t *testing.T) {
 	}
 	if len(hints) != 3 {
 		t.Errorf("the component's own hints were changed: %v", hints)
+	}
+}
+
+// A number JSON has no text for is left out of the tree, not in its way.
+func TestANumberJSONCannotHoldIsLeftOut(t *testing.T) {
+	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		n := mirror(&hinted{value: v}, "r", nil, gooey.NewFocusManager(&hinted{}), 0)
+		if n.Value != nil {
+			t.Errorf("%v is in the tree as %v", v, n.Value)
+		}
+		if _, err := json.Marshal(n); err != nil {
+			t.Errorf("%v: %v", v, err)
+		}
+	}
+	if n := mirror(&hinted{value: 0.5}, "r", nil, gooey.NewFocusManager(&hinted{}), 0); n.Value != 0.5 {
+		t.Errorf("0.5 is in the tree as %v", n.Value)
 	}
 }
 
