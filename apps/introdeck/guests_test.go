@@ -10,17 +10,19 @@ import (
 	"testing"
 )
 
-// The deck hosts real programs, and each is its own module — `go run
-// ../scene` cannot cross that boundary, so the binary has to exist before
-// the take. NARRATION.md carried the build commands as a five-line shell
-// block for a human to read and run, which is the deck's guest list kept
-// somewhere other than the deck.
+// The deck hosts real programs, and each is its own module. The deck runs
+// them with `go run` — `cd ../scene && go run .` or `go run ../introtarget`
+// — which the workspace (go.work) resolves across the module boundary. So
+// nothing has to be prebuilt, but every guest still has to BUILD, and the
+// first `go run` of a cold cache compiles on stage. guests.sh builds each
+// one before the take: a broken guest fails there instead of as a red
+// island, and the build cache is warm when the beat opens.
 //
-// It rotted the way those do, and not subtly: on the machine where this
-// test was written, ALL FOUR guests were missing, so beats 1.5, 1.6 and
-// 1.7 would each have opened showing a red island instead of the app the
-// beat exists to show. The list was also wrong in the other direction —
-// it built `intro`, which beat 3.2's watchgo.sh compiles itself.
+// NARRATION.md once carried the build commands as a five-line shell block
+// for a human to read and run, which is the deck's guest list kept
+// somewhere other than the deck. It rotted the way those do: on the
+// machine where this test was written, ALL FOUR guests were missing, so
+// beats 1.5, 1.6 and 1.7 would each have opened showing a red island.
 //
 // guests.sh derives the set from the deck's own `Cmd=` attributes. This
 // test derives it AGAIN, independently, in Go, and requires the two to
@@ -28,19 +30,18 @@ import (
 
 var cmdAttr = regexp.MustCompile(`Cmd="([^"]*)"`)
 
-// guestToken matches the two shapes a prebuilt guest is invoked by:
-// `../name/name` and `./name`. The directory and the binary share a name
-// because `go build -o name .` is what produced it.
-var guestToken = regexp.MustCompile(`^(?:\.\./([A-Za-z0-9_-]+)/([A-Za-z0-9_-]+)|\./([A-Za-z0-9_-]+))$`)
+// guestToken matches how the deck names a guest: a bare sibling directory,
+// `../name`, either as `cd ../name && go run .` or as `go run ../name`.
+var guestToken = regexp.MustCompile(`^\.\./([A-Za-z0-9_-]+)$`)
 
 // guestsFromNarration reads the deck's content and returns the sibling
-// MODULES it runs as prebuilt binaries.
+// MODULES it runs.
 //
-// `./watchgo.sh` is excluded by the shape of the path, not by the go.mod
-// check: guestToken's name class has no `.`, so the token never matches.
-// The go.mod check is a guard for an extension-less non-module token (say
-// `./run`) that the path shape would accept. Neither is a denylist — that
-// would be the thing this test exists to delete.
+// The go.mod check is the filter, not a guard: `./watchgo.sh ../intro
+// main.go intro` names `../intro` in exactly a guest's shape, and apps/intro
+// is in the ROOT module, with no go.mod of its own. watchgo.sh builds it on
+// every change — the point of beat 3.2 — so it is not a guest. The vim
+// command's `../intro/main.go` never matches: the name class has no `/`.
 func guestsFromNarration(t *testing.T) []string {
 	t.Helper()
 
@@ -55,15 +56,7 @@ func guestsFromNarration(t *testing.T) []string {
 			if g == nil {
 				continue
 			}
-			name := g[3]
-			if g[1] != "" {
-				// ../dir/bin: only a guest when the two agree, which is
-				// what `go build -o <dir> .` inside <dir> produces.
-				if g[1] != g[2] {
-					continue
-				}
-				name = g[1]
-			}
+			name := g[1]
 			if _, err := os.Stat(filepath.Join("..", name, "go.mod")); err != nil {
 				continue
 			}

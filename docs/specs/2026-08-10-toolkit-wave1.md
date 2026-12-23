@@ -1,5 +1,7 @@
 # UI toolkit wave 1 (epic #72: issues #73, #74, #75, #77, #79, #81)
 
+**Paths:** this record predates the 2026-08-15 rename; `docs/specs/2026-08-15-apps-rename.md` maps old paths to current ones (`cmd/toolkitdemo` is now `cmd/toolkit`, its GIF `docs/media/demos/toolkit.gif`).
+
 **Status:** executed. There was no prior spec — the contracts came from
 Elan's dictated list and the child issue bodies, so this is written
 as-built, and the decisions worth arguing with are called out rather

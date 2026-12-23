@@ -156,7 +156,7 @@ workflow **query**; every press goes back as a **signal** the payload
 itself described:
 
 ```xml
-<Button Content="approve" Click="{{wf:Signal `approve` | into .Notice}}"/>
+<Button Content="approve" Click="{{wf:Signal `approve` | into .Echo}}"/>
 ```
 
 That markup is data — never compiled into the shell. What the shell
