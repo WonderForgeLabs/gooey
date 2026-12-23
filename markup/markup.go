@@ -1059,16 +1059,24 @@ func (ctx *Context) assets() fs.FS {
 // Watch polls name's ModTime in fsys and, on change, rebuilds the tree and
 // calls swap with it. Parse/build errors leave the current tree in place.
 // On an immutable FS (embed.FS reports constant zero ModTimes) this is a
-// natural no-op — the same call works in dev and release. Returns a stop
-// function.
+// natural no-op — the same call works in dev and release.
 //
 // post must run its argument on the UI goroutine: Dispatcher.Post, or a
 // channel the loop reads. The rebuild AND swap both run through it, because
 // a build resolves bindings and writes ctx, and neither may happen on the
 // polling goroutine (#609).
+//
+// Call the returned stop function on the UI goroutine. After it returns,
+// swap is never called again, even for a rebuild already posted. It does
+// not join the polling goroutine: a post that blocks until the loop reads
+// it would deadlock against the loop waiting here.
 func Watch(fsys fs.FS, name string, ctx *Context, post func(func()), swap func(gooey.Component)) func() {
-	return WatchAll(fsys, []string{name}, func() {
+	stopped := false // read and written on the UI goroutine only
+	stopPoll := WatchAll(fsys, []string{name}, func() {
 		post(func() {
+			if stopped {
+				return
+			}
 			ctx.Named = map[string]gooey.Component{}
 			ctx.Declared = nil
 			w, err := Load(fsys, name, ctx)
@@ -1078,6 +1086,10 @@ func Watch(fsys fs.FS, name string, ctx *Context, post func(func()), swap func(g
 			swap(w)
 		})
 	})
+	return func() {
+		stopped = true
+		stopPoll()
+	}
 }
 
 // parse builds the element tree and, alongside it, the document's xmlns

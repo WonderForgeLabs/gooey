@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -398,9 +399,9 @@ func TestHotReloadRepaintsWithoutARebuild(t *testing.T) {
 	ctx.Named = map[string]gooey.Component{marker: w}
 	posted := make(chan func(), 1)
 	var nw gooey.Component
-	stop := Watch(fsys, "page.gooey", ctx,
+	stop := sync.OnceFunc(Watch(fsys, "page.gooey", ctx,
 		func(f func()) { posted <- f },
-		func(w gooey.Component) { nw = w })
+		func(w gooey.Component) { nw = w }))
 	defer stop()
 
 	// The edit is REPEATED on a ticker rather than written once after a
@@ -426,6 +427,13 @@ func TestHotReloadRepaintsWithoutARebuild(t *testing.T) {
 			f, _ := c2.Frame()
 			if got, want := f.Cells.At(0, 0).Style.Fg, render.RGB(0xff, 0xaa, 0x3c); got != want {
 				t.Fatalf("after the edit the paint is %v, want %v", got, want)
+			}
+			// A rebuild still queued when the owner stops must not reach it.
+			nw = nil
+			stop()
+			rebuild()
+			if nw != nil {
+				t.Fatal("a rebuild posted before stop swapped in a tree after it")
 			}
 			return
 		case <-edit.C:
