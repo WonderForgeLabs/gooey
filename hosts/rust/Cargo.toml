@@ -40,3 +40,10 @@ wasmtime = "52"
 wasmtime-wasi = "52"
 wasmtime-wasi-io = "52"
 wat = "=1.264.0"
+
+# The dependencies are optimized in debug builds too. wasmtime compiles the
+# player when gooey starts, and its compiler built with no optimization takes
+# minutes for that: on a 4-core CI runner the tests that wait two minutes for
+# the first frame ran out of time.
+[profile.dev.package."*"]
+opt-level = 1
