@@ -114,10 +114,19 @@ func (s *Session) apply(a Act) (Result, error) {
 		return s.commit(), nil
 	}
 
-	// The act names a node of the tree last sent, and s.targets are that
-	// tree's: every act and capability result commits, so it is the tree
-	// as it is now, and the act builds the tree once, in commit.
-	if findNode(s.tree, a.NodeID) == nil {
+	// The act names a node of the tree last sent. s.targets are that
+	// tree's, and every act and capability result commits, so they are the
+	// graph's as it is now and the act builds the tree once, in commit.
+	// The exception is a handler's result that arrived between two acts
+	// (dirty): the targets are then read again, or the act would run on
+	// the row that moved into the old slot, or on a control that is gone.
+	// s.tree stays the tree last sent, so commit's diff covers that result.
+	s.deliver()
+	tree := s.tree
+	if s.dirty {
+		tree, s.targets = treeAndTargets(s.root, s.names)
+	}
+	if findNode(tree, a.NodeID) == nil {
 		return s.stale()
 	}
 	t, ok := s.targets[a.NodeID]
@@ -154,9 +163,10 @@ func (s *Session) apply(a Act) (Result, error) {
 func (s *Session) stale() (Result, error) {
 	now, targets := treeAndTargets(s.root, s.names)
 	if len(Diff(s.tree, now)) > 0 {
-		s.tree, s.targets = now, targets
+		s.tree = now
 		s.rev++
 	}
+	s.targets, s.dirty = targets, false
 	return Result{Revision: s.rev, Snapshot: s.tree}, ErrStale
 }
 
@@ -170,7 +180,7 @@ func (s *Session) commit() Result {
 	if len(ops) > 0 || len(reqs) > 0 {
 		s.rev++
 	}
-	s.tree, s.targets = now, targets
+	s.tree, s.targets, s.dirty = now, targets, false
 	return Result{Revision: s.rev, Ops: ops, Requests: reqs}
 }
 
