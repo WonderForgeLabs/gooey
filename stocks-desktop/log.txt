@@ -1,0 +1,4 @@
+﻿gooey.exe sha256 29b15ef3e68e052bdf087f1cecb4e1f7c2b1c7e56be58cf342144ed78901a564
+FAIL  live prices: 
+stocks-desktop.png: 1920 x 1080
+stocks-desktop-maximized.png: 1920 x 1080
