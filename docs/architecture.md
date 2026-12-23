@@ -586,8 +586,10 @@ n.node = prop.NewComputed(func() int {
     if b, ok := w.(Bounded); ok {
         r := b.Bounds()
         if !isContainer(w) {
-            fillRect(c.frame.Cells, r, c.clearStyle(n)) // a leaf
-            n.covered = true
+            if paintable(w) { // a hidden leaf clears nothing (#508)
+                fillRect(c.frame.Cells, r, c.clearStyle(n)) // a leaf
+                n.covered = true
+            }
         } else if !paintable(w) {
             ... // a hidden container
         } else if bp := backgroundProp(w); bp != nil {
@@ -652,6 +654,15 @@ a colored panel repaints without punching a default-colored hole. The
 read happens inside the leaf's paint node, so the panel's `Background`
 property becomes a dependency of every leaf that clears against it:
 recolor the panel and they all repaint, automatically.
+
+A `Hidden` leaf clears nothing and stays uncovered, so it writes no
+cells and forces nothing above it. Its old glyphs leave the screen
+through the visibility sweep on the frame it turns `Hidden` (see
+`restoreUnder` below). Until
+[#508](https://github.com/WonderForgeLabs/gooey/issues/508) a hidden
+leaf still pre-cleared its rect whenever its node evaluated, and so
+erased a visible sibling beneath it that nothing could repaint.
+`gooey.Compose` applies the same rule in `paintOne`.
 
 A chrome-only container still clears nothing. A `Border`'s bounds
 enclose its child; if a title change cleared the whole border rect, the
