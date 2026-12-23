@@ -334,10 +334,10 @@ not a shortcut.
 Inside an evaluating node — a paint node's `Render`, a validator, a style
 computed — `Get` subscribes. Anywhere else — `Measure`/`Arrange`, an event
 handler, a Composer sweep — the identical call is a plain read. Layout runs
-deliberately outside any evaluation context (`composer.go:1093`, in
+deliberately outside any evaluation context (`composer.go:1106`, in
 `Composer.Frame`), which is why `MeasureChild` can sync `Layout.Visibility`
 from a bound source without creating a dependency; the Composer arms a
-separate observer for that (`Composer.armVisibility`, `composer.go:805`).
+separate observer for that (`Composer.armVisibility`, `composer.go:818`).
 
 **Every component's `Render` is its own paint node.** `Composer.build`
 (`composer.go:677`) wraps each `Render` in a `prop.NewComputed`
@@ -349,7 +349,7 @@ change repaints exactly the components that read it.
 `ArrangeChild`.** The interface is `Container { ChildComponents() []Component }`
 (`component.go:39`) — the framework walks children, never the container.
 Parents never call `child.Measure`/`child.Arrange`; `MeasureChild`
-(`layout.go:301`) and `ArrangeChild` (`layout.go:358`) apply the
+(`layout.go:303`) and `ArrangeChild` (`layout.go:360`) apply the
 margin/size/align/visibility sandwich, and skipping them silently drops all
 four. A component calling `Base.Arrange(b)` on *itself* is fine and common.
 A cycle no longer kills the process, and the fix is bigger than the issue
@@ -394,19 +394,29 @@ were eleven sites of one missing idea — the framework has no single
 record is `docs/specs/2026-08-23-layout-cycle-bounds.md`.
 
 Pre-clearing is the subtle half, and it is no longer a two-case rule
-(`composer.go:711-748`; the design record is the container-backgrounds and
+(`composer.go:711-761`; the design record is the container-backgrounds and
 z-order epic [#26](https://github.com/WonderForgeLabs/gooey/issues/26),
 landed in [PR #88](https://github.com/WonderForgeLabs/gooey/pull/88)):
 
 - leaves pre-clear their bounds — to **the nearest ancestor's background**
   (`clearStyle`), not the terminal default, so a Text in a colored panel
   does not punch a hole;
+- a **hidden leaf pre-clears nothing** and stays uncovered, so it writes
+  no cells and forces nothing above it
+  ([#508](https://github.com/WonderForgeLabs/gooey/issues/508)). Its old
+  glyphs leave the screen through `Composer.Frame`'s visibility sweep on
+  the frame it turns `Hidden`, which clears the rect and calls
+  `restoreUnder`. `gooey.Compose`'s `paintOne` applies the same rule;
 - a **chrome-only container pre-clears nothing**, because its bounds
   enclose children whose own clean nodes will not repaint;
 - a **hidden** container and a container with a declared `HasBackground`
   handle *do* fill their bounds, and are marked `covered` — which makes the
   z-ordered pass force their subtree to repaint above them in the same
-  frame.
+  frame. For a **hidden** container that fill also erases any EARLIER
+  sibling it overlaps, which forcing cannot reach. That is the #508
+  defect in container form, tracked as
+  [#591](https://github.com/WonderForgeLabs/gooey/issues/591): check
+  that the issue is still open before you read the fill as the contract.
 
 **Z-order is document order in TWO layers, and "declare it last" was never
 the second one.** `Composer.orderPaint` walks the tree in depth-first
@@ -490,11 +500,12 @@ same membership-and-rank rule `orderPaint` and `gooey.Compose` ask.
 
 RENDERS is literal, and that half arrived a round later: a `Hidden`
 component occupies space and renders no content, so it is not hit
-either. Read that as `Render`, not as the cell plane — a hidden LEAF
-still pre-clears its own bounds, which erases a visible sibling
-underneath it
-([#508](https://github.com/WonderForgeLabs/gooey/issues/508)), so
-"paints nothing" is the wrong word and was measurably false.
+either. Read that as `Render`, not as the cell plane — a hidden
+CONTAINER still fills its bounds, so "paints nothing" is retired wording
+for `Hidden` in general. A hidden LEAF pre-cleared its bounds too, and
+so erased a visible sibling underneath it, until
+[#508](https://github.com/WonderForgeLabs/gooey/issues/508) removed that
+clear.
 `hitTest` asks `paintable()` rather than testing `Visibility` a second
 way — the same question the paint path asks, which is what keeps the two
 from drifting — and it skips the NODE, not the subtree, because a hidden
@@ -568,7 +579,7 @@ past `HandleKey` still compiles and still passes most tests, and only
 `TestAttachmentKeysPrecedeHost` notices. After the bubble the mnemonics get
 the leftovers, in tree order; only then do tab/shift+tab and an unclaimed
 arrow fall through to focus navigation (`FocusDir`, `input.go:915`).
-`DispatchMouse` (`mouse.go:581`) bubbles the same way from the
+`DispatchMouse` (`mouse.go:579`) bubbles the same way from the
 captor-or-hit component. KeyBindings are scoped by their host component, so
 one only fires while the focused chain passes through it. Focus and hover
 are ordinary source properties (`FocusState`, `input.go:155`; `HoverState`,
