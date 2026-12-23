@@ -367,6 +367,9 @@ func control(fsys fs.FS, name string, setup func(e Element, parent *Context) (*C
 		if child.Rules == nil {
 			child.Rules = parent.Rules
 		}
+		if child.Providers == nil {
+			child.Providers = parent.Providers
+		}
 		if child.Includes == nil {
 			child.Includes = parent.Includes
 		}

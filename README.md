@@ -68,10 +68,17 @@ signal story:
 
 ```go
 var app *gooey.App
-ctx := &markup.Context{Values: map[string]any{
-    "Label": label, "Increment": increment,
-    "Quit": gooey.Command(func() { app.Quit() }),
-}}
+ctx := &markup.Context{
+    Values: map[string]any{
+        "Label": label, "Increment": increment,
+        "Quit": gooey.Command(func() { app.Quit() }),
+    },
+    // Style="panel" names a style; an unregistered name is a load error.
+    Styles: map[string]render.Style{
+        "panel":  {Fg: render.RGB(120, 90, 220)},
+        "accent": {Fg: render.RGB(255, 170, 60), Bold: true},
+    },
+}
 app = gooey.NewApp(markup.Page(os.DirFS("."), "counter.gooey", ctx))
 if err := app.Run(context.Background()); err != nil {
     gooey.Exit(err)
@@ -80,8 +87,9 @@ if err := app.Run(context.Background()); err != nil {
 
 That is the whole main function. ctrl+c quits (only if no component
 claimed it); `SIGINT`/`SIGTERM` restore the terminal and exit 128+n
-after a bounded shutdown hook; `SIGWINCH` resizes and repaints; ctrl+z
-restores, stops and comes back intact; a panic restores the terminal
+after a bounded shutdown hook; `SIGWINCH` resizes and repaints; an
+external `SIGTSTP` restores, stops and comes back intact (raw mode turns
+signal keys off, so ctrl+z is an ordinary key); a panic restores the terminal
 BEFORE printing its stack, so a crash is readable. `app.Suspend(fn)`
 hands the terminal to a child process and takes it back — the demo
 browser launches every demo that way. The signal story is spelled out
@@ -94,10 +102,10 @@ The root package `gooey` is the framework: the `Component` contract,
 and input routing. The built-in components — `Text`, `Button`,
 `Checkbox`, `TextBox`, `Gauge`, `Sparkline`, `ProgressBar`, `Spinner`,
 `Toggle`, `Segmented`, `ColorPicker`, `Image`, `ItemsView`,
-`ValidationMarker`, the non-visual attachments `Timer`, `TypeAhead` and
-`Companion`, the containers `VStack`, `HStack`, `Grid`, `Border`,
-`Canvas`, `Tabs`, `StatusBar`, `ButtonBar`, and the overlays `MenuBar`,
-`ToastHost`, `Tooltip`, `AdornmentLayer` and `DragGhost` (the
+`ValidationMarker`, the non-visual attachments `Timer`, `TypeAhead`,
+`FileWatcher` and `Companion`, the containers `VStack`, `HStack`, `Grid`,
+`Border`, `Canvas`, `Tabs`, `Frozen`, `StatusBar`, `ButtonBar`, and the
+overlays `MenuBar`, `ToastHost`, `Tooltip`, `AdornmentLayer` and `DragGhost` (the
 anchored-overlay mechanics are the Go-side `Popup` primitive, whose one
 full adopter is `MenuBar`) — live in `gooey/components`, which imports
 the root and is never imported by it. [docs/markup-reference.md](docs/markup-reference.md)
@@ -116,8 +124,9 @@ modules.
 Reusable capability ships from this repo in three shapes, per the
 [pack-distribution doctrine](docs/specs/2026-08-10-pack-distribution.md):
 **handler packs** (`handlers/<name>` — gooey-coupled providers behind an
-xmlns URI: `net`, `fs`, `temporal`, `exec`, plus the two value-namespace
-providers `str` and `env`, the latter optionally writable), **activity
+xmlns URI: `net`, `fs`, `temporal`, `exec`, the event-only state-mutation
+namespace `prop`, plus the value-namespace providers `str`, `env` (optionally
+writable) and `sets` — `ls handlers` is the current list), **activity
 packs** (`packs/<runtime>-<domain>` — gooey-free standalone modules
 anyone in that runtime's ecosystem can import: the `packs/temporal-*`
 modules — eight of them today, `ls packs` is the current list — built
@@ -136,8 +145,9 @@ open-vocabulary exception, since the activity type name comes from the
 markup — and every pack carries its own README. Which packs
 `handlers/temporal` wires in by default is still open
 ([#200](https://github.com/WonderForgeLabs/gooey/issues/200)): today it is
-`temporal-visibility` alone. Releases are Go nested-module tags
-(`packs/temporal-visibility/v0.1.0`).
+`temporal-visibility` alone. Releases will be Go nested-module tags
+(`packs/temporal-visibility/v0.1.0`); none has been cut yet, so today every
+module is consumed at a commit pseudo-version.
 
 ## The control plane
 
@@ -198,9 +208,9 @@ and stopped with the app
 | Validation | done | Validators are computeds — `validate.Field(src, rules…)` yields an error property (empty = valid, first failure wins), `validate.All` a value-stabilized is-valid for submit gating via `.When()`. The built-in vocabulary is .NET's DataAnnotations set (Required, MinLen/MaxLen, Pattern, EmailAddress, Url, Phone, CreditCard, Digits, Integer, MinValue/MaxValue, Compare, Range) with stock messages, no third-party deps, and stricter-than-.NET semantics where it matters. Markup: a `<Validate Required="true" EmailAddress="true"/>` behavior on the input (bare child or `<X.Behaviors>` slot) builds the same computed, publishes it (`Into`) for inline error `<Text>`s, and wires the TextBox's invalid visual; `ctx.Rules` registers domain rules beyond the annotations; `<ValidationMarker/>` floats the message via the AdornmentLayer for dense layouts ([spec](docs/specs/2026-08-10-validation-core.md)) |
 | Menus, toasts, popups | done | `MenuBar` (modal dropdowns, page-wide `alt+letter` mnemonics, focus restored on dismiss) and `ToastHost` (auto-dismissed notifications). `ToastHost` is itself a `gooey.Overlay`; a `MenuBar`'s *dropdown* is one and the bar is not, which is why `Grid.Row` still places the bar and nothing places the dropdown. What carries the marker is lifted out of document order into a paint layer of its own, so it goes above the page from *wherever* its host is declared, and ranked within that layer so a toast is never hidden by an open dropdown ([spec](docs/specs/2026-08-30-overlay-layer.md), [ranks](docs/specs/2026-09-05-overlay-ranks.md)). The anchored-surface lifecycle — focus save/restore, pointer capture, dismissal grammar — is extracted as the Go-side `Popup` primitive ([spec](docs/specs/2026-08-10-popup.md)), and `MenuBar` is its one full adopter: `Tooltip` takes the placement helper (`PlacePopup`) and hand-rolls the rest, and `ToastHost` does not adopt it at all, both by design. There is no markup `<Popup>` element yet; menus v2 — context menus and submenus — is [#104](https://github.com/WonderForgeLabs/gooey/issues/104) |
 | Color depth adaptation | done | Truecolor / 256 / 16 detected per session; the buffer stays 24-bit and downsampling happens at the wire. Components read `Frame.Caps` to adapt |
-| x:Property (markup-declared properties) | done | `<x:Property Name="Title" Type="string" Default="untitled"/>` on a control's root — declared markup properties are ordinary dependency properties, registered from markup. Bound attributes pass the parent's handle through type-checked, absent ones materialize a per-instance source with the default, `Required` is a load error. Declaring a surface makes the control strict. Types are a type-switch table (`string`/`int`/`bool`/`float`/`duration`/`color`/`any`), no reflection. No markup-declared *attached* properties; declared defaults reset on hot reload ([spec](docs/specs/2026-08-10-markup-declared-properties.md)) |
+| x:Property (markup-declared properties) | done | `<x:Property Name="Title" Type="string" Default="untitled"/>` on a control's root — declared markup properties are ordinary dependency properties, registered from markup. Bound attributes pass the parent's handle through type-checked, absent ones materialize a per-instance source with the default, `Required` is a load error. Declaring a surface makes the control strict. Types are a type-switch table (`string`/`int`/`bool`/`float`/`duration`/`color`/`any`, plus the bind-only `style`/`image`/`series`), no reflection. No markup-declared *attached* properties; declared defaults reset on hot reload ([spec](docs/specs/2026-08-10-markup-declared-properties.md)) |
 | Handler namespaces (xmlns, Temporal) | done | `{{net:Get .Url \| into .Body}}` — events bound to framework handlers declared in markup; registration is the capability grant. One pipeline stage (`into`), one result, no retry surface yet ([spec](docs/specs/2026-08-10-remote-handlers-design.md)); pipeline grammar v2 is [#38](https://github.com/WonderForgeLabs/gooey/issues/38) (retry/timeout [#43](https://github.com/WonderForgeLabs/gooey/issues/43), multiple targets [#42](https://github.com/WonderForgeLabs/gooey/issues/42), progress [#41](https://github.com/WonderForgeLabs/gooey/issues/41), error tail [#40](https://github.com/WonderForgeLabs/gooey/issues/40)) |
-| MCP server (live tree control) | done | `mcp.Serve(app, …)` makes a running app an MCP host: read the tree and the screen, invoke commands, set values, drive keys and mouse, replace the page's markup. Protocol is the official `modelcontextprotocol/go-sdk`, isolated in the nested `mcp/` module so core's graph is unchanged. Loopback-only, opt-in, no auth; every tool marshals through the Dispatcher onto the UI loop ([spec](docs/specs/2026-08-10-mcp-server.md)). The remaining schema and client-observable-state gaps are the tool-surface epic [#205](https://github.com/WonderForgeLabs/gooey/issues/205) |
+| MCP server (live tree control) | done | `mcp.Serve(app, …)` makes a running app an MCP host: read the tree and the screen, invoke commands, set values, drive keys and mouse, replace the page's markup. Protocol is the official `modelcontextprotocol/go-sdk`, isolated in the nested `mcp/` module so core's graph is unchanged. Loopback by default (a caller-supplied `Addr` is bound as given, unrestricted), opt-in, no auth; every tool marshals through the Dispatcher onto the UI loop ([spec](docs/specs/2026-08-10-mcp-server.md)). The remaining schema and client-observable-state gaps are the tool-surface epic [#205](https://github.com/WonderForgeLabs/gooey/issues/205) |
 | Semantic tree (control plane) | done | `control.Node` and the gRPC `TreeNode` carry each component's `Role`, accessible name, `States` and value, read from the optional `gooey.Semantic` interface that every stock component implements; MCP `tree_snapshot` reports them too. An `Image` reports a `{name, mediaType}` blob reference, never bytes ([tutorial](docs/learn/11-semantic-tree.md); issue [#101](https://github.com/WonderForgeLabs/gooey/issues/101)) |
 
 ## Demos
@@ -209,10 +219,14 @@ and stopped with the app
 go run ./cmd/browser
 ```
 
-That is the list. `cmd/browser` scans `cmd/`, `apps/`,
+That is the list — nearly. `cmd/browser` scans `cmd/`, `apps/`,
 `handlers/temporal/cmd/`, `mcp/cmd/` and `docs/learn/examples/`, so it shows
-what is *there* — including the run command for each, which differs by where
-the program lives (a nested module cannot be `go run` from the repo root).
+what is *there* under them — including the run command for each, which
+differs by where the program lives (a nested module cannot be `go run` from
+the repo root).
+Those roots are hand-listed, though, so a demo in a nested module outside
+them does not appear: today `grpc/cmd/grpcdemo` and `paint/cmd/plates`
+(`cd grpc && go run ./cmd/grpcdemo`).
 [docs/demos.md](docs/demos.md) has the walkthroughs, and each demo's own
 source is commented with what it exists to prove.
 

@@ -52,7 +52,11 @@ enum ValueKind {
   // has no file system, so <Image Src="logo.png"> cannot resolve, and
   // before this there was no property type to bind Src to instead.
   VALUE_KIND_IMAGE = 8;
-  // 9–15 are earmarked (not reserved) for future propKinds rows, so
+  // A list of rows, each a map of field name to TypedValue
+  // (TypedValue.records_value). The wire form of propKinds' bind-only
+  // `records` row, Go type []map[string]any.
+  VALUE_KIND_RECORDS = 9;
+  // 10–15 are earmarked (not reserved) for future propKinds rows, so
   // ValueKind and the TypedValue oneof can grow in lockstep.
 }
 
@@ -83,8 +87,22 @@ message TypedValue {
     // clean INVALID_ARGUMENT naming what the host can read rather than
     // a silently blank picture.
     bytes image_bytes = 8;
+    // A list of rows: the wire spelling of propKinds' `records`. A
+    // field's value is itself a TypedValue, so a row can carry any kind,
+    // records included.
+    Records records_value = 9;
   }
-  // Field numbers 9–15 are earmarked for future propKinds rows.
+  // Field numbers 10–15 are earmarked for future propKinds rows.
+}
+
+// Records is a list of rows, in order.
+message Records {
+  repeated Record rows = 1;
+}
+
+// Record is one row: field name to value.
+message Record {
+  map<string, TypedValue> fields = 1;
 }
 
 // Color mirrors render.Color, including its Set flag: a terminal color

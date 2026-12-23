@@ -103,7 +103,41 @@ export interface TypedValue {
          */
         imageBytes: Uint8Array;
     } | {
+        oneofKind: "recordsValue";
+        /**
+         * A list of rows: the wire spelling of propKinds' `records`. A
+         * field's value is itself a TypedValue, so a row can carry any kind,
+         * records included.
+         *
+         * @generated from protobuf field: gooey.control.v1.Records records_value = 9
+         */
+        recordsValue: Records;
+    } | {
         oneofKind: undefined;
+    };
+}
+/**
+ * Records is a list of rows, in order.
+ *
+ * @generated from protobuf message gooey.control.v1.Records
+ */
+export interface Records {
+    /**
+     * @generated from protobuf field: repeated gooey.control.v1.Record rows = 1
+     */
+    rows: Record[];
+}
+/**
+ * Record is one row: field name to value.
+ *
+ * @generated from protobuf message gooey.control.v1.Record
+ */
+export interface Record {
+    /**
+     * @generated from protobuf field: map<string, gooey.control.v1.TypedValue> fields = 1
+     */
+    fields: {
+        [key: string]: TypedValue;
     };
 }
 /**
@@ -703,12 +737,20 @@ export enum ValueKind {
      * has no file system, so <Image Src="logo.png"> cannot resolve, and
      * before this there was no property type to bind Src to instead.
      *
-     * 9–15 are earmarked (not reserved) for future propKinds rows, so
-     * ValueKind and the TypedValue oneof can grow in lockstep.
-     *
      * @generated from protobuf enum value: VALUE_KIND_IMAGE = 8;
      */
-    IMAGE = 8
+    IMAGE = 8,
+    /**
+     * A list of rows, each a map of field name to TypedValue
+     * (TypedValue.records_value). The wire form of propKinds' bind-only
+     * `records` row, Go type []map[string]any.
+     *
+     * 10–15 are earmarked (not reserved) for future propKinds rows, so
+     * ValueKind and the TypedValue oneof can grow in lockstep.
+     *
+     * @generated from protobuf enum value: VALUE_KIND_RECORDS = 9;
+     */
+    RECORDS = 9
 }
 /**
  * EntryKind classifies one name in the binding context, matching the
@@ -861,7 +903,8 @@ class TypedValue$Type extends MessageType<TypedValue> {
             { no: 5, name: "duration_value", kind: "message", oneof: "kind", T: () => Duration },
             { no: 6, name: "color_value", kind: "message", oneof: "kind", T: () => Color },
             { no: 7, name: "any_json", kind: "scalar", oneof: "kind", T: 12 /*ScalarType.BYTES*/ },
-            { no: 8, name: "image_bytes", kind: "scalar", oneof: "kind", T: 12 /*ScalarType.BYTES*/ }
+            { no: 8, name: "image_bytes", kind: "scalar", oneof: "kind", T: 12 /*ScalarType.BYTES*/ },
+            { no: 9, name: "records_value", kind: "message", oneof: "kind", T: () => Records }
         ]);
     }
     create(value?: PartialMessage<TypedValue>): TypedValue {
@@ -924,6 +967,12 @@ class TypedValue$Type extends MessageType<TypedValue> {
                         imageBytes: reader.bytes()
                     };
                     break;
+                case /* gooey.control.v1.Records records_value */ 9:
+                    message.kind = {
+                        oneofKind: "recordsValue",
+                        recordsValue: Records.internalBinaryRead(reader, reader.uint32(), options, (message.kind as any).recordsValue)
+                    };
+                    break;
                 default:
                     let u = options.readUnknownField;
                     if (u === "throw")
@@ -960,6 +1009,9 @@ class TypedValue$Type extends MessageType<TypedValue> {
         /* bytes image_bytes = 8; */
         if (message.kind.oneofKind === "imageBytes")
             writer.tag(8, WireType.LengthDelimited).bytes(message.kind.imageBytes);
+        /* gooey.control.v1.Records records_value = 9; */
+        if (message.kind.oneofKind === "recordsValue")
+            Records.internalBinaryWrite(message.kind.recordsValue, writer.tag(9, WireType.LengthDelimited).fork(), options).join();
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
@@ -970,6 +1022,120 @@ class TypedValue$Type extends MessageType<TypedValue> {
  * @generated MessageType for protobuf message gooey.control.v1.TypedValue
  */
 export const TypedValue = new TypedValue$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class Records$Type extends MessageType<Records> {
+    constructor() {
+        super("gooey.control.v1.Records", [
+            { no: 1, name: "rows", kind: "message", repeat: 2 /*RepeatType.UNPACKED*/, T: () => Record }
+        ]);
+    }
+    create(value?: PartialMessage<Records>): Records {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.rows = [];
+        if (value !== undefined)
+            reflectionMergePartial<Records>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: Records): Records {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* repeated gooey.control.v1.Record rows */ 1:
+                    message.rows.push(Record.internalBinaryRead(reader, reader.uint32(), options));
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    internalBinaryWrite(message: Records, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* repeated gooey.control.v1.Record rows = 1; */
+        for (let i = 0; i < message.rows.length; i++)
+            Record.internalBinaryWrite(message.rows[i], writer.tag(1, WireType.LengthDelimited).fork(), options).join();
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message gooey.control.v1.Records
+ */
+export const Records = new Records$Type();
+// @generated message type with reflection information, may provide speed optimized methods
+class Record$Type extends MessageType<Record> {
+    constructor() {
+        super("gooey.control.v1.Record", [
+            { no: 1, name: "fields", kind: "map", K: 9 /*ScalarType.STRING*/, V: { kind: "message", T: () => TypedValue } }
+        ]);
+    }
+    create(value?: PartialMessage<Record>): Record {
+        const message = globalThis.Object.create((this.messagePrototype!));
+        message.fields = {};
+        if (value !== undefined)
+            reflectionMergePartial<Record>(this, message, value);
+        return message;
+    }
+    internalBinaryRead(reader: IBinaryReader, length: number, options: BinaryReadOptions, target?: Record): Record {
+        let message = target ?? this.create(), end = reader.pos + length;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case /* map<string, gooey.control.v1.TypedValue> fields */ 1:
+                    this.binaryReadMap1(message.fields, reader, options);
+                    break;
+                default:
+                    let u = options.readUnknownField;
+                    if (u === "throw")
+                        throw new globalThis.Error(`Unknown field ${fieldNo} (wire type ${wireType}) for ${this.typeName}`);
+                    let d = reader.skip(wireType);
+                    if (u !== false)
+                        (u === true ? UnknownFieldHandler.onRead : u)(this.typeName, message, fieldNo, wireType, d);
+            }
+        }
+        return message;
+    }
+    private binaryReadMap1(map: Record["fields"], reader: IBinaryReader, options: BinaryReadOptions): void {
+        let len = reader.uint32(), end = reader.pos + len, key: keyof Record["fields"] | undefined, val: Record["fields"][any] | undefined;
+        while (reader.pos < end) {
+            let [fieldNo, wireType] = reader.tag();
+            switch (fieldNo) {
+                case 1:
+                    key = reader.string();
+                    break;
+                case 2:
+                    val = TypedValue.internalBinaryRead(reader, reader.uint32(), options);
+                    break;
+                default: throw new globalThis.Error("unknown map entry field for gooey.control.v1.Record.fields");
+            }
+        }
+        map[key ?? ""] = val ?? TypedValue.create();
+    }
+    internalBinaryWrite(message: Record, writer: IBinaryWriter, options: BinaryWriteOptions): IBinaryWriter {
+        /* map<string, gooey.control.v1.TypedValue> fields = 1; */
+        for (let k of globalThis.Object.keys(message.fields)) {
+            writer.tag(1, WireType.LengthDelimited).fork().tag(1, WireType.LengthDelimited).string(k);
+            writer.tag(2, WireType.LengthDelimited).fork();
+            TypedValue.internalBinaryWrite(message.fields[k], writer, options);
+            writer.join().join();
+        }
+        let u = options.writeUnknownFields;
+        if (u !== false)
+            (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
+        return writer;
+    }
+}
+/**
+ * @generated MessageType for protobuf message gooey.control.v1.Record
+ */
+export const Record = new Record$Type();
 // @generated message type with reflection information, may provide speed optimized methods
 class Color$Type extends MessageType<Color> {
     constructor() {

@@ -373,6 +373,6 @@ arrangement).
   screen — verified under a pty, including both pagination directions.
   This is the run that validates finding (2): the same page with
   proto-returning activities would have shown `ERROR:` on delivery.
-- `temporalops.gif` (repo root) recorded from that server; demos.md
+- `temporalops.gif` (now `docs/media/demos/temporalops.gif`) recorded from that server; demos.md
   entry added; browser lists the demo via the `handlers/temporal/cmd`
   root.
