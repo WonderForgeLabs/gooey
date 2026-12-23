@@ -260,8 +260,8 @@ the worker and the wizard around them.
 ## The worked example
 
 [`docs/learn/examples/howto-handlers`](../examples/howto-handlers) is
-Tasks 1 and 2 as one running page — two buttons and a path field, no
-delegates:
+Tasks 1 and 2 as one running page — five buttons (`net:Get`, `fs:Read`,
+`fs:List`, `fs:Glob`, cycle path), no delegates:
 
 ```sh
 cd docs/learn/examples/howto-handlers && go run .
@@ -275,10 +275,12 @@ things worth trying while it runs:
 
 - Press **fs:Read** with the default path: the page reads its own
   `app.gooey` source through the grant.
-- Edit the path field to `main.go` and press again — the argument is
-  read at press time, not load time.
-- Edit it to `../go.mod` and press: the containment answers with
-  `ERROR: "../go.mod": not a valid path …` *in the content pane*,
+- Press **cycle path** to switch between `app.gooey` and `main.go`,
+  then **fs:Read** again — the argument is read at press time, not
+  load time.
+- The path comes from a fixed list, so you cannot type `../go.mod`
+  here. Were a bound path to hold one, the containment would answer
+  with `ERROR: "../go.mod": not a valid path …` *in the content pane*,
   because a bound path is validated at invoke time. (Written as a
   literal in the markup, the same path would have refused to load.)
 

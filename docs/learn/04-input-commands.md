@@ -33,7 +33,7 @@ click**. It renders as `[ label ]` and restyles itself for three states —
 focused, hovered, and pressed — each of which is its own property read
 during painting, so a state change repaints just that button.
 
-Event attributes accept two forms, and the split matters:
+Event attributes accept two plain forms, and the split matters (a third, the handler expression `Click="{{net:Get .Url | into .Body}}"`, resolves through an xmlns prefix — see [howto-handlers](howto/howto-handlers.md)):
 
 | Form | Resolves against | Use when |
 |---|---|---|
@@ -121,8 +121,11 @@ Same key, different command. Nothing arbitrates between them.
 
 A key event walks a single path: start at the **focused component**, then
 each ancestor up to the root. At every level, the KeyBindings attached
-there are matched first, then that component's own key handler. The first
-handler to return true stops the walk.
+there are matched first, then any attachment key handlers (type-ahead and
+friends), then that component's own key handler. An ancestor's handler
+sees the keys its focused descendants did not consume. The first handler
+to return true stops the walk. After the walk, mnemonics get the
+leftovers, and only then do tab and unclaimed arrows move focus.
 
 Before that walk there is a **tunnelling** pass in the other direction:
 every ancestor from the root down to the focused component that
@@ -138,8 +141,8 @@ useful tiers for free:
 
 - **Global** — declared on the root element. Every path reaches it.
 - **Pane-scoped** — declared on a pane's `Border`, as above.
-- **Component-local** — a component's own `HandleKey`, which sees keys only
-  while it has focus (tutorial 6).
+- **Component-local** — a component's own `HandleKey`, which sees keys while it
+  or a descendant has focus (tutorial 6).
 
 > **Remember from tutorial 1:** if a page has *no* focus stops, dispatch
 > starts at the root, and only root-attached bindings can ever fire.

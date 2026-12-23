@@ -60,6 +60,7 @@ hosts/player/target/
 /05-usercontrols
 /06-custom-components
 /07-app-chrome
+/10-resources-and-styles
 /11-semantic-tree
 /apps/dynamic-activities/dynamic-activities
 /apps/gitui/gitui

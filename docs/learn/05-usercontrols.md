@@ -228,8 +228,10 @@ func attr[T any](parent *markup.Context, e markup.Element, name string) (T, erro
 }
 ```
 
-This little generic helper is the idiom; `cmd/reader/controls.go` in this
-repository carries the same one. For event attributes there is a matching
+This little generic helper is the idiom, and the framework ships it as
+`markup.Attr[T](ctx, e, name)` — use that instead of copying the listing.
+`cmd/reader/controls.go` keeps a local variant with a different argument
+order. For event attributes there is a matching
 call, `parent.Command(e.Attrs["Open"])`, which resolves `{{.Open}}` or a
 bare handler name exactly the way `Click` does — so a control can accept
 a command from its parent and attach it to its own `<KeyBinding>`.

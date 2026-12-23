@@ -9,7 +9,11 @@ event on the UI goroutine.
 ## Keys walk up from focus
 
 A key event starts at the **focused component** and walks its ancestors to
-the root. At each level:
+the root — unless a frozen ancestor withholds that key's class (a
+`<Frozen Allow="Nav">` with a TextBox focused inside, say): then dispatch
+starts at the outermost such host, and nothing below it sees the key
+([frozen allow-sets spec](../../specs/2026-08-23-frozen-allow-sets.md)).
+At each level:
 
 1. the `KeyBinding`s declared on that component are matched, then
 2. that component's key-handling **attachments** — how a `TypeAhead` sees

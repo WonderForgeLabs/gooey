@@ -816,8 +816,8 @@ func (n *node) markup(indent string) string {
 	if n.Body != "" && len(n.Kids) == 0 && len(n.Slots) == 0 {
 		// ESCAPED, because the body is free text the user typed. An
 		// unescaped "<" or "&" turns the whole document into a parse
-		// error, and a .gooey parse error surfaces as "no root element"
-		// rather than as anything pointing at the character.
+		// error: the canvas refuses its own rebuild over text the user
+		// typed.
 		var esc strings.Builder
 		xml.EscapeText(&esc, []byte(n.Body))
 		// A LINE BREAK IS WRITTEN AS ONE, not as the &#xA; EscapeText
