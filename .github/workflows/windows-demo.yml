@@ -139,16 +139,14 @@ jobs:
         with:
           name: packs
           path: ${{ runner.temp }}/packs
-      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6
-        with:
-          go-version: 1.27.5
-          cache: false
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: hosts/rust
           cache-on-failure: true
       - name: Test
         working-directory: hosts/rust
+        env:
+          GOTOOLCHAIN: go1.27.5
         run: |
           set -euo pipefail
           export GOOEY_PLAYER_WASM="$RUNNER_TEMP/parts/player.wasm" GOOEY_PACKS_DIR="$RUNNER_TEMP/packs"
