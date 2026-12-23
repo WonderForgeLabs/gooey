@@ -25,6 +25,9 @@ static void ResetTerminal()
 // puts no terminal control on the screen. A .NET string holds no
 // invalid UTF-8 bytes; the console's UTF-8 encoder writes a lone
 // surrogate as U+FFFD.
+// No test compares this copy with hosts/testdata/escape-vectors.txt, which
+// the Rust and Go ones are held to: a change to the rules there has to be
+// made here by hand.
 static string EscapeControls(string s)
 {
     var b = new System.Text.StringBuilder(s.Length);

@@ -180,8 +180,9 @@ fn forget() -> Result<u8, Usage> {
 
 /// `register` (`on`) or `unregister`. Each of `register`'s messages is
 /// one line of its own text and the paths it names (this executable's,
-/// directories from the environment), so escaping the whole line
-/// changes only the paths in it.
+/// directories from the environment). register.rs writes each path with
+/// `escape::path`, so a byte that is not UTF-8 shows as `\xNN`; escaping
+/// the whole line covers the rest of it and changes no path again.
 #[cfg(feature = "gui")]
 fn registration(on: bool) -> Result<u8, Usage> {
     let mut warn = |w: String| eprintln!("gooey: {}", escape::controls(w));

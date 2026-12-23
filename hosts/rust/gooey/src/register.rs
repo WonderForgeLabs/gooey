@@ -56,7 +56,7 @@ mod imp {
     pub fn register(exe: &Path, _warn: &mut dyn FnMut(String)) -> Result<(), String> {
         let exe = exe
             .to_str()
-            .ok_or_else(|| format!("{} is not valid Unicode", exe.display()))?;
+            .ok_or_else(|| format!("{} is not valid Unicode", gooey_host::escape::path(exe)))?;
         super::registry::register(exe)
     }
 
@@ -182,7 +182,7 @@ mod xdg {
     ) -> Result<(), String> {
         let exe_text = exe
             .to_str()
-            .ok_or_else(|| format!("{} is not valid UTF-8", exe.display()))?;
+            .ok_or_else(|| format!("{} is not valid UTF-8", gooey_host::escape::path(exe)))?;
         write(&mime_file(data), &mime_xml())?;
         write(&desktop_file(data), &desktop_entry(exe_text))?;
         refresh(data, path, warn);
@@ -211,7 +211,7 @@ mod xdg {
             match std::fs::remove_file(&file) {
                 Ok(()) => removed = true,
                 Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                Err(e) => return Err(format!("removing {}: {e}", file.display())),
+                Err(e) => return Err(format!("removing {}: {e}", gooey_host::escape::path(&file))),
             }
         }
         if removed {
@@ -222,9 +222,11 @@ mod xdg {
 
     fn write(file: &Path, text: &str) -> Result<(), String> {
         if let Some(dir) = file.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
+            std::fs::create_dir_all(dir)
+                .map_err(|e| format!("creating {}: {e}", gooey_host::escape::path(dir)))?;
         }
-        std::fs::write(file, text).map_err(|e| format!("writing {}: {e}", file.display()))
+        std::fs::write(file, text)
+            .map_err(|e| format!("writing {}: {e}", gooey_host::escape::path(file)))
     }
 
     fn refresh(data: &Path, path: Option<&OsStr>, warn: &mut dyn FnMut(String)) {
@@ -585,7 +587,10 @@ mod macos_text {
     pub fn bundle_at(app: &std::path::Path) -> Bundle {
         let Ok(mut entries) = std::fs::read_dir(app) else {
             return if app.exists() {
-                Bundle::Other(format!("{} is not a directory", app.display()))
+                Bundle::Other(format!(
+                    "{} is not a directory",
+                    gooey_host::escape::path(app)
+                ))
             } else {
                 Bundle::Absent
             };
@@ -599,11 +604,17 @@ mod macos_text {
                 Some(BUNDLE_ID) => Bundle::Ours,
                 Some(other) => Bundle::Other(format!(
                     "{} is another app's bundle ({other})",
-                    app.display()
+                    gooey_host::escape::path(app)
                 )),
-                None => Bundle::Other(format!("{} names no CFBundleIdentifier", plist.display())),
+                None => Bundle::Other(format!(
+                    "{} names no CFBundleIdentifier",
+                    gooey_host::escape::path(&plist)
+                )),
             },
-            Err(e) => Bundle::Other(format!("cannot read {}: {e}", plist.display())),
+            Err(e) => Bundle::Other(format!(
+                "cannot read {}: {e}",
+                gooey_host::escape::path(&plist)
+            )),
         }
     }
 
@@ -650,10 +661,10 @@ mod macos_text {
         let contents = app.join("Contents");
         let macos = contents.join("MacOS");
         std::fs::create_dir_all(&macos)
-            .map_err(|e| format!("creating {}: {e}", macos.display()))?;
+            .map_err(|e| format!("creating {}: {e}", gooey_host::escape::path(&macos)))?;
         let plist = contents.join("Info.plist");
         std::fs::write(&plist, info_plist())
-            .map_err(|e| format!("writing {}: {e}", plist.display()))?;
+            .map_err(|e| format!("writing {}: {e}", gooey_host::escape::path(&plist)))?;
         let target = macos.join("gooey");
         let same = match (exe.canonicalize(), target.canonicalize()) {
             (Ok(a), Ok(b)) => a == b,
@@ -670,8 +681,8 @@ mod macos_text {
             let _ = std::fs::remove_file(&part);
             return Err(format!(
                 "copying {} to {}: {e}",
-                exe.display(),
-                target.display()
+                gooey_host::escape::path(exe),
+                gooey_host::escape::path(&target)
             ));
         }
         Ok(())
@@ -702,7 +713,7 @@ mod bundle {
         if !status.success() {
             return Err(format!(
                 "lsregister {flag} {} failed ({status})",
-                app.display()
+                gooey_host::escape::path(app)
             ));
         }
         Ok(())
@@ -719,7 +730,7 @@ mod bundle {
         if !status.success() {
             return Err(format!(
                 "codesign --force --sign - {} failed ({status})",
-                app.display()
+                gooey_host::escape::path(app)
             ));
         }
         Ok(())
@@ -774,7 +785,7 @@ mod bundle {
             Bundle::Empty => {
                 return Err(format!(
                     "{} is an empty directory, not this bundle; leaving it alone",
-                    app.display()
+                    gooey_host::escape::path(&app)
                 ));
             }
             Bundle::Other(why) => return Err(format!("{why}; leaving it alone")),
@@ -782,7 +793,8 @@ mod bundle {
         if let Err(e) = lsregister("-u", &app) {
             warn(e);
         }
-        std::fs::remove_dir_all(&app).map_err(|e| format!("removing {}: {e}", app.display()))
+        std::fs::remove_dir_all(&app)
+            .map_err(|e| format!("removing {}: {e}", gooey_host::escape::path(&app)))
     }
 }
 
@@ -1052,7 +1064,7 @@ mod tests {
     #[cfg(unix)]
     mod linux {
         use super::super::xdg;
-        use std::ffi::OsString;
+        use std::ffi::{OsStr, OsString};
         use std::os::unix::fs::PermissionsExt;
         use std::path::{Path, PathBuf};
 
@@ -1130,6 +1142,26 @@ mod tests {
             "update-desktop-database",
             "xdg-mime",
         ];
+
+        /// A path in a message shows a byte that is not UTF-8 as `\xNN`,
+        /// not as U+FFFD, which hides the byte.
+        #[test]
+        fn a_path_in_an_error_shows_its_invalid_bytes() {
+            use std::os::unix::ffi::OsStrExt;
+            let f = Fake::new("bytes", &[]);
+            let bad = Path::new(OsStr::from_bytes(b"a\xffb"));
+            let fails = |data: &Path, exe: &Path| {
+                xdg::register(data, exe, Some(&f.path()), &mut |w| panic!("warned {w}"))
+                    .unwrap_err()
+            };
+            let e = fails(&f.data, bad);
+            assert_eq!(e, r"a\xffb is not valid UTF-8");
+            // No directory can be made below a file.
+            let file = f.root.join("file");
+            std::fs::write(&file, "").unwrap();
+            let e = fails(&file.join(bad), Path::new("/usr/bin/gooey"));
+            assert!(e.contains(r"/file/a\xffb/"), "{e}");
+        }
 
         #[test]
         fn linux_register_writes_mime_and_desktop() {
