@@ -13,8 +13,8 @@ Landed in [PR #162](https://github.com/WonderForgeLabs/gooey/pull/162).
 
 Three shapes of reusable capability ship from this repo:
 
-1. **Activity packs** — `packs/<runtime>-<domain>` (today:
-   `packs/temporal-visibility`). Runtime-native compute libraries with
+1. **Activity packs** — `packs/<runtime>-<domain>` (as of 2026-08-10:
+   `packs/temporal-visibility`; more have landed since). Runtime-native compute libraries with
    **zero gooey imports**: anyone in that runtime's ecosystem imports
    them directly — any Go Temporal worker registers the visibility
    activities without knowing gooey exists. gooey is the pack's *home*
@@ -22,8 +22,8 @@ Three shapes of reusable capability ship from this repo:
    host. The registration entry point is the runtime's own registry
    shape: `visibility.Register(w worker.ActivityRegistry, a *Activities)`.
 
-2. **Handler packs** — `handlers/<name>` (today: `net`, `temporal`;
-   in flight: `fs` #157, `exec` #158). gooey-coupled
+2. **Handler packs** — `handlers/<name>` (as of 2026-08-10: `net`, `temporal`;
+   `fs` #157 and `exec` #158 were in flight and have since landed, see below). gooey-coupled
    `markup.HandlerProvider` implementations behind an xmlns URI
    (`gooey.dev/handlers/<name>`): they exist to give *markup* behavior,
    so depending on gooey is their nature, not a leak. The registration

@@ -49,7 +49,11 @@ not the file. Raised in review of #478.
 
 # The design surface: COD, edit/runtime vocabularies, selection, and a property grid (design)
 
-Status: partially implemented. `Frozen` (see
+Status: partially implemented. Amended: [PR #290](https://github.com/WonderForgeLabs/gooey/pull/290)
+landed the `ComponentDefs` prerequisite as `Context.Elements` (a host's own
+`*ElementDef`); the name `ComponentDefs` below never shipped. Click-to-select
+shipped in `apps/wysiwyg` — see `docs/specs/2026-08-15-designer-selection-and-drag.md`.
+The list below is the original status. `Frozen` (see
 `docs/specs/2026-08-14-frozen-observed.md`), `AttrSpec.Default`/`Category`,
 and the per-`Kind` grid editors are built (items 1, 6-8 in "Order of
 work" below); COD, click-to-select, the selection adornment, keyboard
@@ -800,7 +804,7 @@ Two things fall out of that table that are worth naming:
 
 ## Prerequisite: `Context.ComponentDefs`
 
-Tracked in [PR #290](https://github.com/WonderForgeLabs/gooey/pull/290), open.
+Landed in [PR #290](https://github.com/WonderForgeLabs/gooey/pull/290), merged, as `Context.Elements` rather than `ComponentDefs`; the text below is the design as proposed.
 
 The grid cannot be honest about a host app's own components while
 `Components` is `map[string]Builder` — a func is not a schema, so every

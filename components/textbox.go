@@ -632,7 +632,9 @@ func spanForCols(runes []rune, start, cols int) int {
 	// sequence 84, 168, 336, 672, 1344, 2688 steps straight over it and
 	// the equality exit never fires. Re-measured with only
 	// `span = min(span, maxSpan)` removed — NAMED, NOT NUMBERED, which
-	// this said as "line 641", a line of this comment's own prose:
+	// this said as "line 641", a line of this comment's own prose — with
+	// the test as it then was, a timing ratio (#620 made it a count of
+	// runes segmented, which this removal reddens on both carets):
 	//
 	//	--- FAIL: TestARepaintDoesNotWalkAZeroWidthRun
 	//	  caret at the end:   16.2ms over 50,000 against 645µs over 1,000 — 25.1x
@@ -753,6 +755,9 @@ func eachClusterFrom(runes []rune, from, to int, fn func(at, n, w int) bool) {
 		}
 		lo -= (lo - runStart) % 2
 	}
+	if segmentedRunes != nil {
+		segmentedRunes(to - lo)
+	}
 	idx := lo
 	first := true
 	render.EachCluster(string(runes[lo:to]), func(cluster string, _, _, w int) bool {
@@ -768,6 +773,19 @@ func eachClusterFrom(runes []rune, from, to int, fn func(at, n, w int) bool) {
 		return fn(at, n, w)
 	})
 }
+
+// segmentedRunes, when set, is told how many runes each eachClusterFrom
+// call hands to the segmenter. It is a test seam and nil in production:
+// TestARepaintDoesNotWalkAZeroWidthRun counts the walk with it instead of
+// timing it, because a timing ratio went red on loaded CI runners with
+// nothing broken (#620). The count sees ONLY the runes that go through
+// eachClusterFrom. A walk that does not segment is invisible to it: the
+// regional-indicator runStart scan above, or a window bound that sums
+// widths with render.StringWidth or render.EachCluster directly. Such a
+// walk can be O(len(value)) while both arms of the test still report
+// equal counts, and the timed test it replaced caught any O(n) on the
+// paint path. The count pins only the eachClusterFrom walks.
+var segmentedRunes func(n int)
 
 // clusterEndAt is the first cluster boundary strictly after i — the
 // right arrow's destination, and clusterStartAt's mirror.
