@@ -1,3 +1,7 @@
+//go:build !wasip1
+
+// The lifecycle tests need pipes and ptys, which WASI does not have.
+
 package term
 
 import (
