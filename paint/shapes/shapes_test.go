@@ -37,7 +37,7 @@ func page(body string) []byte {
 	return []byte(`<Gooey xmlns="wonderforge.io/gooey/2026">` + body + `</Gooey>`)
 }
 
-func buildPage(t *testing.T, body string) gooey.Component {
+func buildPage(t testing.TB, body string) gooey.Component {
 	t.Helper()
 	w, err := markup.Build(page(body), ctx())
 	if err != nil {

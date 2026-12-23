@@ -604,13 +604,13 @@ func (f *Frame) LayoutFault() *LayoutFault { return f.fault }
 // already clearing leaves — the same round added the clear and left the
 // sentence — and then the two remaining arms were built FROM the
 // sentence, so a container whose background had been cleared painted
-// nothing and a hidden container left its bounds alone. A doc that is
-// wrong about its own function is worse than one that is silent: this
-// one was read as a specification. All three arms are paintOne's now,
-// spelled in the same order as composer.go's chain, and
-// TestBothPaintPathsFillAContainerWhoseBackgroundIsCleared and
-// TestBothPaintPathsBlankAHiddenContainersBounds compare them against
-// Composer rather than against this paragraph.
+// nothing. A doc that is wrong about its own function is worse than one
+// that is silent: this one was read as a specification. Every arm is
+// paintOne's now, spelled in the same order as composer.go's chain, and
+// TestBothPaintPathsFillAContainerWhoseBackgroundIsCleared,
+// TestAHiddenLeafLeavesTheSiblingBeneathItOnScreen and
+// TestAHiddenContainerLeavesTheSiblingBeneathItOnScreen compare them
+// against Composer rather than against this paragraph.
 //
 // TestBothPaintPathsAgree compares two whole rendered rows, so it can
 // see ANY picture difference and not only z-order — the wording this
@@ -764,12 +764,11 @@ func collectPaint(w Component, depth int, parentOverlay bool, parentRank int, pa
 	overlay, rank := overlayOf(w, parentOverlay, parentRank)
 	// EVERY component becomes an item, hidden ones included, because
 	// Composer gives every component a paint node and gates only the
-	// Render inside it. Collecting only the paintable ones dropped the
-	// hidden-container arm of the pre-clear chain entirely: a hidden
-	// container must BLANK its bounds, which is a thing to paint, and a
-	// path that never reaches paintOne cannot do it. paintOne asks
-	// paintable() again for the Render.
-	// Raised in review of #457.
+	// Render inside it; paintOne asks paintable() for that. Collection
+	// once skipped hidden components, which dropped the hidden-container
+	// fill of #457's review. #591 removed that fill from both paths, so
+	// a hidden item writes no cells today. It stays an item so that the
+	// two paths keep one shape.
 	it := paintItem{w: w, rank: rank, clear: parentClear}
 	if overlay {
 		*lifted = append(*lifted, it)
@@ -798,9 +797,9 @@ func collectPaint(w Component, depth int, parentOverlay bool, parentRank int, pa
 
 // paintOne is the per-component half renderTree used to do inline, and
 // it is ONE if/else chain deliberately spelled in composer.go's order:
-// leaf, hidden container, declared background, then the component's own
-// Render. Reading the two side by side is the only check there is that
-// they still say the same thing, so the shape is part of the code.
+// hidden, leaf, declared background, then the component's own Render.
+// Reading the two side by side is the only check there is that they
+// still say the same thing, so the shape is part of the code.
 //
 // LEAVES PRE-CLEAR, which they did not until #457's review. Composer
 // clears every leaf's rect to the nearest ancestor's background
@@ -820,36 +819,33 @@ func collectPaint(w Component, depth int, parentOverlay bool, parentRank int, pa
 // A CHROME-ONLY container is excluded for the reason Composer excludes
 // it: its bounds enclose children, so clearing would wipe siblings that
 // have already painted. A container states its opacity by declaring a
-// Background instead — and the arms either side of that are the two this
-// function was missing until the round after, both for the same reason.
-// Compose's doc said the pre-clear rules "have no counterpart here"
-// while the leaf clear above was already in it, and the missing arms
-// were written to match the sentence rather than composer.go:
+// Background instead. Compose's doc said the pre-clear rules "have no
+// counterpart here" while the leaf clear above was already in it. The
+// code followed that sentence rather than composer.go, and two arms
+// were missing:
 //
 //   - a declared background whose colour is UNSET still fills, with the
 //     ancestor's background. That is HasBackground's own documented
 //     contract, and without it a container that cleared its background
-//     at runtime painted nothing at all here;
-//   - a HIDDEN container blanks its bounds, because its chrome has to
-//     leave the screen the way a hidden leaf's content does. This one
-//     was not merely unwritten but unWRITABLE: collectPaint gated
-//     COLLECTION on paintable(w), so the component never reached this
-//     function. It gates Render, now, which is where Composer has always
-//     had it.
-//
-// Neither is observable on a blank buffer, which is what a one-shot
-// compose starts from — an overlapping earlier sibling is what makes
-// "fill with the ancestor's background" and "do nothing" different
-// answers, and it is what both fixtures put underneath.
+//     at runtime painted nothing at all here. A blank buffer cannot show
+//     this arm, so its fixture puts an earlier sibling underneath: that
+//     is what makes "fill with the ancestor's background" and "do
+//     nothing" different answers;
+//   - a HIDDEN component, leaf or container, writes nothing, as in
+//     Composer.build. Collection does not gate on paintable(w); Render
+//     does, which is where Composer has always had it. A hidden leaf's
+//     clear (#508) and a hidden container's fill (#591) were here once,
+//     to match Composer. Both only erased an EARLIER sibling they
+//     overlapped, and both paths dropped them together.
 func paintOne(w Component, clear render.Style, f *Frame) {
 	if b, ok := w.(Bounded); ok {
 		r := b.Bounds()
 		switch {
-		case !isContainer(w):
-			fillRect(f.Cells, r, clear)
 		case !paintable(w):
-			// A hidden container's chrome has to leave the screen the
-			// way a hidden leaf's content does.
+			// A hidden component writes nothing, as in Composer.build
+			// (#508, #591): a clear or a fill would only erase what an
+			// earlier sibling painted beneath it.
+		case !isContainer(w):
 			fillRect(f.Cells, r, clear)
 		default:
 			if bp := backgroundProp(w); bp != nil {
