@@ -104,13 +104,31 @@ environment is fixed (Surface 4).
 **Tree message** (player → host → page):
 
 ```json
-{"v": 0, "rev": 7, "cols": 120, "rows": 40, "title": "hello.gooey", "root": {…node…}}
+{"v": 0, "rev": 7, "cols": 120, "rows": 40, "title": "hello.gooey", "root": {…node…}, "screen": {…screen…}}
 ```
 
 `rev` is 1 on the first message and grows by one for each message the
 player publishes; the player publishes only when the tree's JSON changed.
-`cols` and `rows` are the App's grid, 120 and 40 in v0 (the `COLUMNS` and
-`LINES` of Surface 4). `title` is the document's base name.
+`cols` and `rows` are the App's grid: 120 and 40 (the `COLUMNS` and
+`LINES` of Surface 4) until the page asks for its window's size. `title` is
+the document's base name.
+
+**Screen** (added 2026-12-23): what the App drew, and what the page shows.
+The first page drew the tree itself, each role in a desktop look of its own,
+and so had no layers, clipping, menus, tab strip or picker: a document looked
+right in a terminal and wrong in the window. The tree stays, for a screen
+reader and the pointer's shape.
+
+| field | type | meaning |
+|---|---|---|
+| `styles` | array | the styles below (`style`); 0 is the default |
+| `rows` | array | one per row, each an array of spans `{"x","w","t","s"}`: the text `t` from column `x`, `w` columns wide, in style `s` (0 omitted) |
+| `images` | array | `{"bounds", "src"}`: a PNG `data:` URL over those cells, in paint order |
+
+A span holds one style, and only glyphs a monospaced font draws in one
+column; any other glyph is a span of its own, and equal block characters
+side by side are one. Blanks that show nothing are left out. An unset color
+is the terminal's: light gray on near black, in either color scheme.
 
 **Node**, every field but `role` and `bounds` omitted when empty:
 
@@ -127,7 +145,7 @@ player publishes; the player publishes only when the tree's JSON changed.
 | `bounds` | `{"x","y","w","h"}` | the element's cell rectangle in the App's layout |
 | `caret` | int | a TextBox's caret, in runes; present on every field, 0 included |
 | `selection` | `[lo, hi]` | a TextBox's selection, in runes |
-| `style` | object | the resolved style: `fg`, `bg` (`"#rrggbb"`), `bold`, `dim`, `underline`, `reverse` |
+| `style` | object | the resolved style: `fg`, `bg` (`"#rrggbb"`, or `"#rrggbbaa"`), `bold`, `dim`, `underline`, `reverse` |
 | `children` | array | child nodes |
 
 **A choice's option spans.** A `choice` node's `hints.spans` is
@@ -150,6 +168,8 @@ the rule binds the first one that does.
 {"keys": {"text": "abc"}}
 {"keys": {"gestures": ["tab", "shift+tab", "enter", "ctrl+n"]}}
 {"click": {"x": 12, "y": 3}}
+{"mouse": {"kind": "press", "x": 12, "y": 3, "button": "left", "shift": true}}
+{"resize": {"cols": 118, "rows": 38}}
 {"paste": {"text": "two\nlines"}}
 {"close": {}}
 ```
@@ -169,8 +189,13 @@ the rule binds the first one that does.
   page computes it from the node's `bounds` (the middle of the element, or
   the same fraction along a bar, as `spike/side-by-side` `web.html`
   `clickNode` does; a choice's option from `hints.spans`).
-- v0 sends no pointer move, wheel or other button, so `hovered` is never
-  set in a window.
+- `mouse` is what a terminal reports: `kind` is `press`, `release`, `move`,
+  `wheelup` or `wheeldown`, `button` `left`, `middle` or `right` (omitted for
+  none), with `ctrl`, `alt` and `shift`. The page sends a move once per cell.
+- `resize` is the App's new size, what fits in the window.
+- `ctrl+c` ends the App when nothing in it takes the key, as in a terminal.
+  The page also puts a focused field's selection on the clipboard with it,
+  and leaves the key to the browser when text in the page is selected.
 - `close` ends the App as its own quit does. It comes only from the host
   (Surface 4, closing the window); the host drops a `close` the page posts.
 - An event the player cannot parse is dropped and written to its stderr.

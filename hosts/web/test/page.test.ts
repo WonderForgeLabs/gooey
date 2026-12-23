@@ -9,7 +9,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { runInNewContext } from "node:vm";
 import { parseHTML } from "linkedom";
-import { keyEvent, mount, type TreeMessage, type TreeNode } from "../src/main.js";
+import { keyEvent, mount, type Picture, type Span, type Style, type TreeMessage, type TreeNode } from "../src/main.js";
 
 type Win = Window & typeof globalThis;
 
@@ -17,6 +17,8 @@ function setup() {
   const { window } = parseHTML("<!doctype html><html><head></head><body></body></html>");
   const posted: unknown[] = [];
   (window as unknown as { ipc: object }).ipc = { postMessage: (s: string) => posted.push(JSON.parse(s)) };
+  // No size of its own: a test that wants the resize sets one.
+  Object.assign(window, { innerWidth: 0, innerHeight: 0 });
   mount(window as unknown as Win);
   const g = (window as unknown as { gooey: { tree(m: TreeMessage): void; picker(r: object): void } }).gooey;
   const doc = window.document;
@@ -28,79 +30,211 @@ function setup() {
   };
   const click = (target: Element, init: Record<string, unknown> = {}) =>
     target.dispatchEvent(Object.assign(new window.Event("click", { bubbles: true }), init));
-  return { window, doc, posted, g, key, click };
+  // A mouse event at the middle of a cell: the screen is at the window's corner.
+  const mouse = (type: string, x: number, y: number, init: Record<string, unknown> = {}) => {
+    const e = Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), { button: 0, buttons: 0, clientX: (x + 0.5) * 9, clientY: (y + 0.5) * 18, ...init });
+    const screen = doc.querySelector("#screen") as unknown as { getBoundingClientRect(): object } | null;
+    if (screen) screen.getBoundingClientRect = () => ({ left: 0, top: 0, width: 720, height: 432 });
+    doc.querySelector("#app")!.dispatchEvent(e);
+    return e;
+  };
+  return { window, doc, posted, g, key, click, mouse };
 }
 
-const msg = (root: TreeNode): TreeMessage => ({ v: 0, rev: 1, cols: 80, rows: 24, title: "t", root });
 const b = (x: number, y: number, w: number, h: number) => ({ x, y, w, h });
+interface Drawn { styles?: Style[]; rows?: Span[][]; images?: Picture[] }
+const msg = (root: TreeNode, drawn: Drawn = {}): TreeMessage => ({
+  v: 0, rev: 1, cols: 80, rows: 24, title: "t", root,
+  screen: { styles: [{}, ...(drawn.styles ?? [])], rows: drawn.rows ?? [], ...(drawn.images && { images: drawn.images }) },
+});
+const at = (x: number, t: string, s?: number): Span => ({ x, w: [...t].length, t, ...(s !== undefined && { s }) });
+// The page's cell where nothing can be measured, as in this DOM.
+const CW = 9, CH = 18;
+const empty: TreeNode = { role: "stack", bounds: b(0, 0, 80, 24) };
+const rowText = (doc: Document, y: number) => doc.querySelectorAll(".row")[y]!.textContent;
 
-test("renders every role in hello.tree.json", () => {
+test("the screen in hello.tree.json is drawn row by row", () => {
   const { g, doc } = setup();
   const fixture = JSON.parse(readFileSync(new URL("../../../fixtures/hello.tree.json", import.meta.url), "utf8")) as TreeMessage;
   g.tree(fixture);
-  assert.ok(doc.querySelector(".field"));
-  assert.ok(doc.querySelector(".check"));
-  assert.ok(doc.querySelector(".choice"));
-  assert.ok(doc.querySelector(".btn"));
-  assert.ok(doc.querySelector(".text"));
+  assert.equal(doc.querySelectorAll(".row").length, fixture.rows);
+  fixture.screen.rows.forEach((runs, y) => assert.equal(rowText(doc, y), runs.map((r) => r.t).join("")));
+  assert.equal(rowText(doc, 0), "hello, WORLD");
   assert.equal(doc.title, fixture.title);
 });
 
-test("focused node is marked", () => {
+test("a span is at its cell, in its style", () => {
   const { g, doc } = setup();
-  g.tree(msg({ role: "stack", bounds: b(0, 0, 9, 2), children: [
-    { id: "r/0", role: "button", label: "a", bounds: b(0, 0, 9, 1) },
-    { id: "r/1", role: "button", label: "b", focused: true, hovered: true, bounds: b(0, 1, 9, 1) },
+  g.tree(msg(empty, {
+    styles: [{ fg: "#112233", bg: "#445566", bold: true, underline: true }, { fg: "#112233", bg: "#445566", reverse: true }, { reverse: true }],
+    rows: [[at(3, "abc", 1)], [at(0, "x", 2), at(7, "y", 3), at(9, "z")]],
+  }));
+  const span = (y: number, i: number) => doc.querySelectorAll(".row")[y]!.children[i] as HTMLElement;
+  const a = span(0, 0);
+  assert.equal(a.style.left, `${3 * CW}px`);
+  assert.equal(a.style.width, `${3 * CW}px`);
+  assert.equal((a.parentElement as HTMLElement).style.top, "0px");
+  assert.equal((span(1, 0).parentElement as HTMLElement).style.top, `${CH}px`);
+  assert.equal(a.style.color, "#112233");
+  assert.equal(a.style.backgroundColor, "#445566");
+  assert.equal(a.style.fontWeight, "700");
+  assert.equal(a.style.textDecoration, "underline");
+  assert.equal(span(1, 0).style.color, "#445566");
+  assert.equal(span(1, 0).style.backgroundColor, "#112233");
+  assert.equal(span(1, 1).style.color, "var(--term-bg)");
+  assert.equal(span(1, 1).style.backgroundColor, "var(--term-ink)");
+  assert.equal(span(1, 2).style.color, "var(--term-ink)");
+});
+
+test("bold text in no color of its own is brighter, its reverse too", () => {
+  const { g, doc } = setup();
+  g.tree(msg(empty, { styles: [{ bold: true }, { bold: true, reverse: true }], rows: [[at(0, "a", 1), at(1, "b", 2)]] }));
+  const [a, b] = [...doc.querySelectorAll(".row")[0]!.children] as HTMLElement[];
+  assert.equal(a!.style.color, "var(--term-bright)");
+  assert.equal(b!.style.backgroundColor, "var(--term-bright)");
+});
+
+test("a wide glyph keeps its cells and a block fills its own", () => {
+  const { g, doc } = setup();
+  g.tree(msg(empty, { styles: [{ fg: "#00ff00" }], rows: [[{ x: 0, w: 2, t: "世" }, at(2, "▄▄", 1), at(4, "▌", 1)]] }));
+  const [wide, low, left] = [...doc.querySelectorAll(".row")[0]!.children] as HTMLElement[];
+  assert.equal(wide!.className, "wide");
+  assert.equal(wide!.style.width, `${2 * CW}px`);
+  assert.equal(low!.style.color, "transparent");
+  assert.match(low!.style.backgroundImage, /#00ff00/);
+  assert.equal(low!.style.backgroundSize, "100% 9px");
+  assert.match(left!.style.backgroundImage, /50%/);
+});
+
+test("only a changed row is drawn again", () => {
+  const { g, doc } = setup();
+  g.tree(msg(empty, { rows: [[at(0, "same")], [at(0, "one")]] }));
+  const kept = doc.querySelectorAll(".row")[0]!.children[0];
+  g.tree(msg(empty, { rows: [[at(0, "same")], [at(0, "two")]] }));
+  assert.equal(doc.querySelectorAll(".row")[0]!.children[0], kept);
+  assert.equal(rowText(doc, 1), "two");
+});
+
+test("a picture is over its cells, and only from the message", () => {
+  const { g, doc } = setup();
+  const src = "data:image/png;base64,AAAA";
+  g.tree(msg(empty, { images: [{ bounds: b(2, 1, 6, 3), src }, { bounds: b(0, 0, 1, 1), src: "https://example.com/a.png" }] }));
+  const [p, other] = [...doc.querySelectorAll("img")] as unknown as HTMLElement[];
+  assert.equal(p!.getAttribute("src"), src);
+  assert.equal(p!.style.left, `${2 * CW}px`);
+  assert.equal(p!.style.height, `${3 * CH}px`);
+  assert.equal(other!.getAttribute("src"), null);
+  g.tree(msg(empty));
+  assert.equal(doc.querySelectorAll("img").length, 0);
+});
+
+test("the parts are there for a screen reader", () => {
+  const { g, doc } = setup();
+  g.tree(msg({ role: "stack", bounds: b(0, 0, 20, 9), children: [
+    { id: "r/0", role: "button", label: "Go", focused: true, states: { disabled: true }, bounds: b(0, 0, 9, 1) },
+    { role: "check", label: "rush", value: false, states: { checked: true }, hints: { switch: false }, bounds: b(0, 1, 9, 1) },
+    { role: "check", label: "on", value: false, hints: { switch: true }, bounds: b(0, 2, 9, 1) },
+    { role: "choice", value: 1, hints: { options: ["S", "M", "L"] }, bounds: b(0, 3, 9, 1) },
+    { role: "field", name: "Who", value: "ab", bounds: b(0, 4, 9, 1) },
+    { role: "progress", value: 40, bounds: b(0, 5, 9, 1) },
+    { role: "mystery", bounds: b(0, 6, 9, 1), children: [{ role: "text", label: "inner", bounds: b(0, 6, 9, 1) }] },
+    { role: "tab", label: "Settings", bounds: b(0, 7, 9, 1) },
   ] }));
-  const focused = doc.querySelectorAll(".focused");
-  assert.equal(focused.length, 1);
-  assert.equal(focused[0]!.textContent, "b");
-  assert.ok(focused[0]!.classList.contains("hovered"));
+  const parts = doc.querySelector("#parts")!;
+  const get = (sel: string) => parts.querySelector(sel)!;
+  assert.equal(get("[role=button]").getAttribute("aria-label"), "Go");
+  assert.equal(get("[role=button]").getAttribute("aria-disabled"), "true");
+  assert.equal(parts.querySelectorAll("[data-focused]").length, 1);
+  assert.equal(get("[role=checkbox]").getAttribute("aria-checked"), "true");
+  assert.equal(get("[role=switch]").getAttribute("aria-checked"), "false");
+  assert.equal(get("[role=radio][aria-checked=true]").textContent, "M");
+  assert.equal(get("[role=textbox]").getAttribute("aria-label"), "Who");
+  assert.equal(get("[role=textbox]").textContent, "ab");
+  assert.equal(get("[role=progressbar]").getAttribute("aria-valuenow"), "40");
+  assert.ok(parts.textContent!.includes("inner"));
+  assert.ok(parts.textContent!.includes("Settings"));
 });
 
-test("caret and selection are drawn in a field", () => {
-  const { g, doc } = setup();
-  g.tree(msg({ role: "field", value: "hello", focused: true, caret: 2, bounds: b(0, 0, 9, 1) }));
-  const f = doc.querySelector(".field")!;
-  assert.equal(f.textContent, "hello");
-  assert.equal(f.querySelectorAll(".caret").length, 1);
-  assert.equal(f.children[2]!.className, "caret");
-  g.tree(msg({ role: "field", value: "hello", focused: true, caret: 4, selection: [1, 4], bounds: b(0, 0, 9, 1) }));
-  const f2 = doc.querySelector(".field")!;
-  assert.equal(f2.querySelectorAll(".caret").length, 0);
-  assert.equal([...f2.querySelectorAll(".sel")].map((s) => s.textContent).join(""), "ell");
+test("the mouse is reported at its cell", () => {
+  const { g, posted, mouse, doc } = setup();
+  mouse("mousedown", 1, 1);
+  assert.deepEqual(posted, [], "nothing before the app is there");
+  g.tree(msg({ role: "stack", bounds: b(0, 0, 80, 24), children: [{ role: "button", label: "go", bounds: b(10, 4, 8, 3) }] }));
+  posted.length = 0;
+  assert.ok(mouse("mousedown", 14, 5).defaultPrevented);
+  mouse("mouseup", 14, 5);
+  mouse("mousemove", 15, 5, { buttons: 1 });
+  mouse("mousemove", 15, 5, { buttons: 1 });
+  mouse("mousemove", 40, 9, { ctrlKey: true });
+  // Off the controls a press may also select text in the page.
+  assert.ok(!mouse("mousedown", 40, 9).defaultPrevented);
+  mouse("mousedown", 40, 9, { button: 2 });
+  assert.deepEqual(posted, [
+    { mouse: { kind: "press", x: 14, y: 5, button: "left" } },
+    { mouse: { kind: "release", x: 14, y: 5, button: "left" } },
+    { mouse: { kind: "move", x: 15, y: 5, button: "left" } },
+    { mouse: { kind: "move", x: 40, y: 9, ctrl: true } },
+    { mouse: { kind: "press", x: 40, y: 9, button: "left" } },
+    { mouse: { kind: "press", x: 40, y: 9, button: "right" } },
+  ]);
+  mouse("mousemove", 11, 4);
+  assert.equal((doc.querySelector("#screen") as HTMLElement).style.cursor, "pointer");
 });
 
-test("the app's style is applied", () => {
-  const { g, doc } = setup();
-  g.tree(msg({ role: "text", label: "x", bounds: b(0, 0, 1, 1), style: { fg: "#112233", bg: "#445566", bold: true, dim: true, underline: true } }));
-  const t = doc.querySelector(".text") as HTMLElement;
-  assert.equal(t.style.color, "#112233");
-  assert.equal(t.style.background, "#445566");
-  assert.equal(t.style.fontWeight, "700");
-  assert.equal(t.style.opacity, ".65");
-  assert.equal(t.style.textDecoration, "underline");
-  g.tree(msg({ role: "text", label: "x", bounds: b(0, 0, 1, 1), style: { fg: "#112233", bg: "#445566", reverse: true } }));
-  const r = doc.querySelector(".text") as HTMLElement;
-  assert.equal(r.style.color, "#445566");
-  assert.equal(r.style.background, "#112233");
+test("the wheel is one event for each step", () => {
+  const { g, posted, mouse } = setup();
+  g.tree(msg(empty));
+  posted.length = 0;
+  mouse("wheel", 2, 3, { deltaY: 100, deltaMode: 0 });
+  mouse("wheel", 2, 3, { deltaY: 20, deltaMode: 0 });
+  mouse("wheel", 2, 3, { deltaY: -40, deltaMode: 0 });
+  assert.deepEqual(posted.map((p) => (p as { mouse: { kind: string } }).mouse.kind), ["wheeldown", "wheeldown", "wheeldown", "wheelup"]);
 });
 
-test("check state and choice selection are drawn", () => {
-  const { g, doc } = setup();
-  g.tree(msg({ role: "stack", bounds: b(0, 0, 9, 2), children: [
-    { role: "check", label: "rush", value: false, states: { checked: true }, hints: { switch: false }, bounds: b(0, 0, 9, 1) },
-    { role: "choice", value: 1, hints: { options: ["S", "M", "L"] }, bounds: b(0, 1, 9, 1) },
-  ] }));
-  assert.ok(doc.querySelector(".check.on"));
-  assert.equal(doc.querySelector(".choice .on")!.textContent, "M");
+test("the app is asked to be as large as the window, once for each size", () => {
+  const { window, g, posted } = setup();
+  const w = window as unknown as { innerWidth: number; innerHeight: number };
+  w.innerWidth = 100 * CW + 4;
+  w.innerHeight = 30 * CH + 4;
+  g.tree(msg(empty));
+  g.tree(msg(empty));
+  assert.deepEqual(posted, [{ resize: { cols: 100, rows: 30 } }]);
 });
 
-test("a disabled button posts nothing", () => {
-  const { g, doc, posted, click } = setup();
-  g.tree(msg({ role: "button", label: "x", states: { disabled: true }, bounds: b(0, 0, 4, 1) }));
-  click(doc.querySelector(".btn")!);
+test("ctrl+c reaches the app and the browser, and copies the app's selection", () => {
+  const { window, doc, g, key, posted } = setup();
+  const field = (extra: object): TreeNode => ({ role: "stack", bounds: b(0, 0, 9, 1), children: [{ role: "field", value: "hello", focused: true, bounds: b(0, 0, 9, 1), ...extra }] });
+  const copy = () => {
+    let text = "";
+    const e = Object.assign(new window.Event("copy", { bubbles: true, cancelable: true }), { clipboardData: { setData: (_: string, t: string) => { text = t; } } });
+    doc.dispatchEvent(e);
+    return text;
+  };
+  g.tree(msg(field({ selection: [1, 4] })));
+  posted.length = 0;
+  assert.ok(!key({ key: "c", ctrlKey: true }).defaultPrevented);
+  assert.deepEqual(posted, [{ keys: { gestures: ["ctrl+c"] } }]);
+  assert.equal(copy(), "ell");
+  g.tree(msg(field({ selection: [1, 4], value: "•••••", hints: { kind: "password" } })));
+  assert.equal(copy(), "");
+  g.tree(msg(field({})));
+  assert.equal(copy(), "");
+});
+
+test("text selected in the page is the browser's to copy", () => {
+  const { window, g, key, posted } = setup();
+  g.tree(msg(empty));
+  posted.length = 0;
+  (window as unknown as { getSelection(): object }).getSelection = () => ({ toString: () => "picked" });
+  key({ key: "c", ctrlKey: true });
   assert.deepEqual(posted, []);
+});
+
+test("loading shows before the first message", () => {
+  const { doc, g } = setup();
+  assert.equal(doc.querySelector("#view")!.textContent, "Loading\u2026");
+  g.tree(msg(empty, { rows: [[at(0, "x")]] }));
+  assert.equal(doc.querySelector("#view")!.textContent, "x");
 });
 
 test("typing posts keys.text", () => {
@@ -133,48 +267,6 @@ test("a bare modifier posts nothing", () => {
   key({ key: "Shift", shiftKey: true });
   key({ key: "Control", ctrlKey: true });
   assert.deepEqual(posted, []);
-});
-
-test("a click posts the middle of the node's bounds", () => {
-  const { g, doc, posted, click } = setup();
-  g.tree(msg({ role: "button", label: "go", bounds: b(10, 4, 8, 3) }));
-  click(doc.querySelector(".btn")!);
-  assert.deepEqual(posted, [{ click: { x: 14, y: 5 } }]);
-});
-
-test("a choice click posts the middle of the option's span", () => {
-  const { g, doc, posted, click } = setup();
-  // spans are from the App's drawing: a wide option need not follow the text's length
-  g.tree(msg({ role: "choice", value: 0, hints: { options: ["Small", "Medium"], spans: [[3, 7], [11, 10]] }, bounds: b(2, 3, 20, 3) }));
-  click(doc.querySelectorAll(".choice span")[1]!);
-  assert.deepEqual(posted, [{ click: { x: 16, y: 4 } }]);
-  click(doc.querySelectorAll(".choice span")[0]!);
-  assert.deepEqual(posted[1], { click: { x: 6, y: 4 } });
-});
-
-test("a choice without spans posts no click", () => {
-  const { g, doc, posted, click } = setup();
-  g.tree(msg({ role: "choice", value: 0, hints: { options: ["A"] }, bounds: b(2, 3, 20, 1) }));
-  click(doc.querySelector(".choice span")!);
-  assert.deepEqual(posted, []);
-});
-
-test("a bar click posts the fraction along the bar", () => {
-  const { g, doc, posted, click } = setup();
-  g.tree(msg({ role: "color", value: "#ff0000", hints: { r: 255, g: 0, b: 0, channel: 0, labelW: 3, barW: 21 }, bounds: b(5, 10, 40, 4) }));
-  const bars = doc.querySelectorAll(".pbar");
-  (bars[1] as unknown as { getBoundingClientRect(): object }).getBoundingClientRect = () => ({ left: 100, width: 200 });
-  click(bars[1]!, { clientX: 200 });
-  // half of 21 cells: round(0.5 * 20) = 10; row = channel 1
-  assert.deepEqual(posted, [{ click: { x: 5 + 3 + 10, y: 11 } }]);
-});
-
-test("an unknown role folds into its children", () => {
-  const { g, doc } = setup();
-  g.tree(msg({ role: "mystery", bounds: b(0, 0, 9, 1), children: [
-    { role: "", bounds: b(0, 0, 9, 1), children: [{ role: "text", label: "inner", bounds: b(0, 0, 9, 1) }] },
-  ] }));
-  assert.equal(doc.querySelector("#view")!.textContent, "inner");
 });
 
 test("the picker posts pick with always", () => {
@@ -245,20 +337,6 @@ test("a held key in the picker acts once", () => {
   assert.deepEqual(posted, [{ cancel: {} }]);
 });
 
-test("an unknown role with a label and no children draws the label", () => {
-  const { g, doc } = setup();
-  g.tree(msg({ role: "tab", label: "Settings", bounds: b(0, 0, 9, 1) }));
-  assert.equal(doc.querySelector("#view")!.textContent, "Settings");
-});
-
-test("a busy progress without a value shows a busy state", () => {
-  const { g, doc } = setup();
-  g.tree(msg({ role: "progress", states: { busy: true }, bounds: b(0, 0, 9, 1) }));
-  const bar = doc.querySelector(".bar")!;
-  assert.ok(bar.classList.contains("busy"));
-  assert.equal(bar.getAttribute("aria-busy"), "true");
-});
-
 test("an engine named constructor does not throw", () => {
   const { g, doc } = setup();
   g.picker({ file: "a.gooey", engines: ["constructor", "toString"] });
@@ -272,13 +350,6 @@ test("ctrl+alt with an ASCII letter is a gesture; AltGraph state makes text", ()
 });
 
 const gooeyOf = (w: unknown) => (w as { gooey: { error(m: object): void; tree(m: TreeMessage): void; picker(r: object): void } }).gooey;
-
-test("loading shows before the first message", () => {
-  const { doc, g } = setup();
-  assert.equal(doc.querySelector("#view")!.textContent, "Loading\u2026");
-  g.tree(msg({ role: "text", label: "x", bounds: b(0, 0, 1, 1) }));
-  assert.equal(doc.querySelector("#view")!.textContent, "x");
-});
 
 test("loading shows before the first picker too", () => {
   const { doc, g } = setup();
@@ -304,13 +375,13 @@ test("error replaces the picker", () => {
 });
 
 test("no input after error", () => {
-  const { window, doc, g, key, posted, click } = setup();
+  const { window, doc, g, key, posted, mouse } = setup();
   g.tree(msg({ role: "button", label: "go", bounds: b(0, 0, 4, 1) }));
-  const btn = doc.querySelector(".btn")!;
   gooeyOf(window).error({ message: "boom" });
   key({ key: "a" });
   key({ key: "Tab" });
-  click(btn);
+  mouse("mousedown", 1, 0);
+  mouse("mousemove", 2, 0);
   paste(doc, "x");
   g.tree(msg({ role: "text", label: "late", bounds: b(0, 0, 1, 1) }));
   assert.equal(doc.querySelector("#view pre")!.textContent, "boom");
@@ -445,29 +516,6 @@ test("the error view names the file a tree's title gives", () => {
   g.tree({ ...msg({ role: "text", label: "x", bounds: b(0, 0, 1, 1) }), title: "notes.gooey" });
   gooeyOf(window).error({ message: "boom" });
   assert.equal(doc.querySelector("#view h1")!.textContent, "Couldn't open notes.gooey");
-});
-
-test("a choice option with no usable span looks disabled and posts nothing", () => {
-  const { g, doc, posted, click } = setup();
-  g.tree(msg({ role: "choice", value: 0, hints: { options: ["A", "B", "C", "D"], spans: [[1, 2], [3], ["x", 2], null] }, bounds: b(0, 0, 20, 1) }));
-  const spans = doc.querySelectorAll(".choice span");
-  assert.ok(!spans[0]!.classList.contains("inert"));
-  for (const i of [1, 2, 3]) {
-    assert.ok(spans[i]!.classList.contains("inert"), `option ${i} inert`);
-    click(spans[i]!);
-  }
-  assert.deepEqual(posted, []);
-});
-
-test("a node with no bounds posts nothing", () => {
-  const { g, doc, posted, click } = setup();
-  g.tree(msg({ role: "stack", bounds: b(0, 0, 1, 1), children: [
-    { role: "button", label: "x" },
-    { role: "choice", value: 0, hints: { options: ["A"], spans: [[1, 2]] } },
-  ] }));
-  click(doc.querySelector(".btn")!);
-  click(doc.querySelector(".choice span")!);
-  assert.deepEqual(posted, []);
 });
 
 test("build.sh refuses a script with a carriage return or an HTML comment opener", () => {

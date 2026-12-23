@@ -136,12 +136,19 @@ func startWith(t *testing.T, dir, name string, values map[string]any) *running {
 	for k, v := range values {
 		mctx.Values[k] = v
 	}
-	app := gooey.NewApp(content, gooey.WithTerminal(p.open))
+	app := gooey.NewApp(content, append(Options(), gooey.WithTerminal(p.open))...)
 	mctx.Dispatcher = app.Dispatcher()
 	r := &running{app: app, mctx: mctx, trees: make(chan string, 1024)}
 
 	ran := make(chan error, 1)
-	go func() { ran <- app.Run(context.Background()) }()
+	go func() {
+		err := app.Run(context.Background())
+		var sig *gooey.SignalError
+		if err != nil && !errors.As(err, &sig) {
+			t.Errorf("app.Run: %v", err) // a document that does not build ends here
+		}
+		ran <- err
+	}()
 	ctx, cancel := context.WithCancel(context.Background())
 	looped := make(chan struct{})
 	go func() {
@@ -643,5 +650,55 @@ func TestPasteIsAPasteNotKeys(t *testing.T) {
 	}
 	if entered.Load() != 1 {
 		t.Fatal("an Enter key did not fire the binding, so the check above proves nothing")
+	}
+}
+
+// A Hidden or Collapsed child is not drawn in the terminal, so it is not
+// in the tree either; showing it puts it back, and its siblings keep
+// their ids throughout.
+func TestHiddenChildrenAreNotInTheTree(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "hide.gooey"), []byte(`<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x">
+  <x:Property Name="More" Type="bool"/>
+  <VStack>
+    <Checkbox Label="more" Checked="{{.More}}"/>
+    <Text Visibility="{{.More}}">the rest</Text>
+    <Text Visibility="Hidden">a gap</Text>
+    <Text>the end</Text>
+  </VStack>
+</Gooey>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := start(t, dir, "hide.gooey")
+	texts := func(m Message) map[string]string {
+		got := map[string]string{}
+		var walk func(n *Node)
+		walk = func(n *Node) {
+			if s, ok := n.Value.(string); ok && s != "" {
+				got[s] = n.ID
+			} else if n.Label != "" {
+				got[n.Label] = n.ID
+			}
+			for _, c := range n.Children {
+				walk(c)
+			}
+		}
+		walk(m.Root)
+		return got
+	}
+	before := texts(parse(t, r.next(t)))
+	for _, s := range []string{"the rest", "a gap"} {
+		if id, ok := before[s]; ok {
+			t.Errorf("%q is in the tree at %s while hidden", s, id)
+		}
+	}
+	if before["the end"] == "" {
+		t.Fatalf("no \"the end\" in %v", before)
+	}
+	r.send(`{"keys":{"gestures":["space"]}}`)
+	m := r.until(t, "the collapsed text appeared", func(m Message) bool { return texts(m)["the rest"] != "" })
+	if after := texts(m); after["the end"] != before["the end"] {
+		t.Errorf("\"the end\" moved from %s to %s", before["the end"], after["the end"])
 	}
 }
