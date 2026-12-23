@@ -29,11 +29,17 @@ summary="$(jq -r --arg m "$MARKER" '.[] | select(.body // "" | contains($m)) | .
 [ -n "$summary" ] \
   || fail "The run posted no summary comment on #${PR_NUMBER}. Treat its findings as NOT filed."
 
-# "#12" or ".../issues/12". A PR carries labels too, so PRs are dropped.
-linked="$(grep -oE '(#|/issues/)[0-9]+' <<<"$summary" | grep -oE '[0-9]+' | sort -u)"
+# "#12", "owner/repo#12" or an issue URL, each taken WITH what precedes it, so
+# that another repo's #12 is not read as this one's. A PR carries labels too,
+# so PRs are dropped.
+linked="$(grep -oE '[[:alnum:]_./-]*(#|/issues/)[0-9]+' <<<"$summary" \
+  | grep -iE "^((${REPO})?#|//github\.com/${REPO}/issues/)[0-9]+\$" \
+  | grep -oE '[0-9]+$' | sort -u)"
 tracked="$(jq -r '.[] | select(has("pull_request") | not) | .number' <<<"$issues" | sort -u)"
 filed="$(comm -12 <(printf '%s\n' "$linked") <(printf '%s\n' "$tracked") | grep . | tr '\n' ' ')"
 [ -n "$filed" ] \
   || fail "The summary comment on #${PR_NUMBER} links no open pr-feedback issue. Treat its findings as NOT filed."
 
+# A retry that worked must not keep the red run's label. Absent is a 404.
+gh api -X DELETE "repos/${REPO}/issues/${PR_NUMBER}/labels/${LABEL}" >/dev/null 2>&1 || true
 echo "Findings tracked in: ${filed}"

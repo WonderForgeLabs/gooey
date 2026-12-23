@@ -23,9 +23,9 @@ MARKER='[follow-up-issues-run-77-1]: #'
 ISSUES='[{"number":9},{"number":13,"pull_request":{}}][{"number":12}]'
 
 # check <name> <want_status> <want_message> <comments json> [<issues json>]
-# A failure must label the PR, and a pass must not.
+# A failure must label the PR, and a pass must take the label off instead.
 check() {
-  local name="$1" want="$2" msg="$3" got=0 labelled=0
+  local name="$1" want="$2" msg="$3" got=0 labelled=0 cleared=1
   printf '%s' "$4" > "${WORK}/comments"
   printf '%s' "${5-$ISSUES}" > "${WORK}/issues"
   # An absent file makes the stub's cat fail, which is a failed API call.
@@ -35,8 +35,9 @@ check() {
   env PATH="${WORK}/bin:${PATH}" GH_TOKEN=stub REPO=o/r PR_NUMBER=5 \
     MARKER="$MARKER" LABEL=failed:x bash "$SCRIPT" > "${WORK}/out" 2>&1 || got=$?
   grep -qF 'issues/5/labels -f labels[]=failed:x' "${WORK}/calls" && labelled=1
-  if [ "$got" != "$want" ] || [ "$labelled" != "$want" ] || ! grep -qF "$msg" "${WORK}/out"; then
-    echo "FAIL: ${name}: status=${got} labelled=${labelled} (want ${want} for both), output:"
+  grep -qF -- '-X DELETE repos/o/r/issues/5/labels/failed:x' "${WORK}/calls" && cleared=0
+  if [ "$got" != "$want" ] || [ "$labelled" != "$want" ] || [ "$cleared" != "$want" ] || ! grep -qF "$msg" "${WORK}/out"; then
+    echo "FAIL: ${name}: status=${got} labelled=${labelled} not-cleared=${cleared} (want ${want} for all), output:"
     cat "${WORK}/out"
     FAILURES=$((FAILURES + 1))
     return
@@ -53,11 +54,15 @@ check "a summary that links nothing" 1 "links no open pr-feedback" "$(comment "$
 check "a summary that links an unlabelled issue" 1 "links no open pr-feedback" "$(comment "$MARKER filed #8")"
 check "a number that only starts like an issue's" 1 "links no open pr-feedback" "$(comment "$MARKER filed #120")"
 check "a summary that links only a PR" 1 "links no open pr-feedback" "$(comment "$MARKER see #13")"
+check "another repo's issue by number" 1 "links no open pr-feedback" "$(comment "$MARKER see o/other#12")"
+check "another repo's issue by URL" 1 "links no open pr-feedback" \
+  "$(comment "$MARKER https://github.com/o/other/issues/12")"
 check "comments unreadable" 1 "Could not read" API_DOWN
 check "issues unreadable" 1 "Could not list" "$(comment "$MARKER filed #12")" API_DOWN
 check "an issue linked by number, on page two" 0 "tracked in: 12" "$(comment "$MARKER filed #12")"
 check "an issue linked by URL" 0 "tracked in: 9" \
   "$(comment "$MARKER [x](https://github.com/o/r/issues/9)")"
+check "an issue linked by its full reference" 0 "tracked in: 12" "$(comment "$MARKER see o/r#12.")"
 check "several issues, some not tracked" 0 "tracked in: 12 9" "$(comment "$MARKER #9 #12 #8")"
 
 if [ "${FAILURES}" -gt 0 ]; then
