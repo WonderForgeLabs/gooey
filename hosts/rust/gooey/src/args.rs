@@ -3,6 +3,8 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use gooey_host::escape;
+
 /// Where a document runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Engine {
@@ -38,7 +40,9 @@ pub enum Cmd {
     Version,
 }
 
-/// A command-line mistake; the message is for the user.
+/// A command-line mistake; the message is for the user. An argument or a
+/// path in it is escaped (`gooey_host::escape`): the message is printed
+/// on the terminal.
 #[derive(Debug, PartialEq)]
 pub struct Usage(pub String);
 
@@ -102,7 +106,10 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
         match first.as_str() {
             "register" | "unregister" => {
                 if let Some(extra) = rest.first() {
-                    return Err(usage(format!("{first} takes no arguments, not {extra}")));
+                    return Err(usage(format!(
+                        "{first} takes no arguments, not {}",
+                        escape::controls(extra)
+                    )));
                 }
                 return Ok(if first == "register" {
                     Cmd::Register
@@ -150,13 +157,16 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
                     Some("web") => Engine::Web,
                     Some(other) => {
                         return Err(usage(format!(
-                            "unknown engine {other}; the engines are console and web"
+                            "unknown engine {}; the engines are console and web",
+                            escape::controls(other)
                         )));
                     }
                     None => return Err(usage("--engine needs console or web")),
                 });
             }
-            _ => return Err(usage(format!("unknown option {a}"))),
+            _ => {
+                return Err(usage(format!("unknown option {}", escape::controls(a))));
+            }
         }
     }
     if check && picker {
@@ -212,24 +222,19 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
 /// to its target's directory, so it reads files beside its target, not
 /// beside the link.
 pub fn document(path: &Path) -> Result<(PathBuf, String), Usage> {
+    let shown = || escape::path(path);
     let full = path
         .canonicalize()
-        .map_err(|e| Usage(format!("cannot open {}: {e}", path.display())))?;
+        .map_err(|e| Usage(format!("cannot open {}: {e}", shown())))?;
     if full.is_dir() {
-        return Err(Usage(format!(
-            "{} is a directory, not a document",
-            path.display()
-        )));
+        return Err(Usage(format!("{} is a directory, not a document", shown())));
     }
     let (Some(dir), Some(name)) = (full.parent(), full.file_name()) else {
-        return Err(Usage(format!("{} is not a document", path.display())));
+        return Err(Usage(format!("{} is not a document", shown())));
     };
-    let name = name.to_str().ok_or_else(|| {
-        Usage(format!(
-            "{}: the file name is not valid UTF-8",
-            path.display()
-        ))
-    })?;
+    let name = name
+        .to_str()
+        .ok_or_else(|| Usage(format!("{}: the file name is not valid UTF-8", shown())))?;
     Ok((dir.to_path_buf(), format!("/{name}")))
 }
 

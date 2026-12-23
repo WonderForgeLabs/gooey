@@ -50,6 +50,31 @@ fn a_missing_file_is_a_usage_error_naming_the_path() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("missing.gooey"));
 }
 
+/// `err` holds `escaped` and no raw control: a terminal reading it moves
+/// no cursor, sets no title and rings no bell.
+fn assert_escaped(err: &[u8], escaped: &str) {
+    let text = String::from_utf8_lossy(err);
+    assert!(text.contains(escaped), "{escaped} not in {text:?}");
+    let raw = text
+        .chars()
+        .find(|&c| c != '\n' && (c.is_control() || c == '\u{fffd}'));
+    assert_eq!(raw, None, "a raw control in {text:?}");
+}
+
+#[test]
+fn an_argument_with_an_escape_is_escaped_in_the_usage_error() {
+    let out = gooey(&["--bad\x1b[2J\x07"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_escaped(&out.stderr, r"unknown option --bad\x1b[2J\x07");
+}
+
+#[test]
+fn a_file_name_with_an_escape_is_escaped_in_the_usage_error() {
+    let out = gooey(&["missing\x1b]0;pwn\x07\r.gooey"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_escaped(&out.stderr, r"missing\x1b]0;pwn\x07\x0d.gooey");
+}
+
 #[test]
 fn a_directory_is_a_usage_error() {
     let out = gooey(&["src"]);

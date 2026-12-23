@@ -14,7 +14,12 @@ fn main() -> ExitCode {
     match real_main() {
         Ok(code) => ExitCode::from(gooey_host::exit_code(code)),
         Err(e) => {
-            eprintln!("gooey-host: {e:#}");
+            // The chain names paths and carries the module's traps, so
+            // its controls are escaped; a backtrace keeps its lines.
+            eprintln!(
+                "gooey-host: {}",
+                gooey_host::escape::lines(format!("{e:#}"))
+            );
             ExitCode::FAILURE
         }
     }
@@ -29,7 +34,8 @@ fn real_main() -> Result<i32> {
         Some(d) => PathBuf::from(d),
         None => std::env::current_dir()?,
     };
-    let wasm = std::fs::read(&path).with_context(|| format!("reading {path}"))?;
+    let wasm = std::fs::read(&path)
+        .with_context(|| format!("reading {}", gooey_host::escape::controls(&path)))?;
 
     let (cols, rows) = terminal::size()?;
     let mut env = vec![

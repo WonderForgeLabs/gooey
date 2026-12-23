@@ -170,13 +170,69 @@ pub fn no_output() -> Box<dyn wasmtime_wasi::cli::StdoutStream + Sync> {
 
 /// A stderr for a player whose errors the user reads somewhere else (the
 /// Web engine's window): every write goes to this process's stderr as it
-/// arrives, and the last `limit` bytes are kept in the [`Tail`].
+/// arrives, its controls escaped line by line ([`escaping`]), and the
+/// last `limit` bytes, as the player wrote them, are kept in the
+/// [`Tail`].
 pub fn stderr_with_tail(limit: usize) -> (Box<dyn wasmtime_wasi::cli::StdoutStream + Sync>, Tail) {
-    tee_with_tail(limit, |bytes| {
-        // A stderr that cannot be written (a freed console) loses the
-        // bytes; the tail still keeps them.
-        let _ = std::io::stderr().write_all(bytes);
-    })
+    tee_with_tail(
+        limit,
+        escaping(|text| {
+            // A stderr that cannot be written (a freed console) loses the
+            // text; the tail still keeps the bytes.
+            let _ = std::io::stderr().write_all(text);
+        }),
+    )
+}
+
+/// A stderr for a player that writes to this process's stderr
+/// (`gooey --check`): [`stderr_with_tail`]'s forwarding, with no tail.
+pub fn escaped_stderr() -> Box<dyn wasmtime_wasi::cli::StdoutStream + Sync> {
+    stderr_with_tail(0).0
+}
+
+/// `forward` behind [`escape::Lines`](crate::escape::Lines): a guest's
+/// stderr is line-oriented, so the line feed stays the line break and
+/// every other control is escaped. A UTF-8 sequence split between two
+/// writes is held back until the rest arrives; what is still held when
+/// the stream drops goes out then, escaped.
+fn escaping(forward: impl Fn(&[u8]) + Send + Sync + 'static) -> impl Fn(&[u8]) + Send + Sync {
+    let escaped = Escaped {
+        lines: std::sync::Mutex::new(crate::escape::Lines::default()),
+        forward,
+    };
+    move |bytes| escaped.write(bytes)
+}
+
+/// [`escaping`]'s state: the stream's escaper and where its text goes.
+struct Escaped<F: Fn(&[u8])> {
+    lines: std::sync::Mutex<crate::escape::Lines>,
+    forward: F,
+}
+
+impl<F: Fn(&[u8])> Escaped<F> {
+    fn write(&self, bytes: &[u8]) {
+        let text = self
+            .lines
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(bytes);
+        if !text.is_empty() {
+            (self.forward)(text.as_bytes());
+        }
+    }
+}
+
+impl<F: Fn(&[u8])> Drop for Escaped<F> {
+    fn drop(&mut self) {
+        let rest = self
+            .lines
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .finish();
+        if !rest.is_empty() {
+            (self.forward)(rest.as_bytes());
+        }
+    }
 }
 
 /// [`stderr_with_tail`] with the forwarding write given.
@@ -479,6 +535,30 @@ mod tests {
         write_through(&*out, b"failed\n");
         assert_eq!(seen.lock().unwrap().as_slice(), b"load failed\n");
         assert_eq!(tail.contents(), b"led\n");
+    }
+
+    #[test]
+    fn stderr_with_tail_escapes_what_it_forwards_and_keeps_the_bytes() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let (out, tail) = tee_with_tail(
+            64,
+            escaping(move |b| sink.lock().unwrap().extend_from_slice(b)),
+        );
+        // ESC, CR, BEL, U+009B split between two writes, an invalid byte.
+        write_through(&*out, b"gooey: \x1b]0;pwn\x07 a\rb\xc2");
+        write_through(&*out, b"\x9b2J \xff\nnext \xe6");
+        assert_eq!(
+            String::from_utf8(seen.lock().unwrap().clone()).unwrap(),
+            "gooey: \\x1b]0;pwn\\x07 a\\x0db\\u009b2J \\xff\nnext "
+        );
+        assert_eq!(
+            tail.contents(),
+            b"gooey: \x1b]0;pwn\x07 a\rb\xc2\x9b2J \xff\nnext \xe6"
+        );
+        // The stream's end lets go of the sequence it cut off.
+        drop(out);
+        assert!(seen.lock().unwrap().ends_with(b"next \\xe6"));
     }
 
     #[test]
