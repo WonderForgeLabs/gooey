@@ -1,8 +1,8 @@
-# Package reorganization + component naming (queued decision record)
+# Package reorganization + component naming (decision record, executed)
 
-Directives from Elan 2026-08-10. Execution is QUEUED behind the
+Directives from Elan 2026-08-10. Execution was queued behind the
 runtime-chapter agent (it is actively writing root-package files);
-the reorg agent gets the tree to itself afterward. Landed in
+the reorg agent got the tree to itself afterward. Landed in
 [PR #82](https://github.com/WonderForgeLabs/gooey/pull/82).
 
 ## Naming: components, not widgets

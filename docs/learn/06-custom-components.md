@@ -163,10 +163,9 @@ component embedding `Base` gets them for free.
 
 Notice that `Max` is parsed straight out of `e.Attrs["Max"]` with
 `strconv.Atoi` rather than resolved as a bindable property the way `Value`
-is — a third-party builder can only reach a live bound attribute through
-the exported `BindingValue`, which requires `{{...}}` syntax and errors on
-a literal. Built-in elements don't have this restriction; it's a known
-gap: [#266](https://github.com/WonderForgeLabs/gooey/issues/266).
+is — it is a literal, not a handle. A bindable `Max` would go through
+`markup.Bound[int]`, or `markup.BoundText` for text that takes a literal
+or a binding.
 
 A registered builder wins over every other resolution path, so you can
 also shadow a built-in element name if you ever need to.
@@ -185,7 +184,7 @@ type stepper struct {
 }
 
 func (s *stepper) Measure(avail gooey.Size) gooey.Size {
-	return gooey.Size{W: min(len([]rune(s.label.Get()))+10, avail.W), H: min(1, avail.H)}
+	return gooey.Size{W: min(render.StringWidth(s.label.Get())+10, avail.W), H: min(1, avail.H)}
 }
 
 func (s *stepper) Render(f *gooey.Frame) {

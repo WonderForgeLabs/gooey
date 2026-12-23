@@ -1,7 +1,10 @@
 # Container backgrounds and paint-level damage
 
-**Status:** deferred — analyzed, not implemented. Recorded so the next
-attempt starts from the analysis rather than from the bug.
+**Status:** deferred when written, later executed
+([PR #88](https://github.com/WonderForgeLabs/gooey/pull/88), epic
+[#26](https://github.com/WonderForgeLabs/gooey/issues/26)). The analysis
+below is the original deferral record, and its code blocks show the tree
+as it was then, not current code; see "Executed" at the bottom.
 
 **Date:** 2026-08-10
 
@@ -11,7 +14,7 @@ attempt starts from the analysis rather than from the bug.
 be a colored surface rather than a frame drawn on the terminal's default
 background.
 
-## Why it was not shipped
+## Why it was not a one-line change
 
 A background looks like a one-line change to `Border.Render`. It is not.
 It collides with the damage system in two separate places, and only the

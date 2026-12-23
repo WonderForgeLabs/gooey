@@ -4,7 +4,7 @@ Each demo exercises one slice of the framework; most are recorded as a GIF under
 
 `cmd/browser` is the list. It scans `cmd/`, `handlers/temporal/cmd/`, `mcp/cmd/`, `apps/` and `docs/learn/examples/` — one level deep, requiring a `main.go`, so an app's own subdirectory (kanban's Python `worker/` companion, say) is never an entry in its own right; it belongs to the app that owns it. `paint/cmd/` is **not** among its roots, so `plates` is the one demo the browser will not launch for you. Which tutorial teaches the ideas behind each demo is tabulated in [learn/index.md](learn/index.md#demo-catalog).
 
-The names of the nested-module demos are deliberately not listed here. They were, and the list was wrong within a release — enumerating what a program already discovers buys nothing and goes stale silently.
+The apps under `apps/` that this page has no section for (the introduction series, `scene`, `soundboard`, `store`, `synth`) still appear in the browser's `apps` group. The names of the nested-module demos are deliberately not listed here. They were, and the list was wrong within a release — enumerating what a program already discovers buys nothing and goes stale silently.
 
 ```sh
 go run ./cmd/browser
@@ -200,7 +200,7 @@ A terminal that has no application in it. `wizardui` knows how to render gooey m
 
 The workflow *is* the application — UI structure and behavior live in workflow code, versioned and replayed like any other workflow state, and the terminal is a dumb (but themed) renderer. The one thing the client contributes to behavior is the **capability grant**: it registers the workflow handler namespace (`handlers/temporal/workflowui.go`) against one client and one workflow ID, so served markup can signal that workflow and nothing else — it cannot start activities, fetch a URL, or name a different workflow. Delete the `RegisterHandlers` call and the served markup stops loading, naming the URI it wanted. The version/revision split keeps the poll loop cheap: the query answer carries a revision, and the client re-renders only when it changes.
 
-GIF: docs-and-demos workflow; [`handlers/temporal/wizarddemo.gif`](../handlers/temporal/wizarddemo.gif) shows an earlier cut.
+No GIF is recorded yet; [`handlers/temporal/wizarddemo.gif`](../handlers/temporal/wizarddemo.gif) shows an earlier cut.
 
 - Run: needs a Temporal dev server; the wizard worker runs as a gooey companion by default, all from `handlers/temporal/`:
 
@@ -339,7 +339,7 @@ hand-managed sidecar into the app's own lifetime. It is the app
 
 ## gitui
 
-GIF: docs-and-demos workflow.
+No GIF is recorded yet.
 
 A lazygit-lite built entirely on the exec pack: three panes over a real git repository — changed files, recent commits, and a diff that follows the selection — and not one git invocation lives in Go code. Every action is a `{{sys:Run ...}}` expression in `gitui.gooey`; `main.go` contributes only the capability grant, an itemized allowlist of four fixed binaries plus baked argv prefixes (`git-status`, `git-log`, `git-diff`, `git-branch`). Markup can invoke exactly those four, with exactly the arguments their registrations allow — there is no shell anywhere, so a diff path is never re-parsed by `/bin/sh`.
 
@@ -354,7 +354,7 @@ Exercises the exec pack's `sys:` namespace end to end: capability-grant registra
 
 ## wysiwyg
 
-GIF: docs-and-demos workflow.
+No GIF is recorded yet.
 
 A terminal UI builder that edits gooey markup, laid out the way VS Code is: an activity rail, a side bar, the designer, a properties pane, a bottom panel and a status bar. The rail's fifth slot is the **docs tab**: it lists the repo's own `docs/` tree and shows the selected page as preformatted text, so the platform's documentation is readable inside the thing it documents. The page does not scroll yet — see the comment in `wysiwyg.gooey` and `docs/specs/2026-08-23-scrolling.md`. It is the component catalog's first real consumer, and it exists to test the SHAPE of that surface against running code rather than to be a finished editor.
 
@@ -539,7 +539,7 @@ The GIF is recorded under a pty, which reports no graphics protocol, so the pixe
 
 ## typeahead
 
-GIF: docs-and-demos workflow.
+No GIF is recorded yet.
 
 `<TypeAhead>` — Windows Explorer's type-ahead find — on a list whose rows are PICTURES, to find out what Explorer semantics feel like when a row's identity is art rather than a line of text. Type a letter and the selection jumps to the first record whose title begins with it, in the list's *current* sort order, wrapping at the end; repeat the letter to cycle through the records that start with it, and pause a second and the buffer is dropped. Nothing is ever filtered and no row is ever hidden, which is what makes "any movement resets the search" coherent.
 
@@ -581,11 +581,11 @@ cast and feed the info pane; ▶ marks an entry playable from a GIF outside
 when available — artifacts land in `recordings/` and immediately show up
 in the listing.
 
-Two groups is all it indexes: `cmd/` and the tutorial examples under
-`docs/learn/examples/`. The nested-module demos — `temporaldemo`,
-`temporalops`, `wizardui`, `mcp/cmd/server`, `kanban` — are absent by
-construction, because each has to be run from inside its own module's
-directory so its `go.mod` graph applies.
+It indexes five roots: `cmd/`, `handlers/temporal/cmd/`, `mcp/cmd/`,
+`apps/` and the tutorial examples under `docs/learn/examples/`. The
+nested-module roots carry a module directory, so the launcher runs each
+demo from inside its own module and its `go.mod` graph applies. Only
+`paint/cmd/plates` is not scanned.
 
 The tree being browsed doesn't have to be the tree the browser was
 launched from. `b` opens a **source picker** (tracked in [#131](https://github.com/WonderForgeLabs/gooey/issues/131)): every worktree of the

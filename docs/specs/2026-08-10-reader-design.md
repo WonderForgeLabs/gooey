@@ -75,5 +75,3 @@ keyboard and the wheel. The decision — pane-local viewport over a
 framework-level scroll model, and why a general scrolling container is
 not available in gooey — is
 [`2026-08-23-scrolling.md`](2026-08-23-scrolling.md).
-
-Note: repo is not yet a git repository; spec uncommitted by design.
