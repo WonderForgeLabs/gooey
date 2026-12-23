@@ -93,16 +93,20 @@ const PLANS = {
     S(click("prices"), { lacks: ["press prices"], some: ['{"bitcoin":{"usd":', "429"], slow: true }),
     S(click("elsewhere"), { has: ["ERROR: "], lacks: ["press elsewhere"], slow: true }),
   ],
-  // Each engine asks for the prices itself, a moment apart, so a digit may
-  // differ between them.
+  // Practice's made-up prices are the same each time. The last step is the
+  // one live call: each engine makes its own, a moment apart, so there a
+  // digit may differ between them.
   stocks: [
-    S({}, { has: ["PLAY MONEY, no real trades", "cash $10,000.00", "No prices yet"] }),
+    S({}, { has: ["PLAY MONEY, no real trades", "cash $10,000.00", "No prices yet"], pictures: 9 }),
+    S(click("Practice"), { has: [/Apple \(AAPLx\) +\$\d/, /SPYx .*\$\d/], lacks: ["No prices yet", "ERROR"], pictures: 9 }),
+    S(click("[ Buy ]"), { has: [/Bought 5 AAPLx for \$\d/, /your AAPLx: 5 at/], lacks: ["cash $10,000.00"] }),
+    S(click("Practice")),
+    S(click("Tesla"), { has: [/Tesla \(TSLAx\) +\$\d/, "your TSLAx: none yet"] }),
+    S(click("[ Sell ]"), { has: ["You have no TSLAx to sell"] }),
+    S(click("Apple"), { has: ["your AAPLx: 5 at"] }),
+    S(click("Sell all"), { has: [/Sold 5 AAPLx for \$\d/, "your AAPLx: none yet"] }),
+    S(click("New game"), { has: ["cash $10,000.00", "no sales yet"] }),
     S(click("Get prices"), { has: [/Prices from/, /Apple \(AAPLx\) +\$\d/, /SPYx .*\$\d/], lacks: ["Couldn't get prices", "ERROR"], pictures: 9, slow: true, digits: true }),
-    S(click("[ Buy ]"), { has: [/Bought 5 AAPLx for \$\d/, /your AAPLx: 5 at/], lacks: ["cash $10,000.00"], digits: true }),
-    S(click("Tesla"), { has: [/Tesla \(TSLAx\) +\$\d/, "your TSLAx: none yet"], digits: true }),
-    S(click("Apple"), { has: ["your AAPLx: 5 at"], digits: true }),
-    S(click("Sell all"), { has: [/Sold 5 AAPLx for \$\d/, "your AAPLx: none yet"], digits: true }),
-    S(click("New game"), { has: ["cash $10,000.00", "no sales yet"], digits: true }),
   ],
   // The same page asking the same service for something it does not have.
   "stocks-error": [

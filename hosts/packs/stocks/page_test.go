@@ -72,33 +72,52 @@ func (native) Call(id, fn string, args []packs.Value) (packs.Value, error) {
 	return packs.Value{Kind: packs.Kind(v.Kind), Text: v.Text, Image: v.Image}, nil
 }
 
-// local sends the page's requests itself, where the player's host would,
-// so that a test's own service can answer them.
-func local() web.Host {
+// A new Windows Terminal window is this big.
+const cols, rows = 120, 30
+
+// screen is the page the player would show, driven by hand.
+type screen struct {
+	t    *testing.T
+	comp *gooey.Composer
+	disp *gooey.Dispatcher
+	ctx  *markup.Context
+}
+
+// onlyHost is the one place the page may reach.
+const onlyHost = "api.coingecko.com"
+
+// network stands in for the player's host: it checks what the page
+// declared, then asks the test's own server.
+func network(t *testing.T) web.Host {
 	var mu sync.Mutex
 	answers := map[uint32]string{}
 	next := uint32(0)
 	return web.Host{
 		Start: func(request string) uint32 {
-			var r struct{ URL string }
-			json.Unmarshal([]byte(request), &r)
+			var r struct {
+				URL   string
+				Hosts []string
+			}
+			if err := json.Unmarshal([]byte(request), &r); err != nil || len(r.Hosts) != 1 || r.Hosts[0] != onlyHost {
+				t.Errorf("the page declares %v (%v), want %s alone", r.Hosts, err, onlyHost)
+			}
 			mu.Lock()
 			next++
 			id := next
 			mu.Unlock()
 			go func() {
-				a := map[string]any{}
+				out := map[string]any{}
 				if resp, err := http.Get(r.URL); err != nil {
-					a["error"] = err.Error()
+					out["error"] = err.Error()
 				} else {
-					body, _ := io.ReadAll(resp.Body)
+					b, _ := io.ReadAll(resp.Body)
 					resp.Body.Close()
-					a["status"], a["body"] = resp.StatusCode, string(body)
+					out["status"], out["body"] = resp.StatusCode, string(b)
 				}
-				b, _ := json.Marshal(a)
+				text, _ := json.Marshal(out)
 				mu.Lock()
-				answers[id] = string(b)
-				mu.Unlock()
+				defer mu.Unlock()
+				answers[id] = string(text)
 			}()
 			return id
 		},
@@ -114,19 +133,10 @@ func local() web.Host {
 	}
 }
 
-// A new Windows Terminal window is this big.
-const cols, rows = 120, 30
-
-// screen is the page the player would show, driven by hand.
-type screen struct {
-	t    *testing.T
-	comp *gooey.Composer
-	disp *gooey.Dispatcher
-	ctx  *markup.Context
-}
-
 func open(t *testing.T, url string) *screen {
 	t.Helper()
+	load.Net = network(t)
+	t.Cleanup(func() { load.Net = web.Host{} })
 	packrt.Register(stockscore.Impl)
 	src, err := os.ReadFile("../../player/samples/stocks.gooey")
 	if err != nil {
@@ -134,7 +144,6 @@ func open(t *testing.T, url string) *screen {
 	}
 	src = regexp.MustCompile(`Digest="@stocks@"`).ReplaceAll(src, []byte(`Digest="sha256:`+strings.Repeat("1", 64)+`"`))
 	s := &screen{t: t, disp: gooey.NewDispatcher()}
-	load.Net = local()
 	content, ctx, err := load.Document(fstest.MapFS{"stocks.gooey": {Data: src}}, "stocks.gooey", s.disp, native{})
 	if err != nil {
 		t.Fatal(err)
@@ -143,6 +152,9 @@ func open(t *testing.T, url string) *screen {
 	root, err := content.Build()
 	if err != nil {
 		t.Fatal(err)
+	}
+	if real := ctx.Values["Url"].(*prop.Property[string]).Get(); !strings.HasPrefix(real, "https://"+onlyHost+"/") {
+		t.Fatalf("the page asks %s, not %s", real, onlyHost)
 	}
 	ctx.Values["Url"].(*prop.Property[string]).Set(url)
 	s.comp = gooey.NewComposer(root, cols, rows)
@@ -387,7 +399,7 @@ func TestAServiceThatFails(t *testing.T) {
 		body, want string
 	}{
 		{429, "", "too many calls. Wait a minute"},
-		{503, "", "Couldn't get prices: GET http"},
+		{503, "", "Couldn't get prices: 503 Service Unavailable"},
 		{0, "<html>busy</html>", "sent something that isn't prices"},
 		{0, "[]", "answered with no prices"},
 		{0, `[{"id":"apple-xstock","current_price":null}]`, "answered with no prices"},

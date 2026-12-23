@@ -76,7 +76,7 @@ func parse(body string) (*book, error) {
 	case strings.HasPrefix(body, "ERROR:") && strings.HasPrefix(body[strings.LastIndex(body, ": ")+1:], " 429 "):
 		return nil, fmt.Errorf("The price service says that was too many calls. Wait a minute, then try again.")
 	case strings.HasPrefix(body, "ERROR:"):
-		return nil, fmt.Errorf("Couldn't get prices: %s", clip(strings.TrimSpace(strings.TrimPrefix(body, "ERROR:")), 120))
+		return nil, fmt.Errorf("Couldn't get prices: %s", clip(reason(body), 110))
 	}
 	var in []wire
 	if err := json.Unmarshal([]byte(body), &in); err != nil {
@@ -106,6 +106,24 @@ func parse(body string) (*book, error) {
 		return nil, fmt.Errorf("The price service answered with no prices.")
 	}
 	return b, nil
+}
+
+// reason is a net:Get error without the address it opens with, which is
+// long enough to push what went wrong off the page. The two forms are
+// `GET <address>: 503 Service Unavailable` and `Get "<address>": <why>`.
+func reason(body string) string {
+	s := strings.TrimSpace(strings.TrimPrefix(body, "ERROR:"))
+	if rest, ok := strings.CutPrefix(s, `Get "`); ok {
+		if _, why, ok := strings.Cut(rest, `": `); ok {
+			return why
+		}
+	}
+	if rest, ok := strings.CutPrefix(s, "GET "); ok {
+		if _, why, ok := strings.Cut(rest, ": "); ok {
+			return why
+		}
+	}
+	return s
 }
 
 func clip(s string, n int) string {

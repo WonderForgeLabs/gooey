@@ -188,6 +188,20 @@ func TestOnlyTheStatusIsTooManyCalls(t *testing.T) {
 	}
 }
 
+func TestTheReasonFitsWithoutTheAddress(t *testing.T) {
+	long := "https://api.coingecko.com/api/v3/coins/markets?ids=" + strings.Repeat("apple-xstock,", 20)
+	for body, want := range map[string]string{
+		"ERROR: GET " + long + ": 503 Service Unavailable":     "Couldn't get prices: 503 Service Unavailable",
+		`ERROR: Get "` + long + `": dns error: no such host`:   "Couldn't get prices: dns error: no such host",
+		`ERROR: Get "` + long + `": context deadline exceeded`: "Couldn't get prices: context deadline exceeded",
+		"ERROR: something else":                                "Couldn't get prices: something else",
+	} {
+		if _, err := read(body); err.Error() != want {
+			t.Errorf("%q, want %q", err, want)
+		}
+	}
+}
+
 func TestCheckCountsArguments(t *testing.T) {
 	if err := check("Buy", make([]pure.Arg, 3)); err == nil || !strings.Contains(err.Error(), "game, prices, pick, shares") {
 		t.Errorf("Buy with 3 arguments: %v", err)
