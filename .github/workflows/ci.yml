@@ -150,7 +150,7 @@ jobs:
           # EXACT, not a floor: a rename of a suite or its action directory
           # would otherwise leave this green having run nothing. Bump when an
           # action gains or loses a suite.
-          expected=1
+          expected=2
           if [ ${#tests[@]} -ne "$expected" ]; then
             echo "::error::Expected ${expected} composite-action shell test suite(s), found ${#tests[@]}: ${tests[*]:-none}. A suite was added, renamed or removed without updating this guard."
             exit 1
