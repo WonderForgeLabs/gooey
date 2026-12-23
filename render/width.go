@@ -42,6 +42,8 @@ import (
 
 // RuneWidth reports how many terminal columns r occupies: 0 for a
 // combining mark or other zero-width rune, 2 for a wide one, 1 otherwise.
+// A control character is 1: it is drawn as a one-column placeholder
+// (controls.go).
 //
 // Per RUNE, which is the coarser of the two questions and the wrong one
 // to ask about a grapheme cluster — a flag is two regional indicators of
@@ -49,12 +51,13 @@ import (
 // StringWidth for anything a user typed; this is for the cell layer,
 // where one cell holds one rune by construction.
 func RuneWidth(r rune) int {
-	return uniseg.StringWidth(string(r))
+	return StringWidth(string(r))
 }
 
 // StringWidth reports how many terminal columns s occupies, counting by
-// grapheme cluster so that multi-rune glyphs are measured as drawn.
-func StringWidth(s string) int { return uniseg.StringWidth(s) }
+// grapheme cluster so that multi-rune glyphs are measured as drawn. A
+// control character counts as its one-column placeholder (controls.go).
+func StringWidth(s string) int { return uniseg.StringWidth(drawable(s)) }
 
 // EachCluster walks s one grapheme cluster at a time, handing each its
 // byte offset, the terminal COLUMN it starts at, and its own width in
@@ -102,6 +105,7 @@ func EachCluster(s string, fn func(cluster string, off, col, width int) bool) {
 		if cluster == "" {
 			return
 		}
+		cw = controlWidth(cluster, cw)
 		if !fn(cluster, off, col, cw) {
 			return
 		}
@@ -166,6 +170,7 @@ func ClipCols(s string, w int) string {
 		var cluster string
 		var cw int
 		cluster, rest, cw, state = uniseg.FirstGraphemeClusterInString(rest, state)
+		cw = controlWidth(cluster, cw)
 		if used+cw > w {
 			// Something was dropped, so the prefix is the answer.
 			return s[:cut]

@@ -298,6 +298,17 @@ type Context struct {
 	// recursive template, because `controls` cannot: see
 	// MaxTemplateDepth.
 	rowDepth int
+	// wrapCommand, when set, wraps every command InvokeCommand resolves.
+	// A <ToastHost.ToastTemplate> instance sets it to its toast's
+	// wrapper, so that INVOKING an element inside a toast — a click, a
+	// key binding, a menu item, a list's Activate — dismisses that toast
+	// after its command runs, whether the command is bound to the
+	// toast's values, names a code-behind handler or calls a handler
+	// namespace. Change notifications and timer ticks go through Command
+	// and are not wrapped. Nil everywhere else. It reaches everything built inside the toast,
+	// rows and controls included, because a command inside them is
+	// still inside the toast.
+	wrapCommand func(gooey.Action) gooey.Action
 }
 
 // MaxTemplateDepth is how many <ItemsView.ItemTemplate> seams one load
@@ -970,6 +981,24 @@ func Build(src []byte, ctx *Context) (gooey.Component, error) {
 	return doc.build(ctx)
 }
 
+// Parse reads src into its element tree without building anything, so a
+// host can inspect the elements a document uses as they are written. The
+// root is the <Gooey> element; its parse errors are Build's. It does not
+// run checkElementNames, so it says nothing about the context.
+func Parse(src []byte) (Element, error) {
+	root, _, err := parse(src)
+	return root, err
+}
+
+// Namespaces returns src's xmlns prefix → URI table: every prefixed
+// declaration, on any element, merged in document order. It is the
+// table Build resolves the prefix of a {{prefix:Func …}} expression
+// through. Its parse errors are Parse's.
+func Namespaces(src []byte) (map[string]string, error) {
+	_, ns, err := parse(src)
+	return ns, err
+}
+
 // Find retrieves a named component with its concrete type.
 func Find[T gooey.Component](ctx *Context, name string) (T, error) {
 	var zero T
@@ -1224,6 +1253,7 @@ func attachProp(parent, e *Element) error {
 // child that silently disappeared.
 var propElements = map[string]map[string]bool{
 	"ItemsView": {"ItemTemplate": true},
+	"ToastHost": {"ToastTemplate": true},
 	"StatusBar": {"Left": true, "Center": true, "Right": true},
 	"Companion": {"Args": true, "Env": true},
 }
@@ -2156,7 +2186,7 @@ func buildMenuBar(e Element, ctx *Context) (gooey.Component, error) {
 			if err := menuItemIcon(ic, ctx, &it); err != nil {
 				return nil, err
 			}
-			cmd, err := ctx.Command(ic.Attrs["Command"])
+			cmd, err := ctx.InvokeCommand(ic.Attrs["Command"])
 			if err != nil {
 				return nil, fmt.Errorf("markup: <MenuItem Command=%q>: %w", ic.Attrs["Command"], err)
 			}
@@ -2248,6 +2278,15 @@ func menuItemIcon(ic Element, ctx *Context, it *components.MenuItem) error {
 		// the count check beside it exists: a glyph that cannot be drawn
 		// is an author mistake, and this is the last place anyone can
 		// still be told about it. Found in review of #455.
+		//
+		// A control is refused by name, because the width no longer finds
+		// it: a cell draws one as a one-column placeholder (#672).
+		if render.IsControl(rs[0]) {
+			return fmt.Errorf(
+				"markup: <MenuItem Text=%q IconRune=%q>: IconRune must be a glyph — %U is a "+
+					"control character, which a cell draws only as a placeholder",
+				it.Text, raw, rs[0])
+		}
 		if render.StringWidth(string(rs[0])) < 1 {
 			return fmt.Errorf(
 				"markup: <MenuItem Text=%q IconRune=%q>: IconRune must be a glyph that occupies "+
@@ -2301,6 +2340,13 @@ func named(e Element, ctx *Context, w gooey.Component, err ...error) (gooey.Comp
 }
 
 var bindRe = regexp.MustCompile(`\{\{\s*\.([A-Za-z0-9_.]+)\s*\}\}`)
+
+// IsBinding reports whether s holds a {{.Path}} binding. It is the test
+// the builders use to read an attribute as a binding rather than a
+// literal: buildImage reads a Src that fails it as a file path, and
+// Command resolves a value that fails it (and is no handler expression)
+// against Context.Handlers.
+func IsBinding(s string) bool { return bindRe.MatchString(s) }
 
 // wholeBindRe is bindRe anchored to the whole value: an attribute that
 // IS one {{.Path}} binding, not one that contains one.
