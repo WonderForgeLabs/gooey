@@ -196,9 +196,13 @@ traversal. If you want the space back but the children still reachable,
 neither value does that; move them.
 
 This step used to say Hidden "paints nothing", and that is retired: a
-hidden LEAF still pre-clears its own bounds, and so erases a visible
-sibling it overlaps ([#508](https://github.com/WonderForgeLabs/gooey/issues/508)).
-"Renders no content" is the accurate half.
+hidden CONTAINER still fills its own bounds (its visible children paint
+over the fill), and that fill erases any earlier sibling it overlaps
+([#591](https://github.com/WonderForgeLabs/gooey/issues/591)). A hidden LEAF writes no cells, so a visible sibling it
+overlaps stays on screen; until
+[#508](https://github.com/WonderForgeLabs/gooey/issues/508) it
+pre-cleared its bounds and erased that sibling. "Renders no content" is
+the accurate half.
 This step is where a reader makes the Hidden-or-Collapsed decision, so it
 is the page that has to carry both facts; `docs/markup-reference.md`'s
 `Visibility` row is the same rule stated for the attribute.
