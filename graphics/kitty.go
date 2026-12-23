@@ -88,6 +88,10 @@ func (Kitty) Transmit(out *[]byte, id int, img image.Image, cols, rows, _, _ int
 // zlib writer it otherwise allocates per image is most of a transmit's
 // garbage. The compression level is the default, as before, so the PNG
 // bytes do not change.
+//
+// The cost: the encoder keeps its last image and writer in unexported
+// fields, so the pool holds the most recent picture and its PNG bytes
+// until sync.Pool drops them, two garbage collections later.
 var kittyPNG = png.Encoder{BufferPool: &pngPool{}}
 
 // pngPool is a png.EncoderBufferPool over a sync.Pool, so concurrent
