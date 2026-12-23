@@ -1,6 +1,7 @@
 package serve
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"strings"
@@ -378,7 +379,7 @@ func TestValidateRefusesRowInputs(t *testing.T) {
 	for name, inner := range refused {
 		t.Run(name, func(t *testing.T) {
 			err := Validate(doc(row(inner)), KindPage, ctx())
-			if err == nil || !strings.Contains(err.Error(), "inside an <ItemsView.ItemTemplate>") {
+			if !errors.Is(err, ErrRefused) || !strings.Contains(err.Error(), "inside an <ItemsView.ItemTemplate>") {
 				t.Fatalf("got %v, want a refusal that names the ItemTemplate", err)
 			}
 		})

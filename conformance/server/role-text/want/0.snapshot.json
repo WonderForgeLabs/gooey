@@ -1,0 +1,35 @@
+{
+  "node": {
+    "children": [
+      {
+        "id": "r/n:plain",
+        "name": "Plain text",
+        "role": "text",
+        "states": {}
+      },
+      {
+        "id": "r/n:bound",
+        "name": "Count: 3",
+        "role": "text",
+        "states": {}
+      }
+    ],
+    "hints": {
+      "axis": {
+        "stringValue": "vertical"
+      },
+      "gap": {
+        "intValue": "0"
+      }
+    },
+    "id": "r",
+    "role": "stack",
+    "states": {}
+  },
+  "revision": "1",
+  "surface": {
+    "id": "s1",
+    "kind": "page",
+    "version": "1"
+  }
+}

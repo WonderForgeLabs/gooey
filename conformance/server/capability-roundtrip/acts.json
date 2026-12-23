@@ -1,0 +1,6 @@
+[
+  {"nodeId": "r/n:scan", "invoke": "Click"},
+  {"capabilityResult": {"requestId": "1", "value": "04A1B2"}},
+  {"capabilityResult": {"requestId": "1", "value": "again"}},
+  {"capabilityResult": {"requestId": "99", "value": "never asked"}}
+]

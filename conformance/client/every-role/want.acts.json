@@ -1,0 +1,8 @@
+[
+  {"nodeId": "r/n:go", "invoke": "Click"},
+  {"nodeId": "r/n:agree", "setValue": "true"},
+  {"nodeId": "r/n:size", "setValue": "2"},
+  {"nodeId": "r/n:who", "setValue": "bob"},
+  {"nodeId": "r/n:tabs", "setValue": "1"},
+  {"nodeId": "r/n:rows", "setValue": "1"}
+]
