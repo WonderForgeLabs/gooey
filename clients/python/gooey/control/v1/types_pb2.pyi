@@ -21,6 +21,7 @@ class ValueKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     VALUE_KIND_COLOR: _ClassVar[ValueKind]
     VALUE_KIND_ANY: _ClassVar[ValueKind]
     VALUE_KIND_IMAGE: _ClassVar[ValueKind]
+    VALUE_KIND_RECORDS: _ClassVar[ValueKind]
 
 class EntryKind(int, metaclass=_enum_type_wrapper.EnumTypeWrapper):
     __slots__ = ()
@@ -69,6 +70,7 @@ VALUE_KIND_DURATION: ValueKind
 VALUE_KIND_COLOR: ValueKind
 VALUE_KIND_ANY: ValueKind
 VALUE_KIND_IMAGE: ValueKind
+VALUE_KIND_RECORDS: ValueKind
 ENTRY_KIND_UNSPECIFIED: EntryKind
 ENTRY_KIND_PROPERTY: EntryKind
 ENTRY_KIND_COMMAND: EntryKind
@@ -95,7 +97,7 @@ MOUSE_BUTTON_RIGHT: MouseButton
 MOUSE_BUTTON_NONE: MouseButton
 
 class TypedValue(_message.Message):
-    __slots__ = ("string_value", "int_value", "bool_value", "float_value", "duration_value", "color_value", "any_json", "image_bytes")
+    __slots__ = ("string_value", "int_value", "bool_value", "float_value", "duration_value", "color_value", "any_json", "image_bytes", "records_value")
     STRING_VALUE_FIELD_NUMBER: _ClassVar[int]
     INT_VALUE_FIELD_NUMBER: _ClassVar[int]
     BOOL_VALUE_FIELD_NUMBER: _ClassVar[int]
@@ -104,6 +106,7 @@ class TypedValue(_message.Message):
     COLOR_VALUE_FIELD_NUMBER: _ClassVar[int]
     ANY_JSON_FIELD_NUMBER: _ClassVar[int]
     IMAGE_BYTES_FIELD_NUMBER: _ClassVar[int]
+    RECORDS_VALUE_FIELD_NUMBER: _ClassVar[int]
     string_value: str
     int_value: int
     bool_value: bool
@@ -112,7 +115,27 @@ class TypedValue(_message.Message):
     color_value: Color
     any_json: bytes
     image_bytes: bytes
-    def __init__(self, string_value: _Optional[str] = ..., int_value: _Optional[int] = ..., bool_value: _Optional[bool] = ..., float_value: _Optional[float] = ..., duration_value: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., color_value: _Optional[_Union[Color, _Mapping]] = ..., any_json: _Optional[bytes] = ..., image_bytes: _Optional[bytes] = ...) -> None: ...
+    records_value: Records
+    def __init__(self, string_value: _Optional[str] = ..., int_value: _Optional[int] = ..., bool_value: _Optional[bool] = ..., float_value: _Optional[float] = ..., duration_value: _Optional[_Union[datetime.timedelta, _duration_pb2.Duration, _Mapping]] = ..., color_value: _Optional[_Union[Color, _Mapping]] = ..., any_json: _Optional[bytes] = ..., image_bytes: _Optional[bytes] = ..., records_value: _Optional[_Union[Records, _Mapping]] = ...) -> None: ...
+
+class Records(_message.Message):
+    __slots__ = ("rows",)
+    ROWS_FIELD_NUMBER: _ClassVar[int]
+    rows: _containers.RepeatedCompositeFieldContainer[Record]
+    def __init__(self, rows: _Optional[_Iterable[_Union[Record, _Mapping]]] = ...) -> None: ...
+
+class Record(_message.Message):
+    __slots__ = ("fields",)
+    class FieldsEntry(_message.Message):
+        __slots__ = ("key", "value")
+        KEY_FIELD_NUMBER: _ClassVar[int]
+        VALUE_FIELD_NUMBER: _ClassVar[int]
+        key: str
+        value: TypedValue
+        def __init__(self, key: _Optional[str] = ..., value: _Optional[_Union[TypedValue, _Mapping]] = ...) -> None: ...
+    FIELDS_FIELD_NUMBER: _ClassVar[int]
+    fields: _containers.MessageMap[str, TypedValue]
+    def __init__(self, fields: _Optional[_Mapping[str, TypedValue]] = ...) -> None: ...
 
 class Color(_message.Message):
     __slots__ = ("set", "red", "green", "blue")

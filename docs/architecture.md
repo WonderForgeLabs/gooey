@@ -66,8 +66,9 @@ character cells.
 
 ```go
 type Cell struct {
-    Rune  rune
-    Style Style
+    Rune    rune
+    Cluster string // the whole grapheme cluster when it is more than one rune; usually empty
+    Style   Style
 }
 
 // Buffer is a W×H grid of cells — one frame of the cell plane.
@@ -91,7 +92,10 @@ neighbours whose paint nodes did not invalidate, so those cells are
 until something unrelated dirties the victim — seen from the far end as
 "stray characters in a pane that never fixes itself".
 
-It is framework-wide rather than opt-in because it is free: the clip is
+It covers every `Render` the Composer (and so every `App`) runs — the
+one-shot `gooey.Compose` path does not clip yet
+([#493](https://github.com/WonderForgeLabs/gooey/issues/493)). It is
+unconditional there rather than opt-in because it is free: the clip is
 kept inside the buffer by `Clip`, so `Set` tests the clip *instead of*
 the buffer rather than as well as it — the same four comparisons that
 already bounded every write. `Clip` intersects rather than replaces, so
@@ -105,7 +109,7 @@ overhangs, and the gap would only show up once a component with an image
 overflowed. See `docs/specs/2026-08-25-clipping.md`.
 
 `render.Style` carries 24-bit `Fg`/`Bg` colors (zero value means
-"terminal default") plus bold/underline/reverse. `render.Flush` walks
+"terminal default") plus bold/dim/underline/reverse. `render.Flush` walks
 the buffer and emits ANSI: a cursor-home, then rows of runes with an SGR
 sequence emitted only when the style changes between cells. This path is
 universal — every terminal that can run a TUI can run it.
@@ -317,8 +321,9 @@ it is detected from `TERM_PROGRAM`/`LC_TERMINAL` environment variables.
 Color depth is a ladder rather than a single answer —
 `colorDepthFrom(osEnv, parseXTGETTCAP(resp))` takes `COLORTERM`, then a
 `direct` entry in `TERM`, then the terminal's own XTGETTCAP reply, then
-a list of terminals known to be 24-bit, and leaves `TrueColor` standing
-when nothing decides. The result lands in `term.Caps`, and `Caps.Best()`
+a list of terminals known to be 24-bit, and when none of those decides
+falls back to what `TERM` claims — `Color256` if it contains `256color`,
+`Color16` otherwise. The result lands in `term.Caps`, and `Caps.Best()`
 encodes the protocol preference order: `kitty > sixel > iterm2 >
 halfblock`. `cmd/probe` prints exactly what this handshake found for
 your terminal.
@@ -820,7 +825,7 @@ act" is all-or-nothing, and a design surface needs *frozen except X* — so
 the framework asks `FrozenAllows` for a `gooey.Allow`, a comparable
 bitmask of interaction categories (focus, each class of key, scoped
 bindings, mnemonics, pointer, hover, Startables). `AllowAll` is a member
-of that lattice and means "not frozen", so `isFrozen` is exactly
+of that lattice and means "not frozen", so "is this frozen" is exactly
 `allow != AllowAll` and there is still one observed value per component
 rather than two that can disagree. Nothing about the observer changed:
 `armFrozen`'s computed calls both methods, so a host whose permissions
@@ -880,9 +885,15 @@ viewmodel nobody is showing.
 
 Keys and mouse reports arrive interleaved on the same tty, so gooey
 keeps them on one ordered stream rather than two channels that could
-reorder: `input.Event` is a tagged union of `KeyEvent` and `MouseEvent`
-(`EventKey`/`EventMouse`, with `KeyOf`/`MouseOf` constructors and
-`IsKey`/`IsMouse`/`IsMove` predicates).
+reorder: `input.Event` is a tagged union of `KeyEvent`, `MouseEvent` and
+`PasteEvent` (`EventKey`/`EventMouse`/`EventPaste`, with
+`KeyOf`/`MouseOf`/`PasteOf` constructors and
+`IsKey`/`IsMouse`/`IsMove`/`IsPaste` predicates). A bracketed paste is
+one event carrying the whole payload, and it routes through
+`FocusManager.DispatchPaste`: the focused component, then its
+ancestors, to the first `PasteHandler` that returns true. Nothing in
+the chain implementing it means the paste is dropped — which is why
+`TextBox` implements it.
 
 The `input` package is the terminal-independent vocabulary, and it
 exists for an import-graph reason spelled out in its doc comment: `term`
@@ -1519,7 +1530,7 @@ activities), and `exec` (allowlisted local commands, conventional
 prefix `sys:`) — plus the workflow namespace (conventional prefix
 `wf:`) that signals exactly one Temporal workflow, which is what lets a
 workflow serve its own approval UI. The heavy packs are nested modules,
-so the root module stays dependency-free. The design holds three lines:
+so the root module stays free of their SDKs. The design holds three lines:
 **registration is the capability grant**
 (`markup.RegisterHandlers(URI, provider)` — a document reaches exactly
 the capabilities its host registered and can never widen its own grant,
@@ -1712,8 +1723,25 @@ decision record:
 shipped in [PR #84](https://github.com/WonderForgeLabs/gooey/pull/84)
 (epic [#7](https://github.com/WonderForgeLabs/gooey/issues/7)).
 
+### Scoped resources and styles
+
+`<Gooey.Resources>` declares a palette in markup: `<Resource Key Type
+Value>` entries and keyed `<Style>`s, each written as style attributes
+or `<Setter Property Value|Resource>` children, lexically scoped to the
+subtree that declares them. A resource reference is an lvalue like
+every other binding — the key resolves once, at build, to a
+`*prop.Property[T]`, read inside the style computed — so a `Set` on a
+resource repaints exactly the components whose style depends on it.
+Implicit `TargetType` matching and state sections are not built yet
+(see "Designed, not built" below). Reference:
+[markup-reference.md](markup-reference.md#resources-a-palette-a-page-can-declare);
+decision record:
+[specs/2026-08-10-styles-and-resources.md](specs/2026-08-10-styles-and-resources.md);
+shipped in [PR #135](https://github.com/WonderForgeLabs/gooey/pull/135).
+
 `cmd/reader` is the working proof of the whole markup layer: a
-`Grid Cols="26,1*,2*"` shell in `reader.gooey`, three UserControls with
+`Grid Rows="*,Auto"` shell in `reader.gooey` whose `Cols="26,1*"` grid
+stacks the story list over the reader pane, three UserControls with
 their own contexts, bindable focus-aware pane titles, and
 `<KeyBinding>`s scoped by where they are declared. Its design record is
 [specs/2026-08-10-reader-design.md](specs/2026-08-10-reader-design.md),
@@ -1812,7 +1840,10 @@ element must be inside your island, which a guest satisfies by calling
 plainly, because the distinction matters: a grant is **scoping, not
 authentication**. It stops an attached guest from exceeding its brief;
 it does nothing about something that can reach the host's own unscoped
-endpoint, which is why v1 refuses a non-loopback bind outright. Decision
+endpoint. Both transports default to `127.0.0.1:0`, but neither refuses
+a non-loopback `Addr`: it goes to `net.Listen` as given, and exposes an
+unauthenticated control handle to every host that can reach it — the
+operator's choice, not something the package prevents. Decision
 record:
 [specs/2026-08-14-island-grants.md](specs/2026-08-14-island-grants.md).
 
@@ -1847,14 +1878,17 @@ call-site rule from the property section, doing remote duty.
 The proto contract is a decision record,
 [specs/2026-08-10-grpc-contract.md](specs/2026-08-10-grpc-contract.md):
 package `gooey.control.v1`, additive-only evolution, and `TypedValue`
-mirroring markup's `propKinds` table case for case — adding a wire type
+mirroring markup's `propKinds` table — adding a wire type
 means adding a propKinds row first, so the two type systems grow in
-lockstep or not at all. There is exactly one documented exception, and
-it names the axis the rule is really about: `image_bytes` /
-`control.KindImage` has no propKinds row, because a propKinds row is a
-parser for a markup *literal* and there is no way to spell a picture
-inline — markup can bind one (`<Image Src="{{.Logo}}">`) without ever
-being able to write one down. `ControlService` is the unary surface,
+lockstep or not at all. The axis the rule is really about is literal
+versus bind-only: some propKinds rows have no literal parser at all,
+because there is no way to spell the value inline. `image` is one —
+markup can bind a picture (`<Image Src="{{.Logo}}">`) without ever
+being able to write one down — and it still has a wire kind,
+`control.KindImage` / `image_bytes`. The other bind-only rows, `style`
+and `series`, have no wire kind yet: `control.KindOf` maps them to
+`KindUnspecified`, so they cross as `VALUE_KIND_UNSPECIFIED`.
+`ControlService` is the unary surface,
 argument-for-argument the MCP tool inventory, which is what made
 rerouting MCP over `control`
 ([PR #137](https://github.com/WonderForgeLabs/gooey/pull/137))
@@ -1894,10 +1928,13 @@ codegen, typed surfaces, wire schemas and the CLI.
 per-instance source survives a rebuild — epic
 [#50](https://github.com/WonderForgeLabs/gooey/issues/50).
 
-Styles with setters, so a control can be restyled from outside beyond
-passing a style name in — epic
-[#54](https://github.com/WonderForgeLabs/gooey/issues/54), whose
-selector matching covers `:focus` and `:hover`.
+The rest of styles — epic
+[#54](https://github.com/WonderForgeLabs/gooey/issues/54). Keyed
+`<Style>`/`<Setter>` declarations ship (see the markup section); implicit
+`TargetType` matching and the `<Style.State>` sections that would cover
+`:focus` and `:hover`
+([#57](https://github.com/WonderForgeLabs/gooey/issues/57)) do not, and
+the loader refuses both as "not implemented yet".
 
 This list used to be longer. The remote-handler design
 ([specs/2026-08-10-remote-handlers-design.md](specs/2026-08-10-remote-handlers-design.md))

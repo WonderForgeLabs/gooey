@@ -21,6 +21,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"path"
 	"regexp"
@@ -139,6 +140,13 @@ type Context struct {
 	// writes <Validate Email="true"/>. Built-in names win over
 	// registered ones.
 	Rules map[string]RuleFunc
+	// Providers grants handler namespaces to this context alone. A
+	// namespace URI is looked up here first, then in the process-global
+	// RegisterHandlers registry, so a host that serves many documents
+	// in one process can give each its own capabilities without the
+	// grant leaking to the others. A control loaded from this context
+	// inherits it.
+	Providers map[string]HandlerProvider
 	// Named collects Name="..." components during build — the
 	// code-behind lookup surface (Find[T] reads from this).
 	Named map[string]gooey.Component
@@ -1078,12 +1086,28 @@ func parse(src []byte) (Element, map[string]string, error) {
 	var stack []*Element
 	var root *Element
 	for {
+		// The position BEFORE Token is where the token starts: the
+		// whitespace before a tag is its own CharData token. Read after
+		// Token, it is where the token ends, which for a start tag with
+		// a multi-line attribute list is the line of its closing '>'.
+		line, _ := dec.InputPos()
+		off := dec.InputOffset()
 		tok, err := dec.Token()
-		if err != nil {
+		if err == io.EOF {
 			break
+		}
+		if err != nil {
+			// An *xml.SyntaxError already names its line. Returning it,
+			// rather than breaking out as this loop once did, is what
+			// keeps a mid-tree typo from surfacing as "no root element"
+			// and a typo after the root from loading at all (#590).
+			return Element{}, nil, fmt.Errorf("markup: %w", err)
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
+			if len(stack) == 0 && root != nil {
+				return Element{}, nil, fmt.Errorf("markup: line %d: a second top-level element <%s> after <%s>; a document has exactly one root", line, t.Name.Local, root.Name)
+			}
 			e := Element{Name: t.Name.Local, Space: t.Name.Space, Attrs: map[string]string{}}
 			for _, a := range t.Attr {
 				if a.Name.Space == "xmlns" && a.Value == "" {
@@ -1134,6 +1158,25 @@ func parse(src []byte) (Element, map[string]string, error) {
 		case xml.CharData:
 			if len(stack) > 0 {
 				stack[len(stack)-1].Text += string(t)
+				continue
+			}
+			// encoding/xml does not check text outside the root: it is
+			// an ordinary CharData token with no error, so a stray word
+			// after </Gooey> loaded until this check (#590 review). A
+			// byte-order mark is not content at byte 0 only; anywhere
+			// else it is text like any other. Whitespace here is XML's
+			// own set (XML 1.0 section 2.3), not unicode.IsSpace: a
+			// no-break space is content. One cutset for both the check
+			// and the line count keeps the line on the text it names.
+			const xmlSpace = " \t\r\n"
+			text := string(t)
+			if off == 0 {
+				text = strings.TrimPrefix(text, "\ufeff")
+			}
+			if body := strings.TrimLeft(text, xmlSpace); body != "" {
+				at := line + strings.Count(text[:len(text)-len(body)], "\n")
+				first, _, _ := strings.Cut(body, "\n")
+				return Element{}, nil, fmt.Errorf("markup: line %d: text outside the root element: %q", at, strings.TrimRight(first, xmlSpace))
 			}
 		}
 	}

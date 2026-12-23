@@ -404,8 +404,6 @@ github.com/containerd/errdefs/pkg/internal/cause
 github.com/cpuguy83/go-md2man/v2/md2man
 # github.com/davecgh/go-spew v1.1.1
 ## explicit
-# github.com/davecgh/go-spew v1.1.2-0.20180830191138-d8f796af33cc
-github.com/davecgh/go-spew/spew
 # github.com/distribution/reference v0.6.0
 ## explicit; go 1.20
 github.com/distribution/reference
@@ -436,7 +434,7 @@ github.com/felixge/httpsnoop
 # github.com/fogleman/gg v1.3.0
 ## explicit
 github.com/fogleman/gg
-# github.com/go-logr/logr v1.4.3
+# github.com/go-logr/logr v1.4.4
 ## explicit; go 1.18
 github.com/go-logr/logr
 github.com/go-logr/logr/funcr
@@ -517,8 +515,6 @@ github.com/google/jsonschema-go/jsonschema
 github.com/google/uuid
 # github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.2
 ## explicit; go 1.23.0
-github.com/grpc-ecosystem/go-grpc-middleware/v2/interceptors/retry
-github.com/grpc-ecosystem/go-grpc-middleware/v2/metadata
 github.com/grpc-ecosystem/go-grpc-middleware/v2/util/backoffutils
 # github.com/grpc-ecosystem/grpc-gateway/v2 v2.22.0
 ## explicit; go 1.21
@@ -528,11 +524,11 @@ github.com/grpc-ecosystem/grpc-gateway/v2/utilities
 # github.com/inconshreveable/mousetrap v1.1.0
 ## explicit; go 1.18
 github.com/inconshreveable/mousetrap
-# github.com/itchyny/gojq v0.12.17
-## explicit; go 1.21
+# github.com/itchyny/gojq v0.12.20
+## explicit; go 1.24.0
 github.com/itchyny/gojq
-# github.com/itchyny/timefmt-go v0.1.6
-## explicit; go 1.20
+# github.com/itchyny/timefmt-go v0.1.9
+## explicit; go 1.24
 github.com/itchyny/timefmt-go
 # github.com/jdx/go-netrc v1.0.0
 ## explicit; go 1.20
@@ -558,6 +554,8 @@ github.com/klauspost/pgzip
 github.com/mattn/go-colorable
 # github.com/mattn/go-isatty v0.0.23
 ## explicit; go 1.20
+# github.com/mattn/go-isatty v0.0.24
+## go 1.20
 github.com/mattn/go-isatty
 # github.com/moby/docker-image-spec v1.3.1
 ## explicit; go 1.18
@@ -606,6 +604,8 @@ github.com/modelcontextprotocol/go-sdk/oauthex
 github.com/nexus-rpc/nexus-proto-annotations/go/nexusannotations/v1
 # github.com/nexus-rpc/sdk-go v0.6.0
 ## explicit; go 1.23
+# github.com/nexus-rpc/sdk-go v0.7.0
+## explicit; go 1.23
 github.com/nexus-rpc/sdk-go/nexus
 # github.com/opencontainers/go-digest v1.0.0
 ## explicit; go 1.13
@@ -619,8 +619,6 @@ github.com/opencontainers/image-spec/specs-go/v1
 github.com/petermattis/goid
 # github.com/pmezard/go-difflib v1.0.0
 ## explicit
-# github.com/pmezard/go-difflib v1.0.1-0.20181226105442-5d4384ee4fb2
-github.com/pmezard/go-difflib/difflib
 # github.com/quic-go/qpack v0.6.0
 ## explicit; go 1.24
 github.com/quic-go/qpack
@@ -693,13 +691,17 @@ github.com/srwiley/oksvg
 github.com/srwiley/rasterx
 # github.com/stretchr/objx v0.5.2
 ## explicit; go 1.20
+# github.com/stretchr/objx v0.5.3
+## go 1.20
 github.com/stretchr/objx
 # github.com/stretchr/testify v1.10.0
 ## explicit; go 1.17
-# github.com/stretchr/testify v1.11.1
+# github.com/stretchr/testify v1.12.1
 ## go 1.17
 github.com/stretchr/testify/assert
 github.com/stretchr/testify/assert/yaml
+github.com/stretchr/testify/internal/difflib
+github.com/stretchr/testify/internal/spew
 github.com/stretchr/testify/mock
 github.com/stretchr/testify/require
 # github.com/tetratelabs/wazero v1.12.0
@@ -770,8 +772,8 @@ go.opentelemetry.io/auto/sdk/internal/telemetry
 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp
 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp/internal/request
 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp/internal/semconv
-# go.opentelemetry.io/otel v1.44.0
-## explicit; go 1.25.0
+# go.opentelemetry.io/otel v1.47.0
+## explicit; go 1.26.0
 go.opentelemetry.io/otel
 go.opentelemetry.io/otel/attribute
 go.opentelemetry.io/otel/attribute/internal
@@ -782,17 +784,24 @@ go.opentelemetry.io/otel/internal/baggage
 go.opentelemetry.io/otel/internal/errorhandler
 go.opentelemetry.io/otel/internal/global
 go.opentelemetry.io/otel/propagation
+go.opentelemetry.io/otel/propagation/internal/hextable
+go.opentelemetry.io/otel/semconv/internal/metricpool
 go.opentelemetry.io/otel/semconv/v1.21.0
 go.opentelemetry.io/otel/semconv/v1.37.0
 go.opentelemetry.io/otel/semconv/v1.41.0
 go.opentelemetry.io/otel/semconv/v1.41.0/httpconv
-# go.opentelemetry.io/otel/metric v1.44.0
-## explicit; go 1.25.0
+go.opentelemetry.io/otel/semconv/v1.43.0
+# go.opentelemetry.io/otel/log v1.47.0
+## explicit; go 1.26.0
+go.opentelemetry.io/otel/log
+go.opentelemetry.io/otel/log/embedded
+# go.opentelemetry.io/otel/metric v1.47.0
+## explicit; go 1.26.0
 go.opentelemetry.io/otel/metric
 go.opentelemetry.io/otel/metric/embedded
 go.opentelemetry.io/otel/metric/noop
-# go.opentelemetry.io/otel/trace v1.44.0
-## explicit; go 1.25.0
+# go.opentelemetry.io/otel/trace v1.47.0
+## explicit; go 1.26.0
 go.opentelemetry.io/otel/trace
 go.opentelemetry.io/otel/trace/embedded
 go.opentelemetry.io/otel/trace/internal/telemetry
@@ -800,6 +809,8 @@ go.opentelemetry.io/otel/trace/noop
 # go.temporal.io/api v1.63.4
 ## explicit; go 1.25.4
 # go.temporal.io/api v1.63.5
+## explicit; go 1.25.4
+# go.temporal.io/api v1.64.3
 ## explicit; go 1.25.4
 go.temporal.io/api/activity/v1
 go.temporal.io/api/batch/v1
@@ -824,7 +835,9 @@ go.temporal.io/api/internal/protojson/strs
 go.temporal.io/api/internal/strcase
 go.temporal.io/api/namespace/v1
 go.temporal.io/api/nexus/v1
+go.temporal.io/api/nexusoperation/v1
 go.temporal.io/api/nexusservices/workerservice/v1
+go.temporal.io/api/notificationservice/v1
 go.temporal.io/api/operatorservice/v1
 go.temporal.io/api/protocol/v1
 go.temporal.io/api/protometa/v1
@@ -845,17 +858,22 @@ go.temporal.io/api/workflow/v1
 go.temporal.io/api/workflowservice/v1
 go.temporal.io/api/workflowservicemock/v1
 # go.temporal.io/sdk v1.47.0
-## explicit; go 1.25.4
+## explicit; go 1.26.0
+# go.temporal.io/sdk v1.51.0
+## explicit; go 1.26.0
 go.temporal.io/sdk/activity
 go.temporal.io/sdk/client
 go.temporal.io/sdk/converter
 go.temporal.io/sdk/internal
+go.temporal.io/sdk/internal/codecerror
 go.temporal.io/sdk/internal/common/backoff
 go.temporal.io/sdk/internal/common/cache
+go.temporal.io/sdk/internal/common/converter
 go.temporal.io/sdk/internal/common/metrics
 go.temporal.io/sdk/internal/common/retry
 go.temporal.io/sdk/internal/common/serializer
 go.temporal.io/sdk/internal/common/util
+go.temporal.io/sdk/internal/common/workflowcontext
 go.temporal.io/sdk/internal/extstore
 go.temporal.io/sdk/internal/log
 go.temporal.io/sdk/internal/protocol
@@ -878,7 +896,7 @@ go.uber.org/zap/internal/exit
 go.uber.org/zap/internal/pool
 go.uber.org/zap/internal/stacktrace
 go.uber.org/zap/zapcore
-# go.yaml.in/yaml/v3 v3.0.4
+# go.yaml.in/yaml/v3 v3.0.5
 ## explicit; go 1.16
 go.yaml.in/yaml/v3
 # golang.org/x/crypto v0.54.0
@@ -1004,6 +1022,7 @@ google.golang.org/genproto/googleapis/api/httpbody
 ## explicit; go 1.25.0
 # google.golang.org/genproto/googleapis/rpc v0.0.0-20260715232425-e75dac1f907d
 ## explicit; go 1.25.0
+google.golang.org/genproto/googleapis/rpc/errdetails
 google.golang.org/genproto/googleapis/rpc/status
 # google.golang.org/grpc v1.84.0
 ## explicit; go 1.25.0

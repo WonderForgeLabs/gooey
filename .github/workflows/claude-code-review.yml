@@ -207,7 +207,7 @@ jobs:
           CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1"
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          allowed_bots: 'claude[bot],copilot[bot]'
+          allowed_bots: 'claude[bot],copilot[bot],homelab-runners-default[bot]'
           claude_args: |
             --permission-mode default
             --allowedTools "Read,Glob,Grep,LS,Bash(git:*),Bash(gh:*),Bash(go:*),Bash(gofmt:*),Bash(jq:*),Bash(yq:*),Bash(gh pr diff:*),Bash(gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/comments:*),Bash(gh api repos/${{ github.repository }}/pulls/${{ github.event.pull_request.number }}/files:*),mcp__github_inline_comment__create_inline_comment" --model "claude-opus-5-5"
@@ -929,7 +929,7 @@ jobs:
           # list here, ANY bot actor, not just Dependabot, hits claude-code-action's
           # human-only default allowlist, since pr-review's list doesn't apply to
           # this separate step).
-          allowed_bots: 'claude[bot],copilot[bot]'
+          allowed_bots: 'claude[bot],copilot[bot],homelab-runners-default[bot]'
           claude_args: |
             --permission-mode default
             --allowedTools "Read,Glob,Grep,LS,Bash(gh:*),Bash(jq:*)" --model "claude-sonnet-5"
@@ -1079,7 +1079,7 @@ jobs:
           # list here, ANY bot actor, not just Dependabot, hits claude-code-action's
           # human-only default allowlist, since pr-review's list doesn't apply to
           # this separate step).
-          allowed_bots: 'claude[bot],copilot[bot]'
+          allowed_bots: 'claude[bot],copilot[bot],homelab-runners-default[bot]'
           claude_args: |
             --permission-mode default
             --allowedTools "Read,Glob,Grep,LS,Bash(gh:*),Bash(jq:*)" --model "claude-sonnet-5"
