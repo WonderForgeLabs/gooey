@@ -202,6 +202,17 @@ func (b *Buffer) store(i int, c Cell) {
 // In a string (glass false) a space is part of the text, so it hides the
 // glyph beneath like any other character.
 func (b *Buffer) blend(i int, c Cell, glass bool) Cell {
+	// Ink that names no ground is written on the one that is there: text on
+	// a colored panel keeps the panel's color behind it, where the unset
+	// color would be a strip of the terminal's own. A lone blank through
+	// Set (glass) with no ground is how a rect is cleared, and clears.
+	if under := b.Cells[i].Style; !c.Style.Bg.Set && !(glass && c.Rune == ' ' && c.Cluster == "") {
+		if under.Reverse {
+			c.Style.Bg = under.Fg
+		} else {
+			c.Style.Bg = under.Bg
+		}
+	}
 	fg, bg := c.Style.Fg.Translucent(), c.Style.Bg.Translucent()
 	if !fg && !bg {
 		return c

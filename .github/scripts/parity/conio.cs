@@ -124,6 +124,7 @@ static class Conio {
         SetWindowPos(w, new IntPtr(-1), 0, 0, 0, 0, 0x1 | 0x40); // topmost, at the corner
         Thread.Sleep(400);
         RECT r; GetClientRect(w, out r);
+        if (r.Right <= 0 || r.Bottom <= 0) throw new Exception("the console has no window of its own (" + w + ")");
         var p = new POINT(); ClientToScreen(w, ref p);
         using (var b = new Bitmap(r.Right, r.Bottom)) {
           using (var g = Graphics.FromImage(b)) g.CopyFromScreen(p.X, p.Y, 0, 0, b.Size);

@@ -1,0 +1,33 @@
+package render
+
+import "testing"
+
+func TestTextKeepsTheGroundItIsWrittenOn(t *testing.T) {
+	b := NewBuffer(8, 1)
+	panel := RGB(31, 78, 140)
+	for x := range 8 {
+		b.Set(x, 0, ' ', Style{Bg: panel})
+	}
+	b.SetString(1, 0, "a 世", Style{Fg: RGB(255, 255, 255)})
+	b.Set(6, 0, '│', Style{})
+	for x := range 8 {
+		if got := b.At(x, 0).Style.Bg; got != panel {
+			t.Errorf("cell %d is on %+v, want the panel", x, got)
+		}
+	}
+	// A color of its own wins, and a blank with none still clears.
+	b.SetString(1, 0, "b", Style{Bg: RGB(1, 2, 3)})
+	b.Set(2, 0, ' ', Style{})
+	if got := b.At(1, 0).Style.Bg; got != RGB(1, 2, 3) {
+		t.Errorf("its own ground is %+v", got)
+	}
+	if b.At(2, 0).Style.Bg.Set {
+		t.Error("a cleared cell kept the panel")
+	}
+	// On reversed text the ground is what is seen: its foreground.
+	b.SetString(0, 0, "x", Style{Fg: RGB(9, 9, 9), Bg: panel, Reverse: true})
+	b.SetString(0, 0, "y", Style{})
+	if got := b.At(0, 0).Style.Bg; got != RGB(9, 9, 9) {
+		t.Errorf("over reversed text the ground is %+v", got)
+	}
+}

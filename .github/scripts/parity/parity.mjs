@@ -131,7 +131,10 @@ const vt = (g) => {
 
 class Console {
   constructor(page) { this.pid = +this.run("launch", COLS, ROWS, exe, "--engine", "console", page); }
-  run(...a) { return execFileSync(conio, a.map(String), { encoding: "utf8", maxBuffer: 1 << 26 }).replace(/\r/g, ""); }
+  run(...a) {
+    try { return execFileSync(conio, a.map(String), { encoding: "utf8", maxBuffer: 1 << 26 }).replace(/\r/g, ""); }
+    catch (e) { throw new Error(`conio ${a[0]}: ${e.stdout?.trim() || e.message}`); }
+  }
   read() {
     const [size, ...rows] = this.run("read", this.pid).split("\n");
     const [cols, n, cw, ch] = size.split(" ").map(Number);

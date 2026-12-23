@@ -28,7 +28,7 @@ func paletteOf(t *testing.T, img image.Image, cols, rows, cellW, cellH int) map[
 		t.Fatalf("encode: %v", err)
 	}
 	s := string(out)
-	if !strings.HasPrefix(s, "\x1bP0;0;0q") {
+	if !strings.HasPrefix(s, "\x1bP0;1;0q") {
 		t.Fatalf("stream does not start with the sixel DCS introducer")
 	}
 	if !strings.HasSuffix(s, "\x1b\\") {
@@ -367,7 +367,7 @@ func TestSixelSizesItsRasterInPixels(t *testing.T) {
 	if err := six.Encode(&out, swatch(4, 4), 8, 4, 10, 20); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.HasPrefix(string(out), "\x1bP0;0;0q\"1;1;80;80") {
+	if !strings.HasPrefix(string(out), "\x1bP0;1;0q\"1;1;80;80") {
 		t.Fatalf("raster header is not 8*10 x 4*20 px: %q", string(out[:min(40, len(out))]))
 	}
 
@@ -383,5 +383,19 @@ func TestSixelSizesItsRasterInPixels(t *testing.T) {
 		if string(a) != string(b) {
 			t.Errorf("%s output depends on the cell size; only sixel should", enc.Name())
 		}
+	}
+}
+
+// A pixel no register writes keeps what the terminal had. With 0 as the
+// second parameter Windows Terminal fills it with register 0.
+func TestUnwrittenPixelsAreLeftAlone(t *testing.T) {
+	var out []byte
+	img := image.NewNRGBA(image.Rect(0, 0, 4, 6))
+	img.Set(0, 0, color.NRGBA{R: 255, A: 255})
+	if err := (Sixel{}).Encode(&out, img, 1, 1, 4, 6); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(string(out), "\x1bP0;1;0q") {
+		t.Errorf("stream starts %q, want background select 1", out[:min(len(out), 12)])
 	}
 }

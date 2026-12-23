@@ -9,7 +9,7 @@
     <Style Key="title" Fg="#ffffff" Bold="true"/>
     <Style Key="dim" Fg="#8a8aa0"/>
     <Style Key="panel" Fg="#8a8aa0"/>
-    <Style Key="ink" Fg="#ffffff" Bold="true"/>
+    <Style Key="ink" Fg="#ffffff" Bg="#00000000" Bold="true"/>
     <Style Key="faint" Fg="#80ffffff"/>
   </Gooey.Resources>
 
@@ -33,7 +33,7 @@
       <VStack Canvas.Left="0"  Canvas.Top="0" Background="#1f4e8c" Width="28" Height="7"/>
       <VStack Canvas.Left="28" Canvas.Top="0" Background="#d9822b" Width="28" Height="7"/>
       <VStack Canvas.Left="56" Canvas.Top="0" Background="#0f6b5c" Width="28" Height="7"/>
-      <Text Canvas.Left="1" Canvas.Top="3" Style="ink">one line of text runs under three panes of glass, and each hides it more than the last</Text>
+      <Text Canvas.Left="1" Canvas.Top="3" Style="ink">a line of text under three panes of glass, and each hides more of it than the last</Text>
       <VStack Canvas.Left="6" Canvas.Top="1" Background="#40ffffff" Width="20" Height="5">
         <Text Style="faint"> #40ffffff</Text>
       </VStack>
