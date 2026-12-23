@@ -11,6 +11,10 @@ name: Windows demo
 on:
   push:
     branches: [demo/windows-build]
+    paths-ignore:
+      - hosts/player/samples/more/**
+      - .github/workflows/windows-pages.yml
+      - .github/scripts/windows-pages.ps1
 
 permissions:
   contents: read
