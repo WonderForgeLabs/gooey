@@ -15,7 +15,7 @@
 # -it is mandatory: these are TUIs and term.Open() needs a real tty. Without it
 # the binary exits with "no tty", which is also the image's smoke test.
 
-FROM golang:1.27.5-bookworm AS build
+FROM golang:1.27-bookworm AS build
 WORKDIR /src
 
 COPY go.mod go.sum ./
