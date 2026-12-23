@@ -136,12 +136,19 @@ func startWith(t *testing.T, dir, name string, values map[string]any) *running {
 	for k, v := range values {
 		mctx.Values[k] = v
 	}
-	app := gooey.NewApp(content, gooey.WithTerminal(p.open))
+	app := gooey.NewApp(content, append(Options(), gooey.WithTerminal(p.open))...)
 	mctx.Dispatcher = app.Dispatcher()
 	r := &running{app: app, mctx: mctx, trees: make(chan string, 1024)}
 
 	ran := make(chan error, 1)
-	go func() { ran <- app.Run(context.Background()) }()
+	go func() {
+		err := app.Run(context.Background())
+		var sig *gooey.SignalError
+		if err != nil && !errors.As(err, &sig) {
+			t.Errorf("app.Run: %v", err) // a document that does not build ends here
+		}
+		ran <- err
+	}()
 	ctx, cancel := context.WithCancel(context.Background())
 	looped := make(chan struct{})
 	go func() {

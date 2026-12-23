@@ -52,6 +52,8 @@ type Message struct {
 	Rows  int    `json:"rows"`
 	Title string `json:"title"`
 	Root  *Node  `json:"root"`
+	// Screen is what the page draws.
+	Screen *Screen `json:"screen"`
 }
 
 // Node is one element of the tree. Every field but Role and Bounds is
@@ -92,8 +94,9 @@ type Rect struct {
 	H int `json:"h"`
 }
 
-// Style is a resolved render.Style. A colour is "#rrggbb"; an unset one
-// is omitted (the page's default).
+// Style is a resolved render.Style. A colour is "#rrggbb", or "#rrggbbaa"
+// for one that lets what is under it show; an unset one is omitted (the
+// page's default).
 type Style struct {
 	Fg        string `json:"fg,omitempty"`
 	Bg        string `json:"bg,omitempty"`
@@ -111,6 +114,10 @@ var errNoTree = errors.New("view: the app has no tree yet")
 // messages it publishes. mctx is the context the app was built against;
 // its Named elements give the nodes their names.
 func Tree(bridge *control.Bridge, app Host, mctx *markup.Context, title string) (Message, error) {
+	return tree(bridge, app, mctx, title, &drawer{})
+}
+
+func tree(bridge *control.Bridge, app Host, mctx *markup.Context, title string, d *drawer) (Message, error) {
 	m := Message{Title: title}
 	err := bridge.Do(func() error {
 		c := app.Composer()
@@ -125,6 +132,7 @@ func Tree(bridge *control.Bridge, app Host, mctx *markup.Context, title string) 
 		}
 		m.Cols, m.Rows = app.Size()
 		m.Root = mirror(c.Root(), "r", names, c.Focus(), 0)
+		m.Screen = d.screen(c)
 		return nil
 	})
 	return m, err
@@ -232,6 +240,10 @@ func styleOf(c gooey.Component) *Style {
 	if st == (render.Style{}) {
 		return nil
 	}
+	return cssOf(st)
+}
+
+func cssOf(st render.Style) *Style {
 	return &Style{Fg: hexOf(st.Fg), Bg: hexOf(st.Bg), Bold: st.Bold, Dim: st.Dim, Underline: st.Underline, Reverse: st.Reverse}
 }
 
@@ -239,10 +251,14 @@ func hexOf(c render.Color) string {
 	if !c.Set {
 		return ""
 	}
+	if c.Translucent() {
+		return fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.Alpha())
+	}
 	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
 }
 
-// ErrClose is Apply's answer to a close event: the caller ends the App.
+// ErrClose is Apply's answer to an event that ends the App: a close, or
+// the App's quit key when nothing in the App took it.
 var ErrClose = errors.New("view: close")
 
 // event is one gooey.view.v0 input event; exactly one field is set.
@@ -255,6 +271,19 @@ type event struct {
 		X *int `json:"x"`
 		Y *int `json:"y"`
 	} `json:"click"`
+	Mouse *struct {
+		Kind   string `json:"kind"`
+		X      *int   `json:"x"`
+		Y      *int   `json:"y"`
+		Button string `json:"button"`
+		Ctrl   bool   `json:"ctrl"`
+		Alt    bool   `json:"alt"`
+		Shift  bool   `json:"shift"`
+	} `json:"mouse"`
+	Resize *struct {
+		Cols int `json:"cols"`
+		Rows int `json:"rows"`
+	} `json:"resize"`
 	Paste *struct {
 		Text *string `json:"text"`
 	} `json:"paste"`
@@ -266,7 +295,7 @@ type event struct {
 // field's included, and the player's stderr is shown to the user and may
 // be kept.
 type DroppedError struct {
-	// Kind is the event's kind ("keys", "click", "paste", "close"), "unknown" for
+	// Kind is the event's kind ("keys", "click", "mouse", "resize", "paste", "close"), "unknown" for
 	// an object with no known kind, "unparsed" for one that is not a
 	// JSON object.
 	Kind string
@@ -282,10 +311,14 @@ func (e *DroppedError) Error() string {
 
 // Apply parses one input event and sends it into app, on the UI
 // goroutine through bridge: keys as svc.SendKeys, a click as a left press
-// and release at its cell through svc.SendPointer, and a paste as one
+// and release at its cell through svc.SendPointer, a mouse event as the one
+// a terminal reports, a resize as the App's new size in cells, and a paste
+// as one
 // input.EventPaste to app's composition, what a terminal's bracketed
 // paste delivers, so it reaches the focused component's paste handling
-// and no key binding. A close event returns ErrClose and changes nothing;
+// and no key binding. A close event returns ErrClose and changes nothing,
+// and ctrl+c returns it when nothing in the App took the key, as it quits
+// the App in a terminal;
 // an event it cannot parse or send returns a *DroppedError.
 func Apply(app control.Host, svc *control.Service, bridge *control.Bridge, raw []byte) error {
 	ev, kind, err := decode(raw)
@@ -297,10 +330,39 @@ func Apply(app control.Host, svc *control.Service, bridge *control.Bridge, raw [
 	case ev.Close != nil:
 		return ErrClose
 	case ev.Keys != nil:
-		return refused(kind, len(raw), bridge.Do(func() error {
-			_, err := svc.SendKeys(ev.Keys.Text, ev.Keys.Gestures)
+		quit := false
+		err := bridge.Do(func() error {
+			took, err := svc.SendKeys(ev.Keys.Text, ev.Keys.Gestures)
+			// The gestures' answers follow the text's, one a rune.
+			for i, g := range ev.Keys.Gestures {
+				at := len(took) - len(ev.Keys.Gestures) + i
+				quit = quit || g == quitKey && at >= 0 && !took[at]
+			}
 			return err
+		})
+		if err == nil && quit {
+			return ErrClose
+		}
+		return refused(kind, len(raw), err)
+	case ev.Mouse != nil:
+		m, ok := mouseOf(ev)
+		if !ok {
+			return drop("a mouse event needs a known kind, x and y")
+		}
+		return refused(kind, len(raw), bridge.Do(func() error {
+			c := app.Composer()
+			if c == nil {
+				return errNoTree
+			}
+			c.HandleMouse(m)
+			return nil
 		}))
+	case ev.Resize != nil:
+		cols, rows := ev.Resize.Cols, ev.Resize.Rows
+		if cols < 1 || rows < 1 || cols > maxCols || rows > maxRows {
+			return drop("a size out of range")
+		}
+		return refused(kind, len(raw), bridge.Do(func() error { return svc.Resize(cols, rows) }))
 	case ev.Paste != nil:
 		if ev.Paste.Text == nil {
 			return drop("a paste needs text")
@@ -332,6 +394,37 @@ func Apply(app control.Host, svc *control.Service, bridge *control.Bridge, raw [
 	}))
 }
 
+// quitKey is the App's quit key (gooey.WithQuitKeys' default), in gesture
+// syntax. control's SendKeys goes around the App's own check for it.
+const quitKey = "ctrl+c"
+
+// The largest size a page may ask for, in cells.
+const maxCols, maxRows = 1000, 500
+
+// mouseOf is ev's mouse event as a terminal's decoder reports it.
+func mouseOf(ev event) (input.MouseEvent, bool) {
+	in := ev.Mouse
+	kinds := map[string]input.MouseKind{"press": input.MousePress, "release": input.MouseRelease,
+		"move": input.MouseMove, "wheelup": input.WheelUp, "wheeldown": input.WheelDown}
+	buttons := map[string]input.MouseButton{"": input.ButtonNone, "left": input.ButtonLeft,
+		"middle": input.ButtonMiddle, "right": input.ButtonRight}
+	k, ok := kinds[in.Kind]
+	b, known := buttons[in.Button]
+	if !ok || !known || in.X == nil || in.Y == nil {
+		return input.MouseEvent{}, false
+	}
+	m := input.MouseEvent{Kind: k, Button: b, X: *in.X, Y: *in.Y}
+	for _, mod := range []struct {
+		on  bool
+		mod input.Mods
+	}{{in.Ctrl, input.ModCtrl}, {in.Alt, input.ModAlt}, {in.Shift, input.ModShift}} {
+		if mod.on {
+			m.Mods |= mod.mod
+		}
+	}
+	return m, true
+}
+
 // decode parses one input event and names its kind, or returns a
 // *DroppedError.
 func decode(raw []byte) (event, string, error) {
@@ -343,16 +436,17 @@ func decode(raw []byte) (event, string, error) {
 		return drop("unparsed", "not one JSON object")
 	}
 	if len(fields) != 1 {
-		return drop("unknown", "names none or several of keys, click, paste and close")
+		return drop("unknown", "names none or several of keys, click, mouse, resize, paste and close")
 	}
 	kind := "unknown"
 	for k := range fields {
-		if k == "keys" || k == "click" || k == "paste" || k == "close" {
+		switch k {
+		case "keys", "click", "mouse", "resize", "paste", "close":
 			kind = k
 		}
 	}
 	if kind == "unknown" {
-		return drop(kind, "names none of keys, click, paste and close")
+		return drop(kind, "names none of keys, click, mouse, resize, paste and close")
 	}
 	var ev event
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -403,6 +497,7 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title string, pub
 	var last []byte
 	rev := 0
 	lastErr := ""
+	d := &drawer{}
 	for {
 		batch := take()
 		for _, raw := range batch {
@@ -420,7 +515,7 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title string, pub
 				fmt.Fprintln(errOut, "gooey:", err) // a *DroppedError: no text of the event
 			}
 		}
-		m, err := Tree(bridge, app, mctx, title)
+		m, err := tree(bridge, app, mctx, title, d)
 		switch {
 		case err == nil:
 			lastErr = ""
@@ -472,6 +567,9 @@ func Run(fsys fs.FS, name string, link *Link, opts ...gooey.Option) error {
 	content, mctx, err := load.Document(fsys, name, nil)
 	if err != nil {
 		return err
+	}
+	if link != nil {
+		opts = append(opts, Options()...)
 	}
 	app := gooey.NewApp(content, opts...)
 	// The App drains its own Dispatcher, so handler results go through
