@@ -10,11 +10,12 @@ concurrency:
   # A second push to a pull request makes the first run's result
   # unusable: required checks are matched against the PR's HEAD SHA, so
   # an older run can only ever produce rows for a commit nobody is going
-  # to merge. Without this stanza it still ran to completion, and on a
-  # pool of ephemeral VMs that is not free — it holds a runner the newer
+  # to merge. Without this stanza it still ran to completion, and with a
+  # limit on concurrent jobs that is not free — it holds a slot the newer
   # run is queued behind.
   #
-  # Measured on 2026-08-25, before this existed: `land/ide-shell` alone
+  # Measured on 2026-08-25, before this existed and on the self-hosted pool
+  # these jobs used then: `land/ide-shell` alone
   # had FOUR CI runs queued simultaneously, three of them for superseded
   # commits, against a pool serving three or four jobs at a time. Two
   # legs of an unrelated PR sat 45 minutes without ever being assigned a
@@ -63,9 +64,12 @@ jobs:
   # `TestCLAUDEMDVerifyLoopReachesEveryNestedModule` pins the doc the same
   # way, so the workflow and the doc cannot drift apart either.
   discover:
-    # find + git ls-files + jq, no build toolchain and no Docker — the
-    # shape forge-runners-small-vsphere's 2Gi tier exists for.
-    runs-on: forge-runners-small-vsphere
+    # GitHub-hosted, like every job in this file. gooey is public, so
+    # standard hosted runners cost nothing, and they don't queue behind
+    # the rest of the org. The jobs moved to the org's self-hosted pools
+    # in #334 because the repo was private then and hosted minutes were
+    # billed. On those pools a required check could wait eight hours.
+    runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.mods.outputs.matrix }}
       count: ${{ steps.mods.outputs.count }}
@@ -385,9 +389,8 @@ jobs:
   # One leg per TIER — vet, test, race — each looping the modules
   # discovery put in that tier. It used to be a leg per module, which read
   # better (`apps/gitui (vet)` red by name) and cost 25 runner slots per
-  # push to say it. On the shared, non-elastic vSphere pool this repo now
-  # schedules on, that is 25 pods competing with production for a job
-  # whose slowest leg is two minutes.
+  # push to say it. Hosted runners are capped per account, so one push could
+  # take most of the slots every other open PR is waiting for.
   #
   # What the per-module shape actually bought was FAILURE ATTRIBUTION, and
   # that is kept rather than traded: the loop below records every failing
@@ -411,20 +414,10 @@ jobs:
   test:
     needs: discover
     name: ${{ matrix.mode }} (${{ matrix.count }} modules)
-    # Go compiles here, so NOT forge-runners-small-vsphere: its 2Gi cap
-    # comes with a firm rule against yarn/dotnet/docker-build/Go-compile
-    # work, and the documented exception for a small Go module requires
-    # measuring that module rather than assuming it. Measured for this
-    # repo: a cold-cache `go test -race` on a packs/temporal-* module
-    # peaks at ~790 MiB across the process tree, which would fit — but
-    # the legs below run EVERY module in a tier, and the number that
-    # matters is the largest one, not the one that got measured.
-    # default-vsphere (4Gi) is the smallest tier that clears the rule.
-    # Not medium/heavy: those are the tightly-capped pools reserved for
-    # docker build/push and one-pod-per-node e2e work, and promoting into
-    # them buys memory this does not need at the cost of a far smaller
-    # pool.
-    runs-on: forge-runners-default-vsphere
+    # Still one leg per tier, not one per module: hosted runners are free
+    # here but capped per account, at a number that depends on the plan,
+    # and several PRs are usually open at once.
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -440,10 +433,8 @@ jobs:
       # than a plain value because it has to be. This job has one
       # `steps:` block and three legs — discovery packs one per tier,
       # `vet`, `test` and `race` — so an unconditional fetch-depth pays
-      # the full-history fetch three times per push, on the shared
-      # non-autoscaling pool this file spends four paragraphs justifying
-      # pod counts for, and two of those three legs never run the suite
-      # that wants it.
+      # the full-history fetch three times per push, and two of those
+      # three legs never run the suite that wants it.
       #
       # THE TIER NAME IS NOT THE RULE, which is what this heading said
       # until #497's review: it read "on the `test` leg ONLY" and "the
@@ -507,38 +498,27 @@ jobs:
           lfs: true
           fetch-depth: ${{ matrix.depth }}
 
-      # NO actions/setup-go. It installs the go.mod version and puts it on
-      # PATH, which looks right and is not: the runner image ships its own
-      # Go and exports GOROOT, and the `go` driver honours $GOROOT over its
-      # own location. So the 1.25.6 driver reached into the image's 1.26.6
-      # toolchain and every build died with
-      #
-      #   compile: version "go1.26.6" does not match go tool version "go1.25.6"
-      #
-      # on all 25 modules at once — green on ubuntu-latest, red on the pools,
-      # which is exactly the class of breakage moving runners introduces.
-      # forge's self-hosted Go jobs do not use setup-go either, for this
-      # reason ("Same runner image, so go/kustomize/helm are all present").
-      #
-      # Using the image's Go means the version is no longer pinned by
-      # go.mod, so it is CHECKED instead — see the step below. Losing the
-      # pin silently is the trade this refuses to make.
+      # go.work names the newest Go any module in the tree needs. No cache:
+      # vendor/ already holds the dependencies.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: false
+
       # Checks every module THIS LEG will build, not just the root one.
-      # A root-only check reads as sufficient and is not: the loop below
-      # `cd`s into each module in the tier, and a nested module is free to
-      # declare a stricter `go` directive than root. hosts/player does:
-      # componentize-go needs Go 1.27.1, so its go.mod (and go.work, which
-      # must be at least every module's) asks for more than root's. A
-      # root-only check would report "compatible" while that module fails
-      # with the toolchain error this step exists to pre-empt.
-      - name: Check the image's Go satisfies every module in this leg
+      # setup-go is meant to install the Go that go.work names, and `go`
+      # itself refuses a workspace with a module that asks for more. So this
+      # checks that setup-go did its job, before a tier fails halfway with a
+      # toolchain error. Every module rather than the root, because one below
+      # root may ask for more than root does.
+      - name: Check the installed Go satisfies every module in this leg
         env:
           MODE: ${{ matrix.mode }}
           MODULES: ${{ matrix.modules }}
         run: |
           set -u
           have=$(go env GOVERSION)          # e.g. go1.26.6
-          echo "image toolchain: $have"
+          echo "installed Go: $have"
 
           # Same deliberate unquoted expansion + `set -f` pairing as the
           # build step below; see the comment there.
@@ -576,7 +556,7 @@ jobs:
             if printf '%s\n%s\n' "$want" "${have#go}" | sort -V -C; then
               echo "  ok  $name needs go$want"
             else
-              echo "::error::$name requires go$want but the runner image ships $have"
+              echo "::error::$name requires go$want but this runner has $have"
               bad=1
             fi
           done
@@ -664,8 +644,7 @@ jobs:
   modules:
     needs: [discover, test]
     if: always()
-    # Three `echo`s and a `case`. Nothing smaller than small exists.
-    runs-on: forge-runners-small-vsphere
+    runs-on: ubuntu-latest
     steps:
       - name: All discovered modules passed
         env:
@@ -688,30 +667,21 @@ jobs:
   # client actually compiles/passes its smoke test.
   contract:
     # Compiles Go (buf via `go tool`), then `npm ci` + `tsc` for two TS
-    # clients and the Python client's suite — three toolchains, so the
-    # same 4Gi tier the module legs use rather than small's 2Gi.
-    runs-on: forge-runners-default-vsphere
+    # clients and the Python client's suite. The hosted image ships Node
+    # and Python.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           lfs: true
 
-      # NO actions/setup-go. It installs the go.mod version and puts it on
-      # PATH, which looks right and is not: the runner image ships its own
-      # Go and exports GOROOT, and the `go` driver honours $GOROOT over its
-      # own location. So the 1.25.6 driver reached into the image's 1.26.6
-      # toolchain and every build died with
-      #
-      #   compile: version "go1.26.6" does not match go tool version "go1.25.6"
-      #
-      # on all 25 modules at once — green on ubuntu-latest, red on the pools,
-      # which is exactly the class of breakage moving runners introduces.
-      # forge's self-hosted Go jobs do not use setup-go either, for this
-      # reason ("Same runner image, so go/kustomize/helm are all present").
-      #
-      # Using the image's Go means the version is no longer pinned by
-      # go.mod, so it is CHECKED instead — see the step below. Losing the
-      # pin silently is the trade this refuses to make.
+      # go.work names the newest Go any module in the tree needs. No cache:
+      # vendor/ already holds the dependencies.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: false
+
       # TWO modules, not one. `contract` builds the root module (the
       # generated clients) and `tools` (buf, whose `tool` directive lives
       # there so that importing gooey does not oblige you to buf's
@@ -719,11 +689,11 @@ jobs:
       # `go` directive of the two, so a root-only check here would report
       # "compatible" and then fail in the buf build with the toolchain
       # error this step exists to pre-empt.
-      - name: Check the image's Go satisfies both modules
+      - name: Check the installed Go satisfies both modules
         run: |
           set -u
           have=$(go env GOVERSION)          # e.g. go1.26.6
-          echo "image toolchain: $have"
+          echo "installed Go: $have"
 
           bad=0
           for m in . tools; do
@@ -736,7 +706,7 @@ jobs:
             if printf '%s\n%s\n' "$want" "${have#go}" | sort -V -C; then
               echo "  ok  $m needs go$want"
             else
-              echo "::error::$m requires go$want but the runner image ships $have"
+              echo "::error::$m requires go$want but this runner has $have"
               bad=1
             fi
           done
@@ -879,19 +849,13 @@ jobs:
       # clients. Leaving a copy here would have made grpc the one module
       # this file still named.
 
-      # `--break-system-packages` is load-bearing on the self-hosted pools
-      # and was not needed on ubuntu-latest, which is the whole story: the
-      # runner image's Python is Debian-managed, so pip refuses to touch
+      # `--break-system-packages` is load-bearing: the runner image's
+      # Python is Ubuntu's own, so pip refuses to touch
       # the system environment and exits 1 with PEP 668's
       # "externally-managed-environment". Nothing is actually broken by
-      # overriding it — the container is destroyed at the end of the job,
-      # so there is no system Python here to protect, which is exactly the
-      # case the flag exists for.
-      #
-      # A venv would be the answer on a real machine, and is deliberately
-      # NOT used: Debian ships `venv` in a separate python3-venv package
-      # that this image is not known to carry, so it would trade a
-      # diagnosed failure for an undiagnosed one.
+      # overriding it — the hosted VM is discarded after the job, so there is
+      # no system Python here to protect, which is exactly the case the flag
+      # exists for.
       - name: Python client smoke
         run: |
           python3 -m pip install --break-system-packages ./clients/python
@@ -1165,11 +1129,7 @@ jobs:
     # skipped dependency would let the image publish on a run that
     # compiled nothing.
     needs: modules
-    # docker build/push is exactly what forge-runners-medium-vsphere is
-    # the tier for. It is one of the two tightly-capped pools, which is
-    # affordable here because this is a single job — and buildx against
-    # the 4Gi default tier is the case those caps exist to keep off it.
-    runs-on: forge-runners-medium-vsphere
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
