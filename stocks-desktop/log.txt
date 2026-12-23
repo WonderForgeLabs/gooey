@@ -1,4 +1,5 @@
 ﻿gooey.exe sha256 29b15ef3e68e052bdf087f1cecb4e1f7c2b1c7e56be58cf342144ed78901a564
-FAIL  live prices: 
+the window is 1016 x 759 at 104, 104
+PASS  live prices: stocks.gooey | stocks.gooey - Web content | BUY LOW, SELL HIGH | PLAY MONEY, no real trades, not advice | Powered by CoinGecko | Prices from Wed Dec 23, 5:05 PM, New York time.  | The stock exchange was closed then, but these tokens still trade. | Get prices | again every 2 minutes | Practice | (made-up prices) | pick | Apple | Tesla | Nvidia | Alphabet | Amazon | Microsoft | Meta | S&P 500 | one week, hour by hour | Apple (AAPLx) | $343.43 | ▲ 0.14% | HIGH for this week | Picture | week's low $327.48 | week's high $346.13 | - - what yours cost | tokens that track the shares | AAPLx | TSLAx | $394.27 | ▲ 0.37% | NVDAx | $140.97 | ▲ 3.73% | GOOGLx | $290.35 | ▼ 0.46% | AMZNx | $273.35 | ▲ 0.16% | MSFTx | $461.39 | ▲ 0.47% | METAx | $732.20 | ▼ 0.16% | SPYx | $734.78 | ▲ 0.75% | your play money | worth $10,000.00 | even | cash $10,000.00 | no sales yet | your AAPLx: none yet | cash buys up to 29 | qty | 5 | Buy | Sell | Sell all | New game |   | tab: move · ←/→: pick a stock · enter: press · ctrl+c quits
 stocks-desktop.png: 1920 x 1080
 stocks-desktop-maximized.png: 1920 x 1080
