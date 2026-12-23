@@ -1,7 +1,7 @@
 export const meta = {
   name: 'pr-babysit',
-  description: 'Drive a PR (or a stack) from draft to 100%: watch checks, read every comment surface, distinguish infra from real failures, back off up to 8h',
-  whenToUse: 'After opening a draft PR. Loops until the PR is green AND every review finding is resolved. Use for a stack too — it reports per-PR so the coordinator can merge in order.',
+  description: 'Drive a PR (or a stack) from open to 100%: watch checks, read every comment surface, distinguish infra from real failures, back off up to 8h',
+  whenToUse: 'After opening a PR. Loops until the PR is green AND every review finding is resolved. Use for a stack too — it reports per-PR so the coordinator can merge in order.',
   phases: [
     { title: 'Assess', detail: 'per-PR: checks, verdict, findings — in parallel' },
     { title: 'Decide', detail: 'what to fix, what to wait on, how long to sleep' },
