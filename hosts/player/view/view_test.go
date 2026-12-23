@@ -129,7 +129,7 @@ func start(t *testing.T, dir, name string) *running {
 func startWith(t *testing.T, dir, name string, values map[string]any) *running {
 	t.Helper()
 	p := newPTY(t)
-	content, mctx, err := load.Document(os.DirFS(dir), name, nil)
+	content, mctx, err := load.Document(os.DirFS(dir), name, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -515,7 +515,7 @@ func TestLoadFailureExitsOne(t *testing.T) {
 		published := 0
 		link := &Link{Publish: func(string) { published++ }, Take: func() []string { return nil }}
 		done := make(chan error, 1)
-		go func() { done <- Run(os.DirFS(dir), name, link, gooey.WithTerminal(p.open)) }()
+		go func() { done <- Run(os.DirFS(dir), name, nil, link, gooey.WithTerminal(p.open)) }()
 		select {
 		case err := <-done:
 			if err == nil {
@@ -547,7 +547,7 @@ func TestRunEndsWithNilAfterClose(t *testing.T) {
 		},
 	}
 	done := make(chan error, 1)
-	go func() { done <- Run(os.DirFS("../samples"), "hello.gooey", link, gooey.WithTerminal(p.open)) }()
+	go func() { done <- Run(os.DirFS("../samples"), "hello.gooey", nil, link, gooey.WithTerminal(p.open)) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -579,7 +579,7 @@ func TestRunReturnsTheSignalErrorAfterASignal(t *testing.T) {
 		Take: func() []string { return nil },
 	}
 	done := make(chan error, 1)
-	go func() { done <- Run(os.DirFS("../samples"), "hello.gooey", link, gooey.WithTerminal(p.open)) }()
+	go func() { done <- Run(os.DirFS("../samples"), "hello.gooey", nil, link, gooey.WithTerminal(p.open)) }()
 	select {
 	case <-published:
 	case err := <-done:
@@ -643,5 +643,55 @@ func TestPasteIsAPasteNotKeys(t *testing.T) {
 	}
 	if entered.Load() != 1 {
 		t.Fatal("an Enter key did not fire the binding, so the check above proves nothing")
+	}
+}
+
+// A Hidden or Collapsed child is not drawn in the terminal, so it is not
+// in the tree either; showing it puts it back, and its siblings keep
+// their ids throughout.
+func TestHiddenChildrenAreNotInTheTree(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "hide.gooey"), []byte(`<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x">
+  <x:Property Name="More" Type="bool"/>
+  <VStack>
+    <Checkbox Label="more" Checked="{{.More}}"/>
+    <Text Visibility="{{.More}}">the rest</Text>
+    <Text Visibility="Hidden">a gap</Text>
+    <Text>the end</Text>
+  </VStack>
+</Gooey>`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	r := start(t, dir, "hide.gooey")
+	texts := func(m Message) map[string]string {
+		got := map[string]string{}
+		var walk func(n *Node)
+		walk = func(n *Node) {
+			if s, ok := n.Value.(string); ok && s != "" {
+				got[s] = n.ID
+			} else if n.Label != "" {
+				got[n.Label] = n.ID
+			}
+			for _, c := range n.Children {
+				walk(c)
+			}
+		}
+		walk(m.Root)
+		return got
+	}
+	before := texts(parse(t, r.next(t)))
+	for _, s := range []string{"the rest", "a gap"} {
+		if id, ok := before[s]; ok {
+			t.Errorf("%q is in the tree at %s while hidden", s, id)
+		}
+	}
+	if before["the end"] == "" {
+		t.Fatalf("no \"the end\" in %v", before)
+	}
+	r.send(`{"keys":{"gestures":["space"]}}`)
+	m := r.until(t, "the collapsed text appeared", func(m Message) bool { return texts(m)["the rest"] != "" })
+	if after := texts(m); after["the end"] != before["the end"] {
+		t.Errorf("\"the end\" moved from %s to %s", before["the end"], after["the end"])
 	}
 }

@@ -88,21 +88,21 @@ github.com/Microsoft/go-winio/internal/socket
 github.com/Microsoft/go-winio/internal/stringbuffer
 github.com/Microsoft/go-winio/pkg/guid
 # github.com/WonderForgeLabs/gooey v0.0.0-20260913132232-e5cdb56ececd => .
-## explicit; go 1.25.6
+## explicit; go 1.27.5
 # github.com/WonderForgeLabs/gooey/grpc v0.0.0-20260913132232-e5cdb56ececd => ./grpc
-## explicit; go 1.25.6
+## explicit; go 1.27.5
 # github.com/WonderForgeLabs/gooey/handlers/exec v0.0.0-20260913132232-e5cdb56ececd => ./handlers/exec
-## explicit; go 1.25.6
+## explicit; go 1.27.5
 # github.com/WonderForgeLabs/gooey/handlers/temporal v0.0.0-20260913132232-e5cdb56ececd => ./handlers/temporal
-## explicit; go 1.25.6
+## explicit; go 1.27.5
 # github.com/WonderForgeLabs/gooey/imagefmt/svg v0.0.0-20260913132232-e5cdb56ececd => ./imagefmt/svg
-## explicit; go 1.25.6
+## explicit; go 1.27.5
 # github.com/WonderForgeLabs/gooey/mcp v0.0.0-20260913132232-e5cdb56ececd => ./mcp
-## explicit; go 1.25.6
+## explicit; go 1.27.5
 # github.com/WonderForgeLabs/gooey/packs/temporal-visibility v0.0.0-20260913132232-e5cdb56ececd => ./packs/temporal-visibility
-## explicit; go 1.25.6
+## explicit; go 1.27.5
 # github.com/WonderForgeLabs/gooey/paint v0.0.0-20260913132232-e5cdb56ececd => ./paint
-## explicit; go 1.25.6
+## explicit; go 1.27.5
 # github.com/antlr4-go/antlr/v4 v4.13.1
 ## explicit; go 1.22
 github.com/antlr4-go/antlr/v4
@@ -957,9 +957,11 @@ golang.org/x/net/trace
 golang.org/x/oauth2
 golang.org/x/oauth2/internal
 # golang.org/x/sync v0.20.0
-## explicit; go 1.25.0
+## explicit; go 1.26.0
 # golang.org/x/sync v0.22.0
-## explicit; go 1.25.0
+## explicit; go 1.26.0
+# golang.org/x/sync v0.25.0
+## explicit; go 1.26.0
 golang.org/x/sync/errgroup
 golang.org/x/sync/semaphore
 # golang.org/x/sys v0.47.0
@@ -1144,6 +1146,36 @@ gopkg.in/yaml.v3
 # mvdan.cc/xurls/v2 v2.6.0
 ## explicit; go 1.22.0
 mvdan.cc/xurls/v2
+# oras.land/oras-go/v2 v2.7.1
+## explicit; go 1.26.0
+oras.land/oras-go/v2
+oras.land/oras-go/v2/content
+oras.land/oras-go/v2/content/memory
+oras.land/oras-go/v2/content/oci
+oras.land/oras-go/v2/errdef
+oras.land/oras-go/v2/internal/cas
+oras.land/oras-go/v2/internal/container/set
+oras.land/oras-go/v2/internal/copyutil
+oras.land/oras-go/v2/internal/descriptor
+oras.land/oras-go/v2/internal/docker
+oras.land/oras-go/v2/internal/fs/tarfs
+oras.land/oras-go/v2/internal/graph
+oras.land/oras-go/v2/internal/httputil
+oras.land/oras-go/v2/internal/interfaces
+oras.land/oras-go/v2/internal/ioutil
+oras.land/oras-go/v2/internal/manifestutil
+oras.land/oras-go/v2/internal/platform
+oras.land/oras-go/v2/internal/registryutil
+oras.land/oras-go/v2/internal/resolver
+oras.land/oras-go/v2/internal/spec
+oras.land/oras-go/v2/internal/status
+oras.land/oras-go/v2/internal/syncutil
+oras.land/oras-go/v2/registry
+oras.land/oras-go/v2/registry/remote
+oras.land/oras-go/v2/registry/remote/auth
+oras.land/oras-go/v2/registry/remote/errcode
+oras.land/oras-go/v2/registry/remote/internal/errutil
+oras.land/oras-go/v2/registry/remote/retry
 # pluginrpc.com/pluginrpc v0.5.0
 ## explicit; go 1.21
 pluginrpc.com/pluginrpc

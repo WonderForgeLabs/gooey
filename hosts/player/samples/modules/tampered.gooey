@@ -1,0 +1,11 @@
+<!-- This page must not open. Its Digest is not the module's, as if someone
+     had swapped the module on the server, so gooey refuses it. -->
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:cipher="gooey.dev/packs/cipher">
+  <Gooey.Packages>
+    <Package Id="gooey.dev/packs/cipher" Mode="wasm"
+             Source="gooey://127.0.0.1:5000/packs/cipher"
+             Digest="sha256:0000000000000000000000000000000000000000000000000000000000000000"/>
+  </Gooey.Packages>
+  <Text>You should never see this: {{cipher:Reverse `sdrawkcab`}}</Text>
+</Gooey>

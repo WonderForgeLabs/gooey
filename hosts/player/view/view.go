@@ -26,6 +26,7 @@ import (
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/control"
 	"github.com/WonderForgeLabs/gooey/hosts/player/load"
+	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
@@ -168,12 +169,21 @@ func mirror(c gooey.Component, id string, names map[gooey.Component]string, fm *
 	n.Style = styleOf(c)
 	if ct, ok := c.(gooey.Container); ok && depth < gooey.MaxLayoutDepth {
 		for i, ch := range ct.ChildComponents() {
-			if ch != nil {
+			// A Hidden or Collapsed child is not drawn in the terminal, so
+			// the page does not draw it either. Its index stays spent: ids
+			// name positions, and a sibling's must not move when it hides.
+			if ch != nil && shown(ch) {
 				n.Children = append(n.Children, mirror(ch, id+"/"+strconv.Itoa(i), names, fm, depth+1))
 			}
 		}
 	}
 	return n
+}
+
+// shown reports whether c is drawn. A component with no Layout always is.
+func shown(c gooey.Component) bool {
+	l := gooey.LayoutOf(c)
+	return l == nil || l.Visibility == gooey.Visible
 }
 
 // editor is a component with a text caret and selection, both in runes:
@@ -468,8 +478,8 @@ type Link struct {
 // content that fails to build comes back from app.Run, which builds it
 // lazily, after starting the App's companions and before taking the
 // App's terminal (App.Run).
-func Run(fsys fs.FS, name string, link *Link, opts ...gooey.Option) error {
-	content, mctx, err := load.Document(fsys, name, nil)
+func Run(fsys fs.FS, name string, host packs.Host, link *Link, opts ...gooey.Option) error {
+	content, mctx, err := load.Document(fsys, name, nil, host)
 	if err != nil {
 		return err
 	}

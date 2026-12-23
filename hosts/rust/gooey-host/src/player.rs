@@ -1,6 +1,6 @@
 //! Runs the player component (`hosts/player`): Gooey's core built by
 //! componentize-go, exporting `wasi:cli/run` and importing
-//! `gooey:host/process` and `gooey:host/view` (the world `player` in
+//! `gooey:host/packs`, `gooey:host/process` and `gooey:host/view` (the world `player` in
 //! `hosts/wit`).
 
 use std::path::PathBuf;
@@ -12,6 +12,7 @@ use wasmtime::{Config, Engine, Result, Store};
 use wasmtime_wasi::cli::{AsyncStdinStream, StdoutStream};
 use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
+use crate::packs::{PackHost, PackPolicy};
 use crate::process::{Handoff, ProcessHost};
 use crate::view::{View, ViewHost};
 
@@ -40,6 +41,8 @@ pub struct PlayerOptions {
     pub dir: PathBuf,
     /// `Some` grants `gooey:host/process` ([`ProcessHost::processes`]).
     pub processes: Option<Arc<dyn Handoff>>,
+    /// What `gooey:host/packs` grants the document's WASM packages.
+    pub packs: PackPolicy,
     /// `Some` attaches a view of the app to `gooey:host/view`
     /// ([`ViewHost::view`]). `None`, a console run: `attached` is false.
     pub view: Option<Arc<dyn View>>,
@@ -55,6 +58,7 @@ pub struct PlayerOptions {
 struct PlayerState {
     ctx: WasiCtx,
     table: ResourceTable,
+    packs: PackHost,
     process: ProcessHost,
     view: ViewHost,
 }
@@ -96,6 +100,9 @@ fn run_here(component: &[u8], opts: PlayerOptions) -> Result<i32> {
 
     let mut linker: Linker<PlayerState> = Linker::new(&engine);
     wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
+    gooey::host::packs::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| {
+        &mut s.packs
+    })?;
     gooey::host::process::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| {
         &mut s.process
     })?;
@@ -124,6 +131,7 @@ fn run_here(component: &[u8], opts: PlayerOptions) -> Result<i32> {
     let state = PlayerState {
         ctx: wasi.build(),
         table: ResourceTable::new(),
+        packs: PackHost::new(opts.dir.clone(), opts.packs)?,
         process: ProcessHost {
             root: opts.dir,
             processes: opts.processes,
