@@ -87,6 +87,8 @@ jobs:
           git diff --exit-code hosts/packs/wit
           kit="$RUNNER_TEMP/parts/kit"
           cp hosts/player/samples/modules/* "$kit/"
+          cp hosts/player/samples/pictures/pictures.gooey "$kit/"
+          (cd hosts/player && go run ./samples/pictures/gen "$kit")
           while read -r digest file; do
             name=${file%.wasm}
             (cd "$RUNNER_TEMP/packs" && "$RUNNER_TEMP/oras/oras" push \
