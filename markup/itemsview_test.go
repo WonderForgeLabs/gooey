@@ -348,3 +348,24 @@ func TestKeyBindingStillAttachesToAnItemsView(t *testing.T) {
 		t.Fatalf("the attached KeyBinding fired %d times, want 1", hit)
 	}
 }
+
+// TestItemsViewKeyAttribute: Key is read as a literal field name, and a
+// bound value is refused rather than used as the field's name.
+func TestItemsViewKeyAttribute(t *testing.T) {
+	rows := prop.NewSource([]map[string]any{{"Id": "a", "Title": "one"}, {"Id": "b", "Title": "two"}})
+	ctx := &Context{Values: map[string]any{"Rows": components.RecordsSource(rows)}}
+	page := func(key string) string {
+		return `<Gooey><ItemsView Items="{{.Rows}}" Key="` + key + `"><ItemsView.ItemTemplate><Text>{{.Title}}</Text></ItemsView.ItemTemplate></ItemsView></Gooey>`
+	}
+	w, err := Build([]byte(page("Id")), ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := w.(*components.ItemsView)
+	if v.Key != "Id" || v.RowKey(1) != "b" {
+		t.Fatalf("Key = %q, RowKey(1) = %q; want Id, b", v.Key, v.RowKey(1))
+	}
+	if _, err := Build([]byte(page("{{.K}}")), ctx); err == nil || !strings.Contains(err.Error(), "Key") {
+		t.Fatalf("a bound Key loaded: %v", err)
+	}
+}
