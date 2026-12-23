@@ -1,6 +1,6 @@
 module github.com/WonderForgeLabs/gooey/grpc
 
-go 1.25.6
+go 1.27.5
 
 require (
 	google.golang.org/grpc v1.84.0
