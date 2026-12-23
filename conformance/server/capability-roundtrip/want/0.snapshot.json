@@ -1,0 +1,40 @@
+{
+  "node": {
+    "children": [
+      {
+        "actions": [
+          {
+            "kind": "invoke",
+            "name": "Click"
+          }
+        ],
+        "id": "r/n:scan",
+        "name": "Scan tag",
+        "role": "button",
+        "states": {}
+      },
+      {
+        "id": "r/n:tag",
+        "role": "text",
+        "states": {}
+      }
+    ],
+    "hints": {
+      "axis": {
+        "stringValue": "vertical"
+      },
+      "gap": {
+        "intValue": "0"
+      }
+    },
+    "id": "r",
+    "role": "stack",
+    "states": {}
+  },
+  "revision": "1",
+  "surface": {
+    "id": "s1",
+    "kind": "page",
+    "version": "1"
+  }
+}

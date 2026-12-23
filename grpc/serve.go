@@ -53,6 +53,18 @@ func WithMaxSessions(n int) ServeOption { return func(s *ServeServer) { s.max = 
 // session. The default is DefaultMaxSessionsPerSurface.
 func WithMaxSessionsPerSurface(n int) ServeOption { return func(s *ServeServer) { s.perSurface = n } }
 
+// WithOnChange sets fn, which the server calls after each act that moves
+// a session's revision: with the Act's context, the session's surface
+// id, the session's values after the act (serve.Session.Values) and its
+// new revision. A host stores the values there, so that its next Open of
+// the surface builds from them. fn runs on the goroutine of the Act call,
+// after the act and with none of the server's locks held. Acts that race
+// on one session may call fn out of revision order, so a host keeps the
+// values of the highest revision it has seen.
+func WithOnChange(fn func(ctx context.Context, surfaceID string, values map[string]any, revision int64)) ServeOption {
+	return func(s *ServeServer) { s.onChange = fn }
+}
+
 // withClock sets the server's clock, for tests.
 func withClock(now func() time.Time) ServeOption { return func(s *ServeServer) { s.now = now } }
 
@@ -61,6 +73,7 @@ type ServeServer struct {
 	servev1.UnimplementedServeServiceServer
 	resolve    func(ctx context.Context, surfaceID string) (serve.Surface, serve.Config, error)
 	authorize  func(ctx context.Context, surfaceID string) error
+	onChange   func(ctx context.Context, surfaceID string, values map[string]any, revision int64)
 	ttl        time.Duration
 	max        int
 	perSurface int
@@ -98,13 +111,23 @@ type ServeServer struct {
 // Sessions past the TTL are swept at each call and by a janitor on a
 // ticker, which Close stops. An Open after Close is UNAVAILABLE.
 //
-// Two limits are known and accepted (#610). On a surface that several
-// people may open, one caller's Opens can drop another caller's session,
-// because the per-surface limit evicts that surface's least recently used
-// session whoever owns it. And an authorized caller can fill the server's
-// limit, so other callers' Opens are refused, because there is no quota
-// per principal. A host binds each surface to one person, so that only
-// they can open it.
+// WithOnChange tells the host of each act that moved a session's
+// revision, with the session's values, so the host can store them.
+//
+// Known limits, accepted (#610). On a surface that several people may
+// open, one caller's Opens can drop another caller's session, because the
+// per-surface limit evicts that surface's least recently used session
+// whoever owns it. An authorized caller can fill the server's limit, so
+// other callers' Opens are refused, because there is no quota per
+// principal. A host binds each surface to one person, so that only they
+// can open it.
+//
+// The server reads the host's store only at Open: a change the host
+// makes to a stored surface reaches a client only through a new Open,
+// and nothing pushes it into a live session. Capability requests live in
+// the session's memory, so a request is lost when its session is evicted
+// or the server restarts, and a session that a host rebuilds from stored
+// values holds none.
 func NewServeServer(
 	resolve func(ctx context.Context, surfaceID string) (serve.Surface, serve.Config, error),
 	authorize func(ctx context.Context, surfaceID string) error,
@@ -278,33 +301,55 @@ func (s *ServeServer) Act(ctx context.Context, req *servev1.ActRequest) (*servev
 	if err != nil {
 		return nil, err
 	}
+	resp, change, err := s.act(req.SessionId, e, a)
+	if change != nil {
+		s.onChange(ctx, e.surfaceID, change.values, change.revision)
+	}
+	return resp, err
+}
+
+// serveChange is what an act that moved the revision tells WithOnChange.
+type serveChange struct {
+	values   map[string]any
+	revision int64
+}
+
+// act applies a to e's session, holding e.mu. change is set when the act
+// moved the revision and the server has an onChange.
+func (s *ServeServer) act(id string, e *serveEntry, a serve.Act) (*servev1.ActResponse, *serveChange, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	res, err := e.sess.Apply(a)
 	switch {
 	case errors.Is(err, serve.ErrStale):
-		return &servev1.ActResponse{Result: &servev1.ActResponse_StaleSnapshot{StaleSnapshot: e.snapshot(res.Snapshot, res.Revision)}}, nil
+		return &servev1.ActResponse{Result: &servev1.ActResponse_StaleSnapshot{StaleSnapshot: e.snapshot(res.Snapshot, res.Revision)}}, nil, nil
 	case errors.Is(err, serve.ErrClosed):
-		return nil, s.closed(req.SessionId, e)
+		return nil, nil, s.closed(id, e)
 	case errors.Is(err, serve.ErrUnknownRequest):
-		return nil, status.Error(codes.NotFound, err.Error())
+		return nil, nil, status.Error(codes.NotFound, err.Error())
 	}
 	// The act ran even when the host's command failed, so its diff is
-	// kept for Get before the error is answered.
+	// kept for Get, and the host told, before the error is answered.
 	d := e.record(e.surfaceID, res)
 	if a.CapabilityResult != nil {
 		e.answered[a.CapabilityResult.RequestID] = true
 	}
+	var change *serveChange
+	if s.onChange != nil && d.ToRevision != d.FromRevision {
+		if vals := e.sess.Values(); vals != nil {
+			change = &serveChange{values: vals, revision: d.ToRevision}
+		}
+	}
 	if err != nil {
 		if errors.Is(err, serve.ErrRefused) {
-			return nil, status.Error(codes.InvalidArgument, err.Error())
+			return nil, change, status.Error(codes.InvalidArgument, err.Error())
 		}
-		return nil, status.Error(codes.Internal, "the act failed")
+		return nil, change, status.Error(codes.Internal, "the act failed")
 	}
 	if a.Dismissed {
-		s.end(req.SessionId, e)
+		s.end(id, e)
 	}
-	return &servev1.ActResponse{Result: &servev1.ActResponse_Diff{Diff: d}}, nil
+	return &servev1.ActResponse{Result: &servev1.ActResponse_Diff{Diff: d}}, change, nil
 }
 
 func newSessionID() (string, error) {
@@ -347,8 +392,9 @@ func (s *ServeServer) surfaceLen(surfaceID string) int {
 }
 
 // add holds e under id. It returns the sessions it dropped, and a
-// status error when the server is at its limit or closed and e is not held. A surface at its own
-// limit drops its least recently used session; no other surface loses one.
+// status error when the server is at its limit or closed and e is not
+// held. A surface at its own limit drops its least recently used
+// session; no other surface loses one.
 func (s *ServeServer) add(id string, e *serveEntry) ([]*serveEntry, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

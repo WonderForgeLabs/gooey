@@ -1,0 +1,48 @@
+[
+  {
+    "id": "r",
+    "name": "",
+    "role": "stack",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:tabs",
+    "name": "",
+    "role": "tabs",
+    "states": {},
+    "value": {
+      "intValue": "1"
+    }
+  },
+  {
+    "id": "r/n:tabs/0",
+    "name": "One",
+    "role": "tab",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:tabs/0/0",
+    "name": "first",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:tabs/1",
+    "name": "Two",
+    "role": "tab",
+    "states": {
+      "selected": true
+    },
+    "value": null
+  },
+  {
+    "id": "r/n:tabs/1/0",
+    "name": "second",
+    "role": "text",
+    "states": {},
+    "value": null
+  }
+]

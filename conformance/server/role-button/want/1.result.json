@@ -1,0 +1,15 @@
+{
+  "commands": [
+    {
+      "args": [
+        "ann"
+      ],
+      "name": "approve"
+    }
+  ],
+  "diff": {
+    "fromRevision": "1",
+    "surfaceId": "s1",
+    "toRevision": "1"
+  }
+}

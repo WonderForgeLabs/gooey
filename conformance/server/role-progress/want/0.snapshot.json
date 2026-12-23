@@ -1,0 +1,54 @@
+{
+  "node": {
+    "children": [
+      {
+        "hints": {
+          "determinate": {
+            "boolValue": true
+          },
+          "max": {
+            "intValue": "100"
+          },
+          "min": {
+            "intValue": "0"
+          }
+        },
+        "id": "r/n:load",
+        "role": "progress",
+        "states": {},
+        "value": {
+          "intValue": "40"
+        }
+      },
+      {
+        "hints": {
+          "determinate": {
+            "boolValue": false
+          }
+        },
+        "id": "r/n:wait",
+        "role": "progress",
+        "states": {
+          "busy": true
+        }
+      }
+    ],
+    "hints": {
+      "axis": {
+        "stringValue": "vertical"
+      },
+      "gap": {
+        "intValue": "0"
+      }
+    },
+    "id": "r",
+    "role": "stack",
+    "states": {}
+  },
+  "revision": "1",
+  "surface": {
+    "id": "s1",
+    "kind": "page",
+    "version": "1"
+  }
+}

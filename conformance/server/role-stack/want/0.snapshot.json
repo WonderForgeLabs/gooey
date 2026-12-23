@@ -1,0 +1,56 @@
+{
+  "node": {
+    "children": [
+      {
+        "id": "r/n:title",
+        "name": "Hello",
+        "role": "text",
+        "states": {}
+      },
+      {
+        "children": [
+          {
+            "id": "r/1/0",
+            "name": "left",
+            "role": "text",
+            "states": {}
+          },
+          {
+            "id": "r/1/1",
+            "name": "right",
+            "role": "text",
+            "states": {}
+          }
+        ],
+        "hints": {
+          "axis": {
+            "stringValue": "horizontal"
+          },
+          "gap": {
+            "intValue": "2"
+          }
+        },
+        "id": "r/1",
+        "role": "stack",
+        "states": {}
+      }
+    ],
+    "hints": {
+      "axis": {
+        "stringValue": "vertical"
+      },
+      "gap": {
+        "intValue": "1"
+      }
+    },
+    "id": "r",
+    "role": "stack",
+    "states": {}
+  },
+  "revision": "1",
+  "surface": {
+    "id": "s1",
+    "kind": "page",
+    "version": "1"
+  }
+}
