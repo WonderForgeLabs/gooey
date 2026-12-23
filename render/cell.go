@@ -91,8 +91,8 @@ func (c Cell) Width() int {
 	//
 	// Guarded on Cluster being empty as well as on the rune: a cell whose
 	// cluster is "é" holds an ASCII lead and is not what Text()
-	// returns. Control characters and DEL fall through rather than being
-	// assumed, since their width is a terminal's business.
+	// returns. Control characters and DEL fall through to StringWidth,
+	// which counts each as its one-column placeholder (controls.go).
 	if c.Cluster == "" && c.Rune >= 0x20 && c.Rune < 0x7f {
 		return 1
 	}
@@ -218,6 +218,12 @@ func (b *Buffer) SetCell(x, y int, c Cell) {
 	if c.Rune == Continuation {
 		return
 	}
+	// A control character is drawn as its placeholder, never sent to the
+	// terminal (#672; controls.go). Before the width test, because the
+	// placeholder's width is the one the cell occupies. A cluster that
+	// holds two or more controls would be three or more columns, so it
+	// keeps its first two (drawableCell).
+	c = drawableCell(c)
 	// A WIDE RUNE OWNS TWO COLUMNS, so a write has to place both of them.
 	//
 	// Writing only the lead left a wide cell with no Continuation beside
@@ -412,6 +418,10 @@ func (b *Buffer) SetString(x, y int, str string, s Style) {
 	if y < 0 || y >= b.H {
 		return
 	}
+	// Placeholders for control characters BEFORE segmenting (#672;
+	// controls.go): CR LF is one cluster but two placeholders, so
+	// replacing per cluster would put two columns in one cell.
+	str = drawable(str)
 	start := x
 	// uniseg's contract is -1 on the first call and the returned state
 	// thereafter. Passing -1 every time re-derives the break state from
