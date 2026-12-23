@@ -2,9 +2,14 @@
 // and sends the window's input to the host
 // (docs/specs/2026-12-21-gooey-web-engine.md, Surfaces 2 and 3).
 //
-// The page keeps no state of the app's: no editing, no focus, no
-// selection. Every key and click goes to the host; the next tree shows
-// what Gooey did. It is one module because build.sh inlines only this
+// The page draws the cells and pictures the app drew (the message's
+// `screen`), so a document looks here as it does in a terminal: its
+// layers, its menus, its hidden parts. Over them lies the tree, invisible:
+// it gives a screen reader the parts and the pointer its shape.
+//
+// The page keeps no state of the app's: no editing, no focus. Every key and
+// every move of the mouse goes to the host; the next message shows what
+// Gooey did. It is one module because build.sh inlines only this
 // file's output; the tests import it and call `mount` with a DOM shim.
 
 export interface Bounds { x: number; y: number; w: number; h: number }
@@ -20,7 +25,12 @@ export interface TreeNode {
   bounds?: Bounds; caret?: number; selection?: [number, number];
   style?: Style; children?: TreeNode[];
 }
-export interface TreeMessage { v: number; rev: number; cols: number; rows: number; title?: string; root: TreeNode }
+// A stretch of one row's cells in one style: text t from column x, w wide.
+export interface Span { x: number; w: number; t: string; s?: number }
+export interface Picture { bounds: Bounds; src: string }
+// What the app has drawn: its cells, and the pictures over them.
+export interface Screen { styles: Style[]; rows: Span[][]; images?: Picture[] }
+export interface TreeMessage { v: number; rev: number; cols: number; rows: number; title?: string; root: TreeNode; screen: Screen }
 export interface PickerRequest { file: string; engines: string[] }
 
 const CSS = `
@@ -40,53 +50,24 @@ const CSS = `
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--ink); }
 body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
-#app { min-height: 100vh; padding: 20px 24px; outline: none; }
-#view { max-width: 720px; display: flex; flex-direction: column; gap: 10px; }
-.stack { display: flex; flex-direction: column; gap: 8px; }
-.stack.h { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 12px; }
-.group { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px 14px; background: var(--surface); }
-.group > .title { font-size: 13px; font-weight: 600; color: var(--muted); margin-bottom: 8px; }
-.text { white-space: pre-wrap; }
-.btn { align-self: flex-start; padding: 6px 14px; border-radius: 6px; border: 1px solid var(--accent);
-  background: var(--accent); color: var(--on-accent); cursor: pointer; user-select: none; font-weight: 500; }
-.check { display: inline-flex; gap: 8px; align-items: center; cursor: pointer; user-select: none; }
-.box { width: 17px; height: 17px; border: 1.5px solid var(--accent); border-radius: 4px; display: inline-grid;
-  place-items: center; font-size: 12px; line-height: 1; color: var(--on-accent); background: var(--surface); }
-.check.on .box { background: var(--accent); }
-.check.switch .box { width: 30px; border-radius: 9px; justify-items: start; padding: 0 2px; }
-.check.switch.on .box { justify-items: end; }
-.choice { display: inline-flex; align-self: flex-start; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--surface); }
-.choice span { padding: 6px 14px; cursor: pointer; user-select: none; }
-.choice span + span { border-left: 1px solid var(--line); }
-.choice span.inert { cursor: default; opacity: .6; }
-.choice span.on { background: var(--accent); color: var(--on-accent); }
-.field { padding: 6px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
-  min-height: 34px; cursor: text; white-space: pre; overflow: hidden; }
-.caret { display: inline-block; width: 2px; height: 1.1em; background: var(--ink); vertical-align: text-bottom;
-  margin: 0 -1px; animation: blink 1.1s steps(1) infinite; }
-.sel { background: var(--sel); }
-.bar { height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
-.bar > div { height: 100%; background: var(--accent); }
-.bar.busy > div { width: 30%; animation: slide 1.4s ease-in-out infinite alternate; }
-@keyframes slide { from { margin-left: 0; } to { margin-left: 70%; } }
-.picker { display: flex; flex-direction: column; gap: 6px; }
-.prow { display: flex; align-items: center; gap: 10px; }
-.plabel { width: 14px; color: var(--muted); }
-.psel .plabel { color: var(--ink); font-weight: 700; }
-.pbar { position: relative; flex: 1; height: 14px; border-radius: 7px; cursor: pointer; }
-.psel .pbar { box-shadow: 0 0 0 2px var(--accent); }
-.pmark { position: absolute; top: -3px; width: 4px; height: 20px; margin-left: -2px; background: #fff; border: 1px solid #1d1b26; border-radius: 2px; }
-.pval { width: 64px; text-align: right; font-variant-numeric: tabular-nums; color: var(--muted); }
-.pswatch { flex: 1; height: 22px; border-radius: 6px; border: 1px solid var(--line); }
+#app { min-height: 100vh; outline: none; }
+/* A document is drawn on a terminal's dark ground in either color scheme:
+   its colors were chosen on one, and an unset color means the terminal's. */
+#app.live { --term-ink: #cccccc; --term-bg: #0c0c0c; background: var(--term-bg); color: var(--term-ink); height: 100vh; overflow: hidden; }
+#view.wait { padding: 20px 24px; }
+#screen { position: relative; font: 15px/normal "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
+  font-variant-ligatures: none; font-kerning: none; cursor: default; }
+.row { position: absolute; left: 0; white-space: pre; }
+.row span { position: absolute; top: 0; overflow: hidden; white-space: pre; }
+.row span.wide { text-align: center; }
+.picture { position: absolute; user-select: none; pointer-events: none; }
+/* The parts, for a screen reader: there, and not seen. */
+#parts, #parts div { position: absolute; overflow: hidden; white-space: pre; }
+#parts { inset: 0; color: transparent; user-select: none; pointer-events: none; }
 .failure { margin-top: 10vh; }
 .failure pre { margin: 0 0 14px; padding: 10px 12px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line);
   font: 13px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; white-space: pre-wrap; word-break: break-word; max-height: 50vh; overflow: auto; }
 .failure .hint { margin: 0; color: var(--muted); font-size: 13px; }
-.disabled { opacity: .55; cursor: default; }
-.focused { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
-.hovered { filter: brightness(1.06); }
-@keyframes blink { 50% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .caret, .bar.busy > div { animation: none; } }
 .dialog { max-width: 440px; margin: 8vh auto 0; background: var(--surface); border: 1px solid var(--line);
   border-radius: 10px; padding: 22px 24px 18px; }
 .dialog h1 { font-size: 17px; font-weight: 600; margin: 0 0 14px; word-break: break-all; }
@@ -169,163 +150,297 @@ export function mount(win: Window & typeof globalThis): void {
     return e;
   };
 
+  view.className = "wait";
   view.append(el("div", "text", "Loading\u2026"));
 
-  const clickAt = (x: number, y: number): void => post({ click: { x, y } });
-  const clickNode = (n: TreeNode): void => {
-    const b = n.bounds;
-    if (b) clickAt(b.x + Math.floor(b.w / 2), b.y + Math.floor(b.h / 2));
-  };
-  const onClick = (e: HTMLElement, n: TreeNode, f: (ev: MouseEvent) => void): void => {
-    if (n.states?.disabled) return;
-    e.addEventListener("click", (ev) => { ev.stopPropagation(); f(ev as MouseEvent); });
+  // The screen and its parts, made when the first tree comes.
+  const screen = el("div");
+  screen.id = "screen";
+  const cells = el("div", "cells");
+  cells.setAttribute("aria-hidden", "true");
+  const pictures = el("div");
+  pictures.setAttribute("aria-hidden", "true");
+  const parts = el("div");
+  parts.id = "parts";
+  screen.append(cells, pictures, parts);
+
+  // One cell in CSS pixels, measured once the screen is in the page.
+  let cw = 0, ch = 0;
+  const px = (v: number): string => `${Math.round(v * 1000) / 1000}px`;
+  function measure(): void {
+    const probe = el("span", "", "M".repeat(100));
+    probe.style.position = "absolute";
+    probe.style.visibility = "hidden";
+    screen.append(probe);
+    const r = probe.getBoundingClientRect?.();
+    probe.remove();
+    cw = r && r.width > 0 ? r.width / 100 : 9;
+    ch = r && r.height > 0 ? Math.round(r.height) : 18;
+  }
+  const place = (e: HTMLElement, b: Bounds): void => {
+    e.style.left = px(b.x * cw);
+    e.style.top = px(b.y * ch);
+    e.style.width = px(b.w * cw);
+    e.style.height = px(b.h * ch);
   };
 
-  // The app's resolved style on top of the theme.
-  function applyStyle(e: HTMLElement, n: TreeNode): void {
-    const st = n.style;
-    if (!st) return;
-    let { fg, bg } = st;
-    if (st.reverse) [fg, bg] = [bg || "var(--bg)", fg || "var(--ink)"];
-    if (fg) e.style.color = fg;
-    if (bg) e.style.background = bg;
-    if (st.bold) e.style.fontWeight = "700";
-    if (st.dim) e.style.opacity = ".65";
-    if (st.underline) e.style.textDecoration = "underline";
+  // The colors a style draws in. Dim is the foreground part way to the
+  // ground, as a terminal shows it.
+  function colors(st: Style): { fg: string; bg: string } {
+    let fg = st.fg || "var(--term-ink)", bg = st.bg || "";
+    if (st.reverse) [fg, bg] = [bg || "var(--term-bg)", fg];
+    if (st.dim) fg = `color-mix(in srgb, ${fg} 60%, ${bg || "var(--term-bg)"})`;
+    return { fg, bg };
   }
-  function mark<T extends HTMLElement>(e: T, n: TreeNode): T {
-    applyStyle(e, n);
-    if (n.focused) e.classList.add("focused");
-    if (n.hovered) e.classList.add("hovered");
-    if (n.states?.disabled) e.classList.add("disabled");
-    if (n.states?.invalid) { e.title = n.states.invalid; e.setAttribute("aria-invalid", "true"); }
-    if (n.id) e.dataset.id = n.id;
+
+  // The block characters as shapes that fill the cell: a font leaves gaps
+  // between them. [from the left, from the top, right edge, bottom edge],
+  // in eighths of the cell.
+  function block(code: number): [number, number, number, number] | null {
+    if (code === 0x2580) return [0, 0, 8, 4];
+    if (code >= 0x2581 && code <= 0x2588) return [0, 8 - (code - 0x2580), 8, 8];
+    if (code >= 0x2589 && code <= 0x258f) return [0, 0, 0x2590 - code, 8];
+    if (code === 0x2590) return [4, 0, 8, 8];
+    if (code === 0x2594) return [0, 0, 8, 1];
+    if (code === 0x2595) return [7, 0, 8, 8];
+    return null;
+  }
+
+  function span(r: Span, st: Style): HTMLElement {
+    const e = el("span", [...r.t].length === r.w ? "" : "wide", r.t);
+    e.style.left = px(r.x * cw);
+    e.style.width = px(r.w * cw);
+    e.style.height = px(ch);
+    const { fg, bg } = colors(st);
+    if (bg) e.style.backgroundColor = bg;
+    const shape = block(r.t.codePointAt(0) ?? 0);
+    if (shape) {
+      const [x0, y0, x1, y1] = shape;
+      e.style.color = "transparent";
+      e.style.backgroundImage = `linear-gradient(${fg}, ${fg})`;
+      if (x1 - x0 === 8) {
+        e.style.backgroundSize = `100% ${px(((y1 - y0) * ch) / 8)}`;
+        e.style.backgroundPosition = `0 ${px((y0 * ch) / 8)}`;
+        e.style.backgroundRepeat = "no-repeat";
+      } else {
+        // One bar in each cell of the span.
+        const at = (v: number): string => `${(v * 100) / 8}%`;
+        e.style.backgroundImage = `linear-gradient(90deg, transparent ${at(x0)}, ${fg} ${at(x0)}, ${fg} ${at(x1)}, transparent ${at(x1)})`;
+        e.style.backgroundSize = `${px(cw)} 100%`;
+      }
+      return e;
+    }
+    e.style.color = fg;
+    if (st.bold) e.style.fontWeight = "700";
+    if (st.underline) e.style.textDecoration = "underline";
     return e;
   }
 
-  function draw(n: TreeNode): HTMLElement | null {
-    const kids = (): HTMLElement[] => (n.children ?? []).map(draw).filter((c): c is HTMLElement => c !== null);
+  // Only what changed is made again, so the text a user has selected stays
+  // selected while another row moves.
+  let drawn: string[] = [];
+  let sized = "";
+  function drawCells(msg: TreeMessage): void {
+    const s = msg.screen;
+    const size = `${msg.cols}x${msg.rows}x${cw}x${ch}`;
+    if (size !== sized) {
+      sized = size;
+      drawn = [];
+      screen.style.width = px(msg.cols * cw);
+      screen.style.height = px(msg.rows * ch);
+      cells.replaceChildren(...s.rows.map((_, y) => {
+        const row = el("div", "row");
+        row.style.top = px(y * ch);
+        row.style.width = px(msg.cols * cw);
+        row.style.height = px(ch);
+        return row;
+      }));
+    }
+    s.rows.forEach((runs, y) => {
+      const styled = runs.map((r): [Span, Style] => [{ x: r.x, w: r.w, t: r.t }, s.styles[r.s ?? 0] ?? {}]);
+      const key = JSON.stringify(styled);
+      if (drawn[y] === key) return;
+      drawn[y] = key;
+      cells.children[y]?.replaceChildren(...styled.map(([r, st]) => span(r, st)));
+    });
+  }
+  function drawPictures(images: Picture[]): void {
+    while (pictures.children.length > images.length) pictures.lastElementChild!.remove();
+    images.forEach((p, i) => {
+      let e = pictures.children[i] as HTMLImageElement | undefined;
+      if (!e) {
+        e = el("img", "picture");
+        e.alt = "";
+        e.draggable = false;
+        pictures.append(e);
+      }
+      // The page loads nothing: a picture is in the message.
+      if (e.getAttribute("src") !== p.src && p.src.startsWith("data:image/png;base64,")) e.setAttribute("src", p.src);
+      place(e, p.bounds);
+    });
+  }
+
+  function part(n: TreeNode): HTMLElement[] {
+    const kids = (n.children ?? []).flatMap(part);
     const h = n.hints ?? {};
+    const make = (role: string, label: string, ...inner: (Node | string)[]): HTMLElement[] => {
+      const e = el("div", "", ...inner);
+      if (role) e.setAttribute("role", role);
+      if (label && role) e.setAttribute("aria-label", label);
+      if (n.states?.disabled) e.setAttribute("aria-disabled", "true");
+      if (n.states?.invalid) { e.setAttribute("aria-invalid", "true"); e.setAttribute("aria-description", n.states.invalid); }
+      if (n.id) e.dataset.id = n.id;
+      if (n.focused) e.dataset.focused = "";
+      if (n.bounds) place(e, n.bounds);
+      return [e, ...kids];
+    };
+    const label = n.label ?? n.name ?? "";
     switch (n.role) {
-      case "stack":
-        return mark(el("div", h.axis === "horizontal" ? "stack h" : "stack", ...kids()), n);
-      case "group": {
-        const g = el("div", "group");
-        if (n.label) g.append(el("div", "title", n.label));
-        g.append(el("div", "stack", ...kids()));
-        return mark(g, n);
-      }
-      case "text":
-        return mark(el("div", "text", String(n.value ?? n.label ?? "")), n);
-      case "button": {
-        const b = el("div", "btn", n.label ?? "");
-        b.setAttribute("role", "button");
-        onClick(b, n, () => clickNode(n));
-        return mark(b, n);
-      }
+      case "text": return make("", "", String(n.value ?? n.label ?? ""));
+      case "button": return make("button", label, label);
       case "check": {
         const on = n.states?.checked ?? n.value === true;
-        const c = el("span", "check" + (on ? " on" : "") + (h.switch === true ? " switch" : ""));
-        c.append(el("span", "box", on ? "✓" : ""), n.label ?? "");
-        c.setAttribute("role", h.switch === true ? "switch" : "checkbox");
-        c.setAttribute("aria-checked", String(on));
-        onClick(c, n, () => clickNode(n));
-        return mark(c, n);
+        const made = make(h.switch === true ? "switch" : "checkbox", label, label);
+        made[0]!.setAttribute("aria-checked", String(on));
+        return made;
       }
       case "choice": {
-        const d = el("div", "choice");
         const opts = Array.isArray(h.options) ? (h.options as unknown[]).map(String) : [];
-        // Option i is clicked at the middle of the App's own span for it.
-        const spans = Array.isArray(h.spans) ? (h.spans as number[][]) : [];
-        const bb = n.bounds;
-        opts.forEach((o, i) => {
-          const s = el("span", i === n.value ? "on" : "", o);
-          const span = spans[i];
-          if (bb && Array.isArray(span) && span.length === 2 && span.every((v) => typeof v === "number" && Number.isFinite(v))) {
-            onClick(s, n, () => clickAt(span[0]! + Math.floor(span[1]! / 2), bb.y + Math.floor(bb.h / 2)));
-          } else s.classList.add("inert");
-          d.append(s);
-        });
-        return mark(d, n);
+        const made = make("radiogroup", label, ...opts.map((o, i) => {
+          const r = el("span", "", o);
+          r.setAttribute("role", "radio");
+          r.setAttribute("aria-label", o);
+          r.setAttribute("aria-checked", String(i === n.value));
+          return r;
+        }));
+        return made;
       }
       case "field": {
-        const f = el("div", "field");
-        const mask = h.kind === "password";
-        const v = [...String(n.value ?? "")].map((ch) => (mask ? "•" : ch));
-        const sel = n.selection;
-        const at = n.caret ?? v.length;
-        v.forEach((ch, i) => {
-          if (n.focused && !sel && i === at) f.append(el("span", "caret"));
-          f.append(el("span", sel && i >= sel[0] && i < sel[1] ? "sel" : "", ch));
-        });
-        if (n.focused && !sel && at >= v.length) f.append(el("span", "caret"));
-        onClick(f, n, () => clickNode(n));
-        return mark(f, n);
-      }
-      case "color": {
-        const rgb = [Number(h.r) || 0, Number(h.g) || 0, Number(h.b) || 0];
-        const d = el("div", "picker");
-        ["R", "G", "B"].forEach((name, ch) => {
-          const lo = rgb.slice(), hi = rgb.slice();
-          lo[ch] = 0; hi[ch] = 255;
-          const bar = el("div", "pbar");
-          bar.style.background = `linear-gradient(90deg, rgb(${lo}), rgb(${hi}))`;
-          const m = el("div", "pmark");
-          m.style.left = `${(rgb[ch]! / 255) * 100}%`;
-          bar.append(m);
-          // A click lands on the same fraction along the app's own bar.
-          onClick(bar, n, (ev) => {
-            if (!n.bounds) return;
-            const r = bar.getBoundingClientRect();
-            const frac = r.width > 0 ? Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)) : 0;
-            const barW = Number(h.barW) || 1;
-            clickAt(n.bounds.x + (Number(h.labelW) || 0) + Math.round(frac * Math.max(0, barW - 1)), n.bounds.y + ch);
-          });
-          d.append(el("div", "prow" + (ch === h.channel ? " psel" : ""), el("div", "plabel", name), bar, el("div", "pval", String(rgb[ch]))));
-        });
-        const sw = el("div", "pswatch");
-        if (typeof n.value === "string") sw.style.background = n.value;
-        d.append(el("div", "prow", sw, el("div", "pval", String(n.value ?? ""))));
-        return mark(d, n);
+        const made = make("textbox", label, String(n.value ?? ""));
+        return made;
       }
       case "progress": {
-        const pct = Math.max(0, Math.min(100, Number(n.value) || 0));
-        const b = el("div", "bar");
-        const fill = el("div");
-        if (n.states?.busy && n.value === undefined) {
-          b.classList.add("busy");
-          b.setAttribute("aria-busy", "true");
-        } else fill.style.width = `${pct}%`;
-        b.append(fill);
-        return mark(b, n);
+        const made = make("progressbar", label);
+        if (typeof n.value === "number") made[0]!.setAttribute("aria-valuenow", String(n.value));
+        return made;
       }
-      default: {
-        // An unknown role (or "") has no look of its own: its children stand in.
-        const k = kids();
-        if (k.length === 0) return n.label ? mark(el("div", "text", n.label), n) : null;
-        return k.length === 1 ? k[0]! : el("div", "stack", ...k);
-      }
+      case "color": return make("group", label || "Color", String(n.value ?? ""));
+      case "image": return make("img", label || "Picture");
+      case "group": return n.label ? make("", "", n.label) : kids;
+      default: return n.label ? make("", "", n.label) : kids;
     }
   }
 
+  // The deepest node at a cell that the pointer acts on.
+  let root: TreeNode | null = null;
+  const ACTS = new Set(["button", "check", "choice", "field", "color"]);
+  function under(n: TreeNode | null, x: number, y: number): TreeNode | null {
+    if (!n) return null;
+    let hit: TreeNode | null = null;
+    for (const c of n.children ?? []) hit = under(c, x, y) ?? hit;
+    const b = n.bounds;
+    if (hit) return hit;
+    return b && ACTS.has(n.role ?? "") && !n.states?.disabled && x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h ? n : null;
+  }
+  const focusedField = (n: TreeNode | null): TreeNode | null => {
+    if (!n) return null;
+    if (n.focused && n.role === "field") return n;
+    for (const c of n.children ?? []) { const f = focusedField(c); if (f) return f; }
+    return null;
+  };
+
+  // The app is as large as the window, as it is as large as its terminal.
+  let asked = "";
+  function fit(): void {
+    if (dead || mode !== "tree" || !root || !(win.innerWidth > 0) || !(win.innerHeight > 0)) return;
+    const cols = Math.max(20, Math.min(1000, Math.floor(win.innerWidth / cw)));
+    const rows = Math.max(5, Math.min(500, Math.floor(win.innerHeight / ch)));
+    if (asked === `${cols}x${rows}`) return;
+    asked = `${cols}x${rows}`;
+    post({ resize: { cols, rows } });
+  }
+  win.addEventListener("resize", () => {
+    if (mode !== "tree" || !root) return;
+    measure(); // another monitor can have another scale
+    fit();
+  });
+
+  let parted = "";
   function tree(msg: TreeMessage): void {
     if (dead) return;
     mode = "tree";
     if (msg.title) { doc.title = msg.title; file = msg.title; }
-    const scroller = doc.scrollingElement;
-    const top = scroller?.scrollTop ?? 0;
-    const next = draw(msg.root);
-    view.replaceChildren(...(next ? [next] : []));
-    if (scroller) scroller.scrollTop = top;
+    if (screen.parentNode !== view) {
+      app.classList.add("live");
+      view.className = "";
+      view.replaceChildren(screen);
+      measure();
+    }
+    root = msg.root;
+    drawCells(msg);
+    drawPictures(msg.screen.images ?? []);
+    const key = `${cw}x${ch}` + JSON.stringify(msg.root);
+    if (key !== parted) {
+      parted = key;
+      parts.replaceChildren(...part(msg.root));
+    }
+    fit();
     // Gooey owns focus; the page only keeps the window's keyboard on it.
     if (doc.activeElement !== app) app.focus();
   }
+
+  // The mouse, as a terminal reports it: presses, releases, moves between
+  // cells and the wheel, each at a cell.
+  let lastMove = "";
+  const BUTTONS = ["left", "middle", "right"];
+  function mouse(kind: string, e: MouseEvent, button = ""): TreeNode | null {
+    const r = screen.getBoundingClientRect();
+    const x = Math.floor((e.clientX - r.left) / cw), y = Math.floor((e.clientY - r.top) / ch);
+    const at = under(root, x, y);
+    if (kind === "move") {
+      const key = `${x},${y},${button}`;
+      if (key === lastMove) return at;
+      lastMove = key;
+      screen.style.cursor = at ? (at.role === "field" ? "text" : "pointer") : "";
+    }
+    const mods = { ...(e.ctrlKey && { ctrl: true }), ...(e.altKey && { alt: true }), ...(e.shiftKey && { shift: true }) };
+    post({ mouse: { kind, x, y, ...(button && { button }), ...mods } });
+    return at;
+  }
+  const live = (): boolean => !dead && mode === "tree" && root !== null;
+  app.addEventListener("mousedown", (e) => {
+    if (!live()) return;
+    const at = mouse("press", e, BUTTONS[e.button] ?? "left");
+    // A press on a control is the app's alone; elsewhere it can also start
+    // selecting text, for the browser's own copy.
+    if (at || e.button !== 0) e.preventDefault();
+    app.focus();
+  });
+  doc.addEventListener("mouseup", (e) => { if (live()) mouse("release", e, BUTTONS[e.button] ?? "left"); });
+  doc.addEventListener("mousemove", (e) => {
+    if (live()) mouse("move", e, e.buttons & 1 ? "left" : e.buttons & 4 ? "middle" : e.buttons & 2 ? "right" : "");
+  });
+  app.addEventListener("contextmenu", (e) => { if (live()) e.preventDefault(); });
+  // One wheel event for each row's worth of scrolling: a touchpad sends many
+  // small ones.
+  let wheeled = 0;
+  app.addEventListener("wheel", (e) => {
+    if (!live()) return;
+    e.preventDefault();
+    const row = 40;
+    wheeled += e.deltaMode === 1 ? e.deltaY * row / 3 : e.deltaMode === 2 ? Math.sign(e.deltaY) * row * 3 : e.deltaY;
+    for (; Math.abs(wheeled) >= row; wheeled -= Math.sign(wheeled) * row) mouse(wheeled > 0 ? "wheeldown" : "wheelup", e);
+  }, { passive: false });
 
   // The document's base name, once the host has named it: the picker's
   // file or a tree's title.
   let file = "";
 
+  // The dialogs are the page's own, in the desktop's colors.
+  const dialog = (): void => { app.classList.remove("live"); view.className = "wait"; };
+
   function error(e: { message: string }): void {
+    dialog();
     view.replaceChildren(el("div", "dialog failure",
       el("h1", "", file ? `Couldn't open ${file}` : "Something went wrong"),
       el("pre", "", String(e.message)),
@@ -336,6 +451,7 @@ export function mount(win: Window & typeof globalThis): void {
   function picker(req: PickerRequest): void {
     if (dead) return;
     mode = "picker";
+    dialog();
     file = req.file;
     const labels = new Map<string, [string, string]>([
       ["console", ["Console", "in a terminal window"]],
@@ -387,11 +503,29 @@ export function mount(win: Window & typeof globalThis): void {
     }
     // ctrl+v is the browser's paste: the paste event below sends the text.
     if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === "v") return;
+    // ctrl+c and ctrl+x: the browser copies text selected in the page, and
+    // the app's own selection goes to the clipboard in the copy event that
+    // follows. The app gets the key too, for its own copy, or as its quit key.
+    const c = e.ctrlKey && !e.altKey && !e.shiftKey ? e.key.toLowerCase() : "";
+    if (c === "c" && selectedText()) return;
     const ev = keyEvent(e);
     if (ev === null) return;
-    e.preventDefault();
+    if (!(c === "c" || c === "x")) e.preventDefault();
     post(ev);
   });
+  const selectedText = (): string => win.getSelection?.()?.toString() ?? "";
+  for (const kind of ["copy", "cut"]) {
+    doc.addEventListener(kind, (e: Event) => {
+      if (!live() || selectedText()) return;
+      const f = focusedField(root);
+      // A password's value is bullets here, never its text.
+      if (!f?.selection || f.hints?.kind === "password") return;
+      const t = [...String(f.value ?? "")].slice(f.selection[0], f.selection[1]).join("");
+      if (!t) return;
+      (e as ClipboardEvent).clipboardData?.setData("text/plain", t);
+      e.preventDefault();
+    });
+  }
   // The page has no editable element, so WebKit enables its Paste command
   // (Ctrl+V's key binding, the macOS Edit menu's Paste) only when this
   // event is cancelled (WebCore Editor::canDHTMLPaste). The text still
