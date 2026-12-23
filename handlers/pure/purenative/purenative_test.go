@@ -2,7 +2,7 @@ package purenative_test
 
 import (
 	"errors"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -90,7 +90,7 @@ func TestValuesEvalReceivesFnAndEveryText(t *testing.T) {
 		t.Fatal(err)
 	}
 	row(c)
-	if want := []string{"a1", "lit", "b2"}; gotFn != "F" || !reflect.DeepEqual(gotTexts, want) {
+	if want := []string{"a1", "lit", "b2"}; gotFn != "F" || !slices.Equal(gotTexts, want) {
 		t.Fatalf("Eval got %q %q, want F %q", gotFn, gotTexts, want)
 	}
 }
@@ -123,7 +123,7 @@ func TestValuesPassesLiteralsAndPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []pure.Arg{{Path: "Name"}, {Literal: true, Text: "6"}}
-	if fn != "F" || !reflect.DeepEqual(seen, want) {
+	if fn != "F" || !slices.Equal(seen, want) {
 		t.Fatalf("Check saw %q %#v, want F %#v", fn, seen, want)
 	}
 }

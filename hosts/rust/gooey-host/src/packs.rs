@@ -359,6 +359,9 @@ impl Host for PackHost {
             .map_err(|rule| LoadError::Invalid(format!("{source}: describe: {rule}")))?;
         let time = began.elapsed();
 
+        // Last, as spec §7.2 step 12 orders it, so a bad file is reported
+        // before a repeated Id. The work above is bounded: the markup
+        // refuses a repeated Id first, and `packages` caps new compiles.
         if self.packs.contains_key(&id) {
             return Err(LoadError::Invalid(format!(
                 "package \"{id}\" is already loaded"
