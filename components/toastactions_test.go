@@ -470,3 +470,81 @@ func TestAToastNeverTakesFocusOnItsOwn(t *testing.T) {
 		t.Fatalf("the re-sync fallback focused %T, want the first stop outside the layer", f)
 	}
 }
+
+// A clipped toast is out of the tab order, not only out of FocusNewest:
+// tab from the page goes to the toast that is on screen and back to the
+// page, and never to a button nothing paints (review of #627). Once there
+// is room again the toast is laid out and reachable as before.
+func TestTabSkipsAClippedToast(t *testing.T) {
+	host, tmpl, edit, _, page := actionPage(40, 1, false)
+	c := gooey.NewComposer(page, 40, 1)
+	c.Frame()
+	host.ShowFor("old", -1)
+	newest := host.ShowFor("new", -1)
+	c.Frame()
+	m := c.Focus()
+	if m.Focused() != gooey.Component(edit) {
+		t.Fatalf("precondition: focus is on %T, want the page's button", m.Focused())
+	}
+	for range len(m.Order()) {
+		c.HandleKey(input.Named(input.KeyTab))
+		if m.Focused() == gooey.Component(tmpl.undo[0]) {
+			t.Fatal("tab focused a button in a clipped toast")
+		}
+	}
+
+	m.SetFocus(edit)
+	host.Dismiss(newest)
+	c.Frame()
+	if got := row(c.Cells(), 0); !strings.Contains(got, "old [ Undo ]") {
+		t.Fatalf("row 0 = %q, want the clipped toast back once there is room", got)
+	}
+	c.HandleKey(input.Named(input.KeyTab))
+	if m.Focused() != gooey.Component(tmpl.undo[0]) {
+		t.Fatal("tab does not reach a toast that is no longer clipped")
+	}
+}
+
+// A toast pushed out while it holds focus gives focus back and its timer
+// runs again. Kept, focus would send every key to a button nobody can see
+// and hold the toast forever (review of #627).
+func TestAToastClippedWhileFocusedGivesFocusBackAndResumes(t *testing.T) {
+	host, tmpl, edit, _, page := actionPage(40, 1, false)
+	c := gooey.NewComposer(page, 40, 1)
+	c.Frame()
+	old := host.ShowFor("old", time.Minute)
+	c.Frame()
+	c.HandleKey(altN)
+	if m := c.Focus(); m.Focused() != gooey.Component(tmpl.undo[0]) || !old.paused {
+		t.Fatal("precondition: the toast does not hold focus with its timer paused")
+	}
+	host.ShowFor("new", -1)
+	c.Frame()
+	if got := c.Focus().Focused(); got != gooey.Component(edit) {
+		t.Fatalf("focus is on %T after its toast was clipped, want the page's button back", got)
+	}
+	if old.paused {
+		t.Fatal("a clipped toast still holds its timer")
+	}
+}
+
+// With no focus stop outside the layer, focus in a clipped toast moves to
+// the newest toast on screen rather than staying where nobody can see it.
+func TestFocusInAClippedToastMovesToAVisibleOneWhenThePageHasNoStop(t *testing.T) {
+	tmpl := &actionToast{}
+	host := &ToastHost{Template: tmpl.build}
+	page := &Canvas{Children: []gooey.Component{&Text{Content: Str("page")}, host}}
+	c := gooey.NewComposer(page, 40, 1)
+	c.Frame()
+	host.ShowFor("old", time.Minute)
+	c.Frame()
+	host.FocusNewest()
+	host.ShowFor("new", -1)
+	// Two frames: the new toast joins the input tree after the first one's
+	// layout, so focus can move to it from the second on (see FocusNewest).
+	c.Frame()
+	c.Frame()
+	if got := c.Focus().Focused(); got != gooey.Component(tmpl.undo[1]) {
+		t.Fatalf("focus is on %T, want the visible toast's first button", got)
+	}
+}

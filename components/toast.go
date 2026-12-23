@@ -382,7 +382,9 @@ func (h *ToastHost) pause(t *Toast) {
 // resumes every other paused one.
 func (h *ToastHost) syncPauses() {
 	for _, t := range h.toasts {
-		hold := h.pointerOn(t) || h.focusIn(t)
+		// Never for a clipped toast: it has no cell for the pointer to
+		// leave, so nothing would resume it.
+		hold := !t.clipped && (h.pointerOn(t) || h.focusIn(t))
 		switch {
 		case hold && !t.paused:
 			h.pause(t)
@@ -613,6 +615,9 @@ func (h *ToastHost) Measure(avail gooey.Size) gooey.Size {
 		H: max(0, avail.H-h.Inset.T-h.Inset.B),
 	}
 	for _, t := range h.toasts {
+		// Uncollapsed first, or a clipped toast measures 0x0 and Arrange
+		// takes that as a toast that fits.
+		t.collapse(false)
 		t.want = gooey.MeasureChild(t.surface(), room)
 	}
 	return avail
@@ -623,12 +628,13 @@ func (h *ToastHost) Measure(avail gooey.Size) gooey.Size {
 // bottom corner it is laid out upward from there.
 //
 // When the stack is taller than the host, the newest toasts that fit are
-// placed and the older ones are clipped: arranged to an empty rectangle,
-// so they paint nothing, and skipped by FocusNewest and FocusCommand's
+// placed and the older ones are clipped: collapsed, so they paint nothing
+// and tab skips them, and skipped by FocusNewest and FocusCommand's
 // condition. A toast placed outside the host could not be clicked, since
 // the hit walk prunes on the host's bounds, yet it would still hold the
-// keyboard and pause its timer. A clipped toast keeps its timer and comes
-// back once there is room again.
+// keyboard and pause its timer. A toast that holds focus when newer ones
+// push it out gives it back, for the same reason. A clipped toast keeps
+// its timer and comes back once there is room again.
 func (h *ToastHost) Arrange(b gooey.Rect) {
 	h.Base.Arrange(b)
 	area := gooey.Rect{
@@ -645,6 +651,7 @@ func (h *ToastHost) Arrange(b gooey.Rect) {
 			total += t.height()
 		}
 		if t.clipped {
+			t.collapse(true)
 			gooey.ArrangeChild(t.surface(), gooey.Rect{X: area.X, Y: area.Y})
 		}
 		changed = changed || was != t.clipped
@@ -674,6 +681,14 @@ func (h *ToastHost) Arrange(b gooey.Rect) {
 		}
 		gooey.ArrangeChild(t.surface(), gooey.Rect{X: x, Y: y, W: w, H: t.height()})
 		y += t.height()
+	}
+	for _, t := range h.toasts {
+		// With nowhere outside the layer to go, a toast the user can see
+		// beats one they can't. A toast shown this frame is not in the
+		// input tree yet, so then focus moves on the next frame.
+		if t.clipped && h.focusIn(t) && !h.giveFocusBack() {
+			h.FocusNewest()
+		}
 	}
 	// A toast that moved under a parked pointer is under the pointer, so
 	// the pauses are re-asked once the stack has its rectangles.
@@ -754,6 +769,17 @@ func (t *Toast) surface() gooey.Component {
 		return t.view
 	}
 	return t
+}
+
+// collapse takes the surface out of layout, tab order and hit testing, or
+// puts it back. The surface is the host's own component, so its Layout is
+// never one the template or the app set.
+func (t *Toast) collapse(on bool) {
+	v := gooey.Visible
+	if on {
+		v = gooey.Collapsed
+	}
+	gooey.LayoutOf(t.surface()).Visibility = v
 }
 
 func (t *Toast) surfaceBounds() gooey.Rect {
