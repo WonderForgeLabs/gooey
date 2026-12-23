@@ -2268,6 +2268,15 @@ func menuItemIcon(ic Element, ctx *Context, it *components.MenuItem) error {
 		// the count check beside it exists: a glyph that cannot be drawn
 		// is an author mistake, and this is the last place anyone can
 		// still be told about it. Found in review of #455.
+		//
+		// A control is refused by name, because the width no longer finds
+		// it: a cell draws one as a one-column placeholder (#672).
+		if render.IsControl(rs[0]) {
+			return fmt.Errorf(
+				"markup: <MenuItem Text=%q IconRune=%q>: IconRune must be a glyph — %U is a "+
+					"control character, which a cell draws only as a placeholder",
+				it.Text, raw, rs[0])
+		}
 		if render.StringWidth(string(rs[0])) < 1 {
 			return fmt.Errorf(
 				"markup: <MenuItem Text=%q IconRune=%q>: IconRune must be a glyph that occupies "+

@@ -119,8 +119,8 @@ func (c Cell) Width() int {
 	//
 	// Guarded on Cluster being empty as well as on the rune: a cell whose
 	// cluster is "é" holds an ASCII lead and is not what Text()
-	// returns. Control characters and DEL fall through rather than being
-	// assumed, since their width is a terminal's business.
+	// returns. Control characters and DEL fall through to StringWidth,
+	// which counts each as its one-column placeholder (controls.go).
 	if c.Cluster == "" && c.Rune >= 0x20 && c.Rune < 0x7f {
 		return 1
 	}
@@ -187,23 +187,12 @@ func (b *Buffer) Restore(x, y int, c Cell) { b.store(y*b.W+x, c) }
 func (b *Buffer) HealSeam(x, y int) { b.healSeam(x, y) }
 
 // store is every write to Cells but a seam's repair: it stamps the cell.
-//
-// A control character has no glyph, and the flusher sends a cell's text as
-// it is: a carriage return in a file from Windows moved the cursor, and an
-// escape in a web answer reached the terminal as a command. So no cell
-// holds one. It is a blank here, whatever wrote it.
 func (b *Buffer) store(i int, c Cell) {
-	if isControl(c.Rune) {
-		c.Rune, c.Cluster = ' ', ""
-	}
 	b.Cells[i] = c
 	if b.written != nil {
 		b.written[i] = b.tick
 	}
 }
-
-// isControl reports whether r is a C0 or C1 control character or DEL.
-func isControl(r rune) bool { return r >= 0 && r < 0x20 || r >= 0x7f && r < 0xa0 }
 
 // blend is c as it lands on cell i. A translucent background tints what is
 // under it, and a blank with one is glass: the glyph beneath stays, tinted
@@ -361,6 +350,12 @@ func (b *Buffer) SetCell(x, y int, c Cell) {
 	if c.Rune == Continuation {
 		return
 	}
+	// A control character is drawn as its placeholder, never sent to the
+	// terminal (#672; controls.go). Before the width test, because the
+	// placeholder's width is the one the cell occupies. A cluster that
+	// holds two or more controls would be three or more columns, so it
+	// keeps its first two (drawableCell).
+	c = drawableCell(c)
 	c = b.blend(y*b.W+x, c, true)
 	if c.Rune == Continuation {
 		// Glass over a wide glyph's second column: a restyle in place.
@@ -563,6 +558,10 @@ func (b *Buffer) SetString(x, y int, str string, s Style) {
 	if y < 0 || y >= b.H {
 		return
 	}
+	// Placeholders for control characters BEFORE segmenting (#672;
+	// controls.go): CR LF is one cluster but two placeholders, so
+	// replacing per cluster would put two columns in one cell.
+	str = drawable(str)
 	start := x
 	// uniseg's contract is -1 on the first call and the returned state
 	// thereafter. Passing -1 every time re-derives the break state from

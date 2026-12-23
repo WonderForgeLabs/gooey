@@ -158,8 +158,14 @@ func (p plot) line(width, fill float64) {
 		from := max(0, int(y))
 		share := int32(fill * 65536)
 		step := share / int32(max(1, p.c.h-from))
-		for row := from; row < p.c.h; row++ {
-			p.c.mix(1+row*p.c.stride+x*3, r, g, b, share>>8)
+		// mix, written out: this loop is most of the picture's cost.
+		pix := p.c.pix
+		for at := 1 + from*p.c.stride + x*3; at+2 < len(pix) && share > 0xff; at += p.c.stride {
+			t := share >> 8
+			r0, g0, b0 := int32(pix[at]), int32(pix[at+1]), int32(pix[at+2])
+			pix[at] = uint8(r0 + (r-r0)*t>>8)
+			pix[at+1] = uint8(g0 + (g-g0)*t>>8)
+			pix[at+2] = uint8(b0 + (b-b0)*t>>8)
 			share -= step
 		}
 		for row := int(y - half - 1); row <= int(y+half+1); row++ {

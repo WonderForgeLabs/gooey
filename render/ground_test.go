@@ -44,3 +44,14 @@ func TestReversedInkWrittenTwiceStaysVisible(t *testing.T) {
 		t.Errorf("the shortcut letter is %+v, want %+v", got, hot)
 	}
 }
+
+// A control over a colored panel is its placeholder, on the panel.
+func TestAControlOnAPanelKeepsTheGround(t *testing.T) {
+	b := NewBuffer(4, 1)
+	panel := RGB(1, 2, 3)
+	b.Set(1, 0, ' ', Style{Bg: panel})
+	b.Set(1, 0, '\x1b', Style{Fg: RGB(9, 9, 9)})
+	if c := b.At(1, 0); c.Rune != '␛' || c.Style.Bg != panel {
+		t.Errorf("the cell is %q on %+v", c.Rune, c.Style.Bg)
+	}
+}
