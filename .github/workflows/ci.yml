@@ -364,7 +364,7 @@ jobs:
     needs: discover
     name: ${{ matrix.mode }} (${{ matrix.count }} modules)
     # Still one leg per tier, not one per module: hosted runners are free
-    # here but capped per account (20 jobs at a time on the Free plan),
+    # here but capped per account, at a number that depends on the plan,
     # and several PRs are usually open at once.
     runs-on: ubuntu-latest
     strategy:
@@ -457,22 +457,19 @@ jobs:
           cache: false
 
       # Checks every module THIS LEG will build, not just the root one.
-      # A root-only check reads as sufficient and is not: the loop below
-      # `cd`s into each module in the tier, and a nested module is free to
-      # declare a stricter `go` directive than root. Today every go.mod and
-      # go.work in the tree pins the same version, so the two are
-      # indistinguishable — which is exactly why the weaker one would sit
-      # here unnoticed until the day they diverge, and then report
-      # "compatible" while a module several tiers away fails with the
-      # toolchain error this step exists to pre-empt.
-      - name: Check the image's Go satisfies every module in this leg
+      # setup-go is meant to install the Go that go.work names, and `go`
+      # itself refuses a workspace with a module that asks for more. So this
+      # checks that setup-go did its job, before a tier fails halfway with a
+      # toolchain error. Every module rather than the root, because one below
+      # root may ask for more than root does.
+      - name: Check the installed Go satisfies every module in this leg
         env:
           MODE: ${{ matrix.mode }}
           MODULES: ${{ matrix.modules }}
         run: |
           set -u
           have=$(go env GOVERSION)          # e.g. go1.26.6
-          echo "image toolchain: $have"
+          echo "installed Go: $have"
 
           # Same deliberate unquoted expansion + `set -f` pairing as the
           # build step below; see the comment there.
@@ -643,11 +640,11 @@ jobs:
       # `go` directive of the two, so a root-only check here would report
       # "compatible" and then fail in the buf build with the toolchain
       # error this step exists to pre-empt.
-      - name: Check the image's Go satisfies both modules
+      - name: Check the installed Go satisfies both modules
         run: |
           set -u
           have=$(go env GOVERSION)          # e.g. go1.26.6
-          echo "image toolchain: $have"
+          echo "installed Go: $have"
 
           bad=0
           for m in . tools; do
@@ -804,12 +801,12 @@ jobs:
       # this file still named.
 
       # `--break-system-packages` is load-bearing: the runner image's
-      # Python is Debian-managed, so pip refuses to touch
+      # Python is Ubuntu's own, so pip refuses to touch
       # the system environment and exits 1 with PEP 668's
       # "externally-managed-environment". Nothing is actually broken by
-      # overriding it — the container is destroyed at the end of the job,
-      # so there is no system Python here to protect, which is exactly the
-      # case the flag exists for.
+      # overriding it — the hosted VM is discarded after the job, so there is
+      # no system Python here to protect, which is exactly the case the flag
+      # exists for.
       - name: Python client smoke
         run: |
           python3 -m pip install --break-system-packages ./clients/python

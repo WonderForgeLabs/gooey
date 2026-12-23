@@ -377,20 +377,20 @@ func writeModule(t *testing.T, root, name, goDirective string) {
 // TestCIToolchainCheckFailsOnlyTheTooNewModule pins the step that checks the
 // runner's Go against every module in a leg.
 //
-// actions/setup-go installs what go.work names, and nothing stops a nested
-// module from declaring a newer Go than that. This step is the only thing
-// that names such a module — and it is order-sensitive in a way that reads
-// fine either way round: `sort -V -C` over (want, have) accepts
-// an image at least as new, and the same two lines swapped accepts an image
-// at most as new. Both are one line of shell, both look plausible, and the
+// actions/setup-go is meant to install the Go that go.work names, and this
+// step checks that it did. It is not there to catch a nested module that asks
+// for a newer Go than go.work: `go` refuses that workspace by itself. It is
+// order-sensitive in a way that reads fine either way round: `sort -V -C`
+// over (want, have) accepts a Go at least as new, and the same two lines
+// swapped accepts one at most as new. Both are one line of shell, both look plausible, and the
 // wrong one passes every run on a tree where the two versions are equal —
 // which is every module in this repo today.
 //
-// So it is checked by running it against a module the image CANNOT build
+// So it is checked by running it against a module the Go here CANNOT build
 // and one it can, which is the only way the direction becomes observable.
 func TestCIToolchainCheckFailsOnlyTheTooNewModule(t *testing.T) {
 	script := runBlockOf(t, readFileString(t, ciWorkflow),
-		"Check the image's Go satisfies every module in this leg")
+		"Check the installed Go satisfies every module in this leg")
 
 	root := t.TempDir()
 	// Deliberately far below and far above any toolchain that could be
@@ -541,7 +541,7 @@ func TestCIRootIsNamedWhereverAModuleIsNamed(t *testing.T) {
 	// nothing holding them equal is how markup.go's tier census went stale
 	// three separate ways; this is the cheap version of not repeating it.
 	steps := []string{
-		"Check the image's Go satisfies every module in this leg",
+		"Check the installed Go satisfies every module in this leg",
 		"Vet and test every ${{ matrix.mode }} module",
 	}
 	for _, step := range steps {

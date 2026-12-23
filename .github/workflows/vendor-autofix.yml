@@ -86,9 +86,14 @@ jobs:
     if: >-
       github.actor == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository
-    # default, not small: small is a 2Gi tier with no room for a build
-    # toolchain, and this runs Go over the whole tree.
-    runs-on: forge-runners-default-vsphere
+    # GitHub-hosted, like vendor-freshness.yml, so that both take their Go from
+    # go.work. On a pool image with another Go, this job could commit a vendor/
+    # that the guard rejects. Raised in review of #698.
+    runs-on: ubuntu-latest
+    env:
+      # On the whole job, so setup-go's own `go` calls obey it too: see the
+      # header for what a `toolchain` line in the PR would do without it.
+      GOTOOLCHAIN: local
     steps:
       # SHA, not ref: github.event.pull_request.head.ref is attacker-shaped
       # input in the general case, and a SHA is a hex string that cannot be
@@ -109,6 +114,13 @@ jobs:
           fetch-depth: 1
           lfs: true
 
+      # The same Go as vendor-freshness.yml, from the same file. This reads a
+      # version number from the PR's go.work and runs nothing from it.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: false
+
       # NEEDS EGRESS, which is worth knowing because the rest of this repo's
       # Go story is built on not needing it. vendor/ makes BUILDS network-free;
       # it does not make REBUILDING vendor/ network-free. Verified against
@@ -119,21 +131,10 @@ jobs:
       # the proxy this fails rather than silently vendoring the old version,
       # which is the right failure and the same class of outage as #448.
       - name: Regenerate the vendor directory
-        env:
-          GOTOOLCHAIN: local
         run: |
-          # WHICH Go produced these bytes is part of the answer, not trivia.
-          # This pool ships its own Go and exports GOROOT, so
-          # actions/setup-go breaks here rather than helps. The version is
-          # unpinned, and GOTOOLCHAIN=local removes the
-          # download that would otherwise paper over a drifted image.
-          #
-          # Two things then need this line. A toolchain-drift failure dies
-          # inside `go work vendor` with a message that never says what the
-          # image shipped; and vendor/modules.txt's format has changed across
-          # Go releases, so an image upgrade is a plausible cause of a red
-          # guard on a tree nobody touched. Without this the reader has
-          # nothing to suspect it with. Raised in review of #452.
+          # WHICH Go produced these bytes is part of the answer, not trivia:
+          # vendor/modules.txt's format has changed across Go releases.
+          # Raised in review of #452.
           go env GOVERSION
           go work vendor
 
