@@ -181,7 +181,7 @@ jobs:
           done
 
       # Whether the `rust` job runs. A cold build of wasmtime and cranelift
-      # takes a 4Gi runner for up to its whole timeout, so a pull request
+      # takes a runner for up to its whole timeout, so a pull request
       # runs it only when it changes a file under hosts/rust, hosts/player,
       # hosts/wit or vendor/, a Go file, a go.mod or go.sum, go.work or
       # go.work.sum, or this file. The Go paths are there because the job
@@ -878,15 +878,14 @@ jobs:
   # The player comes first: the `gooey` crate embeds hosts/player's
   # player.wasm (GOOEY_PLAYER_WASM), and its build.rs fails without it, so
   # even clippy needs it. The same variable switches on the gooey-host tests
-  # that run a document in the player. The player builds with the runner
-  # image's own Go (go1.27.5 in the `test` job's `image toolchain` line,
-  # 2026-12-20; hosts/player needs 1.27.1 or later) and with componentize-go,
+  # that run a document in the player. The player builds with the
+  # Go that go.work names (hosts/player needs 1.27.1 or later) and with
+  # componentize-go,
   # which is downloaded as a release asset pinned by sha256: `go install`
   # would fetch its binary unpinned at run time.
   rust:
-    # Compiles wasmtime and cranelift: the 4Gi default tier, as the module
-    # legs use, not small's 2Gi.
-    runs-on: forge-runners-default-vsphere
+    # GitHub-hosted for the reason given at the first job.
+    runs-on: ubuntu-latest
     # 45, not 30: the job also builds the player (Go, then componentize-go)
     # before the Rust steps, which are the 30 minutes the budget was set for.
     timeout-minutes: 45
@@ -900,6 +899,12 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: true
+
+      # The Go that go.work names, as in the `test` job.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: false
 
       # A tool the image lacks fails here, by name, not in a later step.
       - name: Check the tools this job uses
@@ -1010,8 +1015,7 @@ jobs:
   # cargo-zigbuild are pinned; Zig's tarball by sha256.
   gooey-binaries:
     needs: rust
-    # The same tier as `rust`: it compiles the same wasmtime.
-    runs-on: forge-runners-default-vsphere
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
       ZIG_VERSION: 0.17.1
