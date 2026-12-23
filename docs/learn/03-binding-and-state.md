@@ -75,18 +75,19 @@ ctx := &markup.Context{
 
 Three rules govern what a text binding accepts:
 
-- Each `{{.Path}}` must resolve to a `*prop.Property[string]` (live) or a
-  plain `string` (spliced in once). Anything else is a load-time error
-  naming the type it found.
+- Each `{{.Path}}` must resolve to a `*prop.Property[T]` (live) or a
+  plain value (spliced in once), where `T` is `string`, `int`, `int64`,
+  `float64`, `bool`, `time.Duration` or `render.Color`. Anything else is a
+  load-time error naming the type it found.
 - Content can mix literals and bindings: `<Text>lines: {{.Count}} ({{.State}})</Text>`
   becomes a single computed string over its parts.
 - The same applies to text-valued attributes — `Border Title`,
   `Button Content`.
 
-Note what this means for an `int` property: markup binds text, so you
-convert in a computed rather than in the markup. There are no value
-converters and no format strings in the binding DSL. `label` above *is*
-the converter.
+An `int` property binds directly and prints in its canonical form. There
+are no value converters and no format strings in the binding DSL, so any
+custom format (two decimals, say) is a computed's job. `label` above is
+such a computed.
 
 > **Bindings are handles, not values.** Resolution happens once, when the
 > file loads. The built `Text` component holds the property handle itself,
@@ -190,8 +191,9 @@ what makes that property a repaint trigger. Tutorial 6 builds on this.
 - Sources hold values; `Set` marks dirty and computes nothing.
 - Computeds record their dependencies **by evaluating**, so conditional
   reads subscribe only to the branch actually taken.
-- Text bindings need `*prop.Property[string]` or `string`; converting
-  from other types is a computed's job, not the markup's.
+- Text bindings accept string, int, int64, float64, bool, `time.Duration`
+  and `render.Color` (handle or plain value); custom formatting is a
+  computed's job, not the markup's.
 - Bindings resolve to handles once at load time.
 - Whether `Get` subscribes is decided by the call site — that single rule
   explains commands, computeds, and component painting all at once.

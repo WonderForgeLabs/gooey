@@ -282,9 +282,9 @@ type Style struct {
 
 Any element that draws styled text or chrome accepts `Style` — on a
 `Text` it styles the runes, on a `Border` it colors the frame and title.
-An unknown name is not an error; it resolves to the zero style, which is
-the terminal default. That is worth knowing when a style silently fails
-to appear: check the spelling against the map.
+An empty `Style` is the zero style, which is the terminal default. An
+unknown name is a load error (`no style named "x" is registered`), so a
+misspelled name fails the load instead of silently not appearing.
 
 ### Background is a container attribute, not a style
 
