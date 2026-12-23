@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"sort"
+	"strconv"
 )
 
 // Sixel encodes via the DEC sixel protocol (DCS q ... ST).
@@ -90,7 +91,16 @@ func (Sixel) Encode(out *[]byte, img image.Image, cols, rows, cellW, cellH int) 
 	if pxW <= 0 || pxH <= 0 {
 		return fmt.Errorf("graphics: sixel: empty target %dx%d (cell size unknown?)", pxW, pxH)
 	}
-	rgba := Scale(img, pxW, pxH)
+	// A picture already at the target size is read as it is. A pixel-mode
+	// UI draws each region at its placement's exact pixel size, so this is
+	// the common case, and Scale would resample the image onto itself: a
+	// full bilinear pass and a full copy that change nothing
+	// (TestScaleIsExactAtOneToOne). The general path below still handles
+	// every other image type and size.
+	rgba, ok := img.(*image.RGBA)
+	if !ok || rgba.Rect.Dx() != pxW || rgba.Rect.Dy() != pxH {
+		rgba = Scale(img, pxW, pxH)
+	}
 
 	// One pass to the protocol's own color space, counting as it goes.
 	// key is the 0..100 triple packed; counts feeds the median cut's
@@ -107,13 +117,41 @@ func (Sixel) Encode(out *[]byte, img image.Image, cols, rows, cellW, cellH int) 
 	// not a solid rectangle therefore painted a black box: line-art
 	// chrome, an icon with a cut-out, a frame meant to surround content.
 	// That is why pixel chrome had to be a filled strip before this.
+	//
+	// The pixels are read straight from Pix, and each RUN of identical
+	// pixels is converted and counted once. Interface chrome is long runs
+	// of a few colours, so this turns a per-pixel At() call, colour
+	// conversion and map write into one per run; the per-pixel versions
+	// were most of the encode. The result is the same stream
+	// (TestEncodeMatchesThePlainEncoder).
 	keys := make([]int32, pxW*pxH)
 	opaque := make([]bool, pxW*pxH)
 	counts := map[int32]int{}
+	var (
+		prevPx   uint32 // the last pixel's packed RGBA bytes
+		prevKey  int32  // its sixel colour, when kept
+		prevKept bool   // whether it was kept (alpha at least half)
+		havePrev bool
+		runKey   int32 // the colour whose run is being counted
+		run      int   // how many pixels that run has so far
+	)
 	for y := 0; y < pxH; y++ {
+		row := rgba.Pix[y*rgba.Stride : y*rgba.Stride+pxW*4]
 		for x := 0; x < pxW; x++ {
-			r, g, b, a := rgba.At(x, y).RGBA()
+			p := row[x*4 : x*4+4 : x*4+4]
+			px := uint32(p[0]) | uint32(p[1])<<8 | uint32(p[2])<<16 | uint32(p[3])<<24
 			i := y*pxW + x
+			if havePrev && px == prevPx {
+				if prevKept {
+					opaque[i] = true
+					keys[i] = prevKey
+					run++
+				}
+				continue
+			}
+			havePrev, prevPx, prevKept = true, px, false
+			// The same 16-bit premultiplied values color.RGBA.RGBA returns.
+			r, g, b, a := uint32(p[0])*0x101, uint32(p[1])*0x101, uint32(p[2])*0x101, uint32(p[3])*0x101
 			// Half alpha is the threshold, and a threshold is the honest
 			// choice rather than a limitation to apologise for: the format
 			// has two states per pixel, so a partially transparent edge
@@ -142,9 +180,20 @@ func (Sixel) Encode(out *[]byte, img image.Image, cols, rows, cellW, cellH int) 
 			// darkening 41.6 -> 96.8 out of 255. Un-premultiplying is
 			// what keeps the better filter from arriving with a halo.
 			k := packSixel(to100(unpremul(r, a)), to100(unpremul(g, a)), to100(unpremul(b, a)))
+			prevKept, prevKey = true, k
 			keys[i] = k
-			counts[k]++
+			if run > 0 && k == runKey {
+				run++
+				continue
+			}
+			if run > 0 {
+				counts[runKey] += run
+			}
+			runKey, run = k, 1
 		}
+	}
+	if run > 0 {
+		counts[runKey] += run
 	}
 	// A fully transparent image is not an error and must not emit a
 	// picture: with no registers there is nothing to declare and nothing
@@ -159,12 +208,17 @@ func (Sixel) Encode(out *[]byte, img image.Image, cols, rows, cellW, cellH int) 
 	// the palette builder returned. No nearest-color search anywhere —
 	// each distinct color was assigned when the palette was built.
 	//
-	// Transparent pixels keep no register. registersInBand and the band
-	// loop both consult opaque, so they contribute to nothing.
+	// Transparent pixels keep no register. The band loop consults opaque,
+	// so they contribute to nothing.
 	idx := make([]uint8, len(keys))
+	var lastK int32 = -1
+	var lastReg uint8
 	for i, k := range keys {
 		if opaque[i] {
-			idx[i] = index[k]
+			if k != lastK {
+				lastK, lastReg = k, index[k]
+			}
+			idx[i] = lastReg
 		}
 	}
 
@@ -175,67 +229,55 @@ func (Sixel) Encode(out *[]byte, img image.Image, cols, rows, cellW, cellH int) 
 		buf = append(buf, fmt.Sprintf("#%d;2;%d;%d;%d", i, r, g, b)...)
 	}
 
-	// Bands of 6 vertical pixels, one pass per register per band.
+	// Bands of 6 vertical pixels, one row of sixels per register.
 	//
-	// Only the registers PRESENT in a band are walked. With an adaptive
-	// palette that matters more than it did: a 256-color palette over a
-	// mostly flat band would otherwise emit 256 empty passes per band.
-	line := make([]byte, pxW)
+	// Every register's row for a band is built in ONE pass over the
+	// band's pixels, each pixel setting its bit in its own register's row.
+	// This used to walk the whole band once per register present in it,
+	// so an anti-aliased edge with thirty colours read every pixel thirty
+	// times. Only the registers PRESENT in a band are emitted, in
+	// ascending order: the same image must produce the same bytes, or
+	// damage-tracked flushing sees a change where there is none.
+	lines := make([][]byte, len(palette))
+	used := make([]bool, len(palette))
 	for y0 := 0; y0 < pxH; y0 += 6 {
-		first := true
-		for _, reg := range registersInBand(idx, opaque, pxW, pxH, y0, len(palette)) {
-			any := false
+		for dy := 0; dy < 6 && y0+dy < pxH; dy++ {
+			row := (y0 + dy) * pxW
 			for x := 0; x < pxW; x++ {
-				var bits byte
-				for dy := 0; dy < 6 && y0+dy < pxH; dy++ {
-					if i := (y0+dy)*pxW + x; opaque[i] && idx[i] == reg {
-						bits |= 1 << dy
-					}
+				i := row + x
+				if !opaque[i] {
+					continue
 				}
-				line[x] = bits
-				if bits != 0 {
-					any = true
+				reg := idx[i]
+				l := lines[reg]
+				if l == nil {
+					l = make([]byte, pxW)
+					lines[reg] = l
 				}
+				used[reg] = true
+				l[x] |= 1 << dy
 			}
-			if !any {
+		}
+		first := true
+		for reg, l := range lines {
+			if !used[reg] {
 				continue
 			}
 			if !first {
 				buf = append(buf, '$') // carriage return within band
 			}
 			first = false
-			buf = append(buf, fmt.Sprintf("#%d", reg)...)
-			buf = appendRLE(buf, line)
+			buf = append(buf, '#')
+			buf = strconv.AppendInt(buf, int64(reg), 10)
+			buf = appendRLE(buf, l)
+			clear(l)
+			used[reg] = false
 		}
 		buf = append(buf, '-') // next band
 	}
 	buf = append(buf, "\x1b\\"...)
 	*out = buf
 	return nil
-}
-
-// registersInBand returns the registers this band actually uses, in
-// ascending order. Determinism matters: the same image must produce the
-// same bytes, or damage-tracked flushing sees a change where there is
-// none. (Map iteration order is why the previous version could emit a
-// different byte stream for an identical picture.)
-func registersInBand(idx []uint8, opaque []bool, pxW, pxH, y0, n int) []uint8 {
-	seen := make([]bool, n)
-	for dy := 0; dy < 6 && y0+dy < pxH; dy++ {
-		row := (y0 + dy) * pxW
-		for x := 0; x < pxW; x++ {
-			if opaque[row+x] {
-				seen[idx[row+x]] = true
-			}
-		}
-	}
-	out := make([]uint8, 0, n)
-	for i, ok := range seen {
-		if ok {
-			out = append(out, uint8(i))
-		}
-	}
-	return out
 }
 
 // unpremul recovers an 8-bit channel from the alpha-premultiplied 16-bit
@@ -433,7 +475,9 @@ func appendRLE(buf []byte, line []byte) []byte {
 		}
 		n, ch := j-i, byte(0x3F+line[i])
 		if n > 3 {
-			buf = append(buf, fmt.Sprintf("!%d%c", n, ch)...)
+			buf = append(buf, '!')
+			buf = strconv.AppendInt(buf, int64(n), 10)
+			buf = append(buf, ch)
 		} else {
 			for k := 0; k < n; k++ {
 				buf = append(buf, ch)

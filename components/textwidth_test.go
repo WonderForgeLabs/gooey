@@ -1,10 +1,12 @@
 package components
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/prop"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // Measure has to report DISPLAY COLUMNS, because that is the unit layout
@@ -54,5 +56,43 @@ func TestTextMeasuresTheWidestLineInColumns(t *testing.T) {
 	}
 	if got.H != 2 {
 		t.Errorf("Measure().H = %d, want 2", got.H)
+	}
+}
+
+// A Text shows a file or a command's output: git diff in apps/gitui's
+// DiffView, a file read through fs:Read in the howto-handlers example.
+// Both hold TABs, and a CRLF file holds a CR at the end of every line.
+// The cell plane draws a control as its placeholder (render/controls.go),
+// so a Text expands each TAB to its next 8-column stop and drops each CR
+// first, in Measure and Render alike, or a diff shows ␉ for its indents
+// and a CRLF file ends every line in ␍.
+func TestTextExpandsTabsAndDropsCR(t *testing.T) {
+	const content = "\tfunc main() {\r\n+\tx := 1\r\nab\tc"
+	want := []string{
+		"        func main() {",
+		"+       x := 1",
+		"ab      c",
+	}
+	txt := &Text{Content: prop.NewSource(content)}
+	got := txt.Measure(gooey.Size{W: 100, H: 10})
+	if got.W != len(want[0]) || got.H != len(want) {
+		t.Errorf("Measure(%q) = %dx%d, want %dx%d: a TAB is the columns to its "+
+			"stop and a CR is no column", content, got.W, got.H, len(want[0]), len(want))
+	}
+
+	buf := render.NewBuffer(30, 4)
+	txt.Arrange(gooey.Rect{W: 30, H: 4})
+	txt.Render(&gooey.Frame{Cells: buf})
+	for y, line := range want {
+		if row := strings.TrimRight(render.RowText(buf, y), " "); row != line {
+			t.Errorf("row %d = %q, want %q", y, row, line)
+		}
+	}
+	for y := 0; y < buf.H; y++ {
+		for x := 0; x < buf.W; x++ {
+			if r := buf.At(x, y).Rune; r >= 0x2400 && r <= 0x2421 {
+				t.Errorf("cell (%d,%d) holds the control picture %q", x, y, r)
+			}
+		}
 	}
 }
