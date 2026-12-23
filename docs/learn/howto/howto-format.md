@@ -29,7 +29,7 @@ the ordinary damage guarantee, nothing formatter-specific.
 | `format.Bytes(p)` | integer property | IEC sizes: "512 B", "1.5 KiB", "79 MiB" |
 | `format.BytesSI(p)` | integer property | SI sizes: "1.5 kB", "83 MB" |
 | `format.Count(p)` | integer property | compact counts: "999", "12.3k", "1.2M" |
-| `format.Percent(p, digits)` | float64 **fraction** | "42.3%" — same 0..1 convention as `\| progress` |
+| `format.Percent(p, digits)` | float64 **fraction** | "42.3%" — 0..1, so 0.423 gives "42.3%" |
 | `format.DurationShort(p)` | duration property | "320ms", "45s", "1m30s", "1h32m", "3d4h" |
 | `format.RelTime(p, clock)` | time property | "just now", "3 minutes ago", "in 2 hours" |
 

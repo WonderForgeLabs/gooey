@@ -4,8 +4,13 @@ Design record, 2026-08-10. Covers scoped resource dictionaries (#95),
 markup styles with setters (#56), selector matching with state
 pseudo-classes (#57), and the demo migration (#58); sketches — without
 committing — the hooks control templates (#94) will need. The issues
-below implement this record without re-deciding anything. Landed in
-[PR #135](https://github.com/WonderForgeLabs/gooey/pull/135).
+below implement this record without re-deciding anything. The record and
+the resources stage (scoped resources, `<Style>`/`<Setter>`) landed in
+[PR #135](https://github.com/WonderForgeLabs/gooey/pull/135). Selector
+matching with state pseudo-classes
+([#57](https://github.com/WonderForgeLabs/gooey/issues/57)) and the demo
+migration ([#58](https://github.com/WonderForgeLabs/gooey/issues/58)) have
+not landed: Parts 3 and 5 are still proposals.
 
 ## The commitments
 

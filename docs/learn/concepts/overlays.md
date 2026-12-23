@@ -30,7 +30,7 @@ Both halves of that command are load-bearing, and this sentence used to
 be "grep for `OverlaysPage()`", which returns neither the stated three
 nor a superset a reader can reconcile. Without `func` it also matches
 `component.go`'s interface declaration; without the `_test.go` filter it
-matches nine test fixtures that implement the marker to exercise it. A
+also matches the test fixtures that implement the marker to exercise it. A
 check offered as reproducible has to reproduce.
 
 **A `MenuBar` is not one of them, and the distinction is the useful
@@ -201,13 +201,17 @@ stack: repaint something *under* an overlay and the overlay's cells are
 gone. So when a node paints, the Composer forces every **later** node
 whose bounds intersect the painted rect to repaint in the same frame —
 it was (or may have been) painted over, and it is above, so it goes down
-again on top. Two exemptions keep the damage counts tight: a chrome-only
+again on top. Exemptions keep the damage counts tight: a chrome-only
 container never forces its own descendants (its chrome never covers
 their cells — the same contract that lets containers skip pre-clearing),
 and a `Decorator` is never forced from below (it owns no cells to
-restore). The pass and both exemptions landed in
+restore). The pass and those two exemptions landed in
 [PR #88](https://github.com/WonderForgeLabs/gooey/pull/88)
-([#26](https://github.com/WonderForgeLabs/gooey/issues/26)).
+([#26](https://github.com/WonderForgeLabs/gooey/issues/26)). Two more
+apply today: a `CellPassthrough` host with no declared `Background` —
+`AdornmentLayer` is the shipped one — is neither forced nor restored
+under, and a node whose `Visibility` is not `Visible` is never forced. The current
+set is the condition in `Composer.Frame`.
 
 ## Dismissal is the reverse half
 
@@ -296,7 +300,7 @@ ghost.Show(mgr)
 ghost.Hide()
 ```
 
-**The interesting part is what a motion costs.** `term.EnableMouse` sets
+**The interesting part is what a motion costs.** `term.Screen.EnableMouse` sets
 `?1003h` any-motion tracking, so the terminal reports a motion event per
 cell the pointer crosses — for the whole life of the app, whether or not
 anything cares. If following the pointer meant repainting on every
