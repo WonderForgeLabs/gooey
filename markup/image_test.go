@@ -10,6 +10,7 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/imaging"
 	"github.com/WonderForgeLabs/gooey/prop"
@@ -171,5 +172,55 @@ func TestImageRefAttributeSetsRef(t *testing.T) {
 	}
 	if im.Ref == nil || im.Ref.Get() != "x.jpg" {
 		t.Fatalf("Ref = %v, want x.jpg", im.Ref)
+	}
+}
+
+// A served image is a blob reference, so Ref alone is enough: Src is
+// optional when Ref names the image, and the image paints nothing.
+func TestImageRefWithoutSrcLoads(t *testing.T) {
+	ctx := &Context{Values: map[string]any{}}
+	root, err := Build([]byte(`<Gooey><Image Name="pic" Ref="x.png" Cols="2" Rows="1"/></Gooey>`), ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	im, err := Find[*components.Image](ctx, "pic")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if im.Src != nil {
+		t.Errorf("Src = %v, want nil", im.Src)
+	}
+	if im.Ref == nil || im.Ref.Get() != "x.png" {
+		t.Fatalf("Ref = %v, want x.png", im.Ref)
+	}
+	sem := gooey.SemanticsOf(root)
+	if sem.Role != gooey.RoleImage {
+		t.Fatalf("root role = %q, want image", sem.Role)
+	}
+	if v, ok := sem.Value.(map[string]any); !ok || v["name"] != "x.png" || v["mediaType"] != "image/png" {
+		t.Fatalf("semantic value = %v, want {name x.png, mediaType image/png}", sem.Value)
+	}
+	// With no Src the image paints nothing: every cell stays blank.
+	f, _ := gooey.NewComposer(root, 4, 2).Frame()
+	for y := range 2 {
+		for x := range 4 {
+			if c := f.Cells.At(x, y); c.Rune != ' ' && c.Rune != 0 {
+				t.Errorf("cell (%d,%d) = %q, want blank", x, y, c.Rune)
+			}
+		}
+	}
+}
+
+// Without Src, Ref must name the image: an Image with neither, or with
+// an empty Ref, is still a load error.
+func TestImageNeedsSrcOrRef(t *testing.T) {
+	for name, src := range map[string]string{
+		"neither":   `<Gooey><Image Cols="4" Rows="2"/></Gooey>`,
+		"empty Ref": `<Gooey><Image Ref="" Cols="4" Rows="2"/></Gooey>`,
+	} {
+		_, err := Build([]byte(src), &Context{Values: map[string]any{}})
+		if err == nil || !strings.Contains(err.Error(), "needs Src or Ref") {
+			t.Errorf("%s: err = %v, want the Src-or-Ref load error", name, err)
+		}
 	}
 }

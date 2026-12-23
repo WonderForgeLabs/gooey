@@ -138,7 +138,7 @@ is the terminal's: light gray on near black, in either color scheme.
 | `name` | string | the element's `Name` in markup |
 | `role` | string | `gooey.SemanticsOf(c).Role`; `""` folds into its children |
 | `label` | string | semantics `Name` |
-| `value` | any | semantics `Value` (string, number, bool); present whenever the component reports one, `""`, `false` and `0` included; masked on a password field (below) |
+| `value` | any | semantics `Value` (string, number, bool); present whenever the component reports one, `""`, `false` and `0` included; absent for NaN and the infinities, which JSON cannot hold; masked on a password field (below) |
 | `states` | object | `disabled`, `checked`, `selected`, `busy` (bool), `invalid` (string) |
 | `hints` | object | semantics `Hints`; on a `choice`, also `spans` (below) |
 | `focused`, `hovered` | bool | the App's focus manager |

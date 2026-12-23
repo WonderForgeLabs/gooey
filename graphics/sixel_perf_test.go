@@ -133,7 +133,8 @@ func plainSixel(img image.Image, cols, rows, cellW, cellH int) []byte {
 // picture whose bounds do not start at the origin (read from Pix), a crop
 // whose Stride is wider than its row, runs of transparent and half-transparent pixels next to opaque runs of the
 // same RGB (the run cache), a cut-out, more colours than registers (the
-// median cut), and a size that still has to be scaled.
+// median cut), a size that still has to be scaled, and register rows
+// with blank margins of every length (the bounded rows).
 func TestEncodeMatchesThePlainEncoder(t *testing.T) {
 	const cols, rows, cw, ch = 6, 3, 10, 20
 	w, h := cols*cw, rows*ch
@@ -171,7 +172,21 @@ func TestEncodeMatchesThePlainEncoder(t *testing.T) {
 		}
 	}
 
+	// Three colours, each inking a span whose blank margins run from 0
+	// to 6 columns on either side and differ between the rows of a band,
+	// so a bounded register row starts and ends at every short and long
+	// margin, the ones written as "?" repeated and the ones written "!n?".
+	edges := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := y % 7; x < w-(y/6+y)%7; x++ {
+			edges.SetRGBA(x, y, []color.RGBA{
+				{0xe8, 0xa3, 0x3d, 0xff}, {0x1a, 0x1f, 0x26, 0xff}, {0x6c, 0x9c, 0xff, 0xff},
+			}[(x/9+y)%3])
+		}
+	}
+
 	for name, img := range map[string]image.Image{
+		"edges":  edges,
 		"chrome": chromePanel(w, h),
 		"offset": offset,
 		"crop":   cropped,

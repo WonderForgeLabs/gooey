@@ -3,6 +3,8 @@
 
 use std::io::Write;
 use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm::terminal;
 use wasmtime::Result;
@@ -62,27 +64,45 @@ fn restore_to(out: &mut impl Write) {
     let _ = terminal::disable_raw_mode();
 }
 
-/// On SIGTERM, SIGHUP or SIGINT, does what dropping a [`RawTerminal`]
+/// On SIGTERM, SIGHUP, SIGINT or SIGQUIT, does what dropping a [`RawTerminal`]
 /// does and exits with 128 plus the signal's number, the code a shell
 /// gives a process that a signal ended. Without it a signal ends the
 /// process with no drop run, and the terminal stays raw, on the alternate
-/// screen and in mouse mode. In raw mode ctrl+c is a key, so SIGINT comes
-/// from `kill`, or from ctrl+c while a child holds the terminal
-/// (`--allow-process`), which ends gooey too (#658). The wait is on a
-/// thread of its own, so a guest that never returns still ends. The guest
-/// keeps running until the exit, so the reset goes out only after
-/// [`take_terminal`] has taken the terminal from it: nothing it writes,
-/// on stdout or stderr, can follow the reset. The signal path prints
-/// nothing of its own.
+/// screen and in mouse mode. In raw mode ctrl+c and `ctrl+\` are keys, so
+/// SIGINT and SIGQUIT come from `kill`. While a child holds the terminal
+/// (`--allow-process`) those two do nothing here, as in `system(3)`: the
+/// terminal sends them to every process in the foreground, and they were
+/// meant for the child (#658). The wait is on a thread of its own, so a guest
+/// that never returns still ends. The guest keeps running until the
+/// exit, so the reset goes out only after [`take_terminal`] has taken the
+/// terminal from it: nothing it writes, on stdout or stderr, can follow
+/// the reset. The signal path prints nothing of its own.
 #[cfg(unix)]
 pub fn restore_on_signal() -> Result<()> {
-    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-    let mut signals =
-        signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT]).context("signals")?;
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    // Read when the signal arrives, not when the thread wakes: by then the
+    // child can have ended and given the terminal back. Registered before
+    // `Signals`, so it has run when the thread is told.
+    for signo in [SIGINT, SIGQUIT] {
+        // SAFETY: the action only touches atomics.
+        unsafe {
+            signal_hook::low_level::register(signo, || {
+                if !CHILD_HAS_TERMINAL.load(Ordering::SeqCst) {
+                    INTERRUPTED.store(true, Ordering::SeqCst);
+                }
+            })
+        }
+        .context("signals")?;
+    }
+    let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT, SIGQUIT])
+        .context("signals")?;
     std::thread::Builder::new()
         .name("gooey-signals".into())
         .spawn(move || {
-            if let Some(signo) = signals.forever().next() {
+            let ends = |&signo: &i32| {
+                !matches!(signo, SIGINT | SIGQUIT) || INTERRUPTED.load(Ordering::SeqCst)
+            };
+            if let Some(signo) = signals.forever().find(ends) {
                 match take_terminal() {
                     Some(mut tty) => restore_to(&mut tty),
                     None => restore(),
@@ -93,6 +113,15 @@ pub fn restore_on_signal() -> Result<()> {
         .context("starting the signal thread")?;
     Ok(())
 }
+
+/// A child has the terminal: between [`TerminalHandoff`]'s `before` and
+/// `after`.
+#[cfg(unix)]
+static CHILD_HAS_TERMINAL: AtomicBool = AtomicBool::new(false);
+
+/// A SIGINT or SIGQUIT arrived while no child had the terminal.
+#[cfg(unix)]
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 /// How long [`take_terminal`] waits for a write already under way through
 /// Rust's stdout or stderr to end.
@@ -428,6 +457,7 @@ struct TerminalHandoff {
 #[cfg(unix)]
 impl Handoff for TerminalHandoff {
     fn before(&self) {
+        CHILD_HAS_TERMINAL.store(true, Ordering::SeqCst);
         self.input.pause();
         let _ = terminal::disable_raw_mode();
     }
@@ -435,6 +465,7 @@ impl Handoff for TerminalHandoff {
     fn after(&self) {
         let _ = terminal::enable_raw_mode();
         self.input.resume();
+        CHILD_HAS_TERMINAL.store(false, Ordering::SeqCst);
     }
 }
 

@@ -143,8 +143,8 @@ in, protojson out — so it is likely the first to get one.
 
 Standalone-activity *invocation* (a client executing these directly, no
 workflow) needs SDK ≥ 1.41 and server ≥ 1.31. The pack pins
-`go.temporal.io/sdk v1.47.0` and takes its proto types from
-`go.temporal.io/api v1.63.5`.
+`go.temporal.io/sdk v1.51.0` and takes its proto types from
+`go.temporal.io/api v1.64.3`.
 
 `DescribeTaskQueue` itself is long-standing, but its **backlog statistics**
 (`report_stats`) and **queue config** (`report_config`) are newer server
