@@ -926,6 +926,14 @@ jobs:
   # 2026-12-20; hosts/player needs 1.27.1 or later) and with componentize-go,
   # which is downloaded as a release asset pinned by sha256: `go install`
   # would fetch its binary unpinned at run time.
+  #
+  # The `gui` feature (the Web engine: gooey-web, wry, WebKitGTK) is on by
+  # default, and it needs WebKitGTK's development files, which this runner
+  # image is not known to hold. So this job checks the workspace without it
+  # (`--exclude gooey-web --no-default-features`), and `gooey-linux` checks the
+  # whole workspace with it, inside a container that has them. This job also
+  # builds the Web engine's page (hosts/web/build.sh, `GOOEY_WEB_PAGE`) once,
+  # for every job that builds gooey with `gui`, and runs the page's tests.
   rust:
     # Compiles wasmtime and cranelift: the 4Gi default tier, as the module
     # legs use, not small's 2Gi.
@@ -940,14 +948,14 @@ jobs:
     needs: discover
     if: needs.discover.outputs.rust == 'true'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           lfs: true
 
       # A tool the image lacks fails here, by name, not in a later step.
       - name: Check the tools this job uses
         run: |
-          for t in curl tar sha256sum go git; do
+          for t in curl tar xz sha256sum go git; do
             command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 1; }
           done
 
@@ -1022,19 +1030,64 @@ jobs:
           go vet ./host $pkgs $packs
 
       # gooey-binaries embeds this very file, so it is built once.
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: player-wasm
           path: ${{ runner.temp }}/player/player.wasm
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gooey-packs
           path: |
             ${{ runner.temp }}/packs/str.wasm
             ${{ runner.temp }}/packs/sets.wasm
             ${{ runner.temp }}/packs/digests.txt
+          if-no-files-found: error
+
+      # The page is built with Node and pnpm at the versions below, not the
+      # runner image's own: the image's Node is not known to be 24 (hosts/web's
+      # build.sh needs it), and it holds no pnpm. Both are release assets
+      # pinned by sha256; pnpm's tarball holds the `pnpm` executable and its
+      # `dist/` folder, so the folder goes on PATH whole. build.sh installs
+      # hosts/web's dependencies with --frozen-lockfile, so the lockfile pins
+      # them. Node's version is the one `hosts/web` was written against; pnpm's
+      # is package.json's `packageManager`. `pnpm test` runs build.sh, which
+      # writes dist/page.html, and then the page's tests, as CLAUDE.md's
+      # Verify block does.
+      - name: Build and test the Web engine's page
+        working-directory: .
+        env:
+          NODE_VERSION: 24.22.3
+          NODE_SHA256: 4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
+          PNPM_VERSION: 12.6.0
+          PNPM_SHA256: 3f4c66f668d0e84219679982d095b30da68325e1fac9284e7f5dc1584bd3d13e
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/web-tools"
+          mkdir -p "$dir/node" "$dir/pnpm"
+          curl -fsSL -o "$dir/node.tar.xz" \
+            "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"
+          echo "$NODE_SHA256  $dir/node.tar.xz" | sha256sum -c -
+          tar -xJf "$dir/node.tar.xz" -C "$dir/node" --strip-components=1
+          curl -fsSL -o "$dir/pnpm.tar.gz" \
+            "https://github.com/pnpm/pnpm/releases/download/v${PNPM_VERSION}/pnpm-linux-x64.tar.gz"
+          echo "$PNPM_SHA256  $dir/pnpm.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/pnpm.tar.gz" -C "$dir/pnpm"
+          export PATH="$dir/node/bin:$dir/pnpm:$PATH"
+          node --version
+          pnpm --version
+          grep -q "\"packageManager\": \"pnpm@${PNPM_VERSION}\"" hosts/web/package.json
+          (cd hosts/web && pnpm test)
+          test -s hosts/web/dist/page.html
+          mkdir -p "$RUNNER_TEMP/web"
+          cp hosts/web/dist/page.html "$RUNNER_TEMP/web/page.html"
+
+      # gooey-linux, gooey-binaries and gooey-macos embed this very file.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: web-page
+          path: ${{ runner.temp }}/web/page.html
           if-no-files-found: error
 
       # One pin, rust-toolchain.toml's; the action takes it as an input.
@@ -1053,20 +1106,87 @@ jobs:
           toolchain: ${{ steps.toolchain.outputs.channel }}
           components: rustfmt, clippy
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: hosts/rust
 
       - name: Format
         run: cargo fmt --all --check
 
+      # Without `gui`, and without gooey-web, which needs WebKitGTK: see the
+      # comment above this job. `gooey-linux` covers both.
       - name: Clippy
-        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+        run: cargo clippy --workspace --exclude gooey-web --all-targets --no-default-features --locked -- -D warnings
 
       # Builds Go for wasip1 too (tests/go_wasip1.rs, tests/preopen.rs);
       # with CI set, a missing go fails them rather than skipping.
       - name: Test
-        run: cargo test --workspace --locked
+        run: cargo test --workspace --exclude gooey-web --no-default-features --locked
+
+  # The Linux desktop `gooey` (the Web engine on): the whole hosts/rust
+  # workspace checked with `gui` on (fmt, clippy, tests, then each gooey-web
+  # window test in its own process under Xvfb and a D-Bus session, which fails
+  # when no such test is listed), then built in release.
+  # It links WebKitGTK and GTK dynamically (runner design §3), so it is built
+  # where their development files are: a container, not the runner image,
+  # which `rust` and `gooey-binaries` do not assume holds them.
+  #
+  # Why `docker run` on this tier, and not `container:` or `apt-get install`:
+  # no step of the default tier uses Docker, and `apt-get` needs a root the
+  # steps are not known to have. The `image` job builds with Docker on the
+  # medium tier, so that is the one place this repo has shown it works. The
+  # base image and Go are pinned in .github/scripts/gooey-linux-image.sh
+  # (digest and sha256). The Debian packages are not: apt installs the
+  # newest in the image's Debian release, so a security update can change
+  # WebKitGTK between runs. That is a known gap, not a pin.
+  gooey-linux:
+    needs: rust
+    runs-on: forge-runners-medium-vsphere
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: player-wasm
+          path: ${{ runner.temp }}/player
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: web-page
+          path: ${{ runner.temp }}/web
+
+      - name: Build the image
+        run: .github/scripts/gooey-linux-image.sh gooey-linux-gui:ci
+
+      # Cargo's registry and the workspace's target dir, so a run does not
+      # compile wasmtime from nothing. The key holds the lockfile, the
+      # toolchain pin and the image script (which holds the base image's
+      # digest); a miss restores the newest entry for an older key. The
+      # target dir is several GB, against the repository's cache quota: a
+      # run that evicts other caches is a reason to cache the registry only.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            ${{ runner.temp }}/gooey-cargo-home
+            hosts/rust/target
+          key: gooey-linux-${{ hashFiles('hosts/rust/Cargo.lock', 'hosts/rust/rust-toolchain.toml', '.github/scripts/gooey-linux-image.sh') }}
+          restore-keys: gooey-linux-
+
+      - name: Check, test and build
+        env:
+          GOOEY_PLAYER_WASM: ${{ runner.temp }}/player/player.wasm
+          GOOEY_WEB_PAGE: ${{ runner.temp }}/web/page.html
+          GOOEY_CARGO_HOME: ${{ runner.temp }}/gooey-cargo-home
+        run: .github/scripts/gooey-linux-gui.sh gooey-linux-gui:ci
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gooey-linux-x64
+          path: hosts/rust/target/release/gooey
+          if-no-files-found: error
 
       # The tarball holds the oras binary and its LICENSE.
       - name: Install oras v1.5.0
@@ -1095,23 +1215,49 @@ jobs:
         run: hosts/registry/cross-check.sh
 
   # The standalone `gooey` binaries (hosts/rust/gooey): the host with the
-  # player embedded, one static executable per platform, cross-built on the
-  # Linux runner with Zig as the linker (cargo-zigbuild). Zig and
-  # cargo-zigbuild are pinned; Zig's tarball by sha256.
+  # player embedded, cross-built on the Linux runner. Two artifacts:
+  #
+  # - `gooey-linux-x64-console`: musl, no Web engine, one static executable.
+  #   Zig is the linker (cargo-zigbuild).
+  # - `gooey-windows-x64`: x86_64-pc-windows-msvc with the Web engine, a
+  #   static CRT, built by cargo-xwin. A standalone exe imports no
+  #   WebView2Loader.dll (the import check fails on it).
+  #
+  # cargo-xwin downloads Microsoft's CRT and Windows SDK (it needs the licence
+  # accepted: XWIN_ACCEPT_LICENSE=1 below; the owner chose MSVC through
+  # cargo-xwin, which means accepting it, 2026-12-21). It compiles the C of
+  # the dependencies (zstd-sys) with clang-cl, so clang is installed from
+  # LLVM's release tarball; lld-link and llvm-ar come from the Rust toolchain's
+  # `llvm-tools`. The Linux desktop build is `gooey-linux` above, and the macOS
+  # one is `gooey-macos` below.
+  #
+  # Zig, cargo-xwin, cargo-zigbuild and LLVM are pinned by version; Zig's and
+  # LLVM's tarballs also by sha256.
   gooey-binaries:
     needs: rust
     # The same tier as `rust`: it compiles the same wasmtime.
     runs-on: forge-runners-default-vsphere
-    timeout-minutes: 45
+    timeout-minutes: 60
     env:
       ZIG_VERSION: 0.17.1
       ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
       CARGO_ZIGBUILD_VERSION: 0.25.1
+      CARGO_XWIN_VERSION: 0.25.0
+      # What cargo-xwin downloads from Microsoft: Visual Studio 2022's channel,
+      # the C runtime (MSVC 14.44) and the Windows 11 SDK 10.0.26100, as in the
+      # manifest of 2026-12-21. The manifest itself (VisualStudio.vsman, which
+      # the channel at aka.ms/vs/17/release/channel points to) floats and is
+      # not hashed: a known gap. xwin checks each payload's sha256 against it.
+      XWIN_VERSION: "17"
+      XWIN_CRT_VERSION: 14.44.17.14
+      XWIN_SDK_VERSION: 10.0.26100
+      LLVM_VERSION: 18.1.8
+      LLVM_SHA256: 54ec30358afcc9fb8aa74307db3046f5187f9fb89fb37064cdde906e062ebf36
     defaults:
       run:
         working-directory: hosts/rust
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           lfs: true
 
@@ -1122,10 +1268,15 @@ jobs:
             command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 1; }
           done
 
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: player-wasm
           path: ${{ runner.temp }}/player
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: web-page
+          path: ${{ runner.temp }}/web
 
       - name: Read the pinned toolchain
         id: toolchain
@@ -1140,14 +1291,14 @@ jobs:
           toolchain: ${{ steps.toolchain.outputs.channel }}
 
       # In hosts/rust, so rustup adds them to the toolchain rust-toolchain.toml
-      # names. llvm-tools holds llvm-objdump.
+      # names. llvm-tools holds llvm-objdump, lld-link (rust-lld) and llvm-ar.
       - name: Add the targets and llvm-tools
         run: |
           set -euo pipefail
-          rustup target add x86_64-unknown-linux-musl x86_64-pc-windows-gnu
+          rustup target add x86_64-unknown-linux-musl x86_64-pc-windows-msvc
           rustup component add llvm-tools
 
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: hosts/rust
 
@@ -1162,57 +1313,195 @@ jobs:
           tar -xJf "$dir/zig.tar.xz" -C "$dir"
           echo "$dir/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
 
-      - name: Install cargo-zigbuild
-        run: cargo install --locked cargo-zigbuild --version "$CARGO_ZIGBUILD_VERSION"
+      # Only clang (and its builtin headers) of the tarball is kept: cargo-xwin
+      # links it as clang-cl.
+      - name: Install clang
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/llvm"
+          major="${LLVM_VERSION%%.*}"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/llvm.tar.xz" \
+            "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/clang+llvm-${LLVM_VERSION}-x86_64-linux-gnu-ubuntu-18.04.tar.xz"
+          echo "$LLVM_SHA256  $dir/llvm.tar.xz" | sha256sum -c -
+          tar -xJf "$dir/llvm.tar.xz" -C "$dir" --strip-components=1 --wildcards \
+            '*/bin/clang' "*/bin/clang-${major}" "*/lib/clang/${major}/include/*"
+          rm "$dir/llvm.tar.xz"
+          "$dir/bin/clang" --version
+          echo "$dir/bin" >> "$GITHUB_PATH"
 
-      # RUSTFLAGS only here: `cargo install` above passes no --target, so
-      # Cargo would apply it to proc-macros and build scripts too, and a
-      # static CRT cannot build a proc-macro on a -gnu host.
-      - name: Build for Linux and Windows
+      - name: Install cargo-zigbuild and cargo-xwin
+        run: |
+          set -euo pipefail
+          cargo install --locked cargo-zigbuild --version "$CARGO_ZIGBUILD_VERSION"
+          cargo install --locked cargo-xwin --version "$CARGO_XWIN_VERSION"
+
+      # RUSTFLAGS only per target: `cargo install` above passes no --target, and
+      # a build with no --target would apply a global RUSTFLAGS to proc-macros
+      # and build scripts too, and a static CRT cannot build a proc-macro on a
+      # -gnu host. The console build embeds no page: `--no-default-features`
+      # leaves `gui` off, so it needs no GOOEY_WEB_PAGE.
+      - name: Build the console gooey for Linux
         env:
-          RUSTFLAGS: -C target-feature=+crt-static
+          CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_RUSTFLAGS: -C target-feature=+crt-static
         run: |
           set -euo pipefail
           zig version
           export GOOEY_PLAYER_WASM="$RUNNER_TEMP/player/player.wasm"
-          cargo zigbuild --release --locked -p gooey --target x86_64-unknown-linux-musl
-          cargo zigbuild --release --locked -p gooey --target x86_64-pc-windows-gnu
+          cargo zigbuild --release --locked -p gooey --no-default-features \
+            --target x86_64-unknown-linux-musl
 
-      - name: Check the Linux binary is static
+      # cargo-xwin's download (the CRT and SDK, then splatted), keyed on the
+      # versions above and cargo-xwin's own.
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: ${{ runner.temp }}/xwin
+          key: xwin-${{ env.CARGO_XWIN_VERSION }}-${{ env.XWIN_VERSION }}-${{ env.XWIN_CRT_VERSION }}-${{ env.XWIN_SDK_VERSION }}
+
+      - name: Build gooey for Windows
+        env:
+          CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+          # Microsoft's licence for the CRT and Windows SDK cargo-xwin downloads.
+          XWIN_ACCEPT_LICENSE: "1"
+          XWIN_CACHE_DIR: ${{ runner.temp }}/xwin
+        run: |
+          set -euo pipefail
+          export GOOEY_PLAYER_WASM="$RUNNER_TEMP/player/player.wasm"
+          export GOOEY_WEB_PAGE="$RUNNER_TEMP/web/page.html"
+          cargo xwin build --release --locked -p gooey --target x86_64-pc-windows-msvc
+
+      - name: Check the console binary is static
         run: |
           set -euo pipefail
           out=$(file target/x86_64-unknown-linux-musl/release/gooey)
           echo "$out"
           case "$out" in
             *"statically linked"*|*"static-pie linked"*) ;;
-            *) echo "::error::the Linux gooey is not statically linked"; exit 1 ;;
+            *) echo "::error::the console gooey is not statically linked"; exit 1 ;;
           esac
 
       - name: Check the Windows binary imports only system DLLs
+        working-directory: .
         run: |
           set -euo pipefail
           sysroot=$(rustc --print sysroot)
           objdump=$(find "$sysroot" -name llvm-objdump -type f | head -n 1)
           test -n "$objdump"
-          "$objdump" -p target/x86_64-pc-windows-gnu/release/gooey.exe |
-            grep 'DLL Name' | tee "$RUNNER_TEMP/imports.txt"
-          test -s "$RUNNER_TEMP/imports.txt"
-          if grep -Ei 'libgcc|libwinpthread|libstdc\+\+' "$RUNNER_TEMP/imports.txt"; then
-            echo "::error::the Windows gooey imports a GCC runtime DLL"
-            exit 1
-          fi
+          .github/scripts/check-windows-imports.sh "$objdump" \
+            hosts/rust/target/x86_64-pc-windows-msvc/release/gooey.exe
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: gooey-linux-x64
+          name: gooey-linux-x64-console
           path: hosts/rust/target/x86_64-unknown-linux-musl/release/gooey
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gooey-windows-x64
-          path: hosts/rust/target/x86_64-pc-windows-gnu/release/gooey.exe
+          path: hosts/rust/target/x86_64-pc-windows-msvc/release/gooey.exe
           if-no-files-found: error
+
+  # The macOS `gooey` (the Web engine on), built natively. This is the one job
+  # on a GitHub-hosted runner: the self-hosted pools have no Mac, and the
+  # repository is public, so hosted minutes cost nothing. The runner executes
+  # this repository's code, as every job does; it holds no secret and the
+  # workflow's token is read-only. The binary links only system frameworks and
+  # libSystem, which every macOS has.
+  gooey-macos:
+    needs: rust
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: hosts/rust
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: player-wasm
+          path: ${{ runner.temp }}/player
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: web-page
+          path: ${{ runner.temp }}/web
+
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" | tee -a "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-10
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: hosts/rust
+
+      # The macOS-only code (registration, the app bundle) that no Linux job
+      # compiles.
+      - name: Clippy
+        run: |
+          set -euo pipefail
+          export GOOEY_PLAYER_WASM="$RUNNER_TEMP/player/player.wasm"
+          export GOOEY_WEB_PAGE="$RUNNER_TEMP/web/page.html"
+          cargo clippy -p gooey -p gooey-web --all-targets --locked -- -D warnings
+
+      - name: Build gooey for macOS
+        run: |
+          set -euo pipefail
+          rustc -vV | sed -n 's/^host: //p' | tee "$RUNNER_TEMP/host.txt"
+          test "$(cat "$RUNNER_TEMP/host.txt")" = aarch64-apple-darwin
+          export GOOEY_PLAYER_WASM="$RUNNER_TEMP/player/player.wasm"
+          export GOOEY_WEB_PAGE="$RUNNER_TEMP/web/page.html"
+          cargo build --release --locked -p gooey
+
+      - name: Check the macOS binary imports only system libraries
+        working-directory: .
+        run: .github/scripts/check-macos-imports.sh hosts/rust/target/release/gooey
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gooey-macos-arm64
+          path: hosts/rust/target/release/gooey
+          if-no-files-found: error
+
+  # The gate for the runner's builds. `rust`, `gooey-linux`, `gooey-binaries`
+  # and `gooey-macos` are not in `modules`' needs, and a job nothing needs
+  # blocks nothing: this job needs them all, runs even when one fails or is
+  # skipped, and fails unless each succeeded. A skipped build is a failure
+  # here, as in `modules`. The branch ruleset (outside this repository) must
+  # name this job, `gooey-runner`, as a required check; until it does a red
+  # build above does not block a merge.
+  gooey-runner:
+    needs: [rust, gooey-linux, gooey-binaries, gooey-macos]
+    if: always()
+    runs-on: forge-runners-small-vsphere
+    steps:
+      - name: Every build and check passed
+        env:
+          RUST_RESULT: ${{ needs.rust.result }}
+          LINUX_RESULT: ${{ needs.gooey-linux.result }}
+          BINARIES_RESULT: ${{ needs.gooey-binaries.result }}
+          MACOS_RESULT: ${{ needs.gooey-macos.result }}
+        run: |
+          echo "rust:           $RUST_RESULT"
+          echo "gooey-linux:    $LINUX_RESULT"
+          echo "gooey-binaries: $BINARIES_RESULT"
+          echo "gooey-macos:    $MACOS_RESULT"
+          [ "$RUST_RESULT" = success ] || { echo "::error::rust did not succeed"; exit 1; }
+          [ "$LINUX_RESULT" = success ] || { echo "::error::gooey-linux did not succeed"; exit 1; }
+          [ "$BINARIES_RESULT" = success ] || { echo "::error::gooey-binaries did not succeed"; exit 1; }
+          [ "$MACOS_RESULT" = success ] || { echo "::error::gooey-macos did not succeed"; exit 1; }
 
   image:
     # `modules`, not `test`: an empty matrix leaves `test` SKIPPED, and a
