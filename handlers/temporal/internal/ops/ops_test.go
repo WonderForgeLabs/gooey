@@ -169,7 +169,13 @@ func (s *starterClient) ExecuteActivity(ctx context.Context, opts client.StartAc
 	return &fakeHandle{id: opts.ID, result: out, err: err}, nil
 }
 
+// fakeHandle embeds client.ActivityHandle so it satisfies the interface
+// under every SDK version this module meets: v1.47.0 alone, and whatever
+// the workspace selects (v1.51.0 added Pause, Unpause, UpdateOptions and
+// RestoreOriginalOptions). Those methods are nil here and panic if a test
+// reaches one; the ones below are what the handler calls.
 type fakeHandle struct {
+	client.ActivityHandle
 	id     string
 	result string
 	err    error
