@@ -78,15 +78,26 @@ something to *paint*. It now gates only `Render`, which is where the
 Composer has always had it — every component gets a paint node there,
 and `paintable` is asked inside it.
 
+**Superseded in part by [#591](https://github.com/WonderForgeLabs/gooey/issues/591).**
+The hidden-container fill that this section added is gone from both
+paths. The fill erased any EARLIER sibling that the container
+overlapped, and forcing runs forward only, so nothing repainted that
+sibling. A hidden component, leaf or container, now writes no cells on
+either path. On the retained path, `Frame`'s visibility sweep erases
+the old rect on the frame the component turns Hidden, and
+`restoreUnder` repaints what was beneath it. A one-shot compose starts
+from a blank buffer, so it has no old chrome to erase.
+
 **A tree with no overlay keeps its ORDER**: one slice, nothing to sort,
 painted in the order it always was, asserted rather than assumed
 (`TestComposeStillPaintsAPlainTreeInDocumentOrder`), because ~19 test
 helpers ride on it and a change in their meaning would be silent. Its
 PICTURE is the weaker claim, and this section used to state the two as
-one: a hidden container now blanks its bounds and a cleared background
-now fills, on a tree with no overlay anywhere in it. Both are the
-Composer's long-standing answer arriving on this path at last, so a
-fixture that disagrees was asserting the divergence.
+one: a cleared background now fills, on a tree with no overlay anywhere
+in it. That is the Composer's long-standing answer arriving on this path
+at last, so a fixture that disagrees was asserting the divergence. (A
+hidden container also blanked its bounds here, until #591 removed that
+fill from both paths.)
 
 ## What is NOT changed
 
@@ -117,7 +128,7 @@ fixture that disagrees was asserting the divergence.
 | A lifted subtree comes up whole | `TestComposeKeepsALiftedSubtreeTogether` | drop the inherited-membership arm |
 | A plain tree keeps its order | `TestComposeStillPaintsAPlainTreeInDocumentOrder` | — (guards the ~19 helpers) |
 | **A cleared background still fills** | `TestBothPaintPathsFillAContainerWhoseBackgroundIsCleared` | drop the `else` beside `col.Set` |
-| **A hidden container blanks its bounds** | `TestBothPaintPathsBlankAHiddenContainersBounds` | gate collection on `paintable` again |
+| **A hidden container writes no cells; its visible child still paints** (#591) | `TestAHiddenContainerLeavesTheSiblingBeneathItOnScreen` | restore the hidden-container fill in `paintOne` |
 | The bucket pass survives a growing list | `TestTheBucketPassSurvivesGrowingItsBucketList` | pair `prev[i]` with `bs[i]` unconditionally |
 | Equal ranks keep document order | `TestBothPaintPathsAgreeOnRanks` (13 nodes, alternating) | — structural: the bucket pass appends in encounter order |
 | The rule is genuinely shared | *both* files' subtree tests | any mutation of `overlayOf` reddens both |
