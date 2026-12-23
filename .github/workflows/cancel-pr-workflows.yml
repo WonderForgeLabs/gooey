@@ -59,15 +59,23 @@ jobs:
           # branch (`main` into a release branch), and the lookup is by branch
           # name, so without this its push and tag runs would be cancelled too.
           #
+          # Only runs from this repo. The lookup is by branch NAME, and a fork's
+          # PR run is listed under the fork's branch name, so without this a
+          # fork PR whose branch happens to share the name loses its runs.
+          # `gh run list` can't show a run's repo, hence `gh api`.
+          #
           # The API filters on one status at a time. A temp file rather than
           # `< <(...)`, where `set -e` can't see a failed call and an API error
           # would read as "no active runs".
           runs="$(mktemp)"
           trap 'rm -f "$runs"' EXIT
           for status in requested waiting pending queued in_progress; do
-            gh run list --repo "$REPO" --branch "$BRANCH" --status "$status" \
-              --limit 200 --json databaseId,createdAt,workflowName,event \
-              --jq '.[] | select(.event | startswith("pull_request")) | "\(.databaseId)\t\(.createdAt)\t\(.workflowName)"' >>"$runs"
+            gh api --method GET --paginate "repos/$REPO/actions/runs" \
+              -f branch="$BRANCH" -f status="$status" -F per_page=100 \
+              --jq '.workflow_runs[]
+                | select(.event | startswith("pull_request"))
+                | select(.head_repository.full_name == env.REPO)
+                | "\(.id)\t\(.created_at)\t\(.name)"' >>"$runs"
           done
 
           sort -u "$runs" | while IFS=$'\t' read -r id created name; do
