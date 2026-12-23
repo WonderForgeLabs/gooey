@@ -1,0 +1,101 @@
+{
+  "node": {
+    "children": [
+      {
+        "id": "r/n:title",
+        "name": "Print finished",
+        "role": "text",
+        "states": {}
+      },
+      {
+        "id": "r/n:body",
+        "name": "The plate is ready to clear.",
+        "role": "text",
+        "states": {}
+      },
+      {
+        "id": "r/n:pic",
+        "role": "image",
+        "states": {},
+        "value": {
+          "anyJson": "eyJtZWRpYVR5cGUiOiJpbWFnZS9qcGVnIiwibmFtZSI6InBob3RvLmpwZyJ9"
+        }
+      },
+      {
+        "hints": {
+          "determinate": {
+            "boolValue": true
+          },
+          "max": {
+            "intValue": "100"
+          },
+          "min": {
+            "intValue": "0"
+          }
+        },
+        "id": "r/n:pct",
+        "role": "progress",
+        "states": {},
+        "value": {
+          "intValue": "65"
+        }
+      },
+      {
+        "children": [
+          {
+            "actions": [
+              {
+                "kind": "invoke",
+                "name": "Click"
+              }
+            ],
+            "id": "r/4/n:clear",
+            "name": "Clear plate",
+            "role": "button",
+            "states": {}
+          },
+          {
+            "actions": [
+              {
+                "kind": "invoke",
+                "name": "Click"
+              }
+            ],
+            "id": "r/4/n:later",
+            "name": "Later",
+            "role": "button",
+            "states": {}
+          }
+        ],
+        "hints": {
+          "axis": {
+            "stringValue": "horizontal"
+          },
+          "gap": {
+            "intValue": "0"
+          }
+        },
+        "id": "r/4",
+        "role": "stack",
+        "states": {}
+      }
+    ],
+    "hints": {
+      "axis": {
+        "stringValue": "vertical"
+      },
+      "gap": {
+        "intValue": "0"
+      }
+    },
+    "id": "r",
+    "role": "stack",
+    "states": {}
+  },
+  "revision": "1",
+  "surface": {
+    "id": "n1",
+    "kind": "notification",
+    "version": "1"
+  }
+}

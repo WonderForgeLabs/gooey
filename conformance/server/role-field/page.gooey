@@ -1,0 +1,5 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack>
+  <TextBox Name="who" Text="{{.Who}}"><Validate Required="true" MinLen="2" MaxLen="8" Pattern="^[a-z]+$"/></TextBox>
+  </VStack>
+</Gooey>

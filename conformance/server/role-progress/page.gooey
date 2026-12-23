@@ -1,0 +1,6 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack>
+    <ProgressBar Name="load" Value="{{.Load}}"/>
+    <Spinner Name="wait"/>
+  </VStack>
+</Gooey>

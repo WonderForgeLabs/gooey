@@ -30,8 +30,11 @@ import (
 //
 // Shape. A component with no role (gooey.RoleNone) is not a node of its
 // own: with one child it is folded, and the child's node takes its place
-// and its ID; with no child it is dropped; with several it is a RoleNone
-// grouping node, folded too when only one of its children makes a node.
+// and its ID; with no child it is dropped; with several it is a grouping
+// node, folded too when only one of its children makes a node. No node
+// has an empty role: a grouping node, and the root of a page whose root
+// makes no node (an empty or hidden root), is a "stack" with hints axis
+// "vertical" and gap 0.
 // Only RoleNone components and the container roles (stack, grid, group)
 // contribute their ChildComponents; any other role is a leaf, so a
 // component's terminal-only internals are never nodes. Attachments
@@ -57,7 +60,13 @@ func treeAndTargets(root gooey.Component, names map[gooey.Component]string) (*No
 	if n := w.node(root, "r"); n != nil {
 		return n, w.targets
 	}
-	return &Node{ID: "r"}, w.targets
+	return groupNode("r", nil), w.targets
+}
+
+// groupNode is the node of a grouping with no role of its own: a
+// vertical stack with no gap.
+func groupNode(id string, children []*Node) *Node {
+	return &Node{ID: id, Role: gooey.RoleStack, Hints: map[string]any{"axis": "vertical", "gap": 0}, Children: children}
 }
 
 type treeWalk struct {
@@ -110,7 +119,7 @@ func (w *treeWalk) build(c gooey.Component, id string) *Node {
 		case 1:
 			return nodes[0]
 		}
-		return &Node{ID: id, Children: nodes}
+		return groupNode(id, nodes)
 	}
 	n := &Node{ID: id, Role: s.Role, Name: s.Name, Value: encodable(s.Value), States: s.States,
 		Hints: copyHints(s.Hints), Style: s.Style, Actions: w.actions(c)}

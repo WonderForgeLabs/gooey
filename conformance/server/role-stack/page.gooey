@@ -1,0 +1,6 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack Gap="1">
+    <Text Name="title">{{.Title}}</Text>
+    <HStack Gap="2"><Text>left</Text><Text>right</Text></HStack>
+  </VStack>
+</Gooey>

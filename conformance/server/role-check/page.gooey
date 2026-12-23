@@ -1,0 +1,6 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack>
+    <Checkbox Name="agree" Label="I agree" Checked="{{.Agree}}"/>
+    <Toggle Name="wifi" Label="Wi-Fi" Checked="{{.Wifi}}"/>
+  </VStack>
+</Gooey>

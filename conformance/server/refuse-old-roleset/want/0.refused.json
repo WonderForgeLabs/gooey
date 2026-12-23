@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "INVALID_ARGUMENT",
+    "message": "serve: client \"conformance\" draws role set v0; this server needs role set v1"
+  }
+}

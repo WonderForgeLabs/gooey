@@ -1,0 +1,7 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack>
+  <ItemsView Name="rows" Items="{{.Rows}}" Key="ID" Selected="{{.Row}}">
+    <ItemsView.ItemTemplate><Text>{{.Label}}</Text></ItemsView.ItemTemplate>
+  </ItemsView>
+  </VStack>
+</Gooey>

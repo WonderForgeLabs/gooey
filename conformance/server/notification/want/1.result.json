@@ -1,0 +1,15 @@
+{
+  "commands": [
+    {
+      "args": [
+        "plate"
+      ],
+      "name": "clear"
+    }
+  ],
+  "diff": {
+    "fromRevision": "1",
+    "surfaceId": "n1",
+    "toRevision": "1"
+  }
+}
