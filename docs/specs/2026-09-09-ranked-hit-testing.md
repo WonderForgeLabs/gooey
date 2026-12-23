@@ -112,6 +112,13 @@ plane. Tracked as
 [#481](https://github.com/WonderForgeLabs/gooey/issues/481), which
 carries the options.
 
+> **Since 2026-12-21 this cost is gone for toasts.** A `Toast` now
+> declares `gooey.PointerSparse`: its inert area passes the press and the
+> hover to what it covers, and only the components inside it that take
+> the pointer are hit. The record above stays as written, because it is
+> the reason for the change; see
+> [the actionable-toasts spec](2026-12-21-actionable-toasts.md).
+
 **"Swallows the press" is half of it.** `DispatchMouse` walks the tree
 **once** and derives both targets from that one answer — `hit` through
 `frozenHostFor(under, AllowPointer)`, `hov` through

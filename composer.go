@@ -51,15 +51,16 @@ import (
 // repaints: when a node paints, every LATER node whose bounds intersect
 // the painted rect is forced to repaint in the same frame — it was (or may
 // have been) painted over, and it is above, so it must go down again on
-// top. Two exemptions keep the damage counts tight: a chrome-only
+// top. Three exemptions keep the damage counts tight: a chrome-only
 // container never forces its own descendants (its chrome never covers
 // their cells — that contract is why containers may skip pre-clearing),
+// a hidden node writes no cells and so forces nothing (#508, #591),
 // and cell-less overlays are never forced from below. A Decorator is
 // re-applied after an underlying repaint; a CellPassthrough is not — and
 // "cell-less" is asked of the instance, since a container carrying a
 // declared Background is filled by the framework and owns its bounds.
-// This is what makes container backgrounds, hidden containers, and
-// overlapping Canvas children all repaint correctly.
+// This is what makes container backgrounds and overlapping Canvas
+// children repaint correctly.
 //
 // The forward pass has a reverse half, restoreUnder: when a rect LEAVES
 // the screen (a component turned non-visible, departed in a re-sync, or
@@ -708,7 +709,17 @@ func (c *Composer) build(w Component, prev map[Component]*paintNode, parent *pai
 	n.node = prop.NewComputed(func() int {
 		n.rev.Get()
 		n.covered = false
-		if b, ok := w.(Bounded); ok {
+		// A HIDDEN node writes no cells: no pre-clear, no fill, no
+		// Render, and it stays uncovered, so it forces nothing above it.
+		// A clear here would write blanks LAST over any EARLIER sibling
+		// it overlaps, and forcing runs forward only, so nothing could
+		// repaint that sibling — #508 for a leaf, #591 for a container.
+		// The node's old cells leave the screen through Frame's
+		// visibility sweep on the frame it turns Hidden: the sweep
+		// clears the old rect, and restoreUnder repaints every paintable
+		// node that intersects it — the earlier siblings, and a hidden
+		// container's still-visible children.
+		if b, ok := w.(Bounded); ok && paintable(w) {
 			r := b.Bounds()
 			if !isContainer(w) {
 				// Leaves pre-clear to the nearest ancestor's background,
@@ -718,26 +729,6 @@ func (c *Composer) build(w Component, prev map[Component]*paintNode, parent *pai
 				// node, so the ancestor's Background property becomes a
 				// dependency: recoloring a panel repaints every leaf
 				// that clears against it, automatically.
-				//
-				// A HIDDEN leaf pre-clears nothing (#508). It renders no
-				// content, so a clear here would write blanks LAST over
-				// a visible sibling beneath it, and forcing runs forward
-				// only, so nothing could repaint that sibling. Its old
-				// glyphs leave the screen through Frame's visibility
-				// sweep on the frame it turns Hidden, which clears the
-				// rect and restores what is beneath it. A hidden leaf
-				// stays uncovered, so it forces nothing above it either.
-				if paintable(w) {
-					fillRect(c.frame.Cells, r, c.clearStyle(n))
-					n.covered = true
-				}
-			} else if !paintable(w) {
-				// A hidden container fills its bounds and is covered, so
-				// the z-ordered pass in Frame repaints its (still
-				// visible) children above it. The fill also erases any
-				// EARLIER sibling it overlaps, and forcing cannot reach
-				// that sibling. That is a known defect, tracked as #591;
-				// a hidden leaf has had no fill since #508.
 				fillRect(c.frame.Cells, r, c.clearStyle(n))
 				n.covered = true
 			} else if bp := backgroundProp(w); bp != nil {
@@ -1247,10 +1238,8 @@ func (c *Composer) Frame() (*Frame, int) {
 	c.over = clearToCap(c.over)
 	for _, n := range c.paint {
 		// A non-paintable node is never forced from below: it has nothing
-		// on screen to restore. A hidden CONTAINER would also run its
-		// fill over cells the restore pass just repainted (a Hidden
-		// overlay keeps its bounds but owns no pixels); a hidden leaf has
-		// had no pre-clear since #508.
+		// on screen to restore (a Hidden overlay keeps its bounds but
+		// owns no pixels).
 		if n.stamp != c.frameSeq && n.bounds.W > 0 && n.bounds.H > 0 && paintable(n.w) {
 			if !cellPassthrough(n.w) && !decoratesCells(n.w) {
 				for _, p := range c.over {
@@ -1260,17 +1249,17 @@ func (c *Composer) Frame() (*Frame, int) {
 					// A chrome-only container's paint never touches its
 					// descendants' cells — that contract is why it may
 					// skip pre-clearing — so it does not force them.
-					// Covered painters (leaves, filled or hidden
-					// containers) force everything above them.
+					// Covered painters (leaves and containers with a
+					// declared background) force everything above them.
+					// A hidden node is never covered.
 					if !p.covered && isAncestorOf(p, n) {
 						continue
 					}
-					// A hidden leaf's evaluation writes no cells at all
-					// (#508): no pre-clear and no Render, so there is
-					// nothing above it to restore. Only a leaf can be
-					// both uncovered and unpaintable — a hidden
-					// container fills its bounds and is covered.
-					if !p.covered && !paintable(p.w) {
+					// A hidden node's evaluation writes no cells at all
+					// (#508 for a leaf, #591 for a container): no
+					// pre-clear, no fill and no Render, so there is
+					// nothing above it to restore.
+					if !paintable(p.w) {
 						continue
 					}
 					n.rev.Set(n.rev.Get() + 1)

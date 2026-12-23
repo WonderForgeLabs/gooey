@@ -583,15 +583,12 @@ where the property graph and the component model fuse.
 n.node = prop.NewComputed(func() int {
     n.rev.Get()
     n.covered = false
-    if b, ok := w.(Bounded); ok {
+    // a hidden node writes no cells (#508 leaf, #591 container)
+    if b, ok := w.(Bounded); ok && paintable(w) {
         r := b.Bounds()
         if !isContainer(w) {
-            if paintable(w) { // a hidden leaf clears nothing (#508)
-                fillRect(c.frame.Cells, r, c.clearStyle(n)) // a leaf
-                n.covered = true
-            }
-        } else if !paintable(w) {
-            ... // a hidden container
+            fillRect(c.frame.Cells, r, c.clearStyle(n)) // a leaf
+            n.covered = true
         } else if bp := backgroundProp(w); bp != nil {
             ... // a container with a declared background
         }
@@ -612,7 +609,8 @@ n.node = prop.NewComputed(func() int {
 })
 ```
 
-The pre-clear is three cases and a fall-through, spelled out under
+The pre-clear is a visibility gate, two cases and a fall-through,
+spelled out under
 [damage semantics](#damage-semantics-pre-clear-leaves-fill-backgrounds-repaint-in-z-order)
 below; `c.clearStyle(n)` is what makes it the nearest ancestor's
 background rather than the terminal default.
@@ -655,13 +653,16 @@ read happens inside the leaf's paint node, so the panel's `Background`
 property becomes a dependency of every leaf that clears against it:
 recolor the panel and they all repaint, automatically.
 
-A `Hidden` leaf clears nothing and stays uncovered, so it writes no
-cells and forces nothing above it. Its old glyphs leave the screen
-through the visibility sweep on the frame it turns `Hidden` (see
-`restoreUnder` below). Until
+A `Hidden` component, leaf or container, clears and fills nothing and
+stays uncovered, so it writes no cells and forces nothing above it. Its
+old cells leave the screen through the visibility sweep on the frame it
+turns `Hidden` (see `restoreUnder` below), and that sweep also repaints
+a hidden container's still-visible children. Until
 [#508](https://github.com/WonderForgeLabs/gooey/issues/508) a hidden
-leaf still pre-cleared its rect whenever its node evaluated, and so
-erased a visible sibling beneath it that nothing could repaint.
+leaf still pre-cleared its rect whenever its node evaluated, and until
+[#591](https://github.com/WonderForgeLabs/gooey/issues/591) a hidden
+container still filled its rect. Each erased an earlier sibling beneath
+it that nothing could repaint, because forcing runs forward only.
 `gooey.Compose` applies the same rule in `paintOne`.
 
 A chrome-only container still clears nothing. A `Border`'s bounds
@@ -718,10 +719,11 @@ The paint loop forces a repaint of every node above a rect somebody
 below just painted — the forcing is a `Set` between evaluations, never
 inside one, so the
 evaluation-only-reads discipline holds. The same pass makes overlapping
-`Canvas` children and runtime-hidden containers correct, and two
-exemptions keep the counts tight: a chrome-only container never forces
-its own descendants, and a `Decorator` (a component that owns no cells,
-like the ItemsView row highlight) is never forced from below. All of it
+`Canvas` children correct, and three exemptions keep the counts tight:
+a chrome-only container never forces its own descendants, a `Hidden`
+node writes no cells and so forces nothing, and a `Decorator` (a
+component that owns no cells, like the ItemsView row highlight) is never
+forced from below. All of it
 landed as [PR #88](https://github.com/WonderForgeLabs/gooey/pull/88) (epic
 [#26](https://github.com/WonderForgeLabs/gooey/issues/26)), whose three
 children are the three cases:
@@ -729,7 +731,9 @@ children are the three cases:
 ancestor-aware leaf pre-clear,
 [#28](https://github.com/WonderForgeLabs/gooey/issues/28) the z-ordered
 repaint, [#29](https://github.com/WonderForgeLabs/gooey/issues/29) the
-hidden container.
+hidden container. #29's fill is gone since
+[#591](https://github.com/WonderForgeLabs/gooey/issues/591): the
+visibility sweep erases a container that turns `Hidden`.
 
 ### Layout runs outside the evaluation context
 
@@ -1002,6 +1006,7 @@ the Composer does, owned via `Composer.Focus()`) holds the focus order
 (tree order, filtered to focus stops), the parent map, and the
 `KeyBinding` lists per component. `FocusNext`/`FocusPrev` move in tree
 order with wrapping, skipping anything inside a `Collapsed` subtree.
+`ClearFocus` leaves nothing focused; keys then start at the root.
 
 ### Routed dispatch
 

@@ -36,6 +36,31 @@ func TestTheASCIIFastPathAgreesWithTheSegmenter(t *testing.T) {
 	}
 }
 
+// TestTheBoxDrawingFastPathAgreesWithTheSegmenter is the same check for
+// the second shortcut: every rune in U+2500–U+259F, and the runes either
+// side of it, measured both ways.
+//
+// It runs twice, because the shortcut is only true while East Asian
+// Ambiguous runes are one column. With uniseg.EastAsianAmbiguousWidth
+// set to 2 the segmenter says 2 for many of these, so a shortcut that
+// forgot to stand down would disagree here.
+func TestTheBoxDrawingFastPathAgreesWithTheSegmenter(t *testing.T) {
+	defer func(w int) { uniseg.EastAsianAmbiguousWidth = w }(uniseg.EastAsianAmbiguousWidth)
+	for _, ambiguous := range []int{1, 2} {
+		uniseg.EastAsianAmbiguousWidth = ambiguous
+		for r := rune(0x2480); r < 0x2620; r++ {
+			if got, want := (Cell{Rune: r}).Width(), StringWidth(string(r)); got != want {
+				t.Errorf("ambiguous width %d: Cell{Rune: %U}.Width() = %d, segmenter says %d",
+					ambiguous, r, got, want)
+			}
+		}
+	}
+	c := Cell{Rune: '─', Cluster: "─\u0301"}
+	if got, want := c.Width(), StringWidth(c.Cluster); got != want {
+		t.Errorf("a clustered cell with a box-drawing lead measured %d, want %d", got, want)
+	}
+}
+
 // TestClipColsHoldsItsContract pins the one-pass rewrite against the
 // properties the two-pass version had, rather than against its output.
 //
