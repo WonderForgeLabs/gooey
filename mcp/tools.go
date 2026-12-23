@@ -393,7 +393,7 @@ func renderEntry(ent control.ValueEntry) map[string]any {
 			e["kind"], e["type"], e["value"] = "property", "number", ent.Value.Float
 		case control.KindColor:
 			e["kind"], e["type"], e["value"] = "property", "color", hexColor(ent.Value.Color)
-		case control.KindDuration, control.KindAny:
+		case control.KindDuration, control.KindAny, control.KindRecords:
 			e["kind"] = "value" // the v1 ceiling: never surfaced as properties here
 		default:
 			// Off the propKinds table: descriptor only, spelled the way

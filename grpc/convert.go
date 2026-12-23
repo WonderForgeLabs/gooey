@@ -75,6 +75,8 @@ func kindToProto(k control.Kind) controlv1.ValueKind {
 		return controlv1.ValueKind_VALUE_KIND_COLOR
 	case control.KindAny:
 		return controlv1.ValueKind_VALUE_KIND_ANY
+	case control.KindRecords:
+		return controlv1.ValueKind_VALUE_KIND_RECORDS
 	}
 	return controlv1.ValueKind_VALUE_KIND_UNSPECIFIED
 }
@@ -95,6 +97,8 @@ func kindFromProto(k controlv1.ValueKind) control.Kind {
 		return control.KindColor
 	case controlv1.ValueKind_VALUE_KIND_ANY:
 		return control.KindAny
+	case controlv1.ValueKind_VALUE_KIND_RECORDS:
+		return control.KindRecords
 	}
 	return control.KindUnspecified
 }
@@ -125,6 +129,18 @@ func valueToProto(v control.Value) *controlv1.TypedValue {
 		// none — never a re-encoding, which would be a different file and
 		// would put an encoder on the read path.
 		tv.Kind = &controlv1.TypedValue_ImageBytes{ImageBytes: control.ImageBytesOf(v.Image)}
+	case control.KindRecords:
+		rows := make([]*controlv1.Record, len(v.Records))
+		for i, row := range v.Records {
+			fields := make(map[string]*controlv1.TypedValue, len(row))
+			for k, f := range row {
+				if ftv := valueToProto(f); ftv != nil {
+					fields[k] = ftv
+				}
+			}
+			rows[i] = &controlv1.Record{Fields: fields}
+		}
+		tv.Kind = &controlv1.TypedValue_RecordsValue{RecordsValue: &controlv1.Records{Rows: rows}}
 	default:
 		return nil
 	}
@@ -181,6 +197,11 @@ func valueFromProto(tv *controlv1.TypedValue) (control.Value, error) {
 				strings.Join(imaging.Names(), ", "))
 		}
 		return control.DecodedImageValue(img, k.ImageBytes), nil
+	case *controlv1.TypedValue_RecordsValue:
+		// Refused before any field is read: no settable property takes
+		// records, and decoding nested rows has no depth or size budget.
+		return control.Value{}, status.Error(codes.InvalidArgument,
+			"records_value is read-only on the wire: a server sends records, and no request may carry one")
 	}
 	return control.Value{}, status.Error(codes.InvalidArgument, "unknown typed value case")
 }

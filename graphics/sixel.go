@@ -123,7 +123,7 @@ func (Sixel) Encode(out *[]byte, img image.Image, cols, rows, cellW, cellH int) 
 	// of a few colours, so this turns a per-pixel At() call, colour
 	// conversion and map write into one per run; the per-pixel versions
 	// were most of the encode. The result is the same stream
-	// (TestAnExactSizeRGBAEncodesTheSameAsTheGeneralPath).
+	// (TestEncodeMatchesThePlainEncoder).
 	keys := make([]int32, pxW*pxH)
 	opaque := make([]bool, pxW*pxH)
 	counts := map[int32]int{}
@@ -208,8 +208,8 @@ func (Sixel) Encode(out *[]byte, img image.Image, cols, rows, cellW, cellH int) 
 	// the palette builder returned. No nearest-color search anywhere —
 	// each distinct color was assigned when the palette was built.
 	//
-	// Transparent pixels keep no register. registersInBand and the band
-	// loop both consult opaque, so they contribute to nothing.
+	// Transparent pixels keep no register. The band loop consults opaque,
+	// so they contribute to nothing.
 	idx := make([]uint8, len(keys))
 	var lastK int32 = -1
 	var lastReg uint8

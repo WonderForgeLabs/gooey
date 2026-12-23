@@ -9,7 +9,7 @@
 // it with its own step.
 module github.com/WonderForgeLabs/gooey/packs/temporal-visibility
 
-go 1.25.6
+go 1.27.5
 
 require (
 	go.temporal.io/api v1.63.4
