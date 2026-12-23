@@ -134,11 +134,11 @@ func TestCallWrapsAnErrorAsFailed(t *testing.T) {
 	}
 }
 
-// Milestone 1 carries text and int results; any other kind would reach
+// Results are text, int or an image; any other kind would reach
 // the export with no payload, so packrt refuses it as Failed.
 func TestCallRefusesAResultKindItDoesNotCarry(t *testing.T) {
 	for _, k := range []packrt.Kind{packrt.KindBoolean, packrt.KindFloat, packrt.KindDuration,
-		packrt.KindColor, packrt.KindJSON, packrt.KindImage} {
+		packrt.KindColor, packrt.KindJSON} {
 		fake(t, nil, func(string, []string) (packrt.Value, error) { return packrt.Value{Kind: k}, nil })
 		_, err := packrt.Call("F", nil)
 		want := packrt.Error{Kind: packrt.Failed, Message: "packrt: kind " + k.String() + " is not carried"}
@@ -146,7 +146,7 @@ func TestCallRefusesAResultKindItDoesNotCarry(t *testing.T) {
 			t.Errorf("Call returning %s: error = %+v, want %+v", k, err, want)
 		}
 	}
-	for _, v := range []packrt.Value{{Kind: packrt.KindText, Text: "t"}, {Kind: packrt.KindInt, Int: 7}} {
+	for _, v := range []packrt.Value{{Kind: packrt.KindText, Text: "t"}, {Kind: packrt.KindInt, Int: 7}, {Kind: packrt.KindImage, Image: "png"}} {
 		fake(t, nil, func(string, []string) (packrt.Value, error) { return v, nil })
 		if got, err := packrt.Call("F", nil); err != nil || got != v {
 			t.Errorf("Call returning %s = %+v, %+v; want %+v", v.Kind, got, err, v)

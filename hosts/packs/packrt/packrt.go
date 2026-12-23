@@ -49,12 +49,14 @@ func (k Kind) String() string {
 	return "unknown"
 }
 
-// Value is one value crossing to or from the pack. Milestone 1 carries
-// text (Text) and int (Int).
+// Value is one value crossing to or from the pack: text (Text) and int
+// (Int), and, as a result only, image (Image: an encoded image file's
+// bytes, kept as a string so that a Value stays comparable).
 type Value struct {
-	Kind Kind
-	Text string
-	Int  int64
+	Kind  Kind
+	Text  string
+	Int   int64
+	Image string
 }
 
 // ErrorKind is a call-error case, in the WIT's order.
@@ -152,7 +154,7 @@ func Check(fn string, args []Shape) *Error {
 // Call runs fn on args. An unlisted fn is UnknownFunction with Check's
 // message for it; an argument that is not text is BadArguments; an
 // error from Impl.Call is Failed, and so is a result of a kind other
-// than text or int, which the Value type does not carry.
+// than text, int or image, which the Value type does not carry.
 func Call(fn string, args []Value) (Value, *Error) {
 	if !listed(fn) {
 		return Value{}, Check(fn, nil)
@@ -169,7 +171,7 @@ func Call(fn string, args []Value) (Value, *Error) {
 	if err != nil {
 		return Value{}, &Error{Kind: Failed, Message: err.Error()}
 	}
-	if v.Kind != KindText && v.Kind != KindInt {
+	if v.Kind != KindText && v.Kind != KindInt && v.Kind != KindImage {
 		return Value{}, &Error{Kind: Failed, Message: fmt.Sprintf("packrt: kind %s is not carried", v.Kind)}
 	}
 	return v, nil

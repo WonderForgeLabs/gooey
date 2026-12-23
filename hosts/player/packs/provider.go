@@ -3,9 +3,12 @@ package packs
 import (
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
 	"strings"
 
 	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/imaging"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
 )
@@ -88,14 +91,62 @@ func (p *provider) check(c *markup.Call) error {
 	return errors.New(EscapeControls(err.Error()))
 }
 
-// call reads every argument as text, valid UTF-8, calls the host, and
-// returns the text result or the spec's §4 error text.
-func (p *provider) call(c *markup.Call) string {
+// NewImage is a value site where a picture goes (<Image Src>). A call
+// that fails, or returns something other than a picture imaging can
+// decode, draws broken, so it does not look like a chart of nothing.
+func (p *provider) NewImage(c *markup.Call) (*prop.Property[image.Image], error) {
+	if pos, ok := p.fns[c.Fn]; ok && pos&ValuePosition == 0 {
+		return nil, fmt.Errorf(`{{%s:%s …}} is where a picture goes, but %s is an event function of package "%s": invoke it from an event attribute`,
+			c.Prefix, c.Fn, c.Fn, p.id)
+	}
+	if err := p.check(c); err != nil {
+		return nil, err
+	}
+	return prop.NewComputed(func() image.Image {
+		v, err := p.invoke(c)
+		if err != nil || v.Kind != KindImage {
+			return broken
+		}
+		img, err := imaging.DecodeLimited(strings.NewReader(v.Image), p.id, imageLimits)
+		if err != nil {
+			return broken
+		}
+		return img
+	}), nil
+}
+
+// imageLimits bounds a pack's picture: the host already caps its bytes,
+// and this caps what those bytes may unpack to.
+var imageLimits = imaging.Limits{MaxBytes: 1 << 20, MaxPixels: 4 << 20}
+
+// broken is a red cross on black.
+var broken = func() image.Image {
+	const w, h = 64, 32
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			c := color.RGBA{A: 0xff}
+			if d := x - 2*y; (d > -3 && d < 3) || (x+2*y > w-3 && x+2*y < w+3) {
+				c.R = 0xff
+			}
+			img.SetRGBA(x, y, c)
+		}
+	}
+	return img
+}()
+
+// invoke reads every argument as text, valid UTF-8, and calls the host.
+func (p *provider) invoke(c *markup.Call) (Value, error) {
 	args := make([]Value, len(c.Args))
 	for i, a := range c.Args {
 		args[i] = Value{Kind: KindText, Text: strings.ToValidUTF8(a.String(), "\uFFFD")}
 	}
-	v, err := p.h.Call(p.id, c.Fn, args)
+	return p.h.Call(p.id, c.Fn, args)
+}
+
+// call is invoke's text result or the spec's §4 error text.
+func (p *provider) call(c *markup.Call) string {
+	v, err := p.invoke(c)
 	switch {
 	case err != nil:
 		return fmt.Sprintf("ERROR: %s:%s: %s", c.Prefix, c.Fn, err)

@@ -71,6 +71,8 @@ func Call(name string, args []types.Value) witTypes.Result[types.Value, types.Ca
 		return witTypes.Ok[types.Value, types.CallError](types.MakeValueText(v.Text))
 	case packrt.KindInt:
 		return witTypes.Ok[types.Value, types.CallError](types.MakeValueInt(v.Int))
+	case packrt.KindImage:
+		return witTypes.Ok[types.Value, types.CallError](types.MakeValueImage([]byte(v.Image)))
 	}
 	// packrt.Call already refuses these; this keeps a payload-less value
 	// from ever crossing as text.

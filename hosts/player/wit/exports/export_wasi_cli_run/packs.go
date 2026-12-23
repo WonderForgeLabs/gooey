@@ -54,8 +54,11 @@ func (witHost) Call(id, fn string, args []packs.Value) (packs.Value, error) {
 		return packs.Value{}, callFailure(res.Err())
 	}
 	v := res.Ok()
-	if v.Tag() == packtypes.Value_Text {
+	switch v.Tag() {
+	case packtypes.Value_Text:
 		return packs.Value{Kind: packs.KindText, Text: v.Text()}, nil
+	case packtypes.Value_Image:
+		return packs.Value{Kind: packs.KindImage, Image: string(v.Image())}, nil
 	}
 	return packs.Value{Kind: packs.Kind(v.Tag())}, nil
 }

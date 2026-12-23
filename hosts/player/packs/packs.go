@@ -63,10 +63,12 @@ func (k Kind) String() string {
 }
 
 // Value is one value crossing to or from a pack. Text is set for
-// KindText only.
+// KindText only, and Image, an encoded image file's bytes, for KindImage
+// only. Image is a string so that a Value stays comparable.
 type Value struct {
-	Kind Kind
-	Text string
+	Kind  Kind
+	Text  string
+	Image string
 }
 
 // FailureKind is a call-failure case.
