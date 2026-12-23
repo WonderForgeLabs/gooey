@@ -158,14 +158,21 @@ if ($p) {
   Front $p
   Shot '3-document'
 
-  # 4. It is running, not a picture: type into it.
-  [System.Windows.Forms.SendKeys]::SendWait('{TAB}')
-  Start-Sleep -Milliseconds 500
-  [System.Windows.Forms.SendKeys]::SendWait(' on windows')
+  # 4. It is running, not a picture. The name field has the focus and its
+  # caret is at the start.
+  [System.Windows.Forms.SendKeys]::SendWait('windows ')
   $t = Wait-Text $p 'WINDOWS' 30
   Say "after typing: $($t -join ' | ')"
-  Check 'typing changes the page' (($t -join "`n") -match 'WINDOWS')
+  Check 'typing changes the greeting' (($t -join "`n") -match 'hello, WINDOWS WORLD')
   Shot '4-typed'
+
+  # Tab to the button, past the checkbox and the sizes, and press it: the
+  # document reads the file beside it.
+  1..3 | ForEach-Object { [System.Windows.Forms.SendKeys]::SendWait('{TAB}'); Start-Sleep -Milliseconds 500 }
+  [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+  $t = Wait-Text $p 'These notes come from' 30
+  Check 'the button reads notes.txt' (($t -join "`n") -match 'These notes come from notes\.txt')
+  Shot '5-notes'
 }
 Stop-Gooey
 
@@ -180,7 +187,7 @@ if ($p) {
   $c = Get-CimInstance Win32_Process -Filter "Name='gooey.exe'" | Where-Object { $_.CommandLine -notmatch '--picker' }
   Say "console run: $(@($c | ForEach-Object { $_.CommandLine }) -join ' ; ')"
   Check 'Console runs the document in a terminal' ($null -ne $c)
-  Shot '5-console'
+  Shot '6-console'
 }
 Stop-Gooey
 
