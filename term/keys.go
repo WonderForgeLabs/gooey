@@ -132,7 +132,7 @@ func DecodeEvents(s *Screen, out chan<- input.Event) {
 		defer close(chunks)
 		for {
 			buf := make([]byte, 128)
-			n, err := s.File().Read(buf)
+			n, err := s.readInput(buf)
 			if n > 0 {
 				chunks <- buf[:n]
 			}
