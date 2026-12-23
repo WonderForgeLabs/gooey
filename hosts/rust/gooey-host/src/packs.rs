@@ -121,6 +121,58 @@ pub struct PackPolicy {
     /// `false` refuses every load with `load-error::refused`.
     pub wasm: bool,
     pub limits: PackLimits,
+    /// Told of every crossing into a pack; `None` tells no one.
+    pub trace: Option<PackTrace>,
+}
+
+/// Where [`PackEvent`]s go. It runs on the player's thread, inside the
+/// host call, so a slow one slows the page.
+#[derive(Clone)]
+pub struct PackTrace(Arc<dyn Fn(&PackEvent) + Send + Sync>);
+
+impl PackTrace {
+    pub fn new(f: impl Fn(&PackEvent) + Send + Sync + 'static) -> PackTrace {
+        PackTrace(Arc::new(f))
+    }
+}
+
+impl std::fmt::Debug for PackTrace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PackTrace")
+    }
+}
+
+/// One `gooey:host/packs` call the player made, after it was answered.
+/// Its `Display` is one line: every text in it is quoted with its
+/// controls escaped, so a pack cannot forge a line.
+#[derive(Clone, Debug)]
+pub struct PackEvent {
+    /// `load`, `check` or `call`.
+    pub op: &'static str,
+    /// The package's document `Id`.
+    pub id: String,
+    /// `load`: the source and digest. `check` and `call`: the function
+    /// and its arguments.
+    pub request: String,
+    /// The answer, as `Debug` prints it.
+    pub answer: String,
+    /// The fuel wasmtime counted for the pack's own code in this check or
+    /// call. `None` when no pack code ran.
+    pub fuel: Option<u64>,
+}
+
+impl std::fmt::Display for PackEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} {:?} {} -> {}",
+            self.op, self.id, self.request, self.answer
+        )?;
+        match self.fuel {
+            Some(n) => write!(f, " fuel={n}"),
+            None => Ok(()),
+        }
+    }
 }
 
 impl Default for PackPolicy {
@@ -128,6 +180,7 @@ impl Default for PackPolicy {
         PackPolicy {
             wasm: true,
             limits: PackLimits::default(),
+            trace: None,
         }
     }
 }
@@ -243,6 +296,31 @@ impl PackHost {
         })
     }
 
+    /// Tells the policy's trace, if it has one, of one answered call.
+    /// `request` is not run without one.
+    fn tell<T: std::fmt::Debug, E: std::fmt::Debug>(
+        &self,
+        op: &'static str,
+        id: &str,
+        request: Option<String>,
+        answer: &Result<T, E>,
+    ) {
+        let (Some(PackTrace(tell)), Some(request)) = (&self.policy.trace, request) else {
+            return;
+        };
+        let fuel = match op {
+            "load" => None,
+            _ => self.packs.get(id).and_then(|p| p.fuel),
+        };
+        tell(&PackEvent {
+            op,
+            id: id.into(),
+            request,
+            answer: format!("{answer:?}"),
+            fuel,
+        });
+    }
+
     /// The epoch ticks in `call_deadline`, at least one.
     fn deadline_ticks(&self) -> u64 {
         let ticks = self
@@ -256,8 +334,48 @@ impl PackHost {
 }
 
 impl Host for PackHost {
-    /// Spec §7.2's steps, in order; each failure is spec §6.2's host row.
     fn load(
+        &mut self,
+        id: String,
+        source: String,
+        digest: String,
+    ) -> Result<Vec<FunctionInfo>, LoadError> {
+        let request = self
+            .policy
+            .trace
+            .is_some()
+            .then(|| format!("{source:?} {digest:?}"));
+        let answer = self.load_pack(id.clone(), source, digest);
+        self.tell("load", &id, request, &answer);
+        answer
+    }
+
+    fn check(&mut self, id: String, name: String, args: Vec<ArgShape>) -> Result<(), CallFailure> {
+        let request = self
+            .policy
+            .trace
+            .is_some()
+            .then(|| format!("{name:?} {args:?}"));
+        let answer = self.check_pack(&id, name, args);
+        self.tell("check", &id, request, &answer);
+        answer
+    }
+
+    fn call(&mut self, id: String, name: String, args: Vec<Value>) -> Result<Value, CallFailure> {
+        let request = self
+            .policy
+            .trace
+            .is_some()
+            .then(|| format!("{name:?} {args:?}"));
+        let answer = self.call_pack(&id, name, args);
+        self.tell("call", &id, request, &answer);
+        answer
+    }
+}
+
+impl PackHost {
+    /// Spec §7.2's steps, in order; each failure is spec §6.2's host row.
+    fn load_pack(
         &mut self,
         id: String,
         source: String,
@@ -370,19 +488,25 @@ impl Host for PackHost {
             live: None,
             failures: 0,
             time,
+            fuel: None,
         };
         loaded.keep(live, limits);
         self.packs.insert(id, loaded);
         Ok(functions)
     }
 
-    fn check(&mut self, id: String, name: String, args: Vec<ArgShape>) -> Result<(), CallFailure> {
+    fn check_pack(
+        &mut self,
+        id: &str,
+        name: String,
+        args: Vec<ArgShape>,
+    ) -> Result<(), CallFailure> {
         let ticks = self.deadline_ticks();
         let limits = &self.policy.limits;
-        let Some(pack) = self.packs.get_mut(&id) else {
-            return Err(CallFailure::NotLoaded(id));
+        let Some(pack) = self.packs.get_mut(id) else {
+            return Err(CallFailure::NotLoaded(id.into()));
         };
-        pack.run(&id, limits, ticks, |live| {
+        pack.run(id, limits, ticks, |live| {
             let (result,) = live.check.call(&mut live.store, (name, args))?;
             Ok(match result {
                 Ok(()) => Ok(()),
@@ -391,13 +515,18 @@ impl Host for PackHost {
         })
     }
 
-    fn call(&mut self, id: String, name: String, args: Vec<Value>) -> Result<Value, CallFailure> {
+    fn call_pack(
+        &mut self,
+        id: &str,
+        name: String,
+        args: Vec<Value>,
+    ) -> Result<Value, CallFailure> {
         let ticks = self.deadline_ticks();
         let limits = &self.policy.limits;
-        let Some(pack) = self.packs.get_mut(&id) else {
-            return Err(CallFailure::NotLoaded(id));
+        let Some(pack) = self.packs.get_mut(id) else {
+            return Err(CallFailure::NotLoaded(id.into()));
         };
-        pack.run(&id, limits, ticks, |live| {
+        pack.run(id, limits, ticks, |live| {
             let (result,) = live.call.call(&mut live.store, (name, args))?;
             match result {
                 Ok(v) => value(v, &live.store, limits),
@@ -937,6 +1066,8 @@ struct Loaded {
     failures: u32,
     /// Wall time in starts, describes, checks and calls this run.
     time: Duration,
+    /// The fuel the last check or call used; `None` when it ran no code.
+    fuel: Option<u64>,
 }
 
 impl Loaded {
@@ -951,6 +1082,7 @@ impl Loaded {
         ticks: u64,
         f: impl FnOnce(&mut Live) -> wasmtime::Result<Result<R, CallFailure>>,
     ) -> Result<R, CallFailure> {
+        self.fuel = None;
         if self.failures >= limits.failures {
             return Err(CallFailure::Disabled(format!(
                 "package \"{id}\" failed {} times and is disabled for this run",
@@ -980,6 +1112,11 @@ impl Loaded {
         live.store.data_mut().limiter.forget_refusals();
         let out = live.prepare(limits, ticks).and_then(|()| f(&mut live));
         self.time += began.elapsed();
+        self.fuel = live
+            .store
+            .get_fuel()
+            .ok()
+            .map(|left| limits.call_fuel.saturating_sub(left));
         match out {
             Ok(r) => {
                 self.keep(live, limits);

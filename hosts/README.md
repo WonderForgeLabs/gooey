@@ -71,6 +71,9 @@ later, which every build in this Go workspace needs
 CI builds Linux (musl) and Windows (gnu) binaries of `gooey`
 (`.github/workflows/ci.yml`, job `gooey-binaries`).
 
+`demo/` is a page to type into whose results all come from WASM packs, and
+a script that checks that they do ([demo/README.md](demo/README.md)).
+
 ## WASM packs
 
 A document can run a pack as a WASM component instead of the host's
@@ -119,6 +122,10 @@ one the host registered natively.
   an empty stdin, stdout discarded, and a clock that never waits, so
   `time.Sleep` runs the call out of fuel instead of blocking. Only
   `utf8` string encodings load.
+- **`GOOEY_TRACE_PACKS=FILE`** makes `gooey` write one line per load,
+  check and call to FILE, with the arguments, the answer and the fuel used
+  (`packs::PackEvent`). It holds what the document passes, typed text
+  included, so it is off unless set.
 - **The limits** are `gooey-host` `PackLimits::default`; its fields are
   the full list. Among them, per pack: fuel per call, a wall-clock
   deadline per call, a total of call time per run, the memory of one

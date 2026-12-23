@@ -7,6 +7,7 @@ use std::io::{IsTerminal, Write};
 use std::process::ExitCode;
 
 use args::{Cmd, USAGE, Usage};
+use gooey_host::packs::PackTrace;
 use gooey_host::terminal::{self, RawTerminal};
 use gooey_host::{MemoryOutputPipe, PackPolicy, PlayerOptions, run_player};
 
@@ -14,6 +15,11 @@ use gooey_host::{MemoryOutputPipe, PackPolicy, PlayerOptions, run_player};
 static PLAYER: &[u8] = include_bytes!(env!("GOOEY_PLAYER_WASM"));
 
 const USAGE_EXIT: u8 = 2;
+
+/// Names a file that gets one line per call the document makes into a
+/// WASM pack ([`gooey_host::packs::PackEvent`]). The lines hold what is
+/// typed into the page, so it is off unless set.
+const TRACE_PACKS: &str = "GOOEY_TRACE_PACKS";
 
 fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
@@ -35,7 +41,7 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
         }
         Cmd::Check { file } => {
             let (dir, guest) = args::document(&file)?;
-            Ok(play(check_options(dir, guest)))
+            Ok(play(check_options(dir, guest, pack_policy()?)))
         }
         Cmd::Run {
             file,
@@ -54,6 +60,7 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
             } else {
                 None
             };
+            let packs = pack_policy()?;
             let (cols, rows) = terminal::size().map_err(|e| Usage(format!("{e:#}")))?;
             let err = MemoryOutputPipe::new(1 << 20);
             let (processes, stdin) = match grant {
@@ -74,7 +81,7 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
                 env,
                 dir,
                 processes,
-                packs: PackPolicy::default(),
+                packs,
                 stdin,
                 stdout: None,
                 stderr: Some(Box::new(err.clone())),
@@ -102,13 +109,28 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
     }
 }
 
-fn check_options(dir: std::path::PathBuf, guest: String) -> PlayerOptions {
+/// The default policy, traced to the file [`TRACE_PACKS`] names, which is
+/// created or emptied.
+fn pack_policy() -> Result<PackPolicy, Usage> {
+    let mut policy = PackPolicy::default();
+    if let Some(path) = std::env::var_os(TRACE_PACKS) {
+        let file = std::fs::File::create(&path)
+            .map_err(|e| Usage(format!("{TRACE_PACKS}: {}: {e}", path.display())))?;
+        policy.trace = Some(PackTrace::new(move |event| {
+            // A full disk loses lines, not the page.
+            let _ = writeln!(&file, "{event}");
+        }));
+    }
+    Ok(policy)
+}
+
+fn check_options(dir: std::path::PathBuf, guest: String, packs: PackPolicy) -> PlayerOptions {
     PlayerOptions {
         args: vec!["gooey".into(), "--check".into(), guest],
         env: Vec::new(),
         dir,
         processes: None,
-        packs: PackPolicy::default(),
+        packs,
         stdin: None,
         stdout: None,
         stderr: None,

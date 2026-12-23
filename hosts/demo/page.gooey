@@ -1,0 +1,40 @@
+<!-- The WASM demo page (hosts/demo/README.md). Every result in the two
+     boxes is computed by a WASM pack, never by native code: str: and
+     sets: name the packages below, and the page declares no
+     gooey.dev/handlers/ namespace. run.sh fills in the two digests. -->
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x"
+       xmlns:str="gooey.dev/packs/str"
+       xmlns:sets="gooey.dev/packs/sets">
+  <Gooey.Packages>
+    <Package Id="gooey.dev/packs/str"  Mode="wasm" Source="str.wasm"  Digest="@STR@"/>
+    <Package Id="gooey.dev/packs/sets" Mode="wasm" Source="sets.wasm" Digest="@SETS@"/>
+  </Gooey.Packages>
+  <x:Property Name="Who"   Type="string" Default="wonderforge"/>
+  <x:Property Name="Loud"  Type="bool"   Default="true"/>
+  <x:Property Name="Allow" Type="string" Default="Hover Nav"/>
+
+  <VStack Margin="1,0">
+    <Text>gooey in WASM: type, and the packs answer</Text>
+    <TextBox Prompt="text: " Text="{{.Who}}"/>
+    <TextBox Prompt="set:  " Text="{{.Allow}}"/>
+    <Checkbox Checked="{{.Loud}}" Label="condition for When"/>
+    <Border Title="str.wasm">
+      <VStack>
+        <Text>Upper     {{str:Upper .Who}}</Text>
+        <Text>Replace   {{str:Replace .Who `o` `0`}}</Text>
+        <Text>Truncate  {{str:Truncate .Who `6`}}</Text>
+        <Text>Pad       [{{str:Pad .Who `16`}}]</Text>
+        <Text>Default   {{str:Default .Who `(empty)`}}</Text>
+      </VStack>
+    </Border>
+    <Border Title="sets.wasm">
+      <VStack>
+        <Text>Concat    {{sets:Concat .Allow `Text`}}</Text>
+        <Text>When      {{sets:When .Loud .Allow}}</Text>
+        <Text>Has Nav   {{sets:Has .Allow `Nav`}}</Text>
+      </VStack>
+    </Border>
+    <Text>tab moves focus · ctrl+c quits</Text>
+  </VStack>
+</Gooey>

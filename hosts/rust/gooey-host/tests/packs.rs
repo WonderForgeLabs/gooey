@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use gooey_host::packs::PackHost;
+use gooey_host::packs::{PackHost, PackTrace};
 use gooey_host::player::gooey::host::packs::{
     ArgShape, CallError, CallFailure, DigestMismatch, Host, LoadError, Value,
 };
@@ -466,6 +466,57 @@ fn a_refused_policy_loads_nothing() {
             "this host does not grant WASM packages".into(),
         )),
     );
+}
+
+/// The trace gets one line per load, check and call, in order, with the
+/// fuel of those that ran the pack; text in a line has its controls
+/// escaped, so a pack or a page cannot add a line of its own.
+#[test]
+fn a_trace_is_told_of_every_crossing() {
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = lines.clone();
+    let policy = PackPolicy {
+        trace: Some(PackTrace::new(move |e| {
+            sink.lock().unwrap().push(e.to_string());
+        })),
+        ..PackPolicy::default()
+    };
+    let Some(s) = setup("fixture", policy) else {
+        return;
+    };
+    let mut s = s.fx();
+    s.host
+        .check(
+            "fx".into(),
+            "Echo".into(),
+            vec![ArgShape::Bound("A".into())],
+        )
+        .unwrap();
+    assert_eq!(text(s.call("Echo", &["a\nb"])), "a\nb");
+    s.call("Loop", &[]).unwrap_err();
+    // No such package: no pack code ran, so no fuel.
+    s.host.call("none".into(), "F".into(), vec![]).unwrap_err();
+
+    let lines = lines.lock().unwrap();
+    let starts = [
+        r#"load "fx" "p.wasm" "sha256:"#,
+        r#"check "fx" "Echo" [ArgShape::Bound("A")] -> Ok(()) fuel="#,
+        r#"call "fx" "Echo" [Value::Text("a\nb")] -> Ok(Value::Text("a\nb")) fuel="#,
+        r#"call "fx" "Loop" [] -> Err("#,
+        r#"call "none" "F" [] -> Err("#,
+    ];
+    assert_eq!(lines.len(), starts.len(), "{lines:#?}");
+    for (line, start) in lines.iter().zip(starts) {
+        assert!(line.starts_with(start), "{line:?} does not start {start:?}");
+        assert!(!line.contains('\n'), "{line:?} is more than one line");
+    }
+    let all = PackLimits::default().call_fuel;
+    assert!(
+        lines[3].ends_with(&format!(" fuel={all}")),
+        "a loop uses all of its fuel: {:?}",
+        lines[3]
+    );
+    assert!(!lines[4].contains("fuel="), "{:?}", lines[4]);
 }
 
 #[test]
