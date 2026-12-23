@@ -69,6 +69,7 @@ var boundaryPartition = map[string]struct {
 	"Handlers":   {true, "a code-behind name resolves the same everywhere"},
 	"Rules":      {true, "documented as a registration exactly like Components and Handlers"},
 	"Providers":  {true, "a handler grant is a registration like Handlers, and a control must not lose its host's capabilities"},
+	"Sealed":     {true, "a control must not reach the global registries its sealed page cannot"},
 	"Declared":   {true, "the declared-surface registry is page-wide by construction"},
 	"Includes":   {true, "a control may instantiate another control"},
 	"Dispatcher": {true, "there is one UI goroutine, so there is one dispatcher"},
@@ -117,7 +118,15 @@ var boundaryPartition = map[string]struct {
 		"borrow a prefix the page happened to declare"},
 	"declared": {false, "the dependency properties of the control being " +
 		"instantiated, installed for the duration of one setup call"},
+	"wrapCommand": {true, "a control placed inside a <ToastHost.ToastTemplate> " +
+		"is still inside the toast, so a command it runs dismisses the toast " +
+		"like one the template ran itself"},
 }
+
+// wrapSentinel is what both fixtures' Context.wrapCommand answers, so an
+// arm can tell the page's wrapper from a fresh one: a func has no
+// identity to compare.
+var wrapSentinel gooey.Action = gooey.NewCommand(func() {})
 
 // rowPartition is the SAME question at the other seam, and it exists
 // because that seam's answer was a six-entry literal in a test while
@@ -147,6 +156,7 @@ var rowPartition = map[string]struct {
 	"Handlers":   {true, "a code-behind name resolves the same in a row"},
 	"Rules":      {true, "a validation rule is a registration like the rest"},
 	"Providers":  {true, "a handler grant is a registration like the rest"},
+	"Sealed":     {true, "a row must not reach the global registries its sealed page cannot"},
 	"Includes":   {true, "a template may instantiate a control"},
 	"Dispatcher": {true, "one UI goroutine, one dispatcher"},
 	"Dir": {true, "Dir is the PAGE's host-side anchor, and a row does not " +
@@ -187,6 +197,9 @@ var rowPartition = map[string]struct {
 		"instantiated, installed for the duration of one runSetup call. A row " +
 		"is not that call, and the save/restore exists so a nested " +
 		"instantiation cannot see the wrong declarations"},
+	"wrapCommand": {true, "a list inside a <ToastHost.ToastTemplate> is still " +
+		"inside the toast; a toast template's own instance REPLACES it with its " +
+		"toast's wrapper, which is the one place it is set"},
 	"Declared": {false, "TAKEN BACK after one round of inheriting it: nothing " +
 		"retires a row, so sharing the page registry pinned one entry and one " +
 		"dead row subtree per row ever shown. The reasoning is on " +
@@ -736,6 +749,7 @@ func TestEveryInheritedRegistrationReachesAControl(t *testing.T) {
 		Includes: ctlFS,
 		Dir:      "/tmp/anchor",
 		Variant:  "sixel",
+		Sealed:   true,
 		// NON-ZERO, because the rowDepth arm is an equality and two
 		// zeroes satisfy one. The page is not actually inside three
 		// templates; the value is a sentinel, and the claim being
@@ -759,6 +773,10 @@ func TestEveryInheritedRegistrationReachesAControl(t *testing.T) {
 		// instantiates a control cannot see the wrong declarations, and
 		// a crossing declared breaks that. Raised in review of #490.
 		declared: map[string]any{"PageDecl": nil},
+		// A wrapper that answers with a SENTINEL: funcs do not compare,
+		// so the arm asks the child's wrapper what it returns rather
+		// than whether it has one.
+		wrapCommand: func(gooey.Action) gooey.Action { return wrapSentinel },
 		Rules: map[string]RuleFunc{
 			"Zonk": func(string) (validate.Rule[string], error) { return nil, nil },
 		},
@@ -899,10 +917,15 @@ func TestEveryInheritedRegistrationReachesAControl(t *testing.T) {
 			_, crossed = child.ns["probe"]
 		case "declared":
 			_, crossed = child.declared["PageDecl"]
+		case "wrapCommand":
+			crossed = child.wrapCommand != nil &&
+				child.wrapCommand(gooey.Command(func() {})) == wrapSentinel
 		case "Dir":
 			crossed = child.Dir == page.Dir
 		case "Variant":
 			crossed = child.Variant == page.Variant
+		case "Sealed":
+			crossed = child.Sealed
 		case "Values":
 			// The declared surface is the only road, and this control
 			// declares nothing, so the page's N must not be visible.
@@ -1242,6 +1265,7 @@ func TestEveryInheritedRegistrationReachesATemplateRow(t *testing.T) {
 	page := &Context{
 		Dir:      "/tmp/anchor",
 		Variant:  "sixel",
+		Sealed:   true,
 		Includes: ctlFS,
 		// A SENTINEL, for the reason the control fixture's copy gives:
 		// the row arm asserts an INCREMENT, and 0 -> 1 is satisfied by
@@ -1305,7 +1329,8 @@ func TestEveryInheritedRegistrationReachesATemplateRow(t *testing.T) {
 				return &components.Text{}, nil
 			},
 		},
-		declared: map[string]any{"PageDecl": nil},
+		declared:    map[string]any{"PageDecl": nil},
+		wrapCommand: func(gooey.Action) gooey.Action { return wrapSentinel },
 	}
 	// The ancestry is normally pushed by control(); there is no control
 	// here, so it is set directly — the question is whether the ROW
@@ -1352,6 +1377,8 @@ func TestEveryInheritedRegistrationReachesATemplateRow(t *testing.T) {
 			crossed = row.Dir == page.Dir
 		case "Variant":
 			crossed = row.Variant == page.Variant
+		case "Sealed":
+			crossed = row.Sealed
 		case "rowDepth":
 			// INCREMENTED, which is neither inherited nor reset — so a
 			// negative alone would be satisfied by a reset to zero, and
@@ -1407,6 +1434,9 @@ func TestEveryInheritedRegistrationReachesATemplateRow(t *testing.T) {
 			_, crossed = row.ns["probe"]
 		case "declared":
 			_, crossed = row.declared["PageDecl"]
+		case "wrapCommand":
+			crossed = row.wrapCommand != nil &&
+				row.wrapCommand(gooey.Command(func() {})) == wrapSentinel
 		default:
 			return false, false
 		}

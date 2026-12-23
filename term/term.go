@@ -53,8 +53,16 @@ func (c Caps) Best() string {
 }
 
 type Screen struct {
-	tty      *os.File
+	tty *os.File
+	// out is where output goes when it is not tty: a WASI module reads
+	// stdin and writes stdout, which are two files (Open in
+	// term_wasip1.go). Nil means tty carries both directions.
+	out      *os.File
 	oldState *term.State
+	// in is what this build needs to read and stop reading the input:
+	// nothing on a tty (term_tty.go), the stop flag and the descriptor
+	// on WASI (term_wasip1.go).
+	in inputState
 
 	// Decoder ownership. A Screen that started a decoder must be able to
 	// prove it died before teardown returns — see Events and Restore.
@@ -71,20 +79,27 @@ type Screen struct {
 	decErr error
 }
 
-func Open() (*Screen, error) {
-	tty, err := os.OpenFile("/dev/tty", os.O_RDWR, 0)
-	if err != nil {
-		return nil, err
-	}
-	return FromFile(tty), nil
-}
+func Open() (*Screen, error) { return openTerminal() }
 
 // FromFile wraps an already-open terminal file. It is the seam for hosts
 // that obtained their tty some other way and for tests, which drive a
 // Screen over a pty slave instead of /dev/tty.
 func FromFile(f *os.File) *Screen { return &Screen{tty: f} }
 
-func (s *Screen) File() *os.File { return s.tty }
+// FromFiles wraps a terminal whose input and output are separate files,
+// as a WASI module's stdin and stdout are.
+func FromFiles(in, out *os.File) *Screen { return &Screen{tty: in, out: out} }
+
+// File is the file the Screen writes to: the terminal, or its output
+// half when the input arrives on another file (FromFiles).
+func (s *Screen) File() *os.File { return s.writer() }
+
+func (s *Screen) writer() *os.File {
+	if s.out != nil {
+		return s.out
+	}
+	return s.tty
+}
 
 // control runs fn with the tty's file descriptor WITHOUT detaching the
 // file from the runtime poller.
@@ -127,7 +142,7 @@ func (s *Screen) SizeOK() (cols, rows int, ok bool) {
 		return e
 	})
 	if err != nil || c <= 0 || r <= 0 {
-		return 0, 0, false
+		return hostSize()
 	}
 	return c, r, true
 }
@@ -141,18 +156,12 @@ func (s *Screen) Size() (cols, rows int) {
 
 // Raw enters raw mode + alternate screen with hidden cursor.
 func (s *Screen) Raw() error {
-	err := s.control(func(fd int) error {
-		st, e := term.MakeRaw(fd)
-		if e != nil {
-			return e
-		}
-		s.oldState = st
-		return nil
-	})
+	st, err := s.makeRaw()
 	if err != nil {
 		return err
 	}
-	fmt.Fprint(s.tty, "\x1b[?1049h\x1b[?25l") // alt screen, hide cursor
+	s.oldState = st
+	fmt.Fprint(s.writer(), "\x1b[?1049h\x1b[?25l") // alt screen, hide cursor
 	return nil
 }
 
@@ -166,11 +175,11 @@ func (s *Screen) Raw() error {
 // when the pointer moves. Apps that decode with input.Decode call this;
 // the rest are unaffected.
 func (s *Screen) EnableMouse() {
-	fmt.Fprint(s.tty, "\x1b[?1000h\x1b[?1003h\x1b[?1006h")
+	fmt.Fprint(s.writer(), "\x1b[?1000h\x1b[?1003h\x1b[?1006h")
 }
 
 func (s *Screen) DisableMouse() {
-	fmt.Fprint(s.tty, "\x1b[?1006l\x1b[?1003l\x1b[?1000l")
+	fmt.Fprint(s.writer(), "\x1b[?1006l\x1b[?1003l\x1b[?1000l")
 }
 
 // EnablePaste turns on bracketed paste (DECSET 2004), which makes the
@@ -187,11 +196,11 @@ func (s *Screen) DisableMouse() {
 // Without it there is no defect message and no error — a multi-line
 // paste simply arrives as keystrokes, and every newline in it is Enter.
 func (s *Screen) EnablePaste() {
-	fmt.Fprint(s.tty, "\x1b[?2004h")
+	fmt.Fprint(s.writer(), "\x1b[?2004h")
 }
 
 func (s *Screen) DisablePaste() {
-	fmt.Fprint(s.tty, "\x1b[?2004l")
+	fmt.Fprint(s.writer(), "\x1b[?2004l")
 }
 
 // Events starts the input decoder on this Screen's tty and returns the
@@ -260,7 +269,9 @@ func (s *Screen) joinDecoder() bool {
 //
 // The ORDER is the contract. Escapes and termios state have to be put
 // back while the fd is still open; Close comes next and is what cancels
-// the decoder's pending Read; the join is last. That establishes the
+// the decoder's pending Read; the join is last. On WASI, stopInput sets a
+// flag instead of closing stdin, which the module cannot open again
+// (term_wasip1.go). That establishes the
 // invariant this package now guarantees:
 //
 //	no Screen teardown leaves a goroutine reading the terminal.
@@ -272,12 +283,12 @@ func (s *Screen) joinDecoder() bool {
 func (s *Screen) Restore() {
 	s.DisableMouse()
 	s.DisablePaste()
-	fmt.Fprint(s.tty, "\x1b[?25h\x1b[?1049l\x1b[0m")
+	fmt.Fprint(s.writer(), "\x1b[?25h\x1b[?1049l\x1b[0m")
 	if s.oldState != nil {
-		s.control(func(fd int) error { return term.Restore(fd, s.oldState) })
+		s.restoreRaw(s.oldState)
 		s.oldState = nil
 	}
-	s.tty.Close()
+	s.stopInput()
 	s.decLeaked = !s.joinDecoder()
 }
 
@@ -329,8 +340,10 @@ func (s *Screen) DecoderErr() error { return s.decErr }
 
 // Detect probes the terminal for graphics capabilities. It must run on a
 // real tty. Strategy: send a Kitty graphics query, a cell-size query
-// (XTWINOPS 16), and DA1 — terminals answer DA1 unconditionally, so it
-// acts as the terminator; anything that arrived before it is parsed.
+// (XTWINOPS 16), XTGETTCAP (the RGB/Tc color capability), XTVERSION (the
+// terminal's name, which tells tmux apart), and DA1 — terminals answer DA1
+// unconditionally, so it acts as the terminator; anything that arrived
+// before it is parsed.
 func (s *Screen) Detect() (Caps, error) {
 	caps := Caps{}
 	caps.Cols, caps.Rows = s.Size()
@@ -341,23 +354,28 @@ func (s *Screen) Detect() (Caps, error) {
 		caps.ITerm2 = true
 	}
 
-	var st *term.State
-	err := s.control(func(fd int) error {
-		var e error
-		st, e = term.MakeRaw(fd)
-		return e
-	})
+	if !probeTerminal {
+		caps.Color = DetectColorDepth()
+		caps.CellW, caps.CellH = DefaultCellW, DefaultCellH
+		return caps, nil
+	}
+
+	st, err := s.makeRaw()
 	if err != nil {
 		return caps, err
 	}
-	defer s.control(func(fd int) error { return term.Restore(fd, st) })
+	if st != nil {
+		defer s.restoreRaw(st)
+	}
 
 	// Kitty query (tiny 1×1 RGB transmit, q=1 → responds if supported),
-	// then cell size, then DA1 terminator.
-	fmt.Fprint(s.tty, "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\")
-	fmt.Fprint(s.tty, "\x1b[16t")
-	fmt.Fprint(s.tty, xtgettcapQuery)
-	fmt.Fprint(s.tty, "\x1b[c")
+	// then cell size, then XTGETTCAP (color), then XTVERSION (tmux
+	// check), then DA1 terminator.
+	fmt.Fprint(s.writer(), "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\")
+	fmt.Fprint(s.writer(), "\x1b[16t")
+	fmt.Fprint(s.writer(), xtgettcapQuery)
+	fmt.Fprint(s.writer(), xtversionQuery)
+	fmt.Fprint(s.writer(), "\x1b[c")
 
 	resp := s.readUntilDA1(500 * time.Millisecond)
 
@@ -376,21 +394,45 @@ func (s *Screen) Detect() (Caps, error) {
 			caps.CellH, caps.CellW = ch, cw
 		}
 	}
-	// DA1 reply: CSI ? attr ; attr ... c — attribute 4 means sixel.
-	if i := strings.Index(resp, "\x1b[?"); i >= 0 {
-		body := resp[i+3:]
-		if j := strings.IndexByte(body, 'c'); j >= 0 {
-			for _, a := range strings.Split(body[:j], ";") {
-				if a == "4" {
-					caps.Sixel = true
-				}
-			}
-		}
-	}
+	caps.Sixel = sixelFrom(resp)
 	if caps.CellW == 0 {
 		caps.CellW, caps.CellH = DefaultCellW, DefaultCellH
 	}
 	return caps, nil
+}
+
+// xtversionQuery asks the terminal's name and version (XTVERSION). The
+// reply is DCS > | text ST; terminals that do not know it ignore it, and
+// DA1 still ends the probe.
+const xtversionQuery = "\x1b[>q"
+
+// sixelFrom reads the sixel answer out of the probe's replies: attribute
+// 4 in the DA1 reply (CSI ? attr ; attr ... c), unless the terminal is
+// tmux. tmux reports 4 when it was built with sixel, whatever the
+// terminal it is attached to can show, and draws a "SIXEL IMAGE (WxH)"
+// placeholder of '+' for each image a client without its sixel feature
+// cannot show (measured on tmux 3.4, 2026-12-21: DA1 `?1;2;4c` with no
+// client listing sixel in client_termfeatures). No query reaches the
+// client's features, so inside tmux the answer is no.
+func sixelFrom(resp string) bool {
+	if strings.Contains(resp, "\x1bP>|tmux") {
+		return false
+	}
+	i := strings.Index(resp, "\x1b[?")
+	if i < 0 {
+		return false
+	}
+	body := resp[i+3:]
+	j := strings.IndexByte(body, 'c')
+	if j < 0 {
+		return false
+	}
+	for _, a := range strings.Split(body[:j], ";") {
+		if a == "4" {
+			return true
+		}
+	}
+	return false
 }
 
 // readUntilDA1 collects responses until the DA1 reply or timeout.
@@ -423,7 +465,7 @@ func (s *Screen) readUntilDA1(timeout time.Duration) string {
 	var sb strings.Builder
 	buf := make([]byte, 256)
 	for time.Now().Before(deadline) {
-		n, err := s.tty.Read(buf)
+		n, err := s.readInput(buf)
 		if n > 0 {
 			sb.Write(buf[:n])
 			// DA1 response ends with 'c' following CSI ?.
@@ -444,7 +486,7 @@ func (s *Screen) readUntilDA1(timeout time.Duration) string {
 // DA1 unconditionally, so in practice this returns.
 func (s *Screen) readOnceBounded() string {
 	buf := make([]byte, 256)
-	n, err := s.tty.Read(buf)
+	n, err := s.readInput(buf)
 	if n <= 0 || err != nil {
 		return ""
 	}
