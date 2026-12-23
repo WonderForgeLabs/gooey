@@ -283,10 +283,11 @@ impl Tail { pub fn contents(&self) -> Vec<u8>; }             // the last `limit`
 ```
 
 `stderr_with_tail` is a stderr for a player whose errors the user reads
-in a window: every write goes to this process's stderr as it arrives, its
-controls escaped line by line (`gooey_host::escape::Lines`: the line feed
-stays, every other C0 control, DEL and invalid byte is `\xNN`, a C1
-control `\u00NN`; [#674](https://github.com/WonderForgeLabs/gooey/issues/674)),
+in a window: every write goes to this process's stderr, its controls
+escaped as it arrives, the line feed kept
+(`gooey_host::escape::Lines`: every other C0 control, DEL and invalid
+byte is `\xNN`, a C1 control `\u00NN`;
+[#674](https://github.com/WonderForgeLabs/gooey/issues/674)),
 and the last `limit` bytes are kept. `Tail::contents` returns the raw
 bytes; a caller that shows them decodes them lossily.
 

@@ -19,6 +19,24 @@ static void ResetTerminal()
     Stty("sane");
 }
 
+// s with each C0 control and DEL as \xNN and each C1 control as \u00NN,
+// the rules of the Rust host's gooey_host::escape and the Go player's
+// escape.Controls, so text that is not this host's (a trap's message)
+// puts no terminal control on the screen. A .NET string holds no
+// invalid UTF-8 bytes; the console's UTF-8 encoder writes a lone
+// surrogate as U+FFFD.
+static string EscapeControls(string s)
+{
+    var b = new System.Text.StringBuilder(s.Length);
+    foreach (var c in s)
+    {
+        if (c < 0x20 || c == 0x7f) b.Append($"\\x{(int)c:x2}");
+        else if (c >= 0x80 && c <= 0x9f) b.Append($"\\u{(int)c:x4}");
+        else b.Append(c);
+    }
+    return b.ToString();
+}
+
 static void Stty(string args)
 {
     var p = Process.Start(new ProcessStartInfo("sh", $"-c \"stty {args} < /dev/tty\"") { UseShellExecute = false });
@@ -86,5 +104,5 @@ finally
 }
 // Printed after ResetTerminal: a line written on the alternate screen
 // disappears when the terminal leaves it.
-if (failure is not null) Console.Error.WriteLine($"module failed: {failure}");
+if (failure is not null) Console.Error.WriteLine($"module failed: {EscapeControls(failure)}");
 return status;

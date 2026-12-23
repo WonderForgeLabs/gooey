@@ -179,7 +179,8 @@ jobs:
       # Whether the `rust` job runs. A cold build of wasmtime and cranelift
       # takes a 4Gi runner for up to its whole timeout, so a pull request
       # runs it only when it changes a file under hosts/rust, hosts/player,
-      # hosts/wit or vendor/, a Go file, a go.mod or go.sum, go.work or
+      # hosts/wit, hosts/testdata (the escape vectors gooey-host's tests
+      # read) or vendor/, a Go file, a go.mod or go.sum, go.work or
       # go.work.sum, or this file. The Go paths are there because the job
       # builds and vets the whole tree for wasip1, runs the host package's
       # wasip1 tests, and embeds the player, which imports the core. Every
@@ -200,7 +201,7 @@ jobs:
           fi
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           changed=$(git diff --name-only "$BASE_SHA" HEAD)
-          if grep -qE '^(hosts/rust/|hosts/player/|hosts/wit/|vendor/|\.github/workflows/ci\.yml$|go\.work(\.sum)?$)|\.go$|(^|/)go\.(mod|sum)$' <<<"$changed"; then
+          if grep -qE '^(hosts/rust/|hosts/player/|hosts/wit/|hosts/testdata/|vendor/|\.github/workflows/ci\.yml$|go\.work(\.sum)?$)|\.go$|(^|/)go\.(mod|sum)$' <<<"$changed"; then
             echo "run=true" | tee -a "$GITHUB_OUTPUT"
           else
             echo "run=false" | tee -a "$GITHUB_OUTPUT"

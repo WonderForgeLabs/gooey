@@ -75,6 +75,54 @@ fn a_file_name_with_an_escape_is_escaped_in_the_usage_error() {
     assert_escaped(&out.stderr, r"missing\x1b]0;pwn\x07\x0d.gooey");
 }
 
+/// The player's own stderr on `--check` reaches the terminal escaped: a
+/// template error quotes the document's text, here a C1 CSI (XML refuses
+/// a character reference to ESC, not to U+009B).
+#[test]
+fn check_escapes_the_players_stderr() {
+    let dir = Scratch::new("check-c1");
+    let doc = dir.0.join("c1.gooey");
+    std::fs::write(
+        &doc,
+        r#"<Gooey xmlns="wonderforge.io/gooey/2026"><Text>{{.X&#x9b;[2J}}</Text></Gooey>"#,
+    )
+    .unwrap();
+    let out = gooey(&["--check", doc.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_escaped(&out.stderr, r"\u009b[2J");
+}
+
+/// A document the player cannot read, named with an ESC: the player's
+/// error names it, escaped on the way out. Root reads any file, so the
+/// test says so and checks nothing there.
+#[cfg(unix)]
+#[test]
+fn check_escapes_an_unreadable_documents_name() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: geteuid only reads this process's effective user id.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: root reads a mode 000 file");
+        return;
+    }
+    let dir = Scratch::new("check-mode000");
+    let doc = dir.0.join("secret\x1b[2J.gooey");
+    std::fs::write(&doc, "<Gooey/>").unwrap();
+    std::fs::set_permissions(&doc, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let out = gooey(&["--check", doc.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_escaped(&out.stderr, r"secret\x1b[2J.gooey");
+}
+
 #[test]
 fn a_directory_is_a_usage_error() {
     let out = gooey(&["src"]);

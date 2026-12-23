@@ -425,7 +425,9 @@ fn check_options(dir: std::path::PathBuf, guest: String) -> PlayerOptions {
         processes: None,
         view: None,
         stdin: None,
-        stdout: None,
+        // A check draws nothing; whatever the player writes there is
+        // dropped, not sent raw to this terminal.
+        stdout: Some(terminal::no_output()),
         // The player's load error reaches this terminal escaped.
         stderr: Some(terminal::escaped_stderr()),
     }
@@ -478,13 +480,14 @@ mod tests {
     }
 
     /// `--check` gives the player an escaping stderr
-    /// (`terminal::escaped_stderr`); `None` would inherit this process's,
-    /// the player's bytes unescaped.
+    /// (`terminal::escaped_stderr`) and a sink for stdout; `None` would
+    /// inherit this process's, the player's bytes unescaped.
     #[test]
-    fn check_does_not_inherit_the_players_stderr() {
+    fn check_does_not_inherit_the_players_output() {
         let opts = check_options(std::path::PathBuf::from("."), "/a.gooey".into());
         assert!(opts.stderr.is_some());
-        assert!(opts.stdout.is_none() && opts.stdin.is_none());
+        assert!(opts.stdout.is_some());
+        assert!(opts.stdin.is_none());
     }
 
     #[test]

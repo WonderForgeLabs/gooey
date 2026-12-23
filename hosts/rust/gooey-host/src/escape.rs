@@ -1,12 +1,16 @@
 //! Text from a document, a guest, a file name, an argument, an
-//! environment value or a server, made safe to write to a terminal
-//! outside the renderer: every C0 control, DEL and byte that is not
-//! UTF-8 becomes `\xNN`, and every C1 control `\u00NN`, the rules of the
-//! Go player's `escape.Controls` (`hosts/player/internal/escape`). An
-//! invalid byte is escaped because
-//! a lone 0x9B is CSI on a terminal that does not read UTF-8. Escaping
-//! twice changes nothing more: the output is printable text (and, from
-//! [`lines`] and [`Lines`], line feeds).
+//! environment value or a server, made safe to write to a UTF-8
+//! terminal outside the renderer: every C0 control, DEL and byte that is
+//! not UTF-8 becomes `\xNN`, and every C1 control `\u00NN`, the rules of
+//! the Go player's `escape.Controls` (`hosts/player/internal/escape`).
+//! Both read the shared vectors in `hosts/testdata/escape-vectors.txt`.
+//!
+//! The escape protects a terminal that reads UTF-8. On one that does not,
+//! valid UTF-8 can still carry a C1 byte (`Û` is C3 9B, and 9B is CSI
+//! there), and that passes through unchanged. A backslash is not
+//! escaped, so a name that holds the text `\x1b` prints the same as one
+//! that holds ESC. Escaping twice changes nothing more: the output is
+//! printable text (and, from [`lines`] and [`Lines`], line feeds).
 
 use std::fmt::Write;
 use std::path::Path;
@@ -147,5 +151,59 @@ mod tests {
         assert_eq!(s.push(b"ok\xf0\x9f"), "ok");
         assert_eq!(s.finish(), "\\xf0\\x9f");
         assert_eq!(s.finish(), "");
+    }
+
+    /// The vectors the Go player's test reads too, each `hex(input)
+    /// hex(output)`, `-` for no bytes.
+    fn vectors() -> Vec<(Vec<u8>, String)> {
+        let text = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../testdata/escape-vectors.txt"
+        ));
+        let hex = |h: &str| -> Vec<u8> {
+            if h == "-" {
+                return Vec::new();
+            }
+            (0..h.len())
+                .step_by(2)
+                .map(|i| u8::from_str_radix(&h[i..i + 2], 16).expect("hex"))
+                .collect()
+        };
+        let all: Vec<(Vec<u8>, String)> = text
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with('#'))
+            .map(|l| {
+                let (input, output) = l.split_once(' ').expect("two fields");
+                let output = String::from_utf8(hex(output)).expect("UTF-8 output");
+                (hex(input), output)
+            })
+            .collect();
+        assert!(!all.is_empty(), "no vectors read");
+        all
+    }
+
+    #[test]
+    fn the_shared_vectors_escape_as_the_go_player_does() {
+        for (input, want) in vectors() {
+            assert_eq!(controls(&input), want, "{input:02x?}");
+            assert_eq!(controls(&want), want, "escaping twice: {input:02x?}");
+            // lines differs only in keeping the line feed.
+            assert_eq!(lines(&input).replace('\n', r"\x0a"), want, "{input:02x?}");
+        }
+    }
+
+    /// A stream cut at any point escapes as the whole text does.
+    #[test]
+    fn the_shared_vectors_stream_alike_at_every_split() {
+        for (input, _) in vectors() {
+            let whole = lines(&input);
+            for at in 0..=input.len() {
+                let mut s = Lines::default();
+                let mut got = s.push(&input[..at]);
+                got += &s.push(&input[at..]);
+                got += &s.finish();
+                assert_eq!(got, whole, "{input:02x?} split at {at}");
+            }
+        }
     }
 }

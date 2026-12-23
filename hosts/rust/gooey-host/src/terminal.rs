@@ -169,10 +169,10 @@ pub fn no_output() -> Box<dyn wasmtime_wasi::cli::StdoutStream + Sync> {
 }
 
 /// A stderr for a player whose errors the user reads somewhere else (the
-/// Web engine's window): every write goes to this process's stderr as it
-/// arrives, its controls escaped line by line ([`escaping`]), and the
-/// last `limit` bytes, as the player wrote them, are kept in the
-/// [`Tail`].
+/// Web engine's window): every write goes to this process's stderr, its
+/// controls escaped as it arrives, the line feed kept
+/// ([`escape::Lines`](crate::escape::Lines)), and the last `limit`
+/// bytes, as the player wrote them, are kept in the [`Tail`].
 pub fn stderr_with_tail(limit: usize) -> (Box<dyn wasmtime_wasi::cli::StdoutStream + Sync>, Tail) {
     tee_with_tail(
         limit,
@@ -210,12 +210,11 @@ struct Escaped<F: Fn(&[u8])> {
 }
 
 impl<F: Fn(&[u8])> Escaped<F> {
+    /// Escapes and sends `bytes` with the lock held, so two writers'
+    /// text goes out in the order the escaper took it.
     fn write(&self, bytes: &[u8]) {
-        let text = self
-            .lines
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .push(bytes);
+        let mut lines = self.lines.lock().unwrap_or_else(|e| e.into_inner());
+        let text = lines.push(bytes);
         if !text.is_empty() {
             (self.forward)(text.as_bytes());
         }
