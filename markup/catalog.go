@@ -101,7 +101,7 @@ const (
 	KindInt      Kind = "int"      // decimal integer
 	KindBool     Kind = "bool"     // "true" / "false"
 	KindDuration Kind = "duration" // time.ParseDuration, must be positive
-	KindColor    Kind = "color"    // #rgb or #rrggbb, or a bound Color handle
+	KindColor    Kind = "color"    // #rgb, #argb, #rrggbb or #aarrggbb, or a bound Color handle
 	KindStyle    Kind = "style"    // a name from the app's style table
 	KindCommand  Kind = "command"  // an event: {{.Fn}} or a code-behind name
 	KindEnum     Kind = "enum"     // one of AttrSpec.Enum

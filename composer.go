@@ -83,7 +83,10 @@ type Composer struct {
 	invalid  func()
 	painted  int
 	frameSeq int          // stamps which frame a node last painted in
-	over     []*paintNode // nodes painted this frame, in z-order (reused)
+	passSeq  int          // stamps which pass of a frame a node last painted in
+	over     []*paintNode // nodes painted this pass, in z-order (reused)
+	again    []*paintNode // nodes whose rect needs another pass, from the bottom
+	damaged  []Rect       // the bounds of every node painted this frame
 	// lifted is orderPaint's scratch: the overlay nodes held back while
 	// the ordinary layer is collected, appended after it. Reused for the
 	// same reason `over` is — walkNodes runs on every structural
@@ -174,7 +177,20 @@ type paintNode struct {
 	vis     Visibility
 	parent  *paintNode // ancestor chain: background lookup and z-order exemptions
 	stamp   int        // frameSeq of the last frame this node painted in
+	pass    int        // passSeq of the last pass this node painted in
+	listed  int        // frameSeq of the last frame that put it in damaged
 	covered bool       // last paint overwrote the node's whole rect (pre-clear or fill)
+
+	// glass is whether the last paint blended a translucent color. Such a
+	// node, and every node on a translucent ancestor's background, does
+	// not pre-clear: it puts back the cells it found under it (back, for
+	// the rect backAt) and paints over those, so what is beneath shows
+	// and a repaint alone does not tint its own last tint. See backdrop.
+	glass  bool
+	back   []render.Cell
+	backAt Rect
+	// backNew is the pass in which this node takes every cell as found.
+	backNew int
 
 	// overlay is whether this node paints in the overlay layer — because
 	// its component implements Overlay, or because an ancestor's does.
@@ -318,6 +334,11 @@ func (c *Composer) Root() Component { return c.root }
 // UI goroutine only, and read-only in practice: the Composer paints into
 // this buffer every frame.
 func (c *Composer) Cells() *render.Buffer { return c.frame.Cells }
+
+// Placements is the pixel plane beside Cells: every image the composition
+// shows, in paint order. It is live, not a snapshot, and stays empty when no
+// graphics protocol is set, because an image is then half blocks in Cells.
+func (c *Composer) Placements() []graphics.Placement { return c.frame.Placements() }
 
 // Handle routes one input event — key, mouse or paste — through the tree.
 func (c *Composer) Handle(ev input.Event) bool {
@@ -624,7 +645,7 @@ func (c *Composer) walkNodes() {
 
 	for w, n := range prev {
 		if _, kept := c.nodeOf[w]; !kept {
-			fillRect(c.frame.Cells, n.bounds, c.clearStyle(n))
+			c.vacate(n, n.bounds)
 			// A departed node may have been an overlay: whatever its rect
 			// was covering has clean paint nodes that will never repaint
 			// on their own, so they are force-dirtied here and the paint
@@ -710,6 +731,17 @@ func (c *Composer) build(w Component, prev map[Component]*paintNode, parent *pai
 		n.covered = false
 		if b, ok := w.(Bounded); ok {
 			r := b.Bounds()
+			see := n.glass || c.onGlass(n)
+			// clear is the pre-clear: opaque, or what is under this node.
+			clear := func() {
+				if !see {
+					n.back = nil // what it hides from now on is not kept
+				}
+				if !see || !c.backdrop(n, r) {
+					fillRect(c.frame.Cells, r, c.clearStyle(n))
+				}
+				n.covered = true
+			}
 			if !isContainer(w) {
 				// Leaves pre-clear to the nearest ancestor's background,
 				// not to the terminal default — a Text inside a colored
@@ -718,28 +750,38 @@ func (c *Composer) build(w Component, prev map[Component]*paintNode, parent *pai
 				// node, so the ancestor's Background property becomes a
 				// dependency: recoloring a panel repaints every leaf
 				// that clears against it, automatically.
-				fillRect(c.frame.Cells, r, c.clearStyle(n))
-				n.covered = true
+				clear()
 			} else if !paintable(w) {
 				// A hidden container's chrome must leave the screen the
 				// same way a hidden leaf's content does. Clearing its
 				// bounds wipes its (still visible) children too — the
 				// z-ordered pass in Frame repaints them above it.
-				fillRect(c.frame.Cells, r, c.clearStyle(n))
-				n.covered = true
+				clear()
 			} else if bp := backgroundProp(w); bp != nil {
 				// A container with a declared background fills its whole
 				// bounds — including the gap cells no child owns — and
 				// the z-ordered pass repaints its subtree on top. An
 				// unset color still fills, with the ancestor's
 				// background, so clearing a background at runtime erases
-				// the old fill rather than stranding it.
-				if col := bp.Get(); col.Set {
-					fillRect(c.frame.Cells, r, render.Style{Bg: col})
+				// the old fill rather than stranding it. A translucent
+				// one tints what is under it.
+				if col := bp.Get(); !col.Set {
+					clear()
 				} else {
-					fillRect(c.frame.Cells, r, c.clearStyle(n))
+					if col.Translucent() {
+						see = true
+						clear()
+					} else {
+						n.back = nil
+					}
+					fillRect(c.frame.Cells, r, render.Style{Bg: col})
 				}
 				n.covered = true
+			} else if n.glass {
+				// Chrome drawn in a translucent color would tint itself
+				// again on every repaint, so it goes over a clean rect
+				// and its children, above it, repaint.
+				clear()
 			}
 			// A chrome-only container pre-clears nothing: its bounds
 			// enclose its children's cells, and wiping those would blank
@@ -764,13 +806,19 @@ func (c *Composer) build(w Component, prev map[Component]*paintNode, parent *pai
 		// cells (#357). It bounds the CELL plane; Frame.Place bounds the
 		// pixel plane against the same rect.
 		prevClip := c.frame.Cells.Clip(render.Rect(n.bounds))
+		c.frame.Cells.TakeBlended() // the pre-clear's or fill's own
 		if paintable(w) {
 			w.Render(c.frame)
+		}
+		if blended := c.frame.Cells.TakeBlended(); blended != n.glass {
+			// Painted for the other case: see Frame's second pass.
+			n.glass = blended
+			c.again = append(c.again, n)
 		}
 		c.frame.Cells.Unclip(prevClip)
 		c.frame.sink = outer
 		c.painted++
-		n.stamp = c.frameSeq
+		n.stamp, n.pass = c.frameSeq, c.passSeq
 		return c.painted
 	})
 	n.node.OnInvalidate(func() {
@@ -1092,6 +1140,8 @@ func (c *Composer) LayoutFault() *LayoutFault { return c.fault }
 // components painted.
 func (c *Composer) Frame() (*Frame, int) {
 	c.painted = 0
+	c.passSeq++
+	c.frame.Cells.Tick()
 	// Bound visibility first: re-evaluate each dirty observer (syncing
 	// the Layout field and re-recording its subscription) so the layout
 	// pass and the sweeps below see the bound value. These Gets happen
@@ -1176,7 +1226,7 @@ func (c *Composer) Frame() (*Frame, int) {
 				// the old rect is force-repainted — an overlay that moved
 				// (a menu switching titles) must not leave a scar where
 				// the content it covered used to show through.
-				fillRect(c.frame.Cells, n.bounds, c.clearStyle(n))
+				c.vacate(n, n.bounds)
 				n.bounds = nb
 				n.rev.Set(n.rev.Get() + 1) // bounds moved → must repaint
 				c.restoreUnder(old)
@@ -1203,7 +1253,7 @@ func (c *Composer) Frame() (*Frame, int) {
 			was := n.vis
 			n.vis = v
 			if was == Visible && v != Visible {
-				fillRect(c.frame.Cells, old, c.clearStyle(n))
+				c.vacate(n, old)
 				// The cell clear cannot reach the pixel plane: dropping
 				// the node's recorded placements is what makes the next
 				// placement diff take its images off the screen.
@@ -1227,6 +1277,41 @@ func (c *Composer) Frame() (*Frame, int) {
 	// z-order, and by the time the loop reaches them every painter below
 	// is already in c.over.
 	c.frameSeq++
+	c.again = clearToCap(c.again)
+	c.damaged = c.damaged[:0] // retains nothing: a Rect holds no pointer
+	c.paintPass()
+	// A node that sees through its rect needs the cells under it as they
+	// are without it. One that finds that out while painting, or that has
+	// moved, was painted opaque just now; its rect is laid down again from
+	// the bottom, and this time it keeps what it finds there. Bounded
+	// because a pass can only add nodes whose Render changed its colors.
+	for pass := 0; len(c.again) > 0 && pass < 3; pass++ {
+		again := append([]*paintNode(nil), c.again...)
+		c.again = clearToCap(c.again)
+		c.frame.Cells.Tick()
+		c.passSeq++
+		for _, n := range again {
+			n.back, n.backAt, n.backNew = nil, n.bounds, c.passSeq
+			fillRect(c.frame.Cells, n.bounds, c.clearStyle(n))
+		}
+		for _, n := range again {
+			c.restoreUnder(n.bounds)
+		}
+		c.paintPass()
+	}
+	// Republish the pixel plane in paint order, so the Frame handed back
+	// describes the whole composition and not just what repainted. The
+	// incremental emission works off the per-node lists; this is for
+	// anyone holding the Frame — Frame.Flush, a test, a screenshot.
+	c.frame.placements = clearToCap(c.frame.placements)
+	for _, n := range c.paint {
+		c.frame.placements = append(c.frame.placements, n.places...)
+	}
+	return c.frame, c.painted
+}
+
+// paintPass evaluates every dirty paint node once, in z-order.
+func (c *Composer) paintPass() {
 	// Per FRAME rather than per re-sync, so this one is not free — but it
 	// is the same order as the loop immediately below that fills it, and
 	// the alternative is holding every node a shrunk tree used to have
@@ -1237,7 +1322,7 @@ func (c *Composer) Frame() (*Frame, int) {
 		// on screen to restore, and forcing it would run its pre-clear
 		// over cells the restore pass just repainted (a Hidden overlay
 		// keeps its bounds but owns no pixels).
-		if n.stamp != c.frameSeq && n.bounds.W > 0 && n.bounds.H > 0 && paintable(n.w) {
+		if n.pass != c.passSeq && n.bounds.W > 0 && n.bounds.H > 0 && paintable(n.w) {
 			if !cellPassthrough(n.w) && !decoratesCells(n.w) {
 				for _, p := range c.over {
 					if !intersects(p.bounds, n.bounds) {
@@ -1257,19 +1342,74 @@ func (c *Composer) Frame() (*Frame, int) {
 			}
 		}
 		n.node.Get() // only dirty (or just-forced) nodes execute
-		if n.stamp == c.frameSeq {
+		if n.pass == c.passSeq {
 			c.over = append(c.over, n)
+			if n.listed != c.frameSeq {
+				n.listed = c.frameSeq
+				c.damaged = append(c.damaged, n.bounds)
+			}
 		}
 	}
-	// Republish the pixel plane in paint order, so the Frame handed back
-	// describes the whole composition and not just what repainted. The
-	// incremental emission works off the per-node lists; this is for
-	// anyone holding the Frame — Frame.Flush, a test, a screenshot.
-	c.frame.placements = clearToCap(c.frame.placements)
-	for _, n := range c.paint {
-		c.frame.placements = append(c.frame.placements, n.places...)
+}
+
+// onGlass reports whether n sits on a translucent background: the nearest
+// visible ancestor that declares one has an alpha.
+func (c *Composer) onGlass(n *paintNode) bool {
+	for p := n.parent; p != nil; p = p.parent {
+		if !paintable(p.w) {
+			continue
+		}
+		if bp := backgroundProp(p.w); bp != nil {
+			if col := bp.Get(); col.Set {
+				return col.Translucent()
+			}
+		}
 	}
-	return c.frame, c.painted
+	return false
+}
+
+// backdrop puts the cells under n back into r, as they are without n, and
+// keeps them. A cell written since the frame began was written by
+// something beneath n, which paints before it, so it is the new backdrop;
+// every other cell still holds n's last paint and gets the kept one.
+//
+// It returns false, having asked for another pass, when it has nothing
+// kept for r: the rect then has to be laid down from the bottom first.
+func (c *Composer) backdrop(n *paintNode, r Rect) bool {
+	b := c.frame.Cells
+	b.TrackWrites()
+	at := r
+	if x1, y1 := min(r.X+r.W, b.W), min(r.Y+r.H, b.H); true {
+		r.X, r.Y = max(r.X, 0), max(r.Y, 0)
+		r.W, r.H = max(0, x1-r.X), max(0, y1-r.Y)
+	}
+	found := n.backNew == c.passSeq
+	if n.backAt != at || (n.back == nil && !found) {
+		n.back = nil
+		c.again = append(c.again, n)
+		return false
+	}
+	if found {
+		n.back = make([]render.Cell, r.W*r.H)
+	}
+	for y := range r.H {
+		row := n.back[y*r.W : (y+1)*r.W]
+		for x := range r.W {
+			if found || b.WrittenThisTick(r.X+x, r.Y+y) {
+				row[x] = b.At(r.X+x, r.Y+y)
+			} else {
+				b.Restore(r.X+x, r.Y+y, row[x])
+			}
+		}
+		// The two kinds of cell can meet inside a wide glyph.
+		for x := range r.W + 1 {
+			b.HealSeam(r.X+x, r.Y+y)
+		}
+		for x := range r.W {
+			row[x] = b.At(r.X+x, r.Y+y)
+		}
+	}
+	return true
 }
 
 // Size reports the cell dimensions this composition lays out into.
@@ -1285,11 +1425,7 @@ func (c *Composer) Size() (cols, rows int) { return c.cols, c.rows }
 // nothing and dirties nothing — it is plain bookkeeping about the frame
 // that already happened.
 func (c *Composer) Damage() []Rect {
-	out := make([]Rect, 0, len(c.over))
-	for _, n := range c.over {
-		out = append(out, n.bounds)
-	}
-	return out
+	return append(make([]Rect, 0, len(c.damaged)), c.damaged...)
 }
 
 // Resize re-targets the composition at a new terminal size: a new buffer
@@ -1312,6 +1448,7 @@ func (c *Composer) Resize(cols, rows int) {
 	c.frame.Caps.Cols, c.frame.Caps.Rows = cols, rows
 	for _, n := range c.nodes {
 		n.bounds = Rect{}
+		n.back = nil // cells of the old buffer
 		n.rev.Set(n.rev.Get() + 1)
 	}
 }
@@ -1376,6 +1513,38 @@ func fillRect(b *render.Buffer, r Rect, s render.Style) {
 	for y := r.Y; y < r.Y+r.H; y++ {
 		for x := r.X; x < r.X+r.W; x++ {
 			b.Set(x, y, ' ', s)
+		}
+	}
+}
+
+// vacate clears r, which n has left, to what is under it: the background of
+// the nearest ancestor that still covers the cell. An ancestor that moved
+// away with n does not, and painting its color there would become the
+// backdrop of whatever sees through that cell.
+func (c *Composer) vacate(n *paintNode, r Rect) {
+	type cover struct {
+		at    Rect
+		style render.Style
+	}
+	var covers []cover
+	for p := n.parent; p != nil; p = p.parent {
+		if bp := backgroundProp(p.w); bp != nil && paintable(p.w) {
+			b, ok := p.w.(Bounded)
+			if col := bp.Get(); ok && col.Set && !col.Translucent() {
+				covers = append(covers, cover{b.Bounds(), render.Style{Bg: col}})
+			}
+		}
+	}
+	for y := r.Y; y < r.Y+r.H; y++ {
+		for x := r.X; x < r.X+r.W; x++ {
+			var s render.Style
+			for _, k := range covers {
+				if x >= k.at.X && x < k.at.X+k.at.W && y >= k.at.Y && y < k.at.Y+k.at.H {
+					s = k.style
+					break
+				}
+			}
+			c.frame.Cells.Set(x, y, ' ', s)
 		}
 	}
 }
@@ -1454,7 +1623,9 @@ func (c *Composer) clearStyle(n *paintNode) render.Style {
 		if bp == nil {
 			continue
 		}
-		if col := bp.Get(); col.Set {
+		// A translucent one is not a color to clear to: it tints what an
+		// opaque one, or the terminal, put there.
+		if col := bp.Get(); col.Set && !col.Translucent() {
 			return render.Style{Bg: col}
 		}
 	}

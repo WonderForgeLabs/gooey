@@ -207,7 +207,7 @@ jobs:
           fi
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           changed=$(git diff --name-only "$BASE_SHA" HEAD)
-          if grep -qE '^(hosts/rust/|hosts/player/|hosts/packs/|hosts/registry/|hosts/wit/|markup/testdata/|handlers/[^/]+/testdata/|vendor/|\.github/workflows/ci\.yml$|go\.work(\.sum)?$)|\.go$|(^|/)go\.(mod|sum)$' <<<"$changed"; then
+          if grep -qE '^(hosts/rust/|hosts/player/|hosts/packs/|hosts/registry/|hosts/web/|hosts/wit/|markup/testdata/|handlers/[^/]+/testdata/|vendor/|\.github/workflows/ci\.yml$|go\.work(\.sum)?$)|\.go$|(^|/)go\.(mod|sum)$' <<<"$changed"; then
             echo "run=true" | tee -a "$GITHUB_OUTPUT"
           else
             echo "run=false" | tee -a "$GITHUB_OUTPUT"

@@ -16,7 +16,7 @@ use std::process::ExitCode;
 use args::{Cmd, Engine, USAGE, Usage};
 use gooey_host::remote;
 use gooey_host::terminal::{self, RawTerminal};
-use gooey_host::{MemoryOutputPipe, PackPolicy, PlayerOptions, run_player};
+use gooey_host::{MemoryOutputPipe, NetPolicy, PackPolicy, PlayerOptions, run_player};
 
 /// The player component, built by `hosts/player/build.sh`.
 static PLAYER: &[u8] = include_bytes!(env!("GOOEY_PLAYER_WASM"));
@@ -130,12 +130,13 @@ fn console(file: &Path, allow_process: bool, offline: bool) -> Result<u8, Usage>
         ),
     ];
     env.extend(terminal::color_env(|k| std::env::var(k).ok()));
-    let opts = PlayerOptions {
+    let mut opts = PlayerOptions {
         args: vec!["gooey".into(), guest],
         env,
         dir,
         processes,
         packs: pack_policy(offline, |k| std::env::var(k).ok()),
+        net: net_policy(offline, |k| std::env::var(k).ok()),
         view: None,
         stdin,
         stdout: None,
@@ -153,6 +154,8 @@ fn console(file: &Path, allow_process: bool, offline: bool) -> Result<u8, Usage>
             return Ok(1);
         }
     };
+    // In raw mode, so the terminal's answer is not echoed or held for Enter.
+    opts.env.extend(terminal::probe());
     let result = run_player(PLAYER, opts);
     // The player's errors go out only now: raw mode includes the
     // alternate screen, which would hide them, and a newline does not
@@ -330,6 +333,7 @@ fn gui(gui: gooey_web::Gui, offline: bool) -> ! {
             dir,
             processes: None,
             packs: pack_policy(offline, |k| std::env::var(k).ok()),
+        net: net_policy(offline, |k| std::env::var(k).ok()),
             view: Some(view),
             stdin: Some(terminal::no_input()),
             stdout: Some(terminal::no_output()),
@@ -419,6 +423,7 @@ fn check_options(dir: std::path::PathBuf, guest: String, packs: PackPolicy) -> P
         dir,
         processes: None,
         packs,
+        net: NetPolicy::default(),
         view: None,
         stdin: None,
         stdout: None,
@@ -437,6 +442,16 @@ fn pack_policy(offline: bool, get: impl Fn(&str) -> Option<String>) -> PackPolic
         offline: offline || env_offline,
         insecure_registries: remote::insecure_from_env(get("GOOEY_INSECURE_REGISTRIES").as_deref()),
         ..PackPolicy::default()
+    }
+}
+
+/// What a page's web requests may reach: nothing offline, and otherwise
+/// the public hosts the page declares, with those of `GOOEY_ALLOW_HOSTS`
+/// (comma-separated, `host` or `host:port`) allowed to be private and http.
+fn net_policy(offline: bool, get: impl Fn(&str) -> Option<String>) -> NetPolicy {
+    NetPolicy {
+        on: !pack_policy(offline, &get).offline,
+        local: remote::insecure_from_env(get("GOOEY_ALLOW_HOSTS").as_deref()),
     }
 }
 

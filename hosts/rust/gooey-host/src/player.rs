@@ -1,6 +1,6 @@
 //! Runs the player component (`hosts/player`): Gooey's core built by
 //! componentize-go, exporting `wasi:cli/run` and importing
-//! `gooey:host/packs`, `gooey:host/process` and `gooey:host/view` (the world `player` in
+//! `gooey:host/net`, `gooey:host/packs`, `gooey:host/process` and `gooey:host/view` (the world `player` in
 //! `hosts/wit`).
 
 use std::path::PathBuf;
@@ -12,6 +12,7 @@ use wasmtime::{Config, Engine, Result, Store};
 use wasmtime_wasi::cli::{AsyncStdinStream, StdoutStream};
 use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
+use crate::net::{NetHost, NetPolicy};
 use crate::packs::{PackHost, PackPolicy};
 use crate::process::{Handoff, ProcessHost};
 use crate::view::{View, ViewHost};
@@ -43,6 +44,8 @@ pub struct PlayerOptions {
     pub processes: Option<Arc<dyn Handoff>>,
     /// What `gooey:host/packs` grants the document's WASM packages.
     pub packs: PackPolicy,
+    /// What `gooey:host/net` lets the page's web requests reach.
+    pub net: NetPolicy,
     /// `Some` attaches a view of the app to `gooey:host/view`
     /// ([`ViewHost::view`]). `None`, a console run: `attached` is false.
     pub view: Option<Arc<dyn View>>,
@@ -59,6 +62,7 @@ struct PlayerState {
     ctx: WasiCtx,
     table: ResourceTable,
     packs: PackHost,
+    net: NetHost,
     process: ProcessHost,
     view: ViewHost,
 }
@@ -103,6 +107,9 @@ fn run_here(component: &[u8], opts: PlayerOptions) -> Result<i32> {
     gooey::host::packs::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| {
         &mut s.packs
     })?;
+    gooey::host::net::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| {
+        &mut s.net
+    })?;
     gooey::host::process::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| {
         &mut s.process
     })?;
@@ -132,6 +139,7 @@ fn run_here(component: &[u8], opts: PlayerOptions) -> Result<i32> {
         ctx: wasi.build(),
         table: ResourceTable::new(),
         packs: PackHost::new(opts.dir.clone(), opts.packs)?,
+        net: NetHost::new(opts.net),
         process: ProcessHost {
             root: opts.dir,
             processes: opts.processes,

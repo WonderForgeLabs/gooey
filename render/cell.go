@@ -4,13 +4,41 @@ package render
 
 import "github.com/rivo/uniseg"
 
-// Color is a 24-bit RGB color. Zero value means "terminal default".
+// Color is a 24-bit RGB color with a transparency. Zero value means
+// "terminal default".
 type Color struct {
 	R, G, B uint8
 	Set     bool
+	// T is the TRANSPARENCY, 255 minus the alpha, so that the zero value
+	// and every Color written before alpha existed are opaque. A Buffer
+	// never holds one: a write blends it with what is under it (blend).
+	T uint8
 }
 
-func RGB(r, g, b uint8) Color { return Color{r, g, b, true} }
+func RGB(r, g, b uint8) Color { return Color{R: r, G: g, B: b, Set: true} }
+
+// ARGB is a color with an alpha: 0 is invisible and 255 opaque.
+func ARGB(a, r, g, b uint8) Color { return Color{R: r, G: g, B: b, Set: true, T: 255 - a} }
+
+// Alpha is 255 for an opaque color, an unset one included.
+func (c Color) Alpha() uint8 { return 255 - c.T }
+
+// Translucent reports whether c lets what is under it show.
+func (c Color) Translucent() bool { return c.Set && c.T != 0 }
+
+// Over is c laid over under. An unset under is the terminal's own default,
+// which nothing here can know, so it counts as black: what a terminal's
+// background is far more often than not.
+func (c Color) Over(under Color) Color {
+	if !c.Translucent() {
+		return c
+	}
+	mix := func(top, bottom uint8) uint8 {
+		a := int(c.Alpha())
+		return uint8((int(top)*a + int(bottom)*(255-a) + 127) / 255)
+	}
+	return RGB(mix(c.R, under.R), mix(c.G, under.G), mix(c.B, under.B))
+}
 
 type Style struct {
 	Fg, Bg    Color
@@ -115,6 +143,96 @@ type Buffer struct {
 	// discards every write — which is why remember() below was changed
 	// to stop building one by hand.
 	cx0, cy0, cx1, cy1 int
+
+	// blended is whether a write blended a translucent color since the
+	// last TakeBlended. written is the Tick each cell was last written
+	// in; it is nil until TrackWrites, so a tree with no translucent
+	// color pays one nil test per write.
+	blended bool
+	tick    uint32
+	written []uint32
+}
+
+// TakeBlended reports whether anything written since the last call had a
+// translucent color, and starts over.
+func (b *Buffer) TakeBlended() bool {
+	was := b.blended
+	b.blended = false
+	return was
+}
+
+// TrackWrites starts recording which Tick each cell is written in.
+func (b *Buffer) TrackWrites() {
+	if b.written == nil {
+		b.written = make([]uint32, len(b.Cells))
+	}
+}
+
+// Tick begins a new period for WrittenThisTick.
+func (b *Buffer) Tick() { b.tick++ }
+
+// WrittenThisTick reports whether the cell was written since the last
+// Tick. It is false for every cell before TrackWrites.
+func (b *Buffer) WrittenThisTick(x, y int) bool {
+	return b.written != nil && b.tick != 0 && b.written[y*b.W+x] == b.tick
+}
+
+// Restore puts back a cell taken from At, exactly: no clip, no seam
+// repair, no blending. The caller restores whole rects.
+func (b *Buffer) Restore(x, y int, c Cell) { b.store(y*b.W+x, c) }
+
+// HealSeam blanks the half of a wide glyph left alone at x: a lead with no
+// second column after it, or a second column with no lead before it. For
+// a caller that placed cells with Restore.
+func (b *Buffer) HealSeam(x, y int) { b.healSeam(x, y) }
+
+// store is every write to Cells but a seam's repair: it stamps the cell.
+func (b *Buffer) store(i int, c Cell) {
+	b.Cells[i] = c
+	if b.written != nil {
+		b.written[i] = b.tick
+	}
+}
+
+// blend is c as it lands on cell i. A translucent background tints what is
+// under it, and a blank with one is glass: the glyph beneath stays, tinted
+// with the rest of the cell. A translucent foreground is laid over the
+// background it is drawn on.
+//
+// In a string (glass false) a space is part of the text, so it hides the
+// glyph beneath like any other character.
+func (b *Buffer) blend(i int, c Cell, glass bool) Cell {
+	fg, bg := c.Style.Fg.Translucent(), c.Style.Bg.Translucent()
+	if !fg && !bg {
+		return c
+	}
+	b.blended = true
+	under := b.Cells[i]
+	ufg, ubg := under.Style.Fg, under.Style.Bg
+	if under.Style.Reverse {
+		ufg, ubg = ubg, ufg
+	}
+	if bg {
+		tint := c.Style.Bg
+		if glass && c.Rune == ' ' && c.Cluster == "" && under.Rune != ' ' && !c.Style.Underline && !c.Style.Reverse {
+			if !ufg.Set {
+				ufg = RGB(204, 204, 204) // the usual default ink
+			}
+			st := under.Style
+			st.Reverse = false
+			st.Fg, st.Bg = tint.Over(ufg), tint.Over(ubg)
+			return under.WithStyle(st)
+		}
+		c.Style.Bg = tint.Over(ubg)
+	}
+	if fg {
+		on := c.Style.Bg
+		if !on.Set {
+			on = Color{}
+		}
+		c.Style.Fg = c.Style.Fg.Over(on)
+	}
+	return c
 }
 
 func NewBuffer(w, h int) *Buffer {
@@ -218,6 +336,12 @@ func (b *Buffer) SetCell(x, y int, c Cell) {
 	if c.Rune == Continuation {
 		return
 	}
+	c = b.blend(y*b.W+x, c, true)
+	if c.Rune == Continuation {
+		// Glass over a wide glyph's second column: a restyle in place.
+		b.store(y*b.W+x, c)
+		return
+	}
 	// A WIDE RUNE OWNS TWO COLUMNS, so a write has to place both of them.
 	//
 	// Writing only the lead left a wide cell with no Continuation beside
@@ -255,21 +379,21 @@ func (b *Buffer) SetCell(x, y int, c Cell) {
 			if i := y*b.W + x; b.Cells[i].Rune == c.Rune &&
 				b.Cells[i].Cluster == c.Cluster &&
 				x+1 < b.W && b.Cells[i+1].Rune == Continuation {
-				b.Cells[i].Style = c.Style
+				b.store(i, b.Cells[i].WithStyle(c.Style))
 				return
 			}
-			b.Cells[y*b.W+x] = Cell{Rune: ' ', Style: c.Style}
+			b.store(y*b.W+x, Cell{Rune: ' ', Style: c.Style})
 			b.healSeam(x, y)
 			b.healSeam(x+1, y)
 			return
 		}
-		b.Cells[y*b.W+x] = c
-		b.Cells[y*b.W+x+1] = Cell{Rune: Continuation, Style: c.Style}
+		b.store(y*b.W+x, c)
+		b.store(y*b.W+x+1, Cell{Rune: Continuation, Style: c.Style})
 		b.healSeam(x, y)
 		b.healSeam(x+2, y)
 		return
 	}
-	b.Cells[y*b.W+x] = c
+	b.store(y*b.W+x, c)
 	b.healSeam(x, y)
 	b.healSeam(x+1, y)
 }
@@ -346,6 +470,8 @@ func (b *Buffer) healSeam(x, y int) {
 	// the straddling case unrepaired.
 	lead := x > 0 && b.Cells[i-1].Width() >= 2
 	cont := b.Cells[i].Rune == Continuation
+	// Not through store: a repair can reach a cell this component did not
+	// write, and what is there is still whoever's it was (WrittenThisTick).
 	switch {
 	case lead && !cont:
 		b.Cells[i-1] = Cell{Rune: ' ', Style: b.Cells[i-1].Style}
@@ -374,7 +500,7 @@ func (b *Buffer) put(x, y int, c Cell) {
 	if x < b.cx0 || y < b.cy0 || x >= b.cx1 || y >= b.cy1 {
 		return
 	}
-	b.Cells[y*b.W+x] = c
+	b.store(y*b.W+x, b.blend(y*b.W+x, c, false))
 }
 
 func (b *Buffer) At(x, y int) Cell {

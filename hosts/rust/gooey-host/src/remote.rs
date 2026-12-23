@@ -802,7 +802,7 @@ impl fmt::Display for Fault {
 impl StdError for Fault {}
 
 /// `e` and its sources, joined by `: `.
-fn chain(e: &(dyn StdError + 'static)) -> String {
+pub(crate) fn chain(e: &(dyn StdError + 'static)) -> String {
     let mut text = e.to_string();
     let mut next = e.source();
     while let Some(cause) = next {
@@ -979,7 +979,7 @@ struct Session {
 /// provider, never the process's default one, which stays as the
 /// embedder set it, and the platform's certificate verifier, as reqwest
 /// would build it.
-fn tls_config() -> Result<rustls::ClientConfig, rustls::Error> {
+pub(crate) fn tls_config() -> Result<rustls::ClientConfig, rustls::Error> {
     #[expect(
         deprecated,
         reason = "ring keeps aws-lc-rs out of the graph (the registry plan's TLS call); \

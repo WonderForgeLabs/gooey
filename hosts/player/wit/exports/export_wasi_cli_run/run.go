@@ -12,10 +12,13 @@ import (
 	"os"
 	"strings"
 
+	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/host"
 	"github.com/WonderForgeLabs/gooey/hosts/player/load"
 	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
 	"github.com/WonderForgeLabs/gooey/hosts/player/view"
+	"github.com/WonderForgeLabs/gooey/hosts/player/web"
+	nethost "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_net"
 	process "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_process"
 	viewhost "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_view"
 	witTypes "go.bytecodealliance.org/pkg/wit/types"
@@ -65,6 +68,7 @@ func run(args []string) error {
 	}
 
 	host.SetRunner(runProcess)
+	load.Net = web.Host{Start: nethost.Start, Take: nethost.Take}
 	fsys := os.DirFS("/")
 	switch mode {
 	case "--check":
@@ -88,7 +92,9 @@ func run(args []string) error {
 	// nil after a close or the App's quit (exit 0); a *gooey.SignalError
 	// after a signal (exitCode); a document that fails to load is an
 	// error (exit 1).
-	return view.Run(fsys, name, witHost{}, link)
+	// The probe reads what the host found out about its terminal
+	// (term/term_wasip1.go).
+	return view.Run(fsys, name, witHost{}, link, gooey.WithCapabilityProbe())
 }
 
 // runProcess is the host.Runner over the host's gooey:host/process
