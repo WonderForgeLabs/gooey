@@ -176,6 +176,9 @@ export function mount(win: Window & typeof globalThis): void {
     probe.remove();
     cw = r && r.width > 0 ? r.width / 100 : 9;
     ch = r && r.height > 0 ? Math.round(r.height) : 18;
+    // For a test that reads the screen back.
+    screen.dataset.cw = String(cw);
+    screen.dataset.ch = String(ch);
   }
   const place = (e: HTMLElement, b: Bounds): void => {
     e.style.left = px(b.x * cw);

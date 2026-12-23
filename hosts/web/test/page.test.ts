@@ -17,6 +17,8 @@ function setup() {
   const { window } = parseHTML("<!doctype html><html><head></head><body></body></html>");
   const posted: unknown[] = [];
   (window as unknown as { ipc: object }).ipc = { postMessage: (s: string) => posted.push(JSON.parse(s)) };
+  // No size of its own: a test that wants the resize sets one.
+  Object.assign(window, { innerWidth: 0, innerHeight: 0 });
   mount(window as unknown as Win);
   const g = (window as unknown as { gooey: { tree(m: TreeMessage): void; picker(r: object): void } }).gooey;
   const doc = window.document;
