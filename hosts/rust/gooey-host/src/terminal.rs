@@ -466,8 +466,18 @@ impl std::fmt::Display for HandoffUnsupported {
 
 impl std::error::Error for HandoffUnsupported {}
 
+/// Whether [`process_grant`] works here, without starting anything.
+pub fn can_grant_processes() -> Result<(), HandoffUnsupported> {
+    if cfg!(unix) {
+        Ok(())
+    } else {
+        Err(HandoffUnsupported)
+    }
+}
+
 /// Starts the pausable stdin reader and the handoff that pauses it. On
-/// Windows there is no such reader, so a grant is refused there.
+/// Windows there is no such reader, so a grant is refused there. After
+/// [`probe`], whose answer the reader would take.
 #[cfg(unix)]
 pub fn process_grant() -> Result<ProcessGrant, HandoffUnsupported> {
     let (input, stdin) = crate::tty::start();

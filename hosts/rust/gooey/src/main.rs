@@ -110,17 +110,11 @@ fn console(file: &Path, allow_process: bool, offline: bool) -> Result<u8, Usage>
         )));
     }
     // Everything that can refuse comes before the terminal changes.
-    let grant = if allow_process {
-        Some(terminal::process_grant().map_err(|e| Usage(e.to_string()))?)
-    } else {
-        None
-    };
+    if allow_process {
+        terminal::can_grant_processes().map_err(|e| Usage(e.to_string()))?;
+    }
     let (cols, rows) = terminal::size().map_err(|e| Usage(format!("{e:#}")))?;
     let err = MemoryOutputPipe::new(1 << 20);
-    let (processes, stdin) = match grant {
-        Some(g) => (Some(g.processes), Some(g.stdin)),
-        None => (None, None),
-    };
     let mut env = vec![
         ("COLUMNS".into(), cols.to_string()),
         ("LINES".into(), rows.to_string()),
@@ -134,11 +128,11 @@ fn console(file: &Path, allow_process: bool, offline: bool) -> Result<u8, Usage>
         args: vec!["gooey".into(), guest],
         env,
         dir,
-        processes,
+        processes: None,
         packs: pack_policy(offline, |k| std::env::var(k).ok()),
         net: net_policy(offline, |k| std::env::var(k).ok()),
         view: None,
-        stdin,
+        stdin: None,
         stdout: None,
         stderr: Some(Box::new(err.clone())),
     };
@@ -156,6 +150,11 @@ fn console(file: &Path, allow_process: bool, offline: bool) -> Result<u8, Usage>
     };
     // In raw mode, so the terminal's answer is not echoed or held for Enter.
     opts.env.extend(terminal::probe());
+    if allow_process {
+        let grant = terminal::process_grant().map_err(|e| Usage(e.to_string()))?;
+        opts.processes = Some(grant.processes);
+        opts.stdin = Some(grant.stdin);
+    }
     let result = run_player(PLAYER, opts);
     // The player's errors go out only now: raw mode includes the
     // alternate screen, which would hide them, and a newline does not
