@@ -374,12 +374,13 @@ func writeModule(t *testing.T, root, name, goDirective string) {
 	}
 }
 
-// TestCIToolchainCheckFailsOnlyTheTooNewModule pins the step that replaced
-// actions/setup-go.
+// TestCIToolchainCheckFailsOnlyTheTooNewModule pins the step that checks the
+// runner's Go against every module in a leg.
 //
-// Dropping setup-go means go.mod no longer PINS the toolchain, so this step
-// is the only thing left checking it — and it is order-sensitive in a way
-// that reads fine either way round: `sort -V -C` over (want, have) accepts
+// actions/setup-go installs what go.work names, and nothing stops a nested
+// module from declaring a newer Go than that. This step is the only thing
+// that names such a module — and it is order-sensitive in a way that reads
+// fine either way round: `sort -V -C` over (want, have) accepts
 // an image at least as new, and the same two lines swapped accepts an image
 // at most as new. Both are one line of shell, both look plausible, and the
 // wrong one passes every run on a tree where the two versions are equal —

@@ -86,8 +86,8 @@ jobs:
     if: >-
       github.actor == 'dependabot[bot]' &&
       github.event.pull_request.head.repo.full_name == github.repository
-    # default, not small, for the reason given in vendor-freshness.yml:
-    # this runs the Go toolchain, not a shell one-liner.
+    # default, not small: small is a 2Gi tier with no room for a build
+    # toolchain, and this runs Go over the whole tree.
     runs-on: forge-runners-default-vsphere
     steps:
       # SHA, not ref: github.event.pull_request.head.ref is attacker-shaped
@@ -123,11 +123,9 @@ jobs:
           GOTOOLCHAIN: local
         run: |
           # WHICH Go produced these bytes is part of the answer, not trivia.
-          # ci.yml spends ~70 lines (its "Check the image's Go satisfies both
-          # modules" step) on the fact that these pools ship their own Go and
-          # export GOROOT, so actions/setup-go breaks rather than helps and
-          # the version is CHECKED instead of pinned. These jobs inherit the
-          # unpinned half of that trade, and GOTOOLCHAIN=local removes the
+          # This pool ships its own Go and exports GOROOT, so
+          # actions/setup-go breaks here rather than helps. The version is
+          # unpinned, and GOTOOLCHAIN=local removes the
           # download that would otherwise paper over a drifted image.
           #
           # Two things then need this line. A toolchain-drift failure dies
