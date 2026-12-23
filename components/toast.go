@@ -178,6 +178,18 @@ type ToastHost struct {
 	// Tooltip's shape for the same problem.
 	delays gooey.Delays
 
+	// Arrange's scratch for pinned toasts (see splitPinned), kept on the
+	// host because layout runs every frame and a sticky pinned toast
+	// would otherwise allocate on every one. Each is refilled per
+	// Arrange; the slices are cleared to cap and the maps emptied, so a
+	// dismissed toast or a removed target is not kept alive.
+	pinStack   []*Toast
+	pinned     []*Toast
+	pinPlaced  []gooey.Rect
+	pinBase    map[gooey.Component]gooey.Rect // pinnable targets, as found
+	pinAnchors map[gooey.Component]gooey.Rect // grown by each toast placed
+	pinRefused map[gooey.Component]bool       // unpinnable targets
+
 	mgr *gooey.FocusManager
 	// returnTo is what held focus before it entered the layer; inside is
 	// whether focus was in the layer at the last notification, and last
@@ -251,7 +263,12 @@ type ToastOption func(*Toast)
 // corner (#642). It goes below target, left-aligned with it, or above
 // when there is no room below (PlacePopup), and follows target as it
 // moves. Toasts pinned to one target do not overlap: each goes beyond
-// the ones already there.
+// the ones already there. Pinned toasts are placed after the corner
+// stack, oldest first, and one that would cover a toast already placed
+// (in the stack, or pinned to another target) goes above its target
+// instead when that side is free. The host only flips: with both sides
+// taken the toast stays below and overlaps, and a later toast paints
+// over an earlier one.
 //
 // Only placement differs. A pinned toast has the same template, timer,
 // pause, focus and pointer rules as any other, and counts toward
@@ -699,7 +716,7 @@ func (h *ToastHost) Arrange(b gooey.Rect) {
 		X: b.X + h.Inset.L, Y: b.Y + h.Inset.T,
 		W: max(0, b.W-h.Inset.L-h.Inset.R), H: max(0, b.H-h.Inset.T-h.Inset.B),
 	}
-	stack, changed := h.placePinned(b)
+	stack, changed := h.splitPinned()
 	total, clipped := 0, false
 	for i := len(stack) - 1; i >= 0; i-- {
 		t := stack[i]
@@ -738,67 +755,117 @@ func (h *ToastHost) Arrange(b gooey.Rect) {
 		if h.Corner.left() {
 			x = area.X
 		}
-		gooey.ArrangeChild(t.surface(), gooey.Rect{X: x, Y: y, W: w, H: t.height()})
+		r := gooey.Rect{X: x, Y: y, W: w, H: t.height()}
+		gooey.ArrangeChild(t.surface(), r)
+		h.pinPlaced = append(h.pinPlaced, r)
 		y += t.height()
 	}
+	h.placePinned(b)
 	h.leaveClipped()
 	// A toast that moved under a parked pointer is under the pointer, so
 	// the pauses are re-asked once the stack has its rectangles.
 	h.syncPauses()
 }
 
-// placePinned arranges every toast whose Near target can be pinned to,
-// oldest first, and returns the rest for the corner stack in their
-// order. Each target's anchor grows by every toast placed against it,
-// so the next one goes beyond them instead of on top. The returned
-// slice is fresh only when something is pinned. unclipped reports that it
-// pinned a toast the corner stack had clipped, which changes what
-// FocusCommand's condition reads.
-func (h *ToastHost) placePinned(b gooey.Rect) (stack []*Toast, unclipped bool) {
+// splitPinned sorts the toasts, oldest first, into the ones whose Near
+// target can be pinned to (h.pinned) and the rest, which it returns for
+// the corner stack in their order. Each distinct target costs one tree
+// walk however many toasts name it. With no Near toast up it returns
+// h.toasts itself and touches no scratch. unclipped reports that a toast
+// the corner stack had clipped is pinned now, which changes what
+// FocusCommand's condition reads; a pinned toast is never clipped, since
+// PlacePopup keeps it inside the host.
+func (h *ToastHost) splitPinned() (stack []*Toast, unclipped bool) {
+	h.pinPlaced = h.pinPlaced[:0]
+	any := false
+	for _, t := range h.toasts {
+		if t.near != nil {
+			any = true
+			break
+		}
+	}
+	if !any {
+		clear(h.pinned[:cap(h.pinned)])
+		clear(h.pinStack[:cap(h.pinStack)])
+		h.pinned, h.pinStack = h.pinned[:0], h.pinStack[:0]
+		return h.toasts, false
+	}
 	var root gooey.Component
 	if h.mgr != nil {
 		root = h.mgr.Root()
 	}
-	var anchors map[gooey.Component]gooey.Rect
-	// refused holds the targets already found unpinnable this Arrange, so
-	// each distinct target costs one tree walk however many toasts name
-	// it; anchors does the same for the pinnable ones.
-	var refused map[gooey.Component]bool
-	for i, t := range h.toasts {
-		ab, ok := gooey.Rect{}, false
-		if grown, seen := anchors[t.near]; seen && t.near != nil {
-			ab, ok = grown, true
-		} else if t.near != nil && !refused[t.near] {
-			if ab, ok = h.pinnable(t.near, root); !ok {
-				if refused == nil {
-					refused = map[gooey.Component]bool{}
+	if h.pinBase == nil {
+		h.pinBase = map[gooey.Component]gooey.Rect{}
+		h.pinAnchors = map[gooey.Component]gooey.Rect{}
+		h.pinRefused = map[gooey.Component]bool{}
+	}
+	clear(h.pinBase)
+	clear(h.pinAnchors)
+	clear(h.pinRefused)
+	h.pinned, h.pinStack = h.pinned[:0], h.pinStack[:0]
+	for _, t := range h.toasts {
+		ok := false
+		if t.near != nil {
+			if _, seen := h.pinBase[t.near]; seen {
+				ok = true
+			} else if !h.pinRefused[t.near] {
+				var ab gooey.Rect
+				if ab, ok = h.pinnable(t.near, root); ok {
+					h.pinBase[t.near] = ab
+				} else {
+					h.pinRefused[t.near] = true
 				}
-				refused[t.near] = true
 			}
 		}
 		if !ok {
-			if stack != nil {
-				stack = append(stack, t)
-			}
+			h.pinStack = append(h.pinStack, t)
 			continue
 		}
-		if stack == nil {
-			stack = append(make([]*Toast, 0, len(h.toasts)), h.toasts[:i]...)
-			anchors = map[gooey.Component]gooey.Rect{}
-		}
-		r := PlacePopup(ab, gooey.Size{W: t.wantWidth(), H: t.height()}, b, PopupBelow)
-		gooey.ArrangeChild(t.surface(), r)
-		anchors[t.near] = spanRows(ab, r)
-		// A toast clipped in the corner whose target came back: a pinned
-		// toast is never clipped, since PlacePopup keeps it in bounds.
+		h.pinned = append(h.pinned, t)
 		if t.clipped {
 			t.clipped, unclipped = false, true
 		}
 	}
-	if stack == nil {
-		return h.toasts, unclipped
+	clear(h.pinned[len(h.pinned):cap(h.pinned)])
+	clear(h.pinStack[len(h.pinStack):cap(h.pinStack)])
+	return h.pinStack, unclipped
+}
+
+// placePinned arranges the toasts splitPinned found pinnable, oldest
+// first, after the corner stack, so each one can avoid what is already
+// placed (h.pinPlaced). A toast goes below its target; when that would
+// overlap a placed toast and above would not, it goes above. When both
+// would, it stays below and overlaps: the host does not search for a
+// free cell, it only flips. Each target's anchor also grows by every
+// toast placed against it, so toasts pinned to one target never overlap
+// each other.
+func (h *ToastHost) placePinned(b gooey.Rect) {
+	for _, t := range h.pinned {
+		ab, grown := h.pinAnchors[t.near]
+		if !grown {
+			ab = h.pinBase[t.near]
+		}
+		sz := gooey.Size{W: t.wantWidth(), H: t.height()}
+		r := PlacePopup(ab, sz, b, PopupBelow)
+		if overlapsAny(r, h.pinPlaced) {
+			if up := PlacePopup(ab, sz, b, PopupAbove); !overlapsAny(up, h.pinPlaced) {
+				r = up
+			}
+		}
+		gooey.ArrangeChild(t.surface(), r)
+		h.pinPlaced = append(h.pinPlaced, r)
+		h.pinAnchors[t.near] = spanRows(ab, r)
 	}
-	return stack, unclipped
+}
+
+// overlapsAny reports whether r shares a cell with any of rs.
+func overlapsAny(r gooey.Rect, rs []gooey.Rect) bool {
+	for _, o := range rs {
+		if r.X < o.X+o.W && o.X < r.X+r.W && r.Y < o.Y+o.H && o.Y < r.Y+r.H {
+			return true
+		}
+	}
+	return false
 }
 
 // spanRows is a's columns over the rows a and r cover together: the

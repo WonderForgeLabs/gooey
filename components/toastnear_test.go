@@ -103,16 +103,31 @@ func TestANearToastFallsBackToTheCornerWhileItsTargetIsHidden(t *testing.T) {
 	c.Frame()
 	gooey.LayoutOf(target).Visibility = gooey.Collapsed
 	c.InvalidateStructure()
-	c.Frame()
+	_, painted := c.Frame()
 	if got := toast.Bounds(); got != (gooey.Rect{X: 22, Y: 0, W: 8, H: 1}) {
 		t.Fatalf("with its target hidden the toast is at %+v, want the top-right corner", got)
 	}
+	// Each transition repaints the two components whose rectangles
+	// changed, the target (its cells are cleared, or drawn again) and
+	// the toast that moved with it, and the frame after each is clean.
+	if painted != 2 {
+		t.Fatalf("hiding the target painted %d components, want 2 (the target and its toast)", painted)
+	}
+	if _, painted := c.Frame(); painted != 0 {
+		t.Fatalf("the frame after the hide painted %d components, want 0", painted)
+	}
 	gooey.LayoutOf(target).Visibility = gooey.Visible
 	c.InvalidateStructure()
-	c.Frame()
+	_, painted = c.Frame()
 	tb := target.Bounds()
 	if got := toast.Bounds(); got.Y != tb.Y+tb.H {
 		t.Fatalf("with its target back the toast is at %+v; it must pin again below %+v", got, tb)
+	}
+	if painted != 2 {
+		t.Fatalf("showing the target again painted %d components, want 2 (the target and its toast)", painted)
+	}
+	if _, painted := c.Frame(); painted != 0 {
+		t.Fatalf("the frame after the show painted %d components, want 0", painted)
 	}
 }
 
@@ -203,5 +218,86 @@ func TestAHostDeclaredBeforeItsTargetFollowsAMoveOneFrameLate(t *testing.T) {
 	c.Frame()
 	if got, tb := toast.Bounds(), target.Bounds(); got.X != tb.X || got.Y != tb.Y+tb.H {
 		t.Fatalf("one frame later the toast is at %+v, want below the moved target %+v", got, tb)
+	}
+}
+
+// Layout runs every frame, so a pinned toast that stays up must not
+// allocate in Arrange: the host keeps its scratch between frames.
+func TestArrangingAPinnedToastAllocatesNothing(t *testing.T) {
+	host, target, _, c := nearPage(2)
+	host.ShowFor("copied", -1, Near(target))
+	host.ShowFor("hi", -1)
+	c.Frame()
+	if n := testing.AllocsPerRun(100, func() { host.Arrange(host.Bounds()) }); n != 0 {
+		t.Fatalf("Arrange with a pinned toast up allocated %v times per run, want 0", n)
+	}
+}
+
+// nearPageAt is a 30x8 page with buttons at the given (left, top)
+// positions and a host in corner, declared after them.
+func nearPageAt(corner ToastCorner, at ...[2]int) (*ToastHost, []*Button, *gooey.Composer) {
+	host := &ToastHost{Corner: corner}
+	var kids []gooey.Component
+	var targets []*Button
+	for _, p := range at {
+		b := &Button{Content: Str("Copy")} // "[ Copy ]", 8 wide
+		l := gooey.LayoutOf(b)
+		l.Left, l.Top = p[0], p[1]
+		kids = append(kids, b)
+		targets = append(targets, b)
+	}
+	page := &Canvas{Children: append(kids, host)}
+	c := gooey.NewComposer(page, 30, 8)
+	c.Frame()
+	return host, targets, c
+}
+
+func overlap(a, b gooey.Rect) bool {
+	return a.X < b.X+b.W && b.X < a.X+a.W && a.Y < b.Y+b.H && b.Y < a.Y+a.H
+}
+
+// Below its target the toast would cover the corner stack's second
+// toast, so it goes above.
+func TestAPinnedToastFlipsAboveRatherThanCoverTheCornerStack(t *testing.T) {
+	host, ts, c := nearPageAt(ToastBottomRight, [2]int{22, 5})
+	host.ShowFor("first", -1)
+	second := host.ShowFor("hi", -1)
+	pinned := host.ShowFor("copied", -1, Near(ts[0]))
+	c.Frame()
+	if overlap(pinned.Bounds(), second.Bounds()) {
+		t.Fatalf("pinned toast at %+v covers the corner toast at %+v", pinned.Bounds(), second.Bounds())
+	}
+	if got, tb := pinned.Bounds(), ts[0].Bounds(); got.Y != tb.Y-1 {
+		t.Fatalf("pinned toast at %+v, want the row above its target at %+v", got, tb)
+	}
+}
+
+// Two targets side by side: the second toast would cover the first, so
+// it goes above its own target.
+func TestToastsPinnedToNeighbouringTargetsDoNotOverlap(t *testing.T) {
+	host, ts, c := nearPageAt(ToastTopRight, [2]int{2, 3}, [2]int{10, 3})
+	a := host.ShowFor("copied to clipboard", -1, Near(ts[0]))
+	b := host.ShowFor("saved", -1, Near(ts[1]))
+	c.Frame()
+	if overlap(a.Bounds(), b.Bounds()) {
+		t.Fatalf("pinned toasts overlap: %+v and %+v", a.Bounds(), b.Bounds())
+	}
+	if got, tb := b.Bounds(), ts[1].Bounds(); got.Y != tb.Y-1 {
+		t.Fatalf("second pinned toast at %+v, want the row above its target at %+v", got, tb)
+	}
+}
+
+// The host only flips; it does not search for a free cell. With both
+// sides taken, the toast stays below its target and overlaps (see
+// placePinned and Near).
+func TestAPinnedToastWithBothSidesTakenStaysBelow(t *testing.T) {
+	host, ts, c := nearPageAt(ToastBottomRight, [2]int{22, 6})
+	host.ShowFor("one", -1)
+	host.ShowFor("two", -1)
+	host.ShowFor("three", -1)
+	pinned := host.ShowFor("copied", -1, Near(ts[0]))
+	c.Frame()
+	if got, tb := pinned.Bounds(), ts[0].Bounds(); got.Y != tb.Y+tb.H {
+		t.Fatalf("pinned toast at %+v, want below its target at %+v", got, tb)
 	}
 }
