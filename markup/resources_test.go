@@ -391,8 +391,16 @@ func TestHotReloadRepaintsWithoutARebuild(t *testing.T) {
 		t.Fatalf("first paint Fg %v", f.Cells.At(0, 0).Style.Fg)
 	}
 
-	swapped := make(chan gooey.Component, 1)
-	stop := Watch(fsys, "page.gooey", ctx, func(nw gooey.Component) { swapped <- nw })
+	// This goroutine is the UI goroutine: what Watch posts runs here, and
+	// nothing else Watch does may touch ctx or build a tree (#609). The
+	// marker is how that shows, because a build replaces ctx.Named.
+	const marker = "not rebuilt yet"
+	ctx.Named = map[string]gooey.Component{marker: w}
+	posted := make(chan func(), 1)
+	var nw gooey.Component
+	stop := Watch(fsys, "page.gooey", ctx,
+		func(f func()) { posted <- f },
+		func(w gooey.Component) { nw = w })
 	defer stop()
 
 	// The edit is REPEATED on a ticker rather than written once after a
@@ -406,7 +414,14 @@ func TestHotReloadRepaintsWithoutARebuild(t *testing.T) {
 	deadline := time.After(20 * time.Second)
 	for {
 		select {
-		case nw := <-swapped:
+		case rebuild := <-posted:
+			if _, ok := ctx.Named[marker]; !ok || nw != nil {
+				t.Fatal("Watch built the tree on its polling goroutine, not in the posted func")
+			}
+			rebuild()
+			if nw == nil {
+				t.Fatal("the posted func did not swap in a new tree")
+			}
 			c2 := gooey.NewComposer(nw, 12, 1)
 			f, _ := c2.Frame()
 			if got, want := f.Cells.At(0, 0).Style.Fg, render.RGB(0xff, 0xaa, 0x3c); got != want {

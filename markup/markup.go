@@ -1056,41 +1056,28 @@ func (ctx *Context) assets() fs.FS {
 	return ctx.Includes
 }
 
-// Watch polls name's ModTime in fsys and rebuilds on change, calling
-// swap with the new tree. Parse/build errors leave the current tree in
-// place. On an immutable FS (embed.FS reports constant zero ModTimes)
-// this is a natural no-op — the same call works in dev and release.
-// Returns a stop function.
-func Watch(fsys fs.FS, name string, ctx *Context, swap func(gooey.Component)) func() {
-	stop := make(chan struct{})
-	go func() {
-		var last time.Time
-		if st, err := fs.Stat(fsys, name); err == nil {
-			last = st.ModTime()
-		}
-		t := time.NewTicker(300 * time.Millisecond)
-		defer t.Stop()
-		for {
-			select {
-			case <-stop:
-				return
-			case <-t.C:
-				st, err := fs.Stat(fsys, name)
-				if err != nil || !st.ModTime().After(last) {
-					continue
-				}
-				last = st.ModTime()
-				ctx.Named = map[string]gooey.Component{}
-				ctx.Declared = nil
-				w, err := Load(fsys, name, ctx)
-				if err != nil {
-					continue // keep the old tree on bad edits
-				}
-				swap(w)
+// Watch polls name's ModTime in fsys and, on change, rebuilds the tree and
+// calls swap with it. Parse/build errors leave the current tree in place.
+// On an immutable FS (embed.FS reports constant zero ModTimes) this is a
+// natural no-op — the same call works in dev and release. Returns a stop
+// function.
+//
+// post must run its argument on the UI goroutine: Dispatcher.Post, or a
+// channel the loop reads. The rebuild AND swap both run through it, because
+// a build resolves bindings and writes ctx, and neither may happen on the
+// polling goroutine (#609).
+func Watch(fsys fs.FS, name string, ctx *Context, post func(func()), swap func(gooey.Component)) func() {
+	return WatchAll(fsys, []string{name}, func() {
+		post(func() {
+			ctx.Named = map[string]gooey.Component{}
+			ctx.Declared = nil
+			w, err := Load(fsys, name, ctx)
+			if err != nil {
+				return // keep the old tree on bad edits
 			}
-		}
-	}()
-	return func() { close(stop) }
+			swap(w)
+		})
+	})
 }
 
 // parse builds the element tree and, alongside it, the document's xmlns
