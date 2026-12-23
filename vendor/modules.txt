@@ -94,13 +94,13 @@ github.com/Microsoft/go-winio/pkg/guid
 # github.com/WonderForgeLabs/gooey/handlers/exec v0.0.0-20260913132232-e5cdb56ececd => ./handlers/exec
 ## explicit; go 1.25.6
 # github.com/WonderForgeLabs/gooey/handlers/temporal v0.0.0-20260913132232-e5cdb56ececd => ./handlers/temporal
-## explicit; go 1.25.6
+## explicit; go 1.26.0
 # github.com/WonderForgeLabs/gooey/imagefmt/svg v0.0.0-20260913132232-e5cdb56ececd => ./imagefmt/svg
 ## explicit; go 1.25.6
 # github.com/WonderForgeLabs/gooey/mcp v0.0.0-20260913132232-e5cdb56ececd => ./mcp
 ## explicit; go 1.25.6
 # github.com/WonderForgeLabs/gooey/packs/temporal-visibility v0.0.0-20260913132232-e5cdb56ececd => ./packs/temporal-visibility
-## explicit; go 1.25.6
+## explicit; go 1.26.0
 # github.com/WonderForgeLabs/gooey/paint v0.0.0-20260913132232-e5cdb56ececd => ./paint
 ## explicit; go 1.25.6
 # github.com/antlr4-go/antlr/v4 v4.13.1
@@ -602,8 +602,6 @@ github.com/modelcontextprotocol/go-sdk/oauthex
 # github.com/nexus-rpc/nexus-proto-annotations v0.1.0
 ## explicit; go 1.25.4
 github.com/nexus-rpc/nexus-proto-annotations/go/nexusannotations/v1
-# github.com/nexus-rpc/sdk-go v0.6.0
-## explicit; go 1.23
 # github.com/nexus-rpc/sdk-go v0.7.0
 ## explicit; go 1.23
 github.com/nexus-rpc/sdk-go/nexus
@@ -801,10 +799,6 @@ go.opentelemetry.io/otel/trace
 go.opentelemetry.io/otel/trace/embedded
 go.opentelemetry.io/otel/trace/internal/telemetry
 go.opentelemetry.io/otel/trace/noop
-# go.temporal.io/api v1.63.4
-## explicit; go 1.25.4
-# go.temporal.io/api v1.63.5
-## explicit; go 1.25.4
 # go.temporal.io/api v1.64.3
 ## explicit; go 1.25.4
 go.temporal.io/api/activity/v1
@@ -852,8 +846,6 @@ go.temporal.io/api/worker/v1
 go.temporal.io/api/workflow/v1
 go.temporal.io/api/workflowservice/v1
 go.temporal.io/api/workflowservicemock/v1
-# go.temporal.io/sdk v1.47.0
-## explicit; go 1.26.0
 # go.temporal.io/sdk v1.51.0
 ## explicit; go 1.26.0
 go.temporal.io/sdk/activity
