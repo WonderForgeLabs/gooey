@@ -184,7 +184,7 @@ func exchange(body string) string {
 	case exchangeOpen(b.newest()):
 		return "The stock exchange was open then."
 	}
-	return "The stock exchange was closed then, but these tokens still trade."
+	return "The exchange was closed, but these tokens still trade."
 }
 
 func demoNote(body string) string {

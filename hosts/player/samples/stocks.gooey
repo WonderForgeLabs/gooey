@@ -7,8 +7,9 @@
 
      The stocks module reads that answer, keeps the game and draws the
      charts. A terminal with sixel shows the charts as pictures, the Web
-     window as images, and any other terminal as half blocks. The page fits
-     120 columns by 30 rows, a new Windows Terminal window. -->
+     window as images, and any other terminal as half blocks. The page needs
+     110 columns by 30 rows, which a new Web window and a new Windows
+     Terminal both have, and its chart grows with a larger one. -->
 <Gooey xmlns="wonderforge.io/gooey/2026"
        xmlns:x="wonderforge.io/gooey/x"
        xmlns:net="gooey.dev/handlers/net"
@@ -38,7 +39,8 @@
   <x:Property Name="Qty"  Type="string" Default="5"/>
   <x:Property Name="Auto" Type="bool"/>
 
-  <VStack Margin="1,0">
+  <Grid Rows="Auto,*,Auto,Auto" Cols="*" Margin="1,0">
+   <VStack>
     <HStack Gap="2">
       <Text Style="title">BUY LOW, SELL HIGH</Text>
       <Text Style="up">PLAY MONEY, no real trades, not advice</Text>
@@ -59,9 +61,11 @@
 
     <Segmented Name="pick" Options="Apple | Tesla | Nvidia | Alphabet | Amazon | Microsoft | Meta | S&amp;P 500" Selected="{{.Pick}}"/>
 
-    <HStack Gap="1">
-      <Border Title="one week, hour by hour" Style="panel" Width="75">
-        <VStack Margin="1,0">
+   </VStack>
+
+    <Grid Grid.Row="1" Rows="*" Cols="*,1,42">
+      <Border Title="one week, hour by hour" Style="panel">
+        <Grid Rows="Auto,*,Auto" Cols="*" Margin="1,0">
           <HStack Gap="2">
             <Text Style="name">{{stocks:Name .Pick}} ({{stocks:Ticker .Pick}})</Text>
             <Text Style="big">{{stocks:Price .Body .Pick}}</Text>
@@ -75,15 +79,16 @@
               <Text Style="hot">{{stocks:NearHigh .Body .Pick}}</Text>
             </HStack>
           </HStack>
-          <Image Src="{{stocks:Chart .Body .Pick .Game}}" Cols="71" Rows="13" Ref="chart.png"/>
-          <HStack Gap="2">
+          <!-- More cells than any window has: the picture takes what it is given. -->
+          <Image Grid.Row="1" Src="{{stocks:Chart .Body .Pick .Game}}" Cols="1000" Rows="500" Ref="chart.png"/>
+          <HStack Grid.Row="2" Gap="2">
             <Text Style="cold">week's low {{stocks:Low .Body .Pick}}</Text>
             <Text Style="hot">week's high {{stocks:High .Body .Pick}}</Text>
             <Text Style="gold">- - what yours cost</Text>
           </HStack>
-        </VStack>
+        </Grid>
       </Border>
-      <Border Title="tokens that track the shares" Style="panel" Width="42">
+      <Border Grid.Col="2" Title="tokens that track the shares" Style="panel">
         <VStack Margin="1,0" Gap="1">
           <HStack Gap="1">
             <Text Style="name" Width="7">{{stocks:Ticker `0`}}</Text>
@@ -159,9 +164,9 @@
           </HStack>
         </VStack>
       </Border>
-    </HStack>
+    </Grid>
 
-    <Border Title="your play money" Style="panel" Width="118">
+    <Border Grid.Row="2" Title="your play money" Style="panel">
       <VStack Margin="1,0">
         <HStack Gap="3">
           <Text Style="big">worth {{stocks:Worth .Game .Body}}</Text>
@@ -194,6 +199,6 @@
         </HStack>
       </VStack>
     </Border>
-    <Text Style="dim">tab: move · ←/→: pick a stock · enter: press · ctrl+c quits</Text>
-  </VStack>
+    <Text Grid.Row="3" Style="dim">tab: move · ←/→: pick a stock · enter: press · ctrl+c quits</Text>
+  </Grid>
 </Gooey>

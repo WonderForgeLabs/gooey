@@ -72,8 +72,15 @@ func (native) Call(id, fn string, args []packs.Value) (packs.Value, error) {
 	return packs.Value{Kind: packs.Kind(v.Kind), Text: v.Text, Image: v.Image}, nil
 }
 
-// A new Windows Terminal window is this big.
-const cols, rows = 120, 30
+// The window the page is drawn in. A new Windows Terminal window is this
+// big; size changes it for one test.
+var cols, rows = 120, 30
+
+func size(t *testing.T, c, r int) {
+	oldC, oldR := cols, rows
+	cols, rows = c, r
+	t.Cleanup(func() { cols, rows = oldC, oldR })
+}
 
 // screen is the page the player would show, driven by hand.
 type screen struct {
@@ -441,25 +448,50 @@ func TestPracticeIsPlainlyMadeUp(t *testing.T) {
 	s.shows("Bought 5 AAPLx for $550.00.")
 }
 
-// Nothing is cut off in a new Windows Terminal window: a four-figure
-// price with a two-figure change is the widest row.
+// Nothing is cut off, from the smallest window the page is for up to a
+// maximized one, and the panels and the chart take the room there is: a
+// four-figure price with a two-figure change is the widest row, and the time
+// of a closed exchange the widest line.
 func TestThePageFits(t *testing.T) {
-	v := &service{body: strings.Replace(answer(1234.56, 150), ":-1.5", ":-11.86", 1)}
-	s := open(t, v.start(t))
-	s.get()
-	got := s.text()
-	for _, w := range []string{"$1,234.56 ▼ 11.86% │", "ctrl+c quits", "─ tokens that track the shares ─"} {
-		if !strings.Contains(got, w) {
-			t.Errorf("%q is cut off:\n%s", w, got)
-		}
-	}
-	for _, line := range strings.Split(got, "\n") {
-		for _, pair := range []string{"╭╮", "╰╯"} {
-			open, shut := string([]rune(pair)[0]), string([]rune(pair)[1])
-			if strings.Count(line, open) != strings.Count(line, shut) {
-				t.Errorf("a panel's corner is off the screen: %s", line)
+	for _, w := range []struct {
+		name       string
+		cols, rows int
+	}{
+		{"the smallest", 110, 30},
+		{"a new Web window", 111, 40},
+		{"a new Windows Terminal", 120, 30},
+		{"a maximized window", 213, 56},
+	} {
+		t.Run(w.name, func(t *testing.T) {
+			size(t, w.cols, w.rows)
+			late := regexp.MustCompile(`20\d\d-\d\d-\d\dT[0-9:.]+Z`).ReplaceAllString(answer(1234.56, 150), "2026-12-24T03:05:00Z")
+			v := &service{body: strings.Replace(late, ":-1.5", ":-11.86", 1)}
+			s := open(t, v.start(t))
+			s.get()
+			got := s.text()
+			for _, want := range []string{"$1,234.56 ▼ 11.86%", "but these tokens still trade.", "- - what yours cost", "[ New game ]", "ctrl+c quits", "─ tokens that track the shares ─"} {
+				if !strings.Contains(got, want) {
+					t.Errorf("%q is cut off:\n%s", want, got)
+				}
 			}
-		}
+			right := 0
+			for _, line := range strings.Split(got, "\n") {
+				for _, pair := range []string{"╭╮", "╰╯"} {
+					open, shut := string([]rune(pair)[0]), string([]rune(pair)[1])
+					if strings.Count(line, open) != strings.Count(line, shut) {
+						t.Errorf("a panel's corner is off the screen: %s", line)
+					}
+				}
+				right = max(right, len([]rune(line)))
+			}
+			if right < w.cols-2 {
+				t.Errorf("the page is %d columns wide in a window of %d", right, w.cols)
+			}
+			b := s.find().Bounds()
+			if wantW, wantH := w.cols-49, w.rows-17; b.W < wantW-2 || b.H < wantH-2 {
+				t.Errorf("the chart is %d by %d cells in a window of %d by %d", b.W, b.H, w.cols, w.rows)
+			}
+		})
 	}
 }
 
