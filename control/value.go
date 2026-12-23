@@ -49,6 +49,10 @@ const (
 	// so <Image Src="logo.png"> cannot resolve, and there was no
 	// property type to bind Src to instead.
 	KindImage
+	// KindRecords is a list of rows, each a map of field name to Value:
+	// markup's bind-only `records` row, Go type []map[string]any. A row's
+	// field of an off-table Go type crosses as KindAny JSON.
+	KindRecords
 )
 
 // String spells a Kind the way markup does — the Type= attribute values.
@@ -70,6 +74,8 @@ func (k Kind) String() string {
 		return "any"
 	case KindImage:
 		return "image"
+	case KindRecords:
+		return "records"
 	}
 	return "unspecified"
 }
@@ -94,6 +100,8 @@ func KindOf(name string) Kind {
 		return KindAny
 	case "image":
 		return KindImage
+	case "records":
+		return KindRecords
 	}
 	return KindUnspecified
 }
@@ -116,6 +124,8 @@ type Value struct {
 	Image image.Image
 	// JSON is the KindAny payload: one UTF-8 JSON document.
 	JSON []byte
+	// Records is the KindRecords payload: the rows, in order.
+	Records []map[string]Value
 }
 
 // Equal reports whether two Values carry the same kind and the same
@@ -142,6 +152,26 @@ func (v Value) Equal(o Value) bool {
 		return bytes.Equal(v.JSON, o.JSON)
 	case KindImage:
 		return sameImage(v.Image, o.Image)
+	case KindRecords:
+		return sameRecords(v.Records, o.Records)
+	}
+	return true
+}
+
+func sameRecords(a, b []map[string]Value) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if len(a[i]) != len(b[i]) {
+			return false
+		}
+		for k, av := range a[i] {
+			bv, ok := b[i][k]
+			if !ok || !av.Equal(bv) {
+				return false
+			}
+		}
 	}
 	return true
 }
@@ -154,6 +184,55 @@ func DurationValue(v time.Duration) Value { return Value{Kind: KindDuration, Dur
 func ColorValue(v render.Color) Value     { return Value{Kind: KindColor, Color: v} }
 func JSONValue(v []byte) Value            { return Value{Kind: KindAny, JSON: v} }
 func ImageValue(v image.Image) Value      { return Value{Kind: KindImage, Image: v} }
+
+// RecordsValue is a list of rows.
+func RecordsValue(v []map[string]Value) Value { return Value{Kind: KindRecords, Records: v} }
+
+// recordsOf converts a bound list of rows to the in-process Value form.
+// A field of a type the table names converts to that kind; any other
+// field crosses as JSON where it marshals and is left out where it does
+// not, the same ceiling describe applies to a property of type any.
+func recordsOf(rows []map[string]any) Value {
+	out := make([]map[string]Value, len(rows))
+	for i, row := range rows {
+		m := make(map[string]Value, len(row))
+		for k, f := range row {
+			if fv, ok := fieldValue(f); ok {
+				m[k] = fv
+			}
+		}
+		out[i] = m
+	}
+	return RecordsValue(out)
+}
+
+func fieldValue(f any) (Value, bool) {
+	switch x := f.(type) {
+	case string:
+		return StringValue(x), true
+	case int:
+		return IntValue(int64(x)), true
+	case int64:
+		return IntValue(x), true
+	case bool:
+		return BoolValue(x), true
+	case float64:
+		return FloatValue(x), true
+	case time.Duration:
+		return DurationValue(x), true
+	case render.Color:
+		return ColorValue(x), true
+	case image.Image:
+		return ImageValue(x), true
+	case []map[string]any:
+		return recordsOf(x), true
+	}
+	b, err := json.Marshal(f)
+	if err != nil {
+		return Value{}, false
+	}
+	return JSONValue(b), true
+}
 
 // SourceImage is a decoded image that still carries the bytes it came
 // from. It IS an image.Image, so it binds to <Image Src> like any other
@@ -410,6 +489,8 @@ func describe(name string, v any) ValueEntry {
 		set(KindColor, ColorValue(h.Get()))
 	case *prop.Property[image.Image]:
 		set(KindImage, ImageValue(h.Get()))
+	case *prop.Property[[]map[string]any]:
+		set(KindRecords, recordsOf(h.Get()))
 	case *prop.Property[any]:
 		// The escape hatch: the current value crosses as JSON where it
 		// can, and stays a descriptor where it cannot.

@@ -61,8 +61,8 @@ on the call:
   misnegotiate. The grant is a struct field in code the host owns.
 - **The address IS the capability.** One endpoint, one grant. Two guests
   with disjoint islands are two `Serve` calls on two loopback ports.
-  That composes with v1's actual posture — loopback-only, no auth —
-  instead of pretending to improve on it.
+  That composes with v1's actual posture — loopback by default, no
+  auth — instead of pretending to improve on it.
 - **The default is unchanged.** A nil grant is the host's own endpoint:
   the whole app, exactly as every endpoint behaved before. A host
   serving itself does not opt in to owning its own app.
@@ -72,7 +72,11 @@ on the call:
 A grant is **scoping, not authentication**. It stops an attached guest
 from exceeding its brief. It does nothing about something that can reach
 the host's own unscoped port. Authentication is what a non-loopback bind
-would need, and v1 refuses those outright.
+would need. v1 does not refuse one: both transports default to
+`127.0.0.1:0`, but `grpc.Serve` and the MCP server pass a caller-supplied
+`Addr` to `net.Listen` as given, so a non-loopback address exposes an
+unauthenticated control handle. That is the operator's choice, as
+`grpc/server.go` and `mcp/mcp.go` say.
 
 ### Rejected alternatives
 

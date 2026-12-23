@@ -1,9 +1,14 @@
 package grpc
 
 import (
+	"strings"
 	"testing"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	"github.com/WonderForgeLabs/gooey/control"
+	controlv1 "github.com/WonderForgeLabs/gooey/grpc/gen/gooey/control/v1"
 )
 
 // TestAnImageWithNoBytesRoundTripsToNoImage — encode and decode must be
@@ -54,5 +59,45 @@ func TestGenuinelyBadImageBytesAreStillRejected(t *testing.T) {
 	if _, err := valueFromProto(tv); err == nil {
 		t.Error("undecodable bytes were accepted; only the EMPTY case means " +
 			"\"no picture\", and corruption must still be reported")
+	}
+}
+
+// TestRecordsRoundTripTypedValue: records encode outbound with nested
+// fields intact, and the same value is refused inbound.
+func TestRecordsRoundTripTypedValue(t *testing.T) {
+	in := control.RecordsValue([]map[string]control.Value{
+		{"Name": control.StringValue("a"), "N": control.IntValue(7), "On": control.BoolValue(true)},
+		{},
+		{"F": control.FloatValue(2.5), "J": control.JSONValue([]byte(`{"x":1}`))},
+	})
+	tv := valueToProto(in)
+	if tv == nil || tv.GetRecordsValue() == nil {
+		t.Fatalf("a KindRecords value did not encode as records_value: %v", tv)
+	}
+	rows := tv.GetRecordsValue().GetRows()
+	if len(rows) != 3 || rows[0].GetFields()["N"].GetIntValue() != 7 || rows[2].GetFields()["F"].GetFloatValue() != 2.5 {
+		t.Fatalf("encoded rows = %v", rows)
+	}
+	if kindFromProto(kindToProto(control.KindRecords)) != control.KindRecords {
+		t.Fatal("KindRecords does not round-trip through ValueKind")
+	}
+	if _, err := valueFromProto(tv); status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "read-only") {
+		t.Fatalf("inbound records = %v, want InvalidArgument naming read-only", err)
+	}
+}
+
+// TestInboundNestedRecordsAreRefusedUndecoded: a records value nested
+// deep, holding bytes that would not decode as an image, is refused for
+// being records, not for anything inside it.
+func TestInboundNestedRecordsAreRefusedUndecoded(t *testing.T) {
+	inner := &controlv1.TypedValue{Kind: &controlv1.TypedValue_ImageBytes{ImageBytes: []byte("not an image")}}
+	for i := 0; i < 1000; i++ {
+		inner = &controlv1.TypedValue{Kind: &controlv1.TypedValue_RecordsValue{RecordsValue: &controlv1.Records{
+			Rows: []*controlv1.Record{{Fields: map[string]*controlv1.TypedValue{"f": inner}}},
+		}}}
+	}
+	_, err := valueFromProto(inner)
+	if status.Code(err) != codes.InvalidArgument || !strings.Contains(err.Error(), "read-only") || strings.Contains(err.Error(), "decode") {
+		t.Fatalf("nested inbound records = %v, want the read-only refusal and no decode attempt", err)
 	}
 }

@@ -72,15 +72,18 @@ was two contradictions between the API doc and the code; the doc on
   buffer, everything dirty. That is the whole implementation, because
   layout already runs every frame and re-measures the tree against the
   new bounds without being asked.
-- **`SIGTSTP` (ctrl+z)** is the classic dance: restore the terminal
+- **`SIGTSTP`** — from outside (`kill -TSTP`, a shell's `stop`), not
+  from ctrl+z: raw mode turns signal generation off, so ctrl+z is the
+  byte `0x1a`, a key like ctrl+c that does nothing unless a component
+  binds it. The signal is the classic dance: restore the terminal
   completely (which joins the input decoder), reset the handler,
   re-raise the signal at ourselves — the process genuinely stops there.
   `SIGCONT` needs no handler: being scheduled again *is* the
   notification, and execution resumes at the next line — re-register,
   re-acquire, repaint, picking up any resize that happened while
   stopped. Where a stop cannot be honored (orphaned process groups:
-  `go test`, `script`, CI), `term.Screen.CanSuspend` says no and ctrl+z
-  is **declined** rather than wedging the terminal in a restore loop.
+  `go test`, `script`, CI), `term.Screen.CanSuspend` says no and the
+  stop is **declined** rather than wedging the terminal in a restore loop.
   Honestly stated: the decline path is verified by tests; the
   genuine-stop path needs an interactive shell with job control, which
   the spec records as unverifiable in this repo's environment.

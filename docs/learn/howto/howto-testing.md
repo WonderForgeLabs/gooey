@@ -199,7 +199,7 @@ events. Two consequences:
 - Keep every feature reachable from the keyboard. If a capture cannot
   demonstrate it, neither can a user without a mouse.
 
-**Terminal capability detection needs a real terminal.** `term.Detect`
+**Terminal capability detection needs a real terminal.** `term.Screen.Detect`
 sends queries and waits for replies; under a headless pty nothing
 answers, and it falls back after its timeout.
 
