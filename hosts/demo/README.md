@@ -14,6 +14,23 @@ componentize-go v0.5.4 on `PATH`), cargo and Python 3. `prove.py` also needs
 tmux, and `wasm-tools` and `wasmtime` from crates.io to look at the modules
 with programs that are not ours.
 
+## One file for any system
+
+`gooey-demo` (`hosts/rust/gooey-demo`) is the same demo with the player,
+the packs and the pages inside it, so it runs with nothing beside it:
+
+```sh
+gooey-demo            # the page
+gooey-demo sandbox    # the page whose packs misbehave
+gooey-demo prove      # the checks that need no other program
+gooey-demo files DIR  # write the pages and the packs to DIR
+```
+
+The `Demo binaries` workflow builds it for Windows, macOS and Linux, on x64
+and arm64, from one set of modules. On each system it runs `prove` and
+types into the live page (`live.py`, or `live.ps1` in a Windows console)
+before it uploads the file. The files are not signed.
+
 ## What runs
 
 ```

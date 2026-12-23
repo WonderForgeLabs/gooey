@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["gooey", "gooey-host"]
+members = ["gooey", "gooey-demo", "gooey-host"]
 
 [workspace.package]
 edition = "2024"

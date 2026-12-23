@@ -1,0 +1,101 @@
+# live.ps1 GOOEY_DEMO.exe: opens the demo in a Windows console of its own,
+# as a double-click does, types into it, and reads the console's screen
+# back from Windows to check that the results change.
+param([Parameter(Mandatory)][string]$Demo)
+$ErrorActionPreference = 'Stop'
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+
+public static class Con {
+  [StructLayout(LayoutKind.Sequential)] struct Coord { public short X, Y; }
+  [StructLayout(LayoutKind.Sequential)] struct Rect { public short L, T, R, B; }
+  [StructLayout(LayoutKind.Sequential)] struct Info { public Coord Size, Cursor; public ushort Attr; public Rect Window; public Coord Max; }
+  [StructLayout(LayoutKind.Explicit, CharSet = CharSet.Unicode)] struct Input {
+    [FieldOffset(0)] public ushort Type;
+    [FieldOffset(4)] public int Down;
+    [FieldOffset(8)] public ushort Repeat;
+    [FieldOffset(10)] public ushort Key;
+    [FieldOffset(12)] public ushort Scan;
+    [FieldOffset(14)] public char Char;
+    [FieldOffset(16)] public uint Ctrl;
+  }
+  [DllImport("kernel32")] static extern bool FreeConsole();
+  [DllImport("kernel32", SetLastError = true)] static extern bool AttachConsole(uint pid);
+  [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr CreateFileW(string n, uint a, uint s, IntPtr p, uint d, uint f, IntPtr t);
+  [DllImport("kernel32", SetLastError = true)] static extern bool GetConsoleScreenBufferInfo(IntPtr h, out Info i);
+  [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool ReadConsoleOutputCharacterW(IntPtr h, StringBuilder s, uint n, Coord at, out uint read);
+  [DllImport("kernel32", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool WriteConsoleInputW(IntPtr h, Input[] i, uint n, out uint written);
+
+  static IntPtr Open(string name) { return CreateFileW(name, 0xC0000000, 3, IntPtr.Zero, 3, 0, IntPtr.Zero); }
+  static void Check(bool ok, string what) { if (!ok) throw new Exception(what + ": error " + Marshal.GetLastWin32Error()); }
+
+  public static void Attach(uint pid) { FreeConsole(); Check(AttachConsole(pid), "AttachConsole"); }
+
+  // The rows in the console's window, as Windows holds them. CONOUT$ is
+  // opened on each read: it names the active screen buffer.
+  public static string Screen() {
+    IntPtr h = Open("CONOUT$");
+    Info i; Check(GetConsoleScreenBufferInfo(h, out i), "GetConsoleScreenBufferInfo");
+    var all = new StringBuilder();
+    for (short y = i.Window.T; y <= i.Window.B; y++) {
+      var row = new StringBuilder(i.Size.X + 1); uint n;
+      Check(ReadConsoleOutputCharacterW(h, row, (uint)i.Size.X, new Coord { X = 0, Y = y }, out n), "ReadConsoleOutputCharacterW");
+      all.Append(row.ToString(0, Math.Min((int)n, row.Length)).TrimEnd()).Append('\n');
+    }
+    return all.ToString();
+  }
+
+  public static void Key(char c, ushort key, uint ctrl) {
+    var down = new Input { Type = 1, Down = 1, Repeat = 1, Key = key, Char = c, Ctrl = ctrl };
+    var up = down; up.Down = 0; uint n;
+    Check(WriteConsoleInputW(Open("CONIN$"), new[] { down, up }, 2, out n), "WriteConsoleInputW");
+  }
+}
+'@
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+$failed = 0
+$lines = New-Object System.Collections.Generic.List[string]
+function Check([string]$what, [bool]$ok) {
+  $lines.Add("$(if ($ok) { 'PASS' } else { 'FAIL' })  $what")
+  if (-not $ok) { $script:failed++ }
+}
+function Until([string]$pattern, [int]$seconds) {
+  $end = (Get-Date).AddSeconds($seconds)
+  do {
+    $s = [Con]::Screen()
+    if ($s -match $pattern) { return $s }
+    Start-Sleep -Milliseconds 200
+  } while ((Get-Date) -lt $end)
+  return $s
+}
+
+# conhost.exe opens the console window that a double-click opens where
+# Windows Terminal is not the default.
+$exe = (Resolve-Path $Demo).Path
+$console = Start-Process conhost.exe -ArgumentList "`"$exe`"" -PassThru
+$end = (Get-Date).AddSeconds(30)
+do {
+  Start-Sleep -Milliseconds 200
+  $p = Get-Process ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue | Select-Object -First 1
+} while (-not $p -and (Get-Date) -lt $end)
+if (-not $p) { throw 'the demo did not start' }
+try {
+  [Con]::Attach($p.Id)
+  $s = Until 'WONDERFORGE' 180
+  $lines.Add($s)
+  Check 'the page opened in a Windows console' ($s -match 'Upper\s+WONDERFORGE' -and $s -match '\[x\] condition')
+  foreach ($c in ' yo'.ToCharArray()) { [Con]::Key($c, 0, 0) }
+  $s = Until 'WONDERFORGE YO|YO' 30
+  Start-Sleep -Milliseconds 500
+  $s = [Con]::Screen()
+  $lines.Add($s)
+  Check 'typing changed Upper and Replace' ($s -match 'Upper\s+.*YO' -and $s -match 'Replace\s+.*y0')
+  [Con]::Key([char]3, 0x43, 8)
+  Check 'ctrl+c quits' ($p.WaitForExit(20000))
+} finally {
+  if (-not $p.HasExited) { $p.Kill() }
+  $lines | ForEach-Object { Write-Host $_ }
+}
+exit $failed
