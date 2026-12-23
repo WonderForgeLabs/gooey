@@ -271,10 +271,22 @@ func copyRecords(rs []map[string]any) []map[string]any {
 
 // Snapshot returns the current tree and its revision. The tree is
 // shared: do not change it. After Close it returns nil and 0.
+//
+// A handler's result that arrived since the last act is in it, at a
+// revision of its own, so Snapshot and Values describe the same state. A
+// client that was not sent this snapshot sees its next Result's Revision
+// go up by more than one: its Ops start from a tree the client does not
+// have, and it needs a snapshot.
 func (s *Session) Snapshot() (*Node, int64) {
 	var n *Node
 	var rev int64
-	s.run(func() { n, rev = s.tree, s.rev })
+	s.run(func() {
+		s.deliver()
+		if s.dirty {
+			s.refresh()
+		}
+		n, rev = s.tree, s.rev
+	})
 	return n, rev
 }
 
