@@ -126,6 +126,9 @@ jobs:
       - name: Regenerate the vendor directory
         env:
           GOTOOLCHAIN: local
+        # bash -eo pipefail (GitHub's `shell: bash`), not the default
+        # `bash -e`: a failing command anywhere in a pipe stops the step.
+        shell: bash
         run: |
           # WHICH Go produced these bytes is part of the answer, not trivia:
           # vendor/modules.txt's format has changed across Go releases, so a
@@ -136,16 +139,30 @@ jobs:
           # Raised in review of #452.
           go env GOVERSION
           go work vendor
+          # `go work vendor` does not check go.work's own `go` line against
+          # the modules' go directives: with go.work at go 1.25.10 and
+          # modules at go 1.26.0 it exits 0 and writes a correct vendor/,
+          # while every other go command stops with "module ... requires
+          # go >= 1.26.0, but go.work lists go 1.25.10" (measured with
+          # go1.26.0 on the tree of #694). `go list -m` loads the workspace,
+          # so this guard fails on that too. Not `-m all`: in vendor mode it
+          # stops with "can't compute 'all' using the vendor directory".
+          go list -m > /dev/null
 
       - name: Fail if it changed anything
+        shell: bash
         run: |
+          # The assignment, not `[ -z "$(git status …)" ]`: a git that fails
+          # inside a test's substitution yields an empty string, which reads
+          # as "clean". In an assignment, bash -e stops the step instead.
+          changes=$(git status --porcelain)
           # `git status --porcelain`, NOT `git diff --quiet`, and the
           # difference is the whole check. git diff sees TRACKED files only,
           # and the most important case here adds UNTRACKED ones: a bump that
           # introduces a NEW dependency creates whole new directories under
           # vendor/, which git diff reports as clean. The guard would have
           # gone green on precisely the change it exists to catch.
-          if [ -z "$(git status --porcelain)" ]; then
+          if [ -z "$changes" ]; then
             echo "vendor/ matches the modules."
             exit 0
           fi
