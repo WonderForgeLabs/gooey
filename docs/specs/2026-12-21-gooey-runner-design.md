@@ -141,8 +141,7 @@ mean that no C runtime is linked dynamically. On each system:
 ### 4.1 The player
 
 The core embedded in the runner is a generic **player**: a Go program in
-`hosts/player` (#659), its own nested module (so the root module's `go`
-line does not move, §4.3), built as a WASI component with componentize-go
+`hosts/player` (#659), its own nested module (§4.3), built as a WASI component with componentize-go
 and compiled into the runner (`include_bytes!`). It reads the document
 named in its arguments and builds it with `markup.Page` and a
 `markup.Context` whose `Values` are the document's own `<x:Property>`
@@ -276,11 +275,12 @@ both ways (`result<s32, string>`: exit codes 0 and 1, and a host error
 for a missing program). So the WIT world works end to end with standard
 Go (owner: "we can upgrade go").
 
-**The Go pin.** componentize-go needs Go 1.27.1 or later. The pin is the
-`go` line of [`hosts/player/go.mod`](../../hosts/player/go.mod) (#659),
-and `go.work` carries the same line, because a workspace's `go` line must
-be at least every module's. The root module's `go` line does not move.
-The probe above ran Go 1.27.5, a later toolchain than the pin requires.
+**The Go pin.** componentize-go needs Go 1.27.1 or later, and that is the
+`go` line of [`hosts/player/go.mod`](../../hosts/player/go.mod) (#659).
+The runner does not need more than that of any other module.
+[#691](https://github.com/WonderForgeLabs/gooey/pull/691) moves `go.work`
+and every module on `main`, the root one included, to Go 1.27.5 for its
+own reasons. The probe above ran Go 1.27.5.
 
 **Measured 2026-12-21, a pack in Rust:** a pack component written in
 Rust (`wit-bindgen`, target `wasm32-wasip2`, 100 KB) exports
