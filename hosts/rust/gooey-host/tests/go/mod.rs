@@ -11,6 +11,10 @@ use std::process::Command;
 pub fn wasip1(dir: &Path, args: &[&str], pkg: &str, out: &Path) -> Option<Vec<u8>> {
     let built = Command::new("go")
         .args(args)
+        // No version stamp: for one, go runs `git status`, and that fails
+        // where the checkout uses Git LFS but git-lfs is not installed (the
+        // Linux desktop image) once git has to read a picture again.
+        .arg("-buildvcs=false")
         .arg("-o")
         .arg(out)
         .arg(pkg)
