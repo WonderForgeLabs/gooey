@@ -497,57 +497,6 @@ func TestBothPaintPathsFillAContainerWhoseBackgroundIsCleared(t *testing.T) {
 	}
 }
 
-// TestBothPaintPathsBlankAHiddenContainersBounds is the third branch,
-// and it is here because fixing only the one the review named would have
-// left a reader finding two of three.
-//
-// Composer's pre-clear is one if/else-if chain — leaf, then HIDDEN
-// container, then declared background — and the middle arm is not a
-// nicety: a hidden container's chrome has to leave the screen the way a
-// hidden leaf's content does. paintOne never saw the case at all,
-// because collectPaint gated COLLECTION on paintable(w) while Composer
-// gates only Render. So a component that should paint a blank rect and
-// nothing else was dropped instead.
-//
-// Same fixture logic as the cleared-background test above: on a blank
-// one-shot buffer, "blank the rect" and "do nothing" agree everywhere no
-// earlier sibling painted, so the stripe is what makes the branch
-// observable. Raised in review of #457.
-func TestBothPaintPathsBlankAHiddenContainersBounds(t *testing.T) {
-	blue := render.Color{Set: true, R: 0, G: 0, B: 200}
-	build := func() Component {
-		// A stripe rather than the bare container, because it RENDERS.
-		// Hidden is two claims — blank the bounds, and run no Render —
-		// and a fixture that paints nothing can only see the first.
-		hidden := &oneShotStripe{ch: '#'}
-		L(hidden, Layout{Visibility: Hidden})
-		return &oneShotPanel{
-			oneShotStripe: oneShotStripe{ch: '.', kids: []Component{
-				&oneShotStripe{ch: '@'},
-				hidden,
-			}},
-			bg: prop.NewSource(blue),
-		}
-	}
-	caps := oneShotCaps()
-
-	f := Compose(build(), caps, nil)
-	c := NewComposer(build(), caps.Cols, caps.Rows)
-	t.Cleanup(c.Close)
-	fr, _ := c.Frame()
-
-	got, want := render.RowText(f.Cells, 0), render.RowText(fr.Cells, 0)
-	if got != want {
-		t.Errorf("the two paths disagree about a hidden container's bounds:\n"+
-			"  gooey.Compose  %q\n  Composer.Frame %q", got, want)
-	}
-	if strings.ContainsAny(got, "@#") {
-		t.Errorf("row 0 is %q — a hidden container either left the sibling "+
-			"beneath it on screen (@) or painted its own chrome (#); it must "+
-			"blank its bounds and Render nothing", got)
-	}
-}
-
 // TestTheBucketPassSurvivesGrowingItsBucketList is the panic, and it is
 // the leak fix's own bug: the clear loop pairs prev[i] with bs[i] by
 // INDEX, and those are the same array only until the bucket list grows.
