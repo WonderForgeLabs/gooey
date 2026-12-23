@@ -149,18 +149,40 @@ func TestEmptyToastHostDoesNotShadowThePointer(t *testing.T) {
 	}
 }
 
-// A toast that IS up still catches the pointer over its own rectangle:
-// the transparency is the host's, not its children's.
-func TestAShownToastStillCatchesThePointer(t *testing.T) {
-	host, page, _ := toastPage(30, 4)
+// A toast that IS up no longer catches the pointer over its own
+// rectangle: a plain bar takes no press, so the press, the click and the
+// hover all reach the button it covers (#481). This test pinned the
+// opposite until the toast became gooey.PointerSparse — "a three-second
+// toast over a button is three seconds of that button being unclickable
+// and unhoverable" was the documented cost, and this is that button.
+func TestAPlainToastPassesThePointerToWhatItCovers(t *testing.T) {
+	clicked := 0
+	b := &Button{Content: Str("Save"), Click: gooey.Command(func() { clicked++ })}
+	gooey.LayoutOf(b).Left = 24 // under the top-right corner of a 30-wide page
+	host := &ToastHost{}
+	page := &Canvas{Children: []gooey.Component{b, host}}
 	c := gooey.NewComposer(page, 30, 4)
 	c.Frame()
 	toast := host.Show("saved")
 	c.Frame()
 
 	r := toast.Bounds()
-	if hit := c.Focus().HitTest(r.X, r.Y); hit != gooey.Component(toast) {
-		t.Fatalf("hit test over the toast found %T, want the toast", hit)
+	br := b.Bounds()
+	if r.X > br.X || r.Y != br.Y {
+		t.Fatalf("toast at %+v does not cover the button at %+v, so nothing below "+
+			"tests the press going THROUGH it", r, br)
+	}
+	if hit := c.Focus().HitTest(br.X, br.Y); hit != gooey.Component(b) {
+		t.Fatalf("hit test under the toast found %T, want the button it covers", hit)
+	}
+	c.HandleMouse(input.MouseEvent{Kind: input.MouseMove, X: br.X, Y: br.Y})
+	if !b.IsHovered() {
+		t.Fatal("the covered button did not get the hover through the toast")
+	}
+	c.HandleMouse(input.MouseEvent{Kind: input.MousePress, X: br.X, Y: br.Y})
+	c.HandleMouse(input.MouseEvent{Kind: input.MouseRelease, X: br.X, Y: br.Y})
+	if clicked != 1 {
+		t.Fatalf("clicking through the toast ran the command %d times, want 1", clicked)
 	}
 }
 
@@ -276,5 +298,66 @@ func TestToastBannerCoversItsWholeRow(t *testing.T) {
 	}
 	if got := row(c.Cells(), 0); got != "######## ok" {
 		t.Fatalf("padded toast row = %q, want the toast right-aligned over the content", got)
+	}
+}
+
+// A stack taller than the host keeps the newest toasts that fit and
+// clips the older ones to an empty rectangle, at a bottom corner as at a
+// top one (review of #627). Placed above the host instead, a toast could
+// not be clicked, since the hit walk prunes on the host's bounds, yet it
+// would still be focusable and hold its timer. A clipped toast comes back
+// once there is room.
+func TestAnOverflowingStackClipsTheOldestToastsInsideTheHost(t *testing.T) {
+	for _, corner := range []ToastCorner{ToastBottomRight, ToastTopRight} {
+		host, page, _ := toastPage(30, 2)
+		host.Corner = corner
+		c := gooey.NewComposer(page, 30, 2)
+		c.Frame()
+		oldest := host.Show("one")
+		host.Show("two")
+		host.Show("three")
+		c.Frame()
+		hb := host.Bounds()
+		for i, s := range host.ChildComponents() {
+			b := s.(gooey.Bounded).Bounds()
+			if b.Y < hb.Y || b.Y+b.H > hb.Y+hb.H {
+				t.Fatalf("corner %d: toast %d at %+v, outside the host %+v", corner, i, b, hb)
+			}
+		}
+		if b := oldest.Bounds(); b.W != 0 || b.H != 0 {
+			t.Fatalf("corner %d: the oldest toast is at %+v; it does not fit and must be clipped", corner, b)
+		}
+		rows := row(c.Cells(), 0) + "|" + row(c.Cells(), 1)
+		if strings.Contains(rows, "one") || !strings.Contains(rows, "two") || !strings.Contains(rows, "three") {
+			t.Fatalf("corner %d: rows = %q, want the two newest toasts and not the oldest", corner, rows)
+		}
+		host.DismissAll()
+		host.Show("four")
+		c.Frame()
+		if !strings.Contains(row(c.Cells(), 0)+row(c.Cells(), 1), "four") {
+			t.Fatalf("corner %d: a toast shown into an emptied host was not placed", corner)
+		}
+	}
+}
+
+// A clipped toast is no focus target: FocusCommand's condition and
+// FocusNewest skip it, since the user cannot see what would take focus.
+func TestAClippedToastIsNoFocusTarget(t *testing.T) {
+	host, _, _, _, page := actionPage(40, 1, false)
+	c := gooey.NewComposer(page, 40, 1)
+	c.Frame()
+	host.Show("with undo") // templated: its Undo button is a focus stop
+	c.Frame()
+	if !host.focusable().Get() {
+		t.Fatal("precondition: the templated toast is not a focus target")
+	}
+	host.Template = nil
+	host.Show("newest") // a plain bar: no focus stop, and it pushes the first out
+	c.Frame()
+	if host.focusable().Get() {
+		t.Fatal("FocusCommand is enabled while the only toast with a focus stop is clipped")
+	}
+	if host.FocusNewest() {
+		t.Fatal("FocusNewest focused a toast that is clipped")
 	}
 }
