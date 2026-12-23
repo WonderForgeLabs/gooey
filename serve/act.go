@@ -161,13 +161,19 @@ func (s *Session) apply(a Act) (Result, error) {
 // tree as it is now becomes the current tree, at a new revision when it
 // differs from the one last sent.
 func (s *Session) stale() (Result, error) {
+	s.refresh()
+	return Result{Revision: s.rev, Snapshot: s.tree}, ErrStale
+}
+
+// refresh reads the tree as it is now, and moves the revision on when it
+// differs from the one last sent.
+func (s *Session) refresh() {
 	now, targets := treeAndTargets(s.root, s.names)
 	if len(Diff(s.tree, now)) > 0 {
 		s.tree = now
 		s.rev++
 	}
 	s.targets, s.dirty = targets, false
-	return Result{Revision: s.rev, Snapshot: s.tree}, ErrStale
 }
 
 // commit reads the tree after an act, moves the revision on when the

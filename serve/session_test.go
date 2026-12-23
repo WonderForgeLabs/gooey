@@ -848,3 +848,37 @@ func TestAnActAfterALateResultReadsTheGraphAsItIs(t *testing.T) {
 		})
 	})
 }
+
+// Snapshot and Values describe one state: a handler's result that arrived
+// between two acts is in both, at a revision of its own, once.
+func TestSnapshotHoldsALateResult(t *testing.T) {
+	row := func(id string) map[string]any { return map[string]any{"ID": id, "Label": id} }
+	s := open(t, Surface{ID: "s", Kind: KindPage, Markup: served(
+		`<ItemsView Name="rows" Items="{{.Rows}}" Key="ID" Selected="{{.Row}}">` +
+			`<ItemsView.ItemTemplate><Text>{{.Label}}</Text></ItemsView.ItemTemplate></ItemsView>`),
+		Values: map[string]any{"Row": 0, "Rows": []map[string]any{row("a")}},
+	}, hello(), Config{})
+	rows := s.handles["Rows"].(*prop.Property[[]map[string]any])
+	_, before := s.Snapshot()
+
+	s.async.Post(func() { rows.Set([]map[string]any{row("a"), row("b")}) })
+	n, rev := s.Snapshot()
+	if findNode(n, "r/k:b") == nil {
+		t.Error("the snapshot has no row b")
+	}
+	if got := s.Values()["Rows"].([]map[string]any); len(got) != 2 {
+		t.Errorf("the values have %d rows, want 2", len(got))
+	}
+	if rev != before+1 {
+		t.Errorf("revision %d after the result, want %d", rev, before+1)
+	}
+	if _, again := s.Snapshot(); again != rev {
+		t.Errorf("a second snapshot moved the revision from %d to %d", rev, again)
+	}
+
+	// A result that changes nothing on the surface is no new revision.
+	s.async.Post(func() {})
+	if _, now := s.Snapshot(); now != rev {
+		t.Errorf("an empty result moved the revision from %d to %d", rev, now)
+	}
+}

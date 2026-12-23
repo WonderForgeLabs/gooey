@@ -422,19 +422,20 @@ func (l *AdornmentLayer) PassesCellsThrough() {}
 // is the right one; a guard over this package's own types is the half
 // that can be enforced here.
 //
-// And the duration is the half that is worse here than for a toast.
-// toast.go weighs its swallowing as "three seconds of that button being
-// unclickable". A PersistentAdornment (above) is up for exactly as long
-// as its anchor is invalid — a validation marker beside a TextBox stays
-// while the user tries to fix the field it is covering. There is no
-// timer to wait out.
+// And the duration is what makes it worse here than it was for a toast.
+// A toast's swallowing — which #481 recorded and gooey.PointerSparse has
+// since removed — lasted three seconds of an unclickable button. A
+// PersistentAdornment (above) is up for exactly as long as its anchor is
+// invalid — a validation marker beside a TextBox stays while the user
+// tries to fix the field it is covering. There is no timer to wait out.
 //
 // Named in review of #478, which read this method's three lines as the
 // same claim ToastHost makes at length and asked why only one of them
-// carries the consequence. The remedy is the same one #481 holds for
-// Toast: transparency belongs on the thing that owns the cells, and if
-// it is ever made a default rather than an opt-in it has to be made so
-// in one place for both.
+// carries the consequence. The remedy is the one #481 reached for
+// Toast: transparency belongs on the thing that owns the cells. A Toast
+// now declares gooey.PointerSparse, so its inert area passes the pointer
+// and its buttons still take it; an adornment can declare the same
+// marker, and nothing here makes it a default for either.
 func (l *AdornmentLayer) HitTestTransparent() bool { return true }
 
 // attachAdornment is the attach half both AdornmentLayer customers share:
