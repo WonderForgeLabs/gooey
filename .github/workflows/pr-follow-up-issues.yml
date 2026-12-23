@@ -127,9 +127,9 @@ jobs:
 
             After all feedback issues are created, post a single summary comment on the PR. Post it even when you created no new issue, and then link the existing open `pr-feedback` issues that track the findings. The job FAILS if this comment is missing or links no open `pr-feedback` issue.
 
-            The comment must contain this line exactly:
+            Begin the comment with this line exactly, then a blank line. It renders as nothing:
             ```
-            <!-- follow-up-issues-run: ${{ github.run_id }}-${{ github.run_attempt }} -->
+            [follow-up-issues-run-${{ github.run_id }}-${{ github.run_attempt }}]: #
             ```
 
             List in it:
@@ -160,7 +160,9 @@ jobs:
         with:
           repo: ${{ github.repository }}
           pr-number: ${{ github.event.pull_request.number }}
-          marker: "follow-up-issues-run: ${{ github.run_id }}-${{ github.run_attempt }} "
+          # A link reference, not an HTML comment: claude-code-action strips
+          # HTML comments from the bodies it posts.
+          marker: "[follow-up-issues-run-${{ github.run_id }}-${{ github.run_attempt }}]: #"
           label: "failed:pr-follow-up-issues"
           github-token: ${{ github.token }}
 

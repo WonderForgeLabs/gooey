@@ -18,7 +18,7 @@ esac
 EOF
 chmod +x "${WORK}/bin/gh"
 
-MARKER='<!-- follow-up-issues-run: 77-1 -->'
+MARKER='[follow-up-issues-run-77-1]: #'
 # Two pages, as --paginate prints them: 9 and 12 are issues, 13 is a PR.
 ISSUES='[{"number":9},{"number":13,"pull_request":{}}][{"number":12}]'
 
@@ -48,7 +48,7 @@ comment() { jq -nc --arg b "$1" '[{body:"unrelated #9"},{body:null},{body:$b}]';
 
 check "no summary comment: the #554 runs" 1 "posted no summary" '[]'
 check "only another run's summary" 1 "posted no summary" \
-  "$(comment '<!-- follow-up-issues-run: 76-1 --> filed #12')"
+  "$(comment '[follow-up-issues-run-76-1]: # filed #12')"
 check "a summary that links nothing" 1 "links no open pr-feedback" "$(comment "$MARKER filed 3 issues")"
 check "a summary that links an unlabelled issue" 1 "links no open pr-feedback" "$(comment "$MARKER filed #8")"
 check "a number that only starts like an issue's" 1 "links no open pr-feedback" "$(comment "$MARKER filed #120")"
