@@ -1,0 +1,97 @@
+name: Cancel PR Workflows on Close
+
+# A run for a closed PR can't satisfy anything, but it keeps its place in the
+# queue. `cancel-in-progress` only fires when a NEWER run joins the same group,
+# and closing a PR starts none, so a PR merged while its runs were still queued
+# left all of them behind. On 2026-12-22 that was 28 runs for merged PRs,
+# holding the org's self-hosted pools ahead of live work here and in forge.
+#
+# Ported from WonderForgeLabs/forge's workflow of the same name. Unlike
+# forge's, it leaves the Claude review of a closed PR running.
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  actions: write # cancel runs
+
+concurrency:
+  group: cancel-pr-workflows-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  cancel-runs:
+    name: Cancel the closed PR's runs
+    # A fork PR's token is read-only, so every cancel would 403.
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    # GitHub-hosted on purpose: this job frees the self-hosted pools, so it must
+    # not wait in their queue. It is a few API calls, with no checkout.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Cancel active runs on the PR's head branch
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          # Through env, never interpolated into the script: a branch name is
+          # the PR author's text.
+          BRANCH: ${{ github.event.pull_request.head.ref }}
+          CLOSED_AT: ${{ github.event.pull_request.closed_at }}
+        run: |
+          set -euo pipefail
+
+          # Never cancelled, by display name: this workflow, and every workflow
+          # that runs Claude. A review or an `@claude` answer is still worth
+          # reading after a merge, and "Create Follow-Up Issues from PR" is
+          # started by a label that goes on just before one, so cancelling it
+          # loses the issues it was filing. TestPRCloseLeavesClaudeRunsAlone
+          # fails when a workflow that runs Claude is missing here.
+          SKIP_WORKFLOWS=(
+            "Cancel PR Workflows on Close"
+            "Claude Code"
+            "Create Follow-Up Issues from PR"
+            "Issue Intake"
+            "Issue Reopen Audit"
+            "PR Review with Progress Tracking"
+          )
+
+          # Only runs a pull request started. A PR's head can be a long-lived
+          # branch (`main` into a release branch), and the lookup is by branch
+          # name, so without this its push and tag runs would be cancelled too.
+          #
+          # Only runs from this repo. The lookup is by branch NAME, and a fork's
+          # PR run is listed under the fork's branch name, so without this a
+          # fork PR whose branch happens to share the name loses its runs.
+          # `gh run list` can't show a run's repo, hence `gh api`.
+          #
+          # The API filters on one status at a time. A temp file rather than
+          # `< <(...)`, where `set -e` can't see a failed call and an API error
+          # would read as "no active runs".
+          runs="$(mktemp)"
+          trap 'rm -f "$runs"' EXIT
+          for status in requested waiting pending queued in_progress; do
+            gh api --method GET --paginate "repos/$REPO/actions/runs" \
+              -f branch="$BRANCH" -f status="$status" -F per_page=100 \
+              --jq '.workflow_runs[]
+                | select(.event | startswith("pull_request"))
+                | select(.head_repository.full_name == env.REPO)
+                | "\(.id)\t\(.created_at)\t\(.name)"' >>"$runs"
+          done
+
+          sort -u "$runs" | while IFS=$'\t' read -r id created name; do
+            # A run created after the close belongs to a later PR that reuses
+            # the branch name. Both are UTC ISO-8601, so they compare as strings.
+            if [[ "$created" > "$CLOSED_AT" ]]; then
+              echo "skip   $id ($name): created after the close"
+              continue
+            fi
+            for skip in "${SKIP_WORKFLOWS[@]}"; do
+              if [[ "$name" == "$skip" ]]; then
+                echo "skip   $id ($name): left to finish"
+                continue 2
+              fi
+            done
+            echo "cancel $id ($name)"
+            gh run cancel "$id" --repo "$REPO" ||
+              echo "       could not cancel $id (it may have just finished)"
+          done

@@ -69,12 +69,49 @@ func (h *HoverState) hover() *prop.Property[bool] {
 // full-page host — it should not eat clicks it has no use for — but it
 // is no longer load-bearing for anyone else's correctness.
 //
-// Their CHILDREN were the case that actually bit: a Toast is hittable,
+// Their CHILDREN were the case that actually bit: a Toast was hittable,
 // so a host declared first painted its toasts above a button and left
 // the click to the button. TestARankOrdersHitTestingAsWellAsPaint now
-// pins the agreement, and components/toast.go carries the author-facing
-// version.
+// pins the agreement. A toast is no longer hittable on its own surface
+// at all — see PointerSparse, which is what it implements instead.
 type HitTestTransparent interface{ HitTestTransparent() bool }
+
+// PointerSparse marks a subtree whose EMPTY AREA the pointer passes
+// through. Inside it — the marked component included — a component is
+// hit only if it takes the pointer: it handles mouse events
+// (MouseHandler) or it is a focus stop that accepts focus. Everything
+// else in the subtree is treated as HitTestTransparent, so a press on a
+// toast's text or padding reaches whatever the toast covers, while a
+// press on the toast's button reaches the button.
+//
+// It is not HitTestTransparent applied to every descendant, and the
+// difference is the reason it exists: HitTestTransparent is a property
+// of ONE component's own surface and says nothing about its children,
+// and a toast's content is an app's template — an ordinary Border, Text
+// and Button that cannot be asked to declare anything. The rule has to
+// be the subtree's, decided where the subtree is rooted.
+//
+// "Takes the pointer" is decided on the component, not on its ancestors,
+// so an interactive container (a MouseHandler) is hit over its own
+// non-interactive children: the walk visits the container first and the
+// child never becomes a candidate. Hover follows the press, as it does
+// everywhere (DispatchMouse derives both from one walk), so the empty
+// area of a toast does not steal the hover of what is beneath it either.
+//
+// Issue #481 is what this settles: a toast used to take every press on
+// the cells it covered for as long as it was up; docs/specs/
+// 2026-12-21-actionable-toasts.md carries the decision.
+type PointerSparse interface{ PointerSparse() }
+
+// takesPointer is PointerSparse's test for "a component the user can
+// point at": it handles mouse events, or it is a focus stop.
+func takesPointer(w Component) bool {
+	if _, ok := w.(MouseHandler); ok {
+		return true
+	}
+	f, ok := w.(Focusable)
+	return ok && f.AcceptsFocus()
+}
 
 // PointerFollower is implemented by a component whose arranged position
 // comes from the POINTER rather than from its place in the tree: a drag
@@ -107,7 +144,8 @@ type PointerFollower interface{ FollowsPointer() bool }
 // HitTest returns the component the pointer is over: THE ONE THAT PAINTS
 // LAST among those whose arranged bounds — AND EVERY ANCESTOR'S BOUNDS —
 // contain the cell. Collapsed subtrees, HIDDEN components, zero-size
-// components, and HitTestTransparent components are not hit.
+// components, HitTestTransparent components, and the components of a
+// PointerSparse subtree that do not take the pointer are not hit.
 //
 // The walk allocates nothing OF ITS OWN, which is the constraint the
 // design was built under — UNCAPTURED motion runs it, and ?1003h sends
@@ -179,7 +217,7 @@ func (m *FocusManager) HitTest(x, y int) Component {
 	// aborted is the bound on TOTAL WORK, and giving up the early return
 	// on a hit is what made it necessary. See hitTest.
 	var walk hitWalk
-	hitTest(m.root, x, y, 0, false, 0, &walk)
+	hitTest(m.root, x, y, 0, false, 0, false, &walk)
 	best := walk.best
 	if walk.aborted {
 		// NO ANSWER, rather than the answer from the prefix that was
@@ -376,7 +414,7 @@ func (h *hitCandidate) beatenBy(overlay bool, rank, order int) bool {
 // branching cycle; that is #375's seam, and the reason it is not fixed
 // here is that a budget belongs in one walk-the-children primitive
 // rather than in five copies. Raised in review of #458.
-func hitTest(w Component, x, y, depth int, parentOverlay bool, parentRank int, st *hitWalk) {
+func hitTest(w Component, x, y, depth int, parentOverlay bool, parentRank int, sparse bool, st *hitWalk) {
 	// ONE CHECK, HERE, and the sibling loop below deliberately has no
 	// second one. A `if st.aborted { return }` after each recursive call
 	// looks like the belt to this braces and is a SILENT mutation:
@@ -417,6 +455,12 @@ func hitTest(w Component, x, y, depth int, parentOverlay bool, parentRank int, s
 	mine := st.order
 	st.order++
 	overlay, rank := overlayOf(w, parentOverlay, parentRank)
+	// Inherited like the overlay membership above, and for the same
+	// reason: the rule belongs to the subtree, so a descendant answers
+	// its marked ancestor's question rather than its own.
+	if _, ok := w.(PointerSparse); ok {
+		sparse = true
+	}
 	if c, ok := w.(Container); ok {
 		// DELIBERATELY no Frozen check here, and it is not an oversight.
 		// Freezing constrains DISPATCH, not this query: hit-testing must
@@ -436,10 +480,16 @@ func hitTest(w Component, x, y, depth int, parentOverlay bool, parentRank int, s
 		// the component the document put under the pointer, which is now
 		// the one that paints last there.
 		for _, kid := range c.ChildComponents() {
-			hitTest(kid, x, y, depth+1, overlay, rank, st)
+			hitTest(kid, x, y, depth+1, overlay, rank, sparse, st)
 		}
 	}
 	if t, ok := w.(HitTestTransparent); ok && t.HitTestTransparent() {
+		return
+	}
+	// After the descent, like the transparency test above: a sparse
+	// component's own surface passes the pointer through, but what it
+	// contains is still visited.
+	if sparse && !takesPointer(w) {
 		return
 	}
 	// A COMPONENT THAT RENDERS NO CONTENT IS NOT UNDER THE POINTER, and
@@ -457,33 +507,32 @@ func hitTest(w Component, x, y, depth int, parentOverlay bool, parentRank int, s
 	// eating the presses on what is behind it is the shape that costs.
 	// Raised in review of #478.
 	//
-	// "RENDERS NO CONTENT", NOT "PAINTS NOTHING", and the earlier
-	// wording was false of the cell plane in a way that matters here.
-	// Composer.build pre-clears every LEAF's bounds unconditionally —
-	// before any paintable test — and marks the node covered, so a
-	// hidden leaf does write to its cells, and writes them LAST.
-	// Measured on this branch, same fixture, reading the cells rather
-	// than the hit:
+	// "RENDERS NO CONTENT", NOT "PAINTS NOTHING" (retired wording),
+	// because a hidden CONTAINER's Visible children still paint. The
+	// hidden node itself did write cells, until #508 for a leaf and
+	// #591 for a container's fill: Composer.build pre-cleared every
+	// LEAF's bounds before any paintable test and marked the node
+	// covered, so a hidden leaf wrote its rect LAST. Measured on #458's
+	// branch, same fixture, reading the cells rather than the hit:
 	//
 	//	later sibling Visible   → row0 "OOOOOOOOOOOO"  hit = the later one
 	//	later sibling Hidden    → row0 "            "  hit = the earlier one
 	//	later sibling Collapsed → row0 "UUUUUUUUUUUU"  hit = the earlier one
 	//
-	// So in the middle row this walk returns a component that owns NONE
-	// of the cells under the pointer, and the node that last wrote them
-	// is the one it skipped. The gate is still right — a hidden button
-	// must not take the press — but the erasure beneath it is a real
+	// So in the middle row this walk returned a component that owned
+	// NONE of the cells under the pointer. The gate was right — a hidden
+	// button must not take the press — and the erasure beneath it was a
 	// defect in the damage model rather than a consequence of this
-	// walk, and forcing runs forward only so the node beneath cannot be
-	// repainted from here. It is
-	// https://github.com/WonderForgeLabs/gooey/issues/508. Raised in
-	// review of #458, which also measured the table above.
+	// walk. https://github.com/WonderForgeLabs/gooey/issues/508 fixed
+	// it: a hidden leaf no longer pre-clears, the Hidden row now reads
+	// "UUUUUUUUUUUU", and the hit and the cells agree. Raised in review
+	// of #458, which also measured the table above.
 	//
 	// THE NODE, NOT THE SUBTREE, and that difference is the whole reason
 	// this is not the Collapsed check thirty lines up. Collapsed is out
 	// of layout and takes its children with it. Hidden is one node's
-	// property: a hidden CONTAINER still has its children painted over
-	// its own erasure — apps/wysiwyg/dock.go's "one sharp edge"
+	// property: a hidden CONTAINER's Visible children still paint
+	// where its chrome used to be — apps/wysiwyg/dock.go's "one sharp edge"
 	// paragraph is about exactly that — so a Visible child of a Hidden
 	// parent is on screen and must stay hittable. Skipping the subtree
 	// here would take it out of input while it is still under the
@@ -972,6 +1021,7 @@ func (m *FocusManager) notePointer(x, y int) {
 	}
 	m.ptrX, m.ptrY, m.ptrSeen = x, y, true
 	m.pointerRev().Set(m.pointerRev().Get() + 1)
+	m.inputStateChanged()
 }
 
 // setHover moves the hover flag to the nearest HoverTarget at or above
