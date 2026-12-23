@@ -25,7 +25,7 @@ func TestPRCloseLeavesClaudeRunsAlone(t *testing.T) {
 		skipped[q[1]] = true
 	}
 
-	files, err := filepath.Glob(".github/workflows/*.yml")
+	files, err := filepath.Glob(".github/workflows/*.y*ml") // GitHub runs .yml and .yaml
 	if err != nil {
 		t.Fatalf("globbing workflows: %v", err)
 	}
