@@ -12,7 +12,7 @@ set -eu
 cd "$(dirname "$0")"
 out=${OUT:-target}
 world=gooey:pack/pack@0.1.0
-declared="str sets"
+declared="str sets math chart dates cipher"
 packs="$declared fixture"
 
 # Before anything is deleted: a missing tool fails here, by name, and
