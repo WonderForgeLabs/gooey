@@ -736,6 +736,13 @@ func (m *FocusManager) SetFocus(w Component) bool {
 	return false
 }
 
+// ClearFocus leaves nothing focused, so a key starts at the root and tab
+// starts at the first focus stop. It is for a component that has to give
+// focus up when there is nowhere better for it to go; SetFocus is the
+// usual answer. A Resync that finds nothing focused picks the first stop
+// again.
+func (m *FocusManager) ClearFocus() { m.focusIndex(-1) }
+
 func (m *FocusManager) focusIndex(i int) {
 	if i == m.cur {
 		return
@@ -772,8 +779,12 @@ func (m *FocusManager) move(d int) {
 	if n == 0 {
 		return
 	}
+	from := m.cur
+	if from < 0 && d < 0 {
+		from = 0 // nothing is focused: backwards starts at the last stop
+	}
 	for i := 1; i <= n; i++ {
-		next := ((m.cur+d*i)%n + n) % n
+		next := ((from+d*i)%n + n) % n
 		if m.reachable(m.order[next]) {
 			m.focusIndex(next)
 			return

@@ -205,7 +205,9 @@ overloading it would move the host. `MaxVisible` dismisses the oldest
 when one more is shown; 0 (absent) means no cap. When the stack is taller
 than the host, the newest toasts that fit are placed and the older ones
 are clipped to an empty rectangle: they paint nothing, are no focus
-target, keep their timers, and come back when there is room. Before the
+target, keep their timers, and come back when there is room. One that
+holds focus gives it back to the page, else to the newest toast on
+screen, else nothing is focused. Before the
 review of #627 a bottom-corner stack grew above the host, where its
 toasts could not be clicked but still took focus. None of the new
 attributes declares a `Default` in the vocabulary, because a corner,
@@ -233,7 +235,7 @@ discriminate. The reference states each absent value in prose instead.
 | Corner, inset and stack | `components.TestToastPlacement` |
 | The cap dismisses the oldest | `components.TestMaxVisibleDismissesTheOldest` |
 | An overflowing stack clips its oldest toasts inside the host, at either corner | `components.TestAnOverflowingStackClipsTheOldestToastsInsideTheHost` |
-| A clipped toast is no focus target | `components.TestAClippedToastIsNoFocusTarget` |
+| A clipped toast is no focus target, and gives up the focus it holds | `components.TestAClippedToastIsNoFocusTarget`, `components.TestFocusLeavesAClippedToastWhenNothingElseTakesIt` |
 | Empty area passes the pointer; buttons take it | `components.TestATemplatedToastPassesItsEmptyAreaAndKeepsItsButtons`, `components.TestAPlainToastPassesThePointerToWhatItCovers`, `TestAPointerSparseSubtreeIsHitOnlyWhereSomethingTakesThePointer` |
 | The watcher is told of focus moves and new pointer cells | `TestAnInputStateWatcherIsToldOfFocusAndPointerMoves` |
 | Markup attributes reach the host; malformed markup is refused | `markup.TestToastHostAttributesReachTheHost`, `markup.TestToastHostRefusesMalformedMarkup` |

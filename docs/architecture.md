@@ -991,6 +991,7 @@ the Composer does, owned via `Composer.Focus()`) holds the focus order
 (tree order, filtered to focus stops), the parent map, and the
 `KeyBinding` lists per component. `FocusNext`/`FocusPrev` move in tree
 order with wrapping, skipping anything inside a `Collapsed` subtree.
+`ClearFocus` leaves nothing focused; keys then start at the root.
 
 ### Routed dispatch
 

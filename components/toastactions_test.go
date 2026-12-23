@@ -548,3 +548,33 @@ func TestFocusInAClippedToastMovesToAVisibleOneWhenThePageHasNoStop(t *testing.T
 		t.Fatalf("focus is on %T, want the visible toast's first button", got)
 	}
 }
+
+// With no focus stop outside the layer and none in a toast on screen, a
+// clipped toast's button is not left holding the keyboard, not even after
+// the re-sync that looks for a new first stop (review of #627).
+func TestFocusLeavesAClippedToastWhenNothingElseTakesIt(t *testing.T) {
+	tmpl := &actionToast{}
+	host := &ToastHost{Template: tmpl.build}
+	page := &Canvas{Children: []gooey.Component{&Text{Content: Str("page")}, host}}
+	c := gooey.NewComposer(page, 40, 1)
+	c.Frame()
+	host.ShowFor("old", -1)
+	c.Frame()
+	if !host.FocusNewest() {
+		t.Fatal("precondition: the toast takes no focus")
+	}
+	host.Template = nil
+	plain := host.ShowFor("new", -1)
+	for i := range 3 {
+		c.Frame()
+		if got := c.Focus().Focused(); got != nil {
+			t.Fatalf("frame %d: focus is on %T, want nothing: its toast is clipped", i, got)
+		}
+	}
+	host.Dismiss(plain)
+	c.Frame()
+	c.Frame()
+	if got := c.Focus().Focused(); got != gooey.Component(tmpl.undo[0]) {
+		t.Fatalf("focus is on %T once there is room again, want the toast's first button", got)
+	}
+}

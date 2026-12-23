@@ -453,6 +453,26 @@ func (h *ToastHost) InputStateChanged() {
 	}
 	h.inside, h.last = in, f
 	h.syncPauses()
+	h.leaveClipped()
+}
+
+// leaveClipped takes focus out of a toast that Arrange clipped: back to the
+// page, else to the newest toast the user can see, else to nothing, because
+// a button nobody can see must not run on enter.
+//
+// Arrange calls it when a toast is pushed out. InputStateChanged calls it
+// because a re-sync that finds nothing focused picks the first focus stop,
+// and that can be in a clipped toast. A toast shown this frame joins the
+// input tree with that re-sync, so it is also when focus reaches it.
+func (h *ToastHost) leaveClipped() {
+	for _, t := range h.toasts {
+		if t.clipped && h.focusIn(t) {
+			if !h.giveFocusBack() && !h.FocusNewest() {
+				h.mgr.ClearFocus()
+			}
+			return
+		}
+	}
 }
 
 func (h *ToastHost) pointerOnAny() bool {
@@ -682,14 +702,7 @@ func (h *ToastHost) Arrange(b gooey.Rect) {
 		gooey.ArrangeChild(t.surface(), gooey.Rect{X: x, Y: y, W: w, H: t.height()})
 		y += t.height()
 	}
-	for _, t := range h.toasts {
-		// With nowhere outside the layer to go, a toast the user can see
-		// beats one they can't. A toast shown this frame is not in the
-		// input tree yet, so then focus moves on the next frame.
-		if t.clipped && h.focusIn(t) && !h.giveFocusBack() {
-			h.FocusNewest()
-		}
-	}
+	h.leaveClipped()
 	// A toast that moved under a parked pointer is under the pointer, so
 	// the pauses are re-asked once the stack has its rectangles.
 	h.syncPauses()
