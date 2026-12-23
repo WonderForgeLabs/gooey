@@ -534,10 +534,17 @@ fn events(input: &[String]) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// Whether an event asks for another size of the app, with both sides set.
+fn is_resize(e: &serde_json::Value) -> bool {
+    let side = |name| e["resize"][name].as_u64().is_some_and(|n| n > 0);
+    side("cols") && side("rows")
+}
+
 /// The real page (`GOOEY_WEB_PAGE`) on a real keyboard (XTEST): Enter in
-/// its picker opens the checked engine, a typed key reaches the player as
-/// text, and Ctrl+V reaches it as one paste of the clipboard's text, and
-/// as no key. `gooey` offers Console first; here Web is first, so Enter
+/// its picker opens the checked engine, the shown document asks for an app
+/// as large as the window, a typed key reaches the player as text, and
+/// Ctrl+V reaches it as one paste of the clipboard's text, and as no key.
+/// `gooey` offers Console first; here Web is first, so Enter
 /// alone opens it and an Enter pressed again cannot move the choice.
 #[test]
 #[ignore = "needs a display"]
@@ -602,6 +609,12 @@ fn the_real_page_picks_types_and_pastes() {
 /// The app's part of [`the_real_page_picks_types_and_pastes`].
 fn types_and_pastes(view: &dyn View, clipboard: &str) -> Result<()> {
     view.publish(hello_tree());
+    // Once the document shows, the page asks for an app as large as the
+    // window, before any key.
+    let sized = answer(view)?;
+    if !events(&sized).iter().all(is_resize) {
+        bail!("the shown document sent {sized:?}");
+    }
     let keys = x11::Keyboard::of("hello.gooey");
     let typed = press_until_input(view, || keys.press(&[x11::X]))?;
     let key = serde_json::json!({"keys": {"text": "x"}});
