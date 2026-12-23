@@ -73,6 +73,7 @@ jobs:
     outputs:
       matrix: ${{ steps.mods.outputs.matrix }}
       count: ${{ steps.mods.outputs.count }}
+      rust: ${{ steps.rust.outputs.run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -159,6 +160,51 @@ jobs:
             echo "==> ${t}"
             bash "${t}"
           done
+
+      # The same for .github/scripts: rust-toolchain-pin.yml runs only the
+      # script's --check, weekly, so its own suite runs here. (The review
+      # mirror's assert-review-rendered_test.sh is run by
+      # reviewmirror_test.go, and this glob does not match it.)
+      - name: Run workflow script shell tests
+        run: |
+          shopt -s nullglob
+          tests=(.github/scripts/*.test.sh)
+          # EXACT, as above: bump when a script gains or loses a suite.
+          expected=1
+          if [ ${#tests[@]} -ne "$expected" ]; then
+            echo "::error::Expected ${expected} workflow script shell test suite(s), found ${#tests[@]}: ${tests[*]:-none}. A suite was added, renamed or removed without updating this guard."
+            exit 1
+          fi
+          for t in "${tests[@]}"; do
+            echo "==> ${t}"
+            bash "${t}"
+          done
+
+      # Whether the `rust` job runs. A cold build of wasmtime and cranelift
+      # takes a runner for up to its whole timeout, so a pull request
+      # runs it only when it changes a file under hosts/rust, hosts/player
+      # or hosts/wit, or this file. Every push (main, a tag) runs it. The base commit is fetched alone
+      # because only one checkout in this file may set fetch-depth
+      # (TestTheLegThatRunsTheRootModuleGetsFullHistory); on a
+      # pull_request HEAD is the merge commit, so the diff is the PR's.
+      - name: Decide whether the rust job runs
+        id: rust
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != pull_request ]; then
+            echo "run=true" | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          changed=$(git diff --name-only "$BASE_SHA" HEAD)
+          if grep -qE '^(hosts/rust/|hosts/player/|hosts/wit/|\.github/workflows/ci\.yml$)' <<<"$changed"; then
+            echo "run=true" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "run=false" | tee -a "$GITHUB_OUTPUT"
+          fi
 
       - name: Discover modules
         id: mods
@@ -818,6 +864,54 @@ jobs:
           cd ../grpc-js
           npm ci
           npx tsc -p tsconfig.json
+
+  # The Rust host (hosts/rust, #634): one Cargo workspace, outside the Go
+  # module discovery above. The same steps as eh-homelab/ScadBuddy's `rust`
+  # job: the toolchain comes from rust-toolchain.toml, then fmt, clippy and
+  # the tests, --locked against the committed Cargo.lock.
+  rust:
+    # GitHub-hosted for the reason given at the first job.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: hosts/rust
+    # discover's "Decide whether the rust job runs" step says why.
+    needs: discover
+    if: needs.discover.outputs.rust == 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      # One pin, rust-toolchain.toml's; the action takes it as an input.
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" | tee -a "$GITHUB_OUTPUT"
+
+      # The action has no release tags, and Dependabot may not move this SHA:
+      # rust-toolchain-pin.yml compares it with master weekly.
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-10
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: hosts/rust
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      - name: Test
+        run: cargo test --workspace --locked
 
   image:
     # `modules`, not `test`: an empty matrix leaves `test` SKIPPED, and a
