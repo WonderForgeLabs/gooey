@@ -3,12 +3,14 @@ package main_test
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -20,6 +22,7 @@ import (
 	"github.com/WonderForgeLabs/gooey/hosts/packs/stocks/stockscore"
 	"github.com/WonderForgeLabs/gooey/hosts/player/load"
 	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
+	"github.com/WonderForgeLabs/gooey/hosts/player/web"
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
@@ -69,6 +72,48 @@ func (native) Call(id, fn string, args []packs.Value) (packs.Value, error) {
 	return packs.Value{Kind: packs.Kind(v.Kind), Text: v.Text, Image: v.Image}, nil
 }
 
+// local sends the page's requests itself, where the player's host would,
+// so that a test's own service can answer them.
+func local() web.Host {
+	var mu sync.Mutex
+	answers := map[uint32]string{}
+	next := uint32(0)
+	return web.Host{
+		Start: func(request string) uint32 {
+			var r struct{ URL string }
+			json.Unmarshal([]byte(request), &r)
+			mu.Lock()
+			next++
+			id := next
+			mu.Unlock()
+			go func() {
+				a := map[string]any{}
+				if resp, err := http.Get(r.URL); err != nil {
+					a["error"] = err.Error()
+				} else {
+					body, _ := io.ReadAll(resp.Body)
+					resp.Body.Close()
+					a["status"], a["body"] = resp.StatusCode, string(body)
+				}
+				b, _ := json.Marshal(a)
+				mu.Lock()
+				answers[id] = string(b)
+				mu.Unlock()
+			}()
+			return id
+		},
+		Take: func(id uint32) []string {
+			mu.Lock()
+			defer mu.Unlock()
+			if a, ok := answers[id]; ok {
+				delete(answers, id)
+				return []string{a}
+			}
+			return nil
+		},
+	}
+}
+
 // A new Windows Terminal window is this big.
 const cols, rows = 120, 30
 
@@ -89,6 +134,7 @@ func open(t *testing.T, url string) *screen {
 	}
 	src = regexp.MustCompile(`Digest="@stocks@"`).ReplaceAll(src, []byte(`Digest="sha256:`+strings.Repeat("1", 64)+`"`))
 	s := &screen{t: t, disp: gooey.NewDispatcher()}
+	load.Net = local()
 	content, ctx, err := load.Document(fstest.MapFS{"stocks.gooey": {Data: src}}, "stocks.gooey", s.disp, native{})
 	if err != nil {
 		t.Fatal(err)

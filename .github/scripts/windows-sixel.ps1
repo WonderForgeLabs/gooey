@@ -18,9 +18,13 @@ $wt = (Get-ChildItem $at -Recurse -Filter WindowsTerminal.exe | Select-Object -F
 Say "Windows Terminal $($wt.VersionInfo.ProductVersion) $($wt.Directory.Name)"
 New-Item -ItemType File -Force (Join-Path $wt.DirectoryName '.portable') | Out-Null
 $failed = 0
-foreach ($page in 'pictures', 'colors') {
+foreach ($page in 'pictures', 'colors', 'stocks') {
   Start-Process $wt.FullName -ArgumentList '--maximized', "`"$Kit\gooey.exe`"", '--engine', 'console', "`"$Kit\$page.gooey`""
   Start-Sleep -Seconds 15
+  if ($page -eq 'stocks') { # the first button has the focus: Get prices
+    [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')
+    Start-Sleep -Seconds 10
+  }
   $b = [System.Windows.Forms.SystemInformation]::VirtualScreen
   $bmp = New-Object System.Drawing.Bitmap $b.Width, $b.Height
   $g = [System.Drawing.Graphics]::FromImage($bmp)

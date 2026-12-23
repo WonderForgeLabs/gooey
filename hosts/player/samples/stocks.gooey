@@ -14,6 +14,7 @@
        xmlns:net="gooey.dev/handlers/net"
        xmlns:stocks="gooey.dev/packs/stocks">
   <Gooey.Packages>
+    <Package Id="gooey.dev/handlers/net" Hosts="api.coingecko.com"/>
     <Package Id="gooey.dev/packs/stocks" Mode="wasm" Source="stocks.wasm" Digest="@stocks@"/>
   </Gooey.Packages>
   <Gooey.Resources>

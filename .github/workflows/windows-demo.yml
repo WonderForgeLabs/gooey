@@ -89,6 +89,7 @@ jobs:
           cp hosts/player/samples/modules/* "$kit/"
           cp hosts/player/samples/pictures/pictures.gooey hosts/player/samples/web/web.gooey "$kit/"
           (cd hosts/player && go run ./samples/pictures/gen "$kit")
+          cp hosts/player/samples/stocks.gooey "$RUNNER_TEMP/packs/stocks.wasm" "$kit/"
           while read -r digest file; do
             name=${file%.wasm}
             (cd "$RUNNER_TEMP/packs" && "$RUNNER_TEMP/oras/oras" push \
@@ -154,6 +155,7 @@ jobs:
           export GOOEY_PLAYER_WASM="$RUNNER_TEMP/parts/player.wasm" GOOEY_PACKS_DIR="$RUNNER_TEMP/packs"
           rustup component add clippy rustfmt
           cargo test --workspace --exclude gooey-web --no-default-features --locked --no-fail-fast
+          cargo test -p gooey-host --locked --test packs the_stocks_pack -- --nocapture
           cargo clippy --workspace --exclude gooey-web --all-targets --no-default-features --locked -- -D warnings
       - name: Format
         if: ${{ !cancelled() }}

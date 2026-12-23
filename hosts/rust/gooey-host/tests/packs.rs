@@ -887,3 +887,47 @@ fn a_refused_growth_does_not_outlive_its_call() {
         other => panic!("want trapped, got {other:?}"),
     }
 }
+
+/// The stocks pack's calls against the fuel limit, on eight weeks of hourly
+/// prices: each needs well under half of what a call gets. The answer is
+/// printed, because a page's author wants the number.
+#[test]
+fn the_stocks_pack_leaves_fuel_over() {
+    let Some(mut s) = setup("stocks", PackPolicy::default()) else {
+        return;
+    };
+    s.load("fx").expect("loading stocks");
+    let mut text = |name: &str, args: &[&str]| match s.call(name, args) {
+        Ok(Value::Text(t)) => t,
+        other => panic!("{name}: {other:?}"),
+    };
+    let prices = text("Demo", &[""]);
+    let game = text("Buy", &["", &prices, "0", "5"]);
+    println!("prices: {} bytes, game: {} bytes", prices.len(), game.len());
+    let calls: [(&str, Vec<&str>); 7] = [
+        ("Chart", vec![&prices, "0", &game]),
+        ("Spark", vec![&prices, "0"]),
+        ("Price", vec![&prices, "0"]),
+        ("Worth", vec![&game, &prices]),
+        ("Buy", vec![&game, &prices, "0", "5"]),
+        ("Sell", vec![&game, &prices, "0", "all"]),
+        ("Demo", vec![&prices]),
+    ];
+    let limit = PackLimits::default().call_fuel;
+    for (name, args) in calls {
+        // The least fuel, to 2%, that the call runs on.
+        let (mut low, mut high) = (0, limit);
+        while high - low > high / 50 {
+            let mid = low + (high - low) / 2;
+            // Loading describes the functions under the same limit.
+            let mut t = setup("stocks", limits(|l| l.call_fuel = mid)).unwrap();
+            if t.load("fx").is_ok() && t.call(name, &args).is_ok() {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        }
+        println!("{name}: {:.1} of {} million", high as f64 / 1e6, limit / 1_000_000);
+        assert!(high < limit / 2, "{name} needs {high} of {limit}");
+    }
+}

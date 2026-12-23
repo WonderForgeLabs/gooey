@@ -6,7 +6,7 @@
 // --old is for a gooey whose window draws the element tree: it compares the
 // words the two show, not the cells.
 import { execFileSync, spawn } from "node:child_process";
-import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
@@ -92,6 +92,23 @@ const PLANS = {
     // Its free tier may be spent for the runner's address: then its answer is a 429.
     S(click("prices"), { lacks: ["press prices"], some: ['{"bitcoin":{"usd":', "429"], slow: true }),
     S(click("elsewhere"), { has: ["ERROR: "], lacks: ["press elsewhere"], slow: true }),
+  ],
+  // Each engine asks for the prices itself, a moment apart, so a digit may
+  // differ between them.
+  stocks: [
+    S({}, { has: ["PLAY MONEY, no real trades", "cash $10,000.00", "No prices yet"] }),
+    S(click("Get prices"), { has: [/Prices from/, /Apple \(AAPLx\) +\$\d/, /SPYx .*\$\d/], lacks: ["Couldn't get prices", "ERROR"], pictures: 9, slow: true, digits: true }),
+    S(click("[ Buy ]"), { has: [/Bought 5 AAPLx for \$\d/, /your AAPLx: 5 at/], lacks: ["cash $10,000.00"], digits: true }),
+    S(click("Tesla"), { has: [/Tesla \(TSLAx\) +\$\d/, "your TSLAx: none yet"], digits: true }),
+    S(click("Apple"), { has: ["your AAPLx: 5 at"], digits: true }),
+    S(click("Sell all"), { has: [/Sold 5 AAPLx for \$\d/, "your AAPLx: none yet"], digits: true }),
+    S(click("New game"), { has: ["cash $10,000.00", "no sales yet"], digits: true }),
+  ],
+  // The same page asking the same service for something it does not have.
+  "stocks-error": [
+    S({}, { has: ["No prices yet"] }),
+    S(click("Get prices"), { has: ["Couldn't get prices", "404"], lacks: ["Prices from"], slow: true }),
+    S(click("[ Buy ]"), { has: ["Nothing traded", "cash $10,000.00"] }),
   ],
   hello: [S({}, { has: ["hello"] })],
 };
@@ -237,24 +254,25 @@ class Web {
 
 // A glyph a console may keep as something else (outside the plane it stores
 // in one unit) is compared as a mark.
-const plain = (s) => s.replace(/[\u{10000}-\u{10ffff}]/gu, "\u25a1").trimEnd();
+const plain = (s, digits) => { const t = s.replace(/[\u{10000}-\u{10ffff}]/gu, "\u25a1").trimEnd(); return digits ? t.replace(/\d/g, "0") : t; };
 const words = (lines) => new Set(lines.join(" ").match(/[A-Za-z][A-Za-z']{3,}/g) ?? []);
 
 // The first rows where the two differ, cells under a picture left out: the
 // console draws those as blocks.
-function differ(con, web) {
+function differ(con, web, digits) {
   const out = [];
   for (let y = 0; y < Math.max(con.rows, web.rows); y++) {
     const blot = (line) => {
       const cells = [...(line ?? "")];
       for (const p of web.pictures) if (y >= p.y && y < p.y + p.h) for (let x = p.x; x < p.x + p.w; x++) cells[x] = " ";
-      return plain(cells.map((c) => c ?? " ").join(""));
+      return plain(cells.map((c) => c ?? " ").join(""), digits);
     };
     const a = blot(con.lines[y]), b = blot(web.lines[y]);
     if (a !== b) out.push(`      row ${y}\n        console |${a}|\n        web     |${b}|`);
   }
   return out;
 }
+const holds = (text, want) => (want instanceof RegExp ? want.test(text) : text.includes(want));
 const flat = (r) => r.lines.map((l) => l.trimEnd()).join("\n");
 
 async function settle(con, web, step) {
@@ -266,12 +284,12 @@ async function settle(con, web, step) {
       const a = words(c.lines), b = words(w.lines);
       const missing = [...a].filter((x) => !b.has(x)), extra = [...b].filter((x) => !a.has(x));
       diff = missing.length || extra.length ? [`      only in the console: ${missing.join(" ") || "-"}`, `      only in the window: ${extra.join(" ") || "-"}`] : [];
-    } else diff = differ(c, w);
+    } else diff = differ(c, w, step.digits);
     wants = [];
     for (const [name, text] of [["console", flat(c)], ["web", flat(w)]]) {
-      for (const h of step.has ?? []) if (!text.includes(h)) wants.push(`      ${name} does not show "${h}"`);
+      for (const h of step.has ?? []) if (!holds(text, h)) wants.push(`      ${name} does not show "${h}"`);
       if (step.some && !step.some.some((t) => text.includes(t))) wants.push(`      ${name} shows none of ${step.some.join(", ")}`);
-      for (const l of step.lacks ?? []) if (text.includes(l)) wants.push(`      ${name} shows "${l}"`);
+      for (const l of step.lacks ?? []) if (holds(text, l)) wants.push(`      ${name} shows "${l}"`);
     }
     if (step.pictures !== undefined && !old && w.pictures.filter((p) => p.ok).length !== step.pictures) wants.push(`      the window shows ${w.pictures.filter((p) => p.ok).length} pictures, not ${step.pictures}`);
     if (!diff.length && !wants.length || Date.now() > end) return { c, w, diff, wants };
@@ -301,6 +319,7 @@ function colors(name, c, w) {
 
 async function page(name, plan) {
   const file = join(pages, `${name}.gooey`);
+  if (name === "stocks-error") writeFileSync(file, readFileSync(join(pages, "stocks.gooey"), "utf8").replace("/api/v3/coins/markets", "/api/v3/no-such-list"));
   const con = new Console(file), web = new Web(file);
   try {
     await web.open();
@@ -327,7 +346,7 @@ async function page(name, plan) {
       if (!did) r.wants.push(`      the window has nothing to click for "${step.click}"`);
       const ok = !r.diff.length && !r.wants.length;
       check(`${name}: ${what}: the window shows what the console shows`, ok, [...r.wants, ...r.diff.slice(0, 6)].join("\n"));
-      if (n === 0 || n === plan.length - 1 || !ok || name === "quest" || name === "files") {
+      if (n === 0 || n === plan.length - 1 || !ok || name === "quest" || name === "files" || name.startsWith("stocks")) {
         const pic = `${name}-${n}`;
         con.shot(join(evidence, `${pic}-console.png`));
         await web.shot(join(evidence, `${pic}-web.png`));
@@ -346,7 +365,10 @@ async function page(name, plan) {
     check(`${name}: ctrl+c ends it in the window`, !web.alive() && web.code === 0, `      ${web.alive() ? "still open" : `exit ${web.code}`}`);
   } catch (e) {
     check(`${name}: runs`, false, `      ${e.stack}`);
-  } finally { con.kill(); web.kill(); }
+  } finally {
+    con.kill(); web.kill();
+    if (name === "stocks-error") rmSync(file);
+  }
 }
 
 // ctrl+c with text selected copies it and leaves the window open.
