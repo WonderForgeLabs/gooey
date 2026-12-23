@@ -1,0 +1,62 @@
+# Pictures of the stock page's Web window on a whole Windows desktop, with
+# the gooey.exe that run 51306783332 built. It builds nothing, and it runs
+# only on pushes to its own temporary branch.
+name: Stock page desktop picture
+
+on:
+  push:
+    branches: [demo/stocks-desktop-picture]
+
+permissions:
+  contents: read
+  actions: read # that run's exe
+
+jobs:
+  picture:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Open the page and take the pictures
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 51306783332 --repo $env:GITHUB_REPOSITORY --name gooey-windows-x64 --dir "$env:RUNNER_TEMP\gooey"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .github\scripts\windows-desktop-picture.ps1 -Kit "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\desktop"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: stocks-desktop
+          path: ${{ runner.temp }}/desktop
+          if-no-files-found: warn
+          retention-days: 7
+
+  # The pictures and the log, on this same branch, so they can be read with
+  # git. Only this job may write, and it runs none of gooey. A push made with
+  # this token starts no other run.
+  save:
+    needs: picture
+    if: always() && needs.picture.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: stocks-desktop
+          path: stocks-desktop
+      - run: |
+          set -euo pipefail
+          echo "commit $GITHUB_SHA, run $GITHUB_RUN_ID" > stocks-desktop/run.txt
+          echo '* -filter -diff -merge -text' > stocks-desktop/.gitattributes # plain files, not LFS
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f stocks-desktop
+          git commit -q -m "Pictures of the stock page on a desktop, run $GITHUB_RUN_ID"
+          git push -q origin HEAD:demo/stocks-desktop-picture
