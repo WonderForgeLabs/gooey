@@ -830,9 +830,10 @@ func collectPaint(w Component, depth int, parentOverlay bool, parentRank int, pa
 //     ancestor's background. That is HasBackground's own documented
 //     contract, and without it a container that cleared its background
 //     at runtime painted nothing at all here;
-//   - a HIDDEN container blanks its bounds, because its chrome has to
-//     leave the screen the way a hidden leaf's content does. This one
-//     was not merely unwritten but unWRITABLE: collectPaint gated
+//   - a HIDDEN container blanks its bounds, as Composer.build's does.
+//     That fill also erases an earlier overlapping sibling, a known
+//     defect tracked as #591 (a hidden leaf has had no fill since
+//     #508). This arm was not merely unwritten but unWRITABLE: collectPaint gated
 //     COLLECTION on paintable(w), so the component never reached this
 //     function. It gates Render, now, which is where Composer has always
 //     had it.
@@ -846,10 +847,16 @@ func paintOne(w Component, clear render.Style, f *Frame) {
 		r := b.Bounds()
 		switch {
 		case !isContainer(w):
-			fillRect(f.Cells, r, clear)
+			// A hidden leaf clears nothing, as in Composer.build (#508):
+			// it renders no content, so a clear would only erase what an
+			// earlier sibling painted beneath it.
+			if paintable(w) {
+				fillRect(f.Cells, r, clear)
+			}
 		case !paintable(w):
-			// A hidden container's chrome has to leave the screen the
-			// way a hidden leaf's content does.
+			// A hidden container fills its bounds, as in
+			// Composer.build. The fill erases an earlier overlapping
+			// sibling: a known defect, tracked as #591.
 			fillRect(f.Cells, r, clear)
 		default:
 			if bp := backgroundProp(w); bp != nil {
