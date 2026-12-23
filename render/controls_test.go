@@ -304,8 +304,9 @@ func TestEmittingACellAllocatesNothing(t *testing.T) {
 }
 
 // TestExpandTabs: TAB moves to the next stop, counted in COLUMNS from the
-// start of the line, and CR is dropped. Every other control is left for
-// the cell plane to draw as its placeholder.
+// start of the line, and a CR that ends a line is dropped. Every other
+// control, a CR inside a line included, is left for the cell plane to
+// draw as its placeholder.
 func TestExpandTabs(t *testing.T) {
 	for _, tc := range []struct{ in, want string }{
 		{"", ""},
@@ -317,7 +318,9 @@ func TestExpandTabs(t *testing.T) {
 		{"世\tb", "世      b"}, // a wide glyph is two columns of the stop
 		{"ab\n\tc", "ab\n        c"},
 		{"one\r\ntwo\r\n", "one\ntwo\n"},
-		{"a\rb", "ab"},
+		{"one\r\r\ntwo\r", "one\ntwo"},
+		{"50%\r100%\r\n", "50%\r100%\n"}, // a command redrawing its line
+		{"a\rb\tc", "a\rb     c"},        // ␍ is a column of the stop
 		{"a\x1bb", "a\x1bb"},
 	} {
 		if got := ExpandTabs(tc.in); got != tc.want {

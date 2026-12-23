@@ -18,7 +18,7 @@ type Text struct {
 }
 
 // lines is the content as the rows it draws: each TAB expanded to its
-// next stop and each CR dropped (render.ExpandTabs), then split on LF.
+// next stop and the CR of a CRLF dropped (render.ExpandTabs), then split on LF.
 // A Text shows files and command output, which hold both, and the cell
 // plane would draw them as ␉ and ␍ (render/controls.go). Measure and
 // Render share it, so layout reserves the columns Render fills.

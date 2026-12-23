@@ -37,6 +37,14 @@ import (
 // gives it (one, or two when a Continuation follows), keeping what fits
 // and drawing U+FFFD when nothing does (fitCols).
 
+// IsControl reports whether r is a control character: C0, DEL or C1. A
+// cell never shows one as itself, so a glyph an author names must not be
+// one.
+func IsControl(r rune) bool {
+	_, ok := controlPicture(r)
+	return ok
+}
+
 // controlPicture is the placeholder for r, and whether r is a control.
 func controlPicture(r rune) (rune, bool) {
 	switch {
@@ -143,15 +151,18 @@ func controlWidth(cluster string, w int) int {
 const TabWidth = 8
 
 // ExpandTabs is s with each TAB expanded to spaces up to the next tab
-// stop and each CR dropped: text that is drawn as lines split on LF, such
-// as a file or a command's output.
+// stop and the CR of each line end dropped: text that is drawn as lines
+// split on LF, such as a file or a command's output.
 //
 // The stops are every TabWidth COLUMNS from the start of each line,
 // counted as StringWidth counts them, so a wide glyph moves the stop the
-// way it moves a terminal's cursor. A CR is dropped so that a CRLF line
-// does not end in ␍. Every other control is left in place, for the cell
-// plane to draw as its placeholder. It returns s itself, with no copy,
-// when s holds no TAB and no CR.
+// way it moves a terminal's cursor. A CR is dropped only where it ends a
+// line, before an LF or at the end of s, so that a CRLF line does not end
+// in ␍. A CR inside a line is a command redrawing it ("50%\r100%"):
+// dropping that one would run the two texts together, so it is left in
+// place, like every other control, for the cell plane to draw as its
+// placeholder. It returns s itself, with no copy, when s holds no TAB and
+// no CR.
 func ExpandTabs(s string) string {
 	if !strings.ContainsAny(s, "\t\r") {
 		return s
@@ -174,6 +185,11 @@ func ExpandTabs(s string) string {
 			n := TabWidth - col%TabWidth
 			sb.WriteString(strings.Repeat(" ", n))
 			col += n
+		case '\r':
+			if rest := strings.TrimLeft(s[i:], "\r"); rest != "" && rest[0] != '\n' {
+				sb.WriteByte('\r')
+				col++ // its placeholder's column
+			}
 		case '\n':
 			sb.WriteByte('\n')
 			col = 0
