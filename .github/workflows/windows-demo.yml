@@ -1,0 +1,177 @@
+# A Windows gooey, built and opened on Windows: gooey.exe with the Web
+# engine, `gooey register`, a .gooey file opened through Explorer, and
+# pictures of what came up. It runs only on pushes to its own branch.
+#
+# It is not ci.yml's `gooey-binaries`: that one cross-builds the exe on the
+# self-hosted Linux pool with cargo-xwin and runs nothing. This one builds
+# natively, with the MSVC already on GitHub's Windows image, on
+# GitHub-hosted runners, because the self-hosted pools have no Windows.
+name: Windows demo
+
+on:
+  push:
+    branches: [demo/windows-build]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-demo
+  cancel-in-progress: true
+
+jobs:
+  parts:
+    name: Build the player and the page
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+          persist-credentials: false
+
+      # The same versions and digests as ci.yml's `rust` job. The archive
+      # holds componentize-go without its execute bit, hence the chmod.
+      - name: Install componentize-go, Node and pnpm
+        env:
+          COMPONENTIZE_GO_SHA256: 51083f38c1a4b50887e6e53b94aa14fe3b55c3f18faaee0c47c7f136f7417486
+          NODE_VERSION: 24.22.3
+          NODE_SHA256: 4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
+          PNPM_VERSION: 12.6.0
+          PNPM_SHA256: 3f4c66f668d0e84219679982d095b30da68325e1fac9284e7f5dc1584bd3d13e
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/tools"
+          mkdir -p "$dir/cg" "$dir/node" "$dir/pnpm"
+          curl -fsSL -o "$dir/cg.tar.gz" \
+            https://github.com/bytecodealliance/componentize-go/releases/download/v0.5.4/componentize-go-linux-amd64.tar.gz
+          echo "$COMPONENTIZE_GO_SHA256  $dir/cg.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/cg.tar.gz" -C "$dir/cg" componentize-go
+          chmod +x "$dir/cg/componentize-go"
+          curl -fsSL -o "$dir/node.tar.xz" \
+            "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"
+          echo "$NODE_SHA256  $dir/node.tar.xz" | sha256sum -c -
+          tar -xJf "$dir/node.tar.xz" -C "$dir/node" --strip-components=1
+          curl -fsSL -o "$dir/pnpm.tar.gz" \
+            "https://github.com/pnpm/pnpm/releases/download/v${PNPM_VERSION}/pnpm-linux-x64.tar.gz"
+          echo "$PNPM_SHA256  $dir/pnpm.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/pnpm.tar.gz" -C "$dir/pnpm"
+          { echo "$dir/pnpm"; echo "$dir/node/bin"; echo "$dir/cg"; } >> "$GITHUB_PATH"
+
+      - name: Build the player
+        env:
+          GOTOOLCHAIN: go1.27.5
+        run: |
+          set -euo pipefail
+          go version
+          OUT="$RUNNER_TEMP/parts" hosts/player/build.sh
+          git diff --exit-code hosts/player/wit
+
+      - name: Build and test the page
+        run: |
+          set -euo pipefail
+          (cd hosts/web && pnpm test)
+          cp hosts/web/dist/page.html "$RUNNER_TEMP/parts/page.html"
+          (cd "$RUNNER_TEMP/parts" && sha256sum player.wasm page.html)
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: parts
+          path: ${{ runner.temp }}/parts
+          if-no-files-found: error
+          retention-days: 7
+
+  windows:
+    name: Build, register and open on Windows
+    needs: parts
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: parts
+          path: ${{ runner.temp }}/parts
+
+      - name: Build gooey.exe
+        shell: pwsh
+        working-directory: hosts/rust
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $channel = (Select-String -Path rust-toolchain.toml -Pattern '^channel = "(.*)"').Matches[0].Groups[1].Value
+          rustup toolchain install $channel --profile minimal --component llvm-tools --target x86_64-pc-windows-msvc
+          $env:GOOEY_PLAYER_WASM = "$env:RUNNER_TEMP\parts\player.wasm"
+          $env:GOOEY_WEB_PAGE = "$env:RUNNER_TEMP\parts\page.html"
+          cargo build --release --locked -p gooey --target x86_64-pc-windows-msvc
+          New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\gooey" | Out-Null
+          Copy-Item target\x86_64-pc-windows-msvc\release\gooey.exe "$env:RUNNER_TEMP\gooey\"
+          Copy-Item ..\player\samples\hello.gooey, ..\player\samples\notes.txt "$env:RUNNER_TEMP\gooey\"
+
+      - name: Check the exe imports only system DLLs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/evidence"
+          sysroot=$(cd hosts/rust && rustc --print sysroot)
+          objdump=$(find "$(cygpath -u "$sysroot")" -name 'llvm-objdump.exe' -type f | head -n 1)
+          test -n "$objdump"
+          .github/scripts/check-windows-imports.sh "$objdump" "$(cygpath -u "$RUNNER_TEMP")/gooey/gooey.exe" |
+            tee "$(cygpath -u "$RUNNER_TEMP")/evidence/imports.txt"
+
+      # The exe, the sample and the file it reads, before anything is opened:
+      # a failed demo still leaves the build to look at.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gooey-windows-x64
+          path: ${{ runner.temp }}/gooey
+          if-no-files-found: error
+          retention-days: 30
+
+      # Windows PowerShell, not pwsh: it has UI Automation and System.Drawing.
+      - name: Register, open a document from Explorer, unregister
+        shell: powershell
+        run: .github\scripts\windows-demo.ps1 -Build "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\evidence"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: evidence
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: warn
+          retention-days: 30
+
+  # The pictures and the log, on a branch of their own, so they can be read
+  # with git. Only this job may write, and it runs none of the built code.
+  publish:
+    name: Save the evidence
+    needs: windows
+    if: always() && needs.windows.result != 'skipped' && needs.windows.result != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: evidence
+          path: evidence
+      - name: Push to demo/windows-evidence
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd evidence
+          echo "commit $GITHUB_SHA, run $GITHUB_RUN_ID" > run.txt
+          git init -q -b demo/windows-evidence
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .
+          git commit -q -m "Evidence of the Windows demo, run $GITHUB_RUN_ID"
+          git push -q --force "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:demo/windows-evidence
