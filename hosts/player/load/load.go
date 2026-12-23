@@ -8,10 +8,12 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"path"
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/WonderForgeLabs/gooey"
 	envhandlers "github.com/WonderForgeLabs/gooey/handlers/env"
@@ -20,6 +22,7 @@ import (
 	sethandlers "github.com/WonderForgeLabs/gooey/handlers/sets"
 	strhandlers "github.com/WonderForgeLabs/gooey/handlers/str"
 	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
+	"github.com/WonderForgeLabs/gooey/hosts/player/web"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/render"
 )
@@ -37,10 +40,10 @@ import (
 // The grants are the str, sets and env value namespaces (env with no
 // names granted), the fs handler namespace rooted at fsys, which is the
 // read-only boundary for every path the page names, and the net handler
-// namespace. The player has no network (no host import gives it one), so
-// a net call fails when it runs, with net's own "ERROR: …" result, and a
-// page that declares net still loads
-// (docs/specs/2026-12-21-gooey-runner-design.md §4.1). Every
+// namespace. A net call goes to the host (Net), which sends it only to a
+// host the page declares in Hosts on net's <Package>; any other call
+// fails when it runs, with net's own "ERROR: …" result, and the page
+// still loads (docs/specs/2026-12-21-gooey-runner-design.md §4.1). Every
 // registration is process-wide, and the player's process runs one
 // document, so they are its grants alone.
 //
@@ -86,7 +89,6 @@ func Document(fsys fs.FS, name string, disp *gooey.Dispatcher, host packs.Host) 
 	markup.RegisterValues(sethandlers.URI, sethandlers.New())
 	markup.RegisterValues(envhandlers.URI, envhandlers.New())
 	markup.RegisterHandlers(fshandlers.URI, fshandlers.New(fsys))
-	markup.RegisterHandlers(nethandlers.URI, nethandlers.New())
 
 	pkgs, err := markup.Packages(src)
 	if err != nil {
@@ -98,6 +100,30 @@ func Document(fsys fs.FS, name string, disp *gooey.Dispatcher, host packs.Host) 
 		return nil, nil, err
 	}
 	return p, ctx, nil
+}
+
+// Net is the host's web access, set by the player before it loads a
+// document. Zero, as in a native run, leaves net's calls failing.
+var Net web.Host
+
+// registerNet grants the net namespace with the hosts pkgs declares for
+// it. Its calls go through Net; the host judges each one.
+func registerNet(pkgs []markup.PackageDecl) {
+	var hosts []string
+	for _, d := range pkgs {
+		if d.ID == nethandlers.URI {
+			hosts = strings.Fields(d.Hosts)
+		}
+	}
+	h := Net
+	if h.Start == nil || h.Take == nil {
+		h = web.Host{
+			Start: func(string) uint32 { return 0 },
+			Take:  func(uint32) []string { return []string{`{"error":"this host has no web access"}`} },
+		}
+	}
+	markup.RegisterHandlers(nethandlers.URI, nethandlers.New(nethandlers.WithClient(
+		&http.Client{Transport: &web.Transport{Host: h, Hosts: hosts}, Timeout: 40 * time.Second})))
 }
 
 // page is markup.Page (whose Watch it keeps) with the page's packages
@@ -146,6 +172,7 @@ func (p *page) Build() (gooey.Component, error) {
 // package provider and then registers those pkgs declares, and puts what
 // the host loaded this run in Context.LoadedPackages.
 func (p *page) register(pkgs []markup.PackageDecl) error {
+	registerNet(pkgs)
 	loaded, err := packs.Register(p.host, path.Dir(p.name), pkgs)
 	if err != nil {
 		return err

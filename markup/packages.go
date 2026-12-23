@@ -20,6 +20,9 @@ type PackageDecl struct {
 	// Source and Digest are a wasm entry's file, or its gooey:// URL as
 	// written, and its sha256; empty for a native entry.
 	Source, Digest string
+	// Hosts is the net namespace's entry only: the hosts the page sends
+	// requests to, each host or host:port, separated by single spaces.
+	Hosts string
 }
 
 // Packages reads the <Gooey.Packages> block of src: one PackageDecl per
@@ -39,7 +42,10 @@ func Packages(src []byte) ([]PackageDecl, error) {
 const errPackagesInControl = "markup: <Gooey.Packages> belongs to the page; a control or include may not declare packages"
 
 // packageAttrs are the attributes a <Package> accepts.
-var packageAttrs = map[string]bool{"Id": true, "Mode": true, "Source": true, "Digest": true}
+var packageAttrs = map[string]bool{"Id": true, "Mode": true, "Source": true, "Digest": true, "Hosts": true}
+
+// netID is the one package whose entry takes Hosts.
+const netID = "gooey.dev/handlers/net"
 
 // laterModes are the modes the spec names for a later milestone; each
 // gets its own message, so an author learns the mode is planned.
@@ -159,13 +165,23 @@ func readPackage(e Element, seen, named map[string]bool) (PackageDecl, error) {
 			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> %s is read once, at load, and must be a literal", id, name)
 		}
 	}
+	hosts, hasHosts := e.Attrs["Hosts"]
+	if hasHosts && id != netID {
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> takes no Hosts: only %s sends requests", id, netID)
+	}
+	reach := strings.Fields(hosts)
+	for _, h := range reach {
+		if reason := remoteSourceReason(h + "/x"); reason != "" || strings.Contains(h, "/") {
+			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q>: Hosts %q: each host is a lowercase name or an address, with an optional :port, and no scheme or path", id, h)
+		}
+	}
 	source, hasSource := e.Attrs["Source"]
 	digest, hasDigest := e.Attrs["Digest"]
 	if mode == "native" {
 		if hasSource || hasDigest {
 			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=\"native\"> takes no Source or Digest: a native package is the host's own", id)
 		}
-		return PackageDecl{ID: id, Mode: mode}, nil
+		return PackageDecl{ID: id, Mode: mode, Hosts: strings.Join(reach, " ")}, nil
 	}
 	if !hasSource || !hasDigest {
 		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=\"wasm\"> needs Source and Digest", id)
