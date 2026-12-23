@@ -54,18 +54,19 @@ depends on is wasmtime-wasi's, in `hosts/wit/deps`.
   call fails when it runs, with the namespace's `ERROR: …` result; the
   document still loads.
 - The player's environment is `COLUMNS`, `LINES`, `TERM`, and those of
-  the colour variables in `gooey-host` `terminal::COLOR_ENV` that are set
-  (`COLORTERM` and the terminals' identity variables, which
-  `term/color.go` `colorDepthFrom` reads), so a 24-bit terminal draws in
-  24-bit colour. When `TERM` is unset, `gooey` passes
+  the colour variables that `term/color.go` `colorDepthFrom` reads and
+  that are set (`gooey-host` `terminal::color_env`): the value where it
+  names a terminal or a version, and only `1` where it is a path or an
+  identifier. So a 24-bit terminal draws in 24-bit colour. When `TERM` is unset, `gooey` passes
   `TERM=xterm-256color`, so the app still picks 256 colours: Windows
   consoles set no `TERM`. `gooey-host` passes `TERM` only when it is set.
 - Exit codes: 0 on a normal run; 1 when the document fails to load, the
   player exits non-zero for any reason, or the terminal cannot enter raw
   mode (the error prints after the terminal is restored); 2 for a usage
   error, a missing file, or no terminal on stdin or stdout; 128 plus the
-  signal's number when SIGTERM, SIGHUP or SIGINT ends it on unix (the
-  terminal is restored first). The player's own non-zero code does not
+  signal's number when SIGTERM, SIGHUP, SIGINT or SIGQUIT ends it on unix
+  (the terminal is restored first). A SIGINT or SIGQUIT that comes while a
+  child has the terminal is the child's, and `gooey` goes on. The player's own non-zero code does not
   reach `gooey`. The component imports `wasi:cli/exit`'s `exit`, which
   carries only success or failure, and not `exit-with-code` (measured
   2026-12-21 with componentize-go v0.5.4: the names in the built
@@ -203,7 +204,7 @@ the program that launches the module does that part:
   bracketed paste, the alternate screen and the hidden cursor, then
   restores the terminal. An app that is killed never runs its own
   cleanup. On unix, `gooey` and `gooey-host` also do this when SIGTERM,
-  SIGHUP or SIGINT ends them, then exit with 128 plus the signal's
+  SIGHUP, SIGINT or SIGQUIT ends them, then exit with 128 plus the signal's
   number (`terminal::restore_on_signal`). SIGKILL leaves the terminal as
   the app left it.
 - **Files.** The app's own files (for `cmd/state`, `state.gooey`) come
@@ -221,8 +222,8 @@ every goroutine until a key arrived.
   `gooey-host APP.wasm [DIR]` does the steps above itself: raw mode and
   the size through `crossterm`, the reset when the module returns, on a
   panic and on the signals under Cleanup, DIR read-only as `/`, and only
-  `COLUMNS`, `LINES`, `TERM` (when it is set) and the set
-  `terminal::COLOR_ENV` variables in the module's environment.
+  `COLUMNS`, `LINES`, `TERM` (when it is set) and the colour variables
+  as `gooey` passes them (above) in the module's environment.
   - `gooey-host` takes no `--allow-process`: a Preview 1 module has no
     process import. `host.Run` on `wasip1` calls the runner registered
     with `host.SetRunner`, and the player component registers one that
