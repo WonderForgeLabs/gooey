@@ -1,6 +1,7 @@
 # A Windows gooey, built and opened on Windows: gooey.exe with the Web
-# engine, `gooey register`, a .gooey file opened through Explorer, and
-# pictures of what came up. It runs only on pushes to its own branch.
+# engine and pack downloads, `gooey register`, a .gooey file opened through
+# Explorer, pages that download their modules from a gooey-registry on the
+# same machine, and pictures of what came up. It runs only on pushes to its own branch.
 #
 # It is not ci.yml's `gooey-binaries`: that one cross-builds the exe on the
 # self-hosted Linux pool with cargo-xwin and runs nothing. This one builds
@@ -11,10 +12,6 @@ name: Windows demo
 on:
   push:
     branches: [demo/windows-build]
-    paths-ignore:
-      - hosts/player/samples/more/**
-      - .github/workflows/windows-pages.yml
-      - .github/scripts/windows-pages.ps1
 
 permissions:
   contents: read
@@ -71,6 +68,36 @@ jobs:
           OUT="$RUNNER_TEMP/parts" hosts/player/build.sh
           git diff --exit-code hosts/player/wit
 
+      # The packs, one OCI layout per name under modules/ as gooey-registry
+      # reads them, that server for Windows, and the sample pages with each
+      # pack's real digest filled in.
+      - name: Build the modules, their server and their pages
+        env:
+          GOTOOLCHAIN: go1.27.5
+          ORAS_SHA256: a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/oras" "$RUNNER_TEMP/parts/kit/modules"
+          curl -fsSL -o "$RUNNER_TEMP/oras/oras.tar.gz" \
+            https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz
+          echo "$ORAS_SHA256  $RUNNER_TEMP/oras/oras.tar.gz" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/oras/oras.tar.gz" -C "$RUNNER_TEMP/oras" oras
+          go test ./hosts/packs/... ./hosts/registry/...
+          OUT="$RUNNER_TEMP/packs" hosts/packs/build.sh
+          git diff --exit-code hosts/packs/wit
+          kit="$RUNNER_TEMP/parts/kit"
+          cp hosts/player/samples/modules/* "$kit/"
+          while read -r digest file; do
+            name=${file%.wasm}
+            (cd "$RUNNER_TEMP/packs" && "$RUNNER_TEMP/oras/oras" push \
+              --oci-layout "$kit/modules/packs/$name:v1" \
+              "$file:application/vnd.gooey.pack.v1+wasm")
+            sed -i "s/@$name@/$digest/" "$kit"/*.gooey
+          done < "$RUNNER_TEMP/packs/digests.txt"
+          if grep -n 'Digest="@' "$kit"/*.gooey; then exit 1; fi
+          cp "$RUNNER_TEMP/packs/digests.txt" "$kit/modules/"
+          CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o "$kit/gooey-registry.exe" ./hosts/registry/cmd/gooey-registry
+
       - name: Build and test the page
         run: |
           set -euo pipefail
@@ -122,6 +149,8 @@ jobs:
           New-Item -ItemType Directory -Force "$env:RUNNER_TEMP\gooey" | Out-Null
           Copy-Item target\x86_64-pc-windows-msvc\release\gooey.exe "$env:RUNNER_TEMP\gooey\"
           Copy-Item ..\player\samples\hello.gooey, ..\player\samples\notes.txt "$env:RUNNER_TEMP\gooey\"
+          Copy-Item -Recurse "$env:RUNNER_TEMP\parts\kit\*" "$env:RUNNER_TEMP\gooey\"
+          Copy-Item -Recurse ..\player\samples\more\* "$env:RUNNER_TEMP\gooey\"
 
       - name: Check the exe imports only system DLLs
         shell: bash
@@ -144,9 +173,20 @@ jobs:
           retention-days: 7
 
       # Windows PowerShell, not pwsh: it has UI Automation and System.Drawing.
-      - name: Register, open a document from Explorer, unregister
+      # Each script runs whatever the one before it found.
+      - name: Download modules, refuse a wrong one, run without a network
         shell: powershell
-        run: .github\scripts\windows-demo.ps1 -Build "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\evidence"
+        run: .github\scripts\windows-modules.ps1 -Kit "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\evidence\modules"
+
+      - name: Register, open a document from Explorer, unregister
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: .github\scripts\windows-demo.ps1 -Build "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\evidence\register"
+
+      - name: Open the pages that need no modules
+        if: ${{ !cancelled() }}
+        shell: powershell
+        run: .github\scripts\windows-pages.ps1 -Exe "$env:RUNNER_TEMP\gooey\gooey.exe" -Pages hosts\player\samples\more -Evidence "$env:RUNNER_TEMP\evidence\pages"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         if: always()
