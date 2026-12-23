@@ -391,11 +391,35 @@ renderer for `gooey.view.v0` (§7). The MAUI engine waits for
 `Gooey.Maui`.
 
 **Transport (call):** each renderer takes its transport as an interface
-of the three calls (`open`, `get`, `act` with the `gooey.serve.v1`
-message types). ScadBuddy's clients supply a network transport; the
-runner's Web engine supplies one over wry's IPC; `gooey-maui` supplies a
-gRPC one to the runner's local endpoint. This is a requirement the runner
-places on the renderers' work.
+with the `gooey.serve.v1` message types, and trees are **pushed** through
+it, as §4.3 pushes them to the runner:
+
+- `open(hello, onTree)` starts the view. The transport calls `onTree` with
+  the first snapshot and then with every later snapshot or diff, in
+  revision order. A renderer never asks for a tree, so it has no `get` and
+  no timer. Which surface it is belongs to the transport.
+- `act(act)` sends one input message and does not wait for its effect,
+  which arrives through `onTree` like any other change. Key and pointer
+  events travel as acts too (§4.4: Act gains them); there is no second
+  input call.
+- `close()` ends the view.
+
+How a tree reaches `onTree` is each transport's own business:
+
+- The runner's Web engine supplies one over wry's IPC. The runner calls
+  `onTree` with `evaluate_script` each time the player publishes, and an
+  act is a `window.ipc.postMessage` that lands in the `take-input` queue
+  (§4.3). Nothing polls. `hosts/web` (#661) already works this way with
+  `gooey.view.v0`: the host calls `window.gooey.tree(...)`.
+- ScadBuddy's clients supply a network transport, and `gooey-maui`
+  supplies a gRPC one to the runner's local endpoint. `ServeService` has
+  no streaming call, so these two poll `Get` with the revision they hold,
+  and pass on what it returns, and the tree each `Act` answers with, to
+  `onTree`. The runner's endpoint answers `Get` from the latest tree the
+  player published. The polling lives in the transport, so a streaming
+  call added later changes no renderer.
+
+This is a requirement the runner places on the renderers' work.
 
 ## 5. Grants: a double-clicked document is untrusted
 
@@ -550,4 +574,5 @@ every detail is in the Web engine spec, Surface 6) keeps to these rules:
 - How the picker's webview page is built and bundled.
 - Where the remembered engine choice is stored (the platform's config
   directory).
+- How often the two polling transports call `Get` (§4.5).
 - The sample documents.
