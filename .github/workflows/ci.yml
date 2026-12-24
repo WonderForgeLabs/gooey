@@ -1493,31 +1493,46 @@ jobs:
 
   # The gate for the runner's builds. `rust`, `gooey-linux`, `gooey-binaries`
   # and `gooey-macos` are not in `modules`' needs, and a job nothing needs
-  # blocks nothing: this job needs them all, runs even when one fails or is
-  # skipped, and fails unless each succeeded. A skipped build is a failure
-  # here, as in `modules`. The branch ruleset (outside this repository) must
-  # name this job, `gooey-runner`, as a required check; until it does a red
-  # build above does not block a merge.
+  # blocks nothing: this job needs them all and runs even when one fails or
+  # is skipped. When `discover` decided that the `rust` job runs, each must
+  # have succeeded, so a skipped build is a failure here, as in `modules`.
+  # When it decided that no file the builds read changed, all four must be
+  # skipped, and that passes. `discover` itself must have succeeded, because
+  # its failure skips the four as well. The branch ruleset (outside this
+  # repository) must name this job, `gooey-runner`, as a required check;
+  # until it does a red build above does not block a merge.
   gooey-runner:
-    needs: [rust, gooey-linux, gooey-binaries, gooey-macos]
+    needs: [discover, rust, gooey-linux, gooey-binaries, gooey-macos]
     if: always()
     runs-on: ubuntu-latest
     steps:
+      # TestTheRunnerGateAcceptsASkipOnlyWhenDiscoverDecidedIt
+      # (runnergate_test.go) runs this script.
       - name: Every build and check passed
         env:
+          DISCOVER_RESULT: ${{ needs.discover.result }}
+          RUST_RUNS: ${{ needs.discover.outputs.rust }}
           RUST_RESULT: ${{ needs.rust.result }}
           LINUX_RESULT: ${{ needs.gooey-linux.result }}
           BINARIES_RESULT: ${{ needs.gooey-binaries.result }}
           MACOS_RESULT: ${{ needs.gooey-macos.result }}
         run: |
+          set -euo pipefail
+          echo "discover:       $DISCOVER_RESULT (rust job runs: $RUST_RUNS)"
           echo "rust:           $RUST_RESULT"
           echo "gooey-linux:    $LINUX_RESULT"
           echo "gooey-binaries: $BINARIES_RESULT"
           echo "gooey-macos:    $MACOS_RESULT"
-          [ "$RUST_RESULT" = success ] || { echo "::error::rust did not succeed"; exit 1; }
-          [ "$LINUX_RESULT" = success ] || { echo "::error::gooey-linux did not succeed"; exit 1; }
-          [ "$BINARIES_RESULT" = success ] || { echo "::error::gooey-binaries did not succeed"; exit 1; }
-          [ "$MACOS_RESULT" = success ] || { echo "::error::gooey-macos did not succeed"; exit 1; }
+          [ "$DISCOVER_RESULT" = success ] || { echo "::error::discover did not succeed"; exit 1; }
+          case "$RUST_RUNS" in
+            true) want=success ;;
+            false) want=skipped ;;
+            *) echo "::error::discover did not say whether the rust job runs"; exit 1 ;;
+          esac
+          [ "$RUST_RESULT" = "$want" ] || { echo "::error::rust is $RUST_RESULT, want $want"; exit 1; }
+          [ "$LINUX_RESULT" = "$want" ] || { echo "::error::gooey-linux is $LINUX_RESULT, want $want"; exit 1; }
+          [ "$BINARIES_RESULT" = "$want" ] || { echo "::error::gooey-binaries is $BINARIES_RESULT, want $want"; exit 1; }
+          [ "$MACOS_RESULT" = "$want" ] || { echo "::error::gooey-macos is $MACOS_RESULT, want $want"; exit 1; }
 
   image:
     # `modules`, not `test`: an empty matrix leaves `test` SKIPPED, and a
