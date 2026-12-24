@@ -41,6 +41,7 @@ func TestTheRunnerGateAcceptsASkipOnlyWhenDiscoverDecidedIt(t *testing.T) {
 		"RUST_RESULT":     "${{ needs.rust.result }}",
 		"LINUX_RESULT":    "${{ needs.gooey-linux.result }}",
 		"BINARIES_RESULT": "${{ needs.gooey-binaries.result }}",
+		"WINDOWS_RESULT":  "${{ needs.gooey-windows.result }}",
 		"MACOS_RESULT":    "${{ needs.gooey-macos.result }}",
 	}
 	for name, want := range from {
@@ -52,29 +53,30 @@ func TestTheRunnerGateAcceptsASkipOnlyWhenDiscoverDecidedIt(t *testing.T) {
 	if err := job.Needs.Decode(&needs); err != nil {
 		t.Fatalf("%s: the gate's needs: %v", ciWorkflow, err)
 	}
-	for _, name := range []string{"discover", "rust", "gooey-linux", "gooey-binaries", "gooey-macos"} {
+	for _, name := range []string{"discover", "rust", "gooey-linux", "gooey-binaries", "gooey-windows", "gooey-macos"} {
 		if !slices.Contains(needs, name) {
 			t.Errorf("%s: gooey-runner does not need %s", ciWorkflow, name)
 		}
 	}
 
-	const ok4, skip4 = "success success success success", "skipped skipped skipped skipped"
+	const ok5, skip5 = "success success success success success", "skipped skipped skipped skipped skipped"
 	for _, c := range []struct {
 		name, discover, runs, builds string
 		pass                         bool
 	}{
-		{"everything ran and passed", "success", "true", ok4, true},
-		{"no file the builds read changed", "success", "false", skip4, true},
-		{"rust failed, so the builds after it were skipped", "success", "true", "failure skipped skipped skipped", false},
-		{"rust was cancelled", "success", "true", "cancelled skipped skipped skipped", false},
-		{"the Linux build failed", "success", "true", "success failure success success", false},
-		{"the static binaries failed", "success", "true", "success success failure success", false},
-		{"the macOS build was cancelled", "success", "true", "success success success cancelled", false},
-		{"the builds were skipped though discover wanted them", "success", "true", skip4, false},
-		{"rust failed though discover did not want it", "success", "false", "failure skipped skipped skipped", false},
-		{"discover failed, so everything was skipped", "failure", "", skip4, false},
-		{"discover failed after it decided", "failure", "false", skip4, false},
-		{"discover said nothing", "success", "", skip4, false},
+		{"everything ran and passed", "success", "true", ok5, true},
+		{"no file the builds read changed", "success", "false", skip5, true},
+		{"rust failed, so the builds after it were skipped", "success", "true", "failure skipped skipped skipped skipped", false},
+		{"rust was cancelled", "success", "true", "cancelled skipped skipped skipped skipped", false},
+		{"the Linux build failed", "success", "true", "success failure success success success", false},
+		{"the static binaries failed", "success", "true", "success success failure skipped success", false},
+		{"the Windows binary does not run", "success", "true", "success success success failure success", false},
+		{"the macOS build was cancelled", "success", "true", "success success success success cancelled", false},
+		{"the builds were skipped though discover wanted them", "success", "true", skip5, false},
+		{"rust failed though discover did not want it", "success", "false", "failure skipped skipped skipped skipped", false},
+		{"discover failed, so everything was skipped", "failure", "", skip5, false},
+		{"discover failed after it decided", "failure", "false", skip5, false},
+		{"discover said nothing", "success", "", skip5, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b := strings.Fields(c.builds)
@@ -82,7 +84,8 @@ func TestTheRunnerGateAcceptsASkipOnlyWhenDiscoverDecidedIt(t *testing.T) {
 			cmd.Env = []string{
 				"DISCOVER_RESULT=" + c.discover, "RUST_RUNS=" + c.runs,
 				"RUST_RESULT=" + b[0], "LINUX_RESULT=" + b[1],
-				"BINARIES_RESULT=" + b[2], "MACOS_RESULT=" + b[3],
+				"BINARIES_RESULT=" + b[2], "WINDOWS_RESULT=" + b[3],
+				"MACOS_RESULT=" + b[4],
 			}
 			out, err := cmd.CombinedOutput()
 			if got := err == nil; got != c.pass {

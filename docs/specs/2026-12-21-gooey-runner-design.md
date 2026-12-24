@@ -142,7 +142,9 @@ mean that no C runtime is linked dynamically. On each system:
 
 The core embedded in the runner is a generic **player**: a Go program in
 `hosts/player` (#659), its own nested module (§4.3), built as a WASI component with componentize-go
-and compiled into the runner (`include_bytes!`). It reads the document
+and compiled into the runner (`include_bytes!`), as native code for the
+runner's system that `gooey`'s build.rs makes from the component (#655).
+It reads the document
 named in its arguments and builds it with `markup.Page` and a
 `markup.Context` whose `Values` are the document's own `<x:Property>`
 declarations; there is no Go view model. Later it resolves the
