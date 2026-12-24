@@ -56,11 +56,28 @@ func WithMaxSessionsPerSurface(n int) ServeOption { return func(s *ServeServer) 
 // WithOnChange sets fn, which the server calls after each act that moves
 // a session's revision: with the Act's context, the session's surface
 // id, the session's values after the act (serve.Session.Values) and its
-// new revision. A host stores the values there, so that its next Open of
-// the surface builds from them. fn runs on the goroutine of the Act call,
-// after the act and with none of the server's locks held. Acts that race
-// on one session may call fn out of revision order, so a host keeps the
-// values of the highest revision it has seen.
+// new revision. fn runs on the goroutine of the Act call, after the act.
+//
+// A host stores the values and the revision together, and its resolve
+// returns both, the revision as Surface.Revision: a session counts on from
+// there. Calls for one session come in revision order, one at a time, so
+// each call replaces what is stored. Do not compare revisions to choose
+// what to keep. Two live sessions on one surface count separately and each
+// reports all of its values, so the last call wins, and the other
+// session's edits are lost.
+//
+// The session's next act waits until fn returns or its own context ends;
+// one that gives up has changed nothing. fn may call the server's Get. An
+// Act on the same session from fn waits for fn itself, so it can only fail
+// when its context ends.
+//
+// A handler's result that arrives between acts can move the revision at a
+// Get or a stale act, and neither calls fn. The next act that changes
+// something reports that result's values with its own.
+//
+// ctx ends when the client goes away. Write to a store with
+// context.WithoutCancel(ctx), or a client that disconnects can lose the
+// write.
 func WithOnChange(fn func(ctx context.Context, surfaceID string, values map[string]any, revision int64)) ServeOption {
 	return func(s *ServeServer) { s.onChange = fn }
 }
@@ -176,6 +193,12 @@ func closeAll(es []*serveEntry) {
 
 // serveEntry is one session: its serve.Session and the diffs of its
 // recent acts. mu orders acts, so the history is in revision order.
+//
+// notify is a one-slot lock, held across an act AND its onChange call, so
+// that those calls come in revision order. It is a channel so that a wait
+// for it ends with the waiter's context. It is taken before mu, never while
+// holding it: an act that waited for notify with mu held would block a Get
+// from the hook that it waits for. It is nil on a server with no onChange.
 type serveEntry struct {
 	surfaceID string
 	surface   *servev1.Surface
@@ -186,6 +209,8 @@ type serveEntry struct {
 	id       string
 	useElem  *list.Element
 	surfElem *list.Element
+
+	notify chan struct{}
 
 	mu       sync.Mutex
 	history  []*servev1.Diff
@@ -264,6 +289,9 @@ func (s *ServeServer) Open(ctx context.Context, req *servev1.OpenRequest) (*serv
 		sess:      sess,
 		answered:  map[string]bool{},
 	}
+	if s.onChange != nil {
+		e.notify = make(chan struct{}, 1)
+	}
 	dropped, err := s.add(id, e)
 	closeAll(dropped)
 	if err != nil {
@@ -300,6 +328,14 @@ func (s *ServeServer) Act(ctx context.Context, req *servev1.ActRequest) (*servev
 	a, err := actFromProto(req.GetAct(), e.surfaceID)
 	if err != nil {
 		return nil, err
+	}
+	if e.notify != nil {
+		select {
+		case e.notify <- struct{}{}:
+			defer func() { <-e.notify }()
+		case <-ctx.Done():
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
 	}
 	resp, change, err := s.act(req.SessionId, e, a)
 	if change != nil {
