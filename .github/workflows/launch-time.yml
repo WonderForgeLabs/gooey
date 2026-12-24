@@ -1,0 +1,55 @@
+# Times gooey's start before and after #655. Throwaway: never merged.
+name: Launch time
+on:
+  push:
+    branches: [demo/launch-time]
+permissions:
+  contents: read
+  actions: read
+env:
+  BEFORE_RUN: "51592213406" # main at 2750ebdf
+  AFTER_RUN: "51604790317"
+jobs:
+  time:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: windows-latest, artifact: gooey-windows-x64, exe: gooey.exe }
+          - { runner: macos-latest, artifact: gooey-macos-arm64, exe: gooey }
+          - { runner: ubuntu-latest, artifact: gooey-linux-x64-console, exe: gooey }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: "${{ matrix.artifact }}", path: before, run-id: "${{ env.BEFORE_RUN }}", github-token: "${{ github.token }}" }
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with: { name: "${{ matrix.artifact }}", path: after, run-id: "${{ env.AFTER_RUN }}", github-token: "${{ github.token }}" }
+      - name: Time it
+        env:
+          EXE: ${{ matrix.exe }}
+        run: |
+          [ "$RUNNER_OS" = Windows ] || chmod +x before/gooey after/gooey
+          cat > "$RUNNER_TEMP/t.py" <<'PY'
+          import os, platform, statistics, subprocess, time
+          exe = os.environ["EXE"]
+          got = {"before": [], "after": []}
+          for _ in range(11):
+              for name in got:
+                  t = time.perf_counter()
+                  r = subprocess.run([os.path.join(name, exe), "--check", "hosts/player/samples/hello.gooey"], stdin=subprocess.DEVNULL)
+                  got[name].append((time.perf_counter() - t) * 1000)
+                  assert r.returncode == 0, (name, r.returncode)
+          print(platform.platform(), os.cpu_count(), "CPUs")
+          for name, ms in got.items():
+              rest = ms[1:]
+              size = os.path.getsize(os.path.join(name, exe)) / 1e6
+              print(f"{name}: first {ms[0]:.0f} ms, median of next 10 {statistics.median(rest):.0f} ms ({min(rest):.0f} to {max(rest):.0f}), file {size:.1f} MB")
+          PY
+          $(command -v python3 || command -v python) "$RUNNER_TEMP/t.py" | tee -a "$GITHUB_STEP_SUMMARY"
