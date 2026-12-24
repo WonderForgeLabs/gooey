@@ -2158,7 +2158,8 @@ var defImage = &ElementDef{
 	Known: true,
 	Attrs: []AttrSpec{
 		{Name: "Cols", Kind: KindBinding, Binds: BindsEither, GoType: "int", Required: true, Origin: OriginBuiltin},
-		{Name: "Ref", Kind: KindText, Binds: BindsEither, Origin: OriginBuiltin},
+		{Name: "Ref", Kind: KindText, Binds: BindsEither, Origin: OriginBuiltin,
+			Doc: "A name for semantic clients, never painted. An Image needs Src or Ref."},
 		{Name: "Rows", Kind: KindBinding, Binds: BindsEither, GoType: "int", Required: true, Origin: OriginBuiltin},
 		{Name: "Src", Kind: KindBinding, Binds: BindsEither, GoType: "image.Image", Origin: OriginBuiltin,
 			Doc: "The picture. An Image needs Src or Ref: with Ref alone it names a blob for semantic clients and paints nothing."},
