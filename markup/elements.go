@@ -2160,8 +2160,8 @@ var defImage = &ElementDef{
 		{Name: "Cols", Kind: KindBinding, Binds: BindsEither, GoType: "int", Required: true, Origin: OriginBuiltin},
 		{Name: "Ref", Kind: KindText, Binds: BindsEither, Origin: OriginBuiltin},
 		{Name: "Rows", Kind: KindBinding, Binds: BindsEither, GoType: "int", Required: true, Origin: OriginBuiltin},
-		{Name: "Src", Kind: KindBinding, Binds: BindsEither, GoType: "image.Image", Required: true, Origin: OriginBuiltin,
-			Doc: "The picture. An Image with Ref and no Src also loads: it names a blob for semantic clients and paints nothing."},
+		{Name: "Src", Kind: KindBinding, Binds: BindsEither, GoType: "image.Image", Origin: OriginBuiltin,
+			Doc: "The picture. An Image needs Src or Ref: with Ref alone it names a blob for semantic clients and paints nothing."},
 	},
 	Children: ChildSpec{Mode: ModeLeaf},
 	Build: func(e Element, ctx *Context) (gooey.Component, error) {

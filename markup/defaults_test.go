@@ -145,21 +145,6 @@ func bindingFor(t *testing.T, a AttrSpec) string {
 		return "{{.C}}"
 	case "components.ItemSource":
 		return "{{.IS}}"
-	case "image.Image":
-		// <Image Src> is REQUIRED and binding-only, so probeElement has
-		// to seed it before any of Image's other attributes can be
-		// probed at all. Until this arm existed the Fatalf below fired
-		// and took the whole run with it — which is what that message
-		// asks for, and it went unanswered because nothing had reason
-		// to probe <Image> generically.
-		//
-		// TWO SWEEPS ARRIVED HERE INDEPENDENTLY, #314's Binds sweep and
-		// #460's, and each wrote this arm on its own branch. That they
-		// needed the same placeholder for the same reason is the
-		// argument for the arm, not a duplication to pick a winner
-		// from: an element that drops out of a generic probe drops out
-		// of every one.
-		return "{{.Img}}"
 	}
 	t.Fatalf("no placeholder for required attribute %s of type %q — "+
 		"add one, or the element silently stops being checked", a.Name, a.GoType)
@@ -221,7 +206,7 @@ func literalFor(a AttrSpec) string {
 // count.
 //
 // A table with a reason per row rather than a rule, because there is no
-// rule: this is one element's own either/or. It is deliberately awkward
+// rule: each row is one element's own. It is deliberately awkward
 // to add to, so the next entry has to argue for itself.
 var probePrereqs = map[string]map[string]string{
 	// <MenuItem> needs Text OR Separator="true" — one arm of a choice,
@@ -254,6 +239,10 @@ var probePrereqs = map[string]map[string]string{
 	// so seeding {{.S}} here would trade one unverified row for another.
 	// Measured both ways.
 	"Frozen.AllowError": {"Allow": "{{.S2}}"},
+	// <Image> needs Src OR Ref, the same shape as <MenuItem>'s Text or
+	// Separator (#606). Src and Ref have no row: each is an arm.
+	"Image.Cols": {"Src": "{{.Img}}"},
+	"Image.Rows": {"Src": "{{.Img}}"},
 }
 
 // probeElement writes the element under test with every required

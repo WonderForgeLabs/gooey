@@ -386,7 +386,11 @@ func reachable(t *testing.T, a attrProbe) bool {
 	// fails and a perfectly reachable element reads as off-harness.
 	// Measured: that spelling reported 23 unreachable attributes, of
 	// which 21 were merely required.
-	_, err := Build([]byte("<Gooey>"+bindsHarness(t, a, "", "")+"</Gooey>"), bindsContext())
+	//
+	// And what the element needs that its spec cannot state: <Image> takes
+	// Src or Ref, and requires neither (#606).
+	el := withUndeclarable(a.def, bindsHarness(t, a, "", ""))
+	_, err := Build([]byte("<Gooey>"+el+"</Gooey>"), bindsContext())
 	return err == nil
 }
 
