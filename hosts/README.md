@@ -217,8 +217,8 @@ one the host registered natively.
   `gooey:pack/functions@0.1.0` export (`hosts/wit/deps/gooey-pack`).
   `fixture/` is the tests' pack, one function per way a pack can fail.
 - **`build.sh`** builds `str.wasm`, `sets.wasm`, `fixture.wasm` and
-  `digests.txt` (the digests of `str.wasm` and `sets.wasm`) into `$OUT`
-  (default `target/`), and regenerates the
+  `env.wasm`, and `digests.txt` (the digests of all but the fixture) into
+  `$OUT` (default `target/`), and regenerates the
   committed bindings in `hosts/packs/wit` first. It needs what
   `hosts/player/build.sh` needs:
 
@@ -229,14 +229,30 @@ one the host registered natively.
 
 - **What a pack may import:** the type-only `gooey:pack/types@0.1.0`
   and the WASI interfaces Go's runtime imports, `gooey-host`
-  `packs::RUNTIME_IMPORTS`, at any `0.2` version. Any other import is a
-  load error naming it (`packs::check_imports`). Those interfaces reach
+  `packs::RUNTIME_IMPORTS`, at any `0.2` version, and the capabilities
+  below. Any other import is a
+  load error naming it (`packs::check_imports`). The WASI interfaces reach
   nothing: no arguments, environment, preopened directory or network,
   an empty stdin, stdout discarded, and a clock that never waits, so
   `time.Sleep` runs the call out of fuel instead of blocking. Only
   `utf8` string encodings load.
+- **What a pack may reach** is only what you allow when you start
+  `gooey` ([the contract](../docs/specs/2026-12-24-gooey-pack-grants.md)).
+  A page cannot allow itself anything. A pack that wants something it was
+  not allowed does not load, and the error gives the flag:
+
+  ```sh
+  gooey --allow gooey.dev/packs/env=env:USER,TERM page.gooey
+  ```
+
+  The package is named by its `Id` in the document, or by its `sha256:…`
+  digest to allow those bytes only. `env` lets a pack read the
+  variables named, and there is no way to allow them all. An Open Policy
+  Agent policy decides (`gooey-host/policy/grants.rego`), at the load and
+  again at each use; `gooey-host/policy/build.sh` compiles it to the
+  committed `grants.wasm`.
 - **`GOOEY_TRACE_PACKS=FILE`** makes `gooey` write one line per load,
-  check and call to FILE, with the arguments, the answer and the fuel used
+  check, grant decision and call to FILE, with the arguments, the answer and the fuel used
   (`packs::PackEvent`). It holds what the document passes, typed text
   included, so it is off unless set.
 - **The limits** are `gooey-host` `PackLimits::default`; its fields are

@@ -212,6 +212,8 @@ workspace needs (ADR-001, Consequences). Verify it on its own, as
 git diff --exit-code hosts/player/wit   # build.sh regenerates the committed bindings
 (cd hosts/packs && OUT=$PWD/target ./build.sh)
 git diff --exit-code hosts/packs/wit    # and so does this one
+hosts/rust/gooey-host/policy/build.sh   # with OPA 1.23.3: tests the grant policy and compiles it
+git diff --exit-code hosts/rust/gooey-host/policy
 export GOOEY_PLAYER_WASM=$PWD/hosts/player/target/player.wasm
 export GOOEY_PACKS_DIR=$PWD/hosts/packs/target
 (export GOOS=wasip1 GOARCH=wasm && go build -o "$(mktemp -d)/" ./... &&
