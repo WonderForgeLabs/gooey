@@ -3,9 +3,10 @@
 
 mod prove;
 
-use std::io::{IsTerminal, Write};
+use std::io::{ErrorKind, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use gooey_host::escape;
 use gooey_host::terminal::{self, RawTerminal};
@@ -89,11 +90,26 @@ struct Folder(PathBuf);
 
 impl Folder {
     fn new(name: &str) -> Result<Folder, String> {
-        let dir = std::env::temp_dir().join(format!("gooey-demo-{}-{name}", std::process::id()));
-        std::fs::create_dir(&dir).map_err(|e| format!("{}: {e}", escape::path(&dir)))?;
-        let folder = Folder(dir);
-        write_files(&folder.0)?;
-        Ok(folder)
+        // The clock is in the name because a killed run leaves its folder
+        // behind and its process number comes round again; a name that is
+        // taken all the same is passed over.
+        for _ in 0..100 {
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos());
+            let dir = std::env::temp_dir()
+                .join(format!("gooey-demo-{}-{now}-{name}", std::process::id()));
+            match std::fs::create_dir(&dir) {
+                Ok(()) => {
+                    let folder = Folder(dir);
+                    write_files(&folder.0)?;
+                    return Ok(folder);
+                }
+                Err(e) if e.kind() == ErrorKind::AlreadyExists => {}
+                Err(e) => return Err(format!("{}: {e}", escape::path(&dir))),
+            }
+        }
+        Err("no free name for a folder in the temporary folder".into())
     }
 }
 

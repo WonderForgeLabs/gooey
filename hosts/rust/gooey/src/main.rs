@@ -268,7 +268,7 @@ fn web(file: &Path, render: Option<Render>, offline: bool) -> Result<u8, Usage> 
         picker: None,
         preset: None,
     };
-    gui(gui_args, render, offline)
+    gui(gui_args, render, page_policy(offline)?)
 }
 
 /// `--picker`: always through the event loop, so its errors show in the
@@ -283,7 +283,7 @@ fn picker(file: Option<&Path>) -> Result<u8, Usage> {
     let file = file.map(absolute).transpose()?;
     let remembered = engine::config_dir().as_deref().and_then(engine::load);
     // Explorer's command line carries no --offline: GOOEY_OFFLINE does.
-    gui(picker_gui(file, remembered), None, false)
+    gui(picker_gui(file, remembered), None, page_policy(false)?)
 }
 
 /// The event loop's arguments for `--picker`.
@@ -309,7 +309,7 @@ fn picker_gui(file: Option<std::path::PathBuf>, remembered: Option<Engine>) -> g
 /// document in view mode. Then it ends the process through
 /// [`end_after_run`], with the usage error (exit 2) shown first.
 #[cfg(feature = "gui")]
-fn gui(gui: gooey_web::Gui, render: Option<Render>, offline: bool) -> ! {
+fn gui(gui: gooey_web::Gui, render: Option<Render>, packs: PackPolicy) -> ! {
     use gooey_web::{Engine as Picked, Pick};
     use std::sync::Arc;
 
@@ -345,7 +345,6 @@ fn gui(gui: gooey_web::Gui, render: Option<Render>, offline: bool) -> ! {
     };
     let play = move |file: &Path, view: Arc<dyn gooey_host::View>| -> wasmtime::Result<i32> {
         let (dir, guest) = args::document(file).map_err(|u| wasmtime::Error::msg(u.0))?;
-        let packs = page_policy(offline).map_err(|u| wasmtime::Error::msg(u.0))?;
         let (stderr, tail) = terminal::stderr_with_tail(16 * 1024);
         let mut args = vec!["gooey".into(), "--view".into()];
         args.extend(render.map(|r| format!("--render={}", r.name())));
@@ -355,7 +354,9 @@ fn gui(gui: gooey_web::Gui, render: Option<Render>, offline: bool) -> ! {
             env: view_env(),
             dir,
             processes: None,
-            packs,
+            // One policy for every document of this window, so they share
+            // one trace file.
+            packs: packs.clone(),
             view: Some(view),
             stdin: Some(terminal::no_input()),
             stdout: Some(terminal::no_output()),

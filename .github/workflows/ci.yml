@@ -187,12 +187,13 @@ jobs:
       # hosts/player, hosts/packs, hosts/registry, hosts/web, hosts/wit,
       # hosts/testdata, markup/testdata, handlers/*/testdata or vendor/, a Go
       # file, a go.mod or go.sum, go.work or go.work.sum, or this file. The Go
-      # paths are there because the job builds and vets the whole tree for wasip1, runs the
-      # host package's wasip1 tests, and embeds the player, which imports
-      # the core. hosts/packs (build.sh, the parity page), hosts/registry
-      # (cross-check.sh), hosts/web (the page it builds and tests) and the
-      # testdata directories (the shared gooey:// cases, parity cases and
-      # escape vectors) hold files the job runs or its tests read.
+      # paths are there because the job builds and vets the whole tree for
+      # wasip1, runs the host package's wasip1 tests, and embeds the player,
+      # which imports the core. hosts/demo (its pages), hosts/packs (build.sh,
+      # the parity page), hosts/registry (cross-check.sh), hosts/web (the page
+      # it builds and tests) and the testdata directories (the shared
+      # gooey:// cases, parity cases and escape vectors) hold files the job
+      # runs or its tests read.
       # TestTheRustJobRunsForEveryFileItReadsOutsideItsTree
       # (rustselector_test.go) finds those files and fails when this
       # pattern misses one. Every push (main, a tag) runs it. The base

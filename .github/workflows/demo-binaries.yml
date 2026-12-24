@@ -9,9 +9,17 @@ name: Demo binaries
 
 on:
   pull_request:
+    # What the file is made of, besides the Go core the player embeds:
+    # ci.yml's rust job draws the demo's pages with a player built from it.
     paths:
       - hosts/demo/**
+      - hosts/packs/**
+      - hosts/player/**
+      - hosts/wit/**
       - hosts/rust/gooey-demo/**
+      - hosts/rust/gooey-host/**
+      - hosts/rust/Cargo.*
+      - hosts/rust/rust-toolchain.toml
       - .github/workflows/demo-binaries.yml
   workflow_dispatch:
 

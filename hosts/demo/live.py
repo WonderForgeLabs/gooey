@@ -3,6 +3,7 @@
 into it as a person would, and checks that the results change. For Linux
 and macOS; live.ps1 does it on Windows."""
 
+import codecs
 import fcntl
 import os
 import pty
@@ -22,19 +23,33 @@ if pid == 0:
 ROWS, COLS = 24, 80
 cells = [[" "] * COLS for _ in range(ROWS)]
 row = col = 0
-raw = b""
+decode = codecs.getincrementaldecoder("utf-8")("replace").decode
+pending = ""
+
+# What a terminal reads as one thing: a control sequence (its parameters
+# and final byte), a string such as a title, any other escape, a character
+# to draw, a control character. Only an escape that has not all arrived
+# matches none of them.
+TOKEN = re.compile(
+    r"\x1b\[([0-?]*)[ -/]*([@-~])"
+    r"|\x1b[\]P_^X][^\x07\x1b]*(?:\x07|\x1b\\)"
+    r"|\x1b[ -/]*[0-OQ-WYZ\\`-~]"
+    r"|([^\x00-\x1f\x7f])"
+    r"|([\x00-\x1a\x1c-\x1f\x7f])"
+)
 
 
-def draw():
+def draw(data):
     """Puts what the demo wrote on cells: cursor moves and text, which is
-    all the page needs. An unfinished sequence waits for the next read."""
-    global row, col, raw
+    all the page needs. A sequence split between two reads waits for the
+    rest of it."""
+    global row, col, pending
+    pending += decode(data)
     done = 0
-    text = raw.decode("utf-8", "ignore") if raw[-1:] < b"\x80" else ""
-    for m in re.finditer(r"\x1b\[([0-9;?]*)([A-Za-z])|([^\x00-\x1f\x7f])|([\x00-\x1a\x1c-\x1f])", text):
+    while m := TOKEN.match(pending, done):
         done = m.end()
         if m[2] == "H":
-            at = [int(n) for n in (m[1] or "1;1").split(";")]
+            at = [int(n or 1) for n in ((m[1] or "1") + ";1").split(";")]
             row, col = at[0] - 1, at[1] - 1
         elif m[3]:
             if row < ROWS and col < COLS:
@@ -44,7 +59,7 @@ def draw():
             col = 0
         elif m[4] == "\n":
             row += 1
-    raw = text[done:].encode() if text else raw
+    pending = pending[done:]
 
 
 def shows(label):
@@ -54,15 +69,14 @@ def shows(label):
 
 def until(label, want, seconds):
     """Waits for the page to show want after label."""
-    global raw
     end = time.monotonic() + seconds
     while shows(label) != want and time.monotonic() < end:
         if select.select([tty], [], [], 0.2)[0]:
             try:
-                raw += os.read(tty, 65536)
+                data = os.read(tty, 65536)
             except OSError:  # Linux: the demo closed the terminal
                 break
-            draw()
+            draw(data)
     return shows(label) == want
 
 

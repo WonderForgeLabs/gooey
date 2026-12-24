@@ -81,19 +81,22 @@ do {
   $p = Get-Process ([IO.Path]::GetFileNameWithoutExtension($exe)) -ErrorAction SilentlyContinue | Select-Object -First 1
 } while (-not $p -and (Get-Date) -lt $end)
 if (-not $p) { throw 'the demo did not start' }
+# Held from here on, or Windows forgets the exit code with the process.
+$null = $p.Handle
 try {
   [Con]::Attach($p.Id)
   $s = Until 'WONDERFORGE' 180
   $lines.Add($s)
   Check 'the page opened in a Windows console' ($s -match 'Upper\s+WONDERFORGE' -and $s -match '\[x\] condition')
+  [Con]::Key([char]0, 0x23, 0x100)  # End, one of the enhanced keys
   foreach ($c in ' yo'.ToCharArray()) { [Con]::Key($c, 0, 0) }
-  $s = Until 'WONDERFORGE YO|YO' 30
+  $s = Until 'Upper\s+WONDERFORGE YO' 30
   Start-Sleep -Milliseconds 500
   $s = [Con]::Screen()
   $lines.Add($s)
-  Check 'typing changed Upper and Replace' ($s -match 'Upper\s+.*YO' -and $s -match 'Replace\s+.*y0')
+  Check 'typing changed Upper and Replace' ($s -match 'Upper\s+WONDERFORGE YO' -and $s -match 'Replace\s+w0nderf0rge y0')
   [Con]::Key([char]3, 0x43, 8)
-  Check 'ctrl+c quits' ($p.WaitForExit(20000))
+  Check 'ctrl+c quits with 0' ($p.WaitForExit(20000) -and $p.ExitCode -eq 0)
 } finally {
   if (-not $p.HasExited) { $p.Kill() }
   $lines | ForEach-Object { Write-Host $_ }

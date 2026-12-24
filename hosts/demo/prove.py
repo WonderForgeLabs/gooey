@@ -202,12 +202,14 @@ with Terminal(d) as t:
     first = t.until(r"^│Upper\s+WONDERFORGE")
     save("screen-1-opened.txt", first)
     maps = pathlib.Path(f"/proc/{t.pid()}/maps")
+    made = "the process runs machine code made at run time, from no file on disk"
     if maps.exists():
         jit = [l for l in maps.read_text().splitlines() if re.search(r" r-xp 0+ 00:00 0\s*$", l)]
         size = sum(int(b, 16) - int(a, 16) for a, b in (l.split()[0].split("-") for l in jit))
         save("maps.txt", maps.read_text())
-        check("the process runs machine code made at run time, from no file on disk",
-              size > 1 << 20, f"{size / (1 << 20):.1f} MiB executable and backed by no file")
+        check(made, size > 1 << 20, f"{size / (1 << 20):.1f} MiB executable and backed by no file")
+    else:
+        note("SKIP", made, "this system has no /proc to read it from")
     before = len(t.trace.read_text().splitlines())
     t.keys("End")
     t.type(" yo")
