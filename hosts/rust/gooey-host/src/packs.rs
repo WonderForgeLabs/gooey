@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use wasmtime::component::{
-    Component, ComponentExportIndex, ComponentType, HasData, HasSelf, Instance, InstancePre, Lift,
-    Linker, Resource, ResourceTable, TypedFunc, WasmList, WasmStr,
+    Component, ComponentExportIndex, HasData, HasSelf, Instance, InstancePre, Linker, Resource,
+    ResourceTable, TypedFunc,
 };
 use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap};
 use wasmtime_wasi::cli::{WasiCli, WasiCliView as _};
@@ -41,7 +41,7 @@ use crate::player::gooey::host::packs::{
     ArgShape, CallError, CallFailure, DigestMismatch, FinishedCall, FunctionInfo, Host, LoadError,
     Value,
 };
-use crate::player::gooey::pack::types::{Color, Kind, Positions, Signature};
+use crate::player::gooey::pack::types::{Positions, Signature};
 use crate::process::host_dir;
 use crate::remote::{
     PublicRegistry, Remote, SourceUrl, cache_entry, cache_entry_name, cache_escape, cache_root,
@@ -799,7 +799,7 @@ impl PackHost {
             let (result,) = live.check.call(&mut live.store, (name, args))?;
             Ok(match result {
                 Ok(()) => Ok(()),
-                Err(e) => Err(CallFailure::Pack(call_error(&e, &live.store, limits)?)),
+                Err(e) => Err(CallFailure::Pack(call_error(e, limits))),
             })
         })
     }
@@ -1630,57 +1630,6 @@ impl Exports {
     }
 }
 
-/// `function-info`, with its name left in the pack's memory.
-#[derive(ComponentType, Lift)]
-#[component(record)]
-struct RawInfo {
-    name: WasmStr,
-    positions: Positions,
-}
-
-/// `signature`, with its name and its list left in the pack's memory.
-#[derive(ComponentType, Lift)]
-#[component(record)]
-struct RawSignature {
-    name: WasmStr,
-    parameters: WasmList<Kind>,
-    returns: Kind,
-}
-
-/// `value`, with its strings and bytes left in the pack's memory.
-#[derive(ComponentType, Lift)]
-#[component(variant)]
-enum RawValue {
-    #[component(name = "text")]
-    Text(WasmStr),
-    #[component(name = "int")]
-    Int(i64),
-    #[component(name = "boolean")]
-    Boolean(bool),
-    #[component(name = "float")]
-    Float(f64),
-    #[component(name = "duration")]
-    Duration(i64),
-    #[component(name = "color")]
-    Color(Color),
-    #[component(name = "json")]
-    Json(WasmStr),
-    #[component(name = "image")]
-    Image(WasmList<u8>),
-}
-
-/// `call-error`, with its message left in the pack's memory.
-#[derive(ComponentType, Lift)]
-#[component(variant)]
-enum RawCallError {
-    #[component(name = "unknown-function")]
-    UnknownFunction(WasmStr),
-    #[component(name = "bad-arguments")]
-    BadArguments(WasmStr),
-    #[component(name = "failed")]
-    Failed(WasmStr),
-}
-
 /// A pack that loaded: what starts its instances, and the run's tally.
 struct Loaded {
     pre: InstancePre<PackState>,
@@ -1792,16 +1741,18 @@ impl Loaded {
     }
 }
 
-/// `check`, read raw.
-type CheckFunc = TypedFunc<(String, Vec<ArgShape>), (Result<(), RawCallError>,)>;
-/// `call`, read raw.
-type CallFunc = TypedFunc<(String, Vec<Value>), (Result<RawValue, RawCallError>,)>;
+type CheckFunc = TypedFunc<(String, Vec<ArgShape>), (Result<(), CallError>,)>;
+type CallFunc = TypedFunc<(String, Vec<Value>), (Result<Value, CallError>,)>;
 
-/// An instance and its typed exports.
+/// An instance and its typed exports. Each gives a value the host owns,
+/// copied while `TypedFunc::call` lifts it: before it returns, `call` runs
+/// the export's `post-return`, in which a pack frees its result, so nothing
+/// may be read from the pack's memory after it. The hostcall fuel bounds
+/// that copy, and the smaller limits are checked on what was copied.
 struct Live {
     store: Store<PackState>,
     instance: Instance,
-    describe: TypedFunc<(), (WasmList<RawInfo>,)>,
+    describe: TypedFunc<(), (Vec<FunctionInfo>,)>,
     check: CheckFunc,
     call: CallFunc,
 }
@@ -1859,8 +1810,8 @@ impl Live {
     ) -> wasmtime::Result<Result<Value, CallFailure>> {
         let (result,) = self.call.call(&mut self.store, (name, args))?;
         match result {
-            Ok(v) => value(v, &self.store, limits),
-            Err(e) => Ok(Err(CallFailure::Pack(call_error(&e, &self.store, limits)?))),
+            Ok(v) => Ok(value(v, limits)),
+            Err(e) => Ok(Err(CallFailure::Pack(call_error(e, limits)))),
         }
     }
 
@@ -1868,91 +1819,55 @@ impl Live {
         Aftermath::of(&self.store)
     }
 
-    /// Runs `describe` and applies spec §3's rules to the raw list, each
-    /// before its part is copied. `Ok(Err(rule))` is the rule it broke.
+    /// Runs `describe` and applies spec §3's rules to its list.
+    /// `Ok(Err(rule))` is the rule it broke.
     fn describe(
         &mut self,
         limits: &PackLimits,
     ) -> wasmtime::Result<Result<Vec<FunctionInfo>, String>> {
-        // A list past the hostcall fuel is refused while it is lifted, before
-        // its length can be read: it holds more entries than the fuel covers.
-        let (list,) = match self.describe.call(&mut self.store, ()) {
+        let (functions,) = match self.describe.call(&mut self.store, ()) {
             Err(e) if is_hostcall_fuel(&e) => {
                 return Ok(Err(format!(
-                    "lists more than {} functions; a pack may list at most {}",
-                    hostcall_fuel(limits) / size_of::<RawInfo>(),
-                    limits.functions
+                    "lists more than {} bytes; a pack may list at most {} functions, \
+                     and a name may be at most {} bytes",
+                    hostcall_fuel(limits),
+                    limits.functions,
+                    limits.name_bytes
                 )));
             }
+            Err(e) if is_not_utf8(&e) => return Ok(Err("a name is not UTF-8".into())),
             r => r?,
         };
-        if let Err(rule) = count_rule(list.len(), limits) {
+        if let Err(rule) = count_rule(functions.len(), limits) {
             return Ok(Err(rule));
         }
         let mut seen = HashSet::new();
-        let mut functions = Vec::with_capacity(list.len());
-        for i in 0..list.len() {
-            let info = match list.get(&mut self.store, i) {
-                None => wasmtime::bail!("describe: no entry {i}"),
-                Some(Err(e)) if is_hostcall_fuel(&e) => {
-                    return Ok(Err(format!(
-                        "a name is more than {} bytes; a name may be at most {}",
-                        hostcall_fuel(limits),
-                        limits.name_bytes
-                    )));
-                }
-                Some(info) => info?,
-            };
-            let name = info.name.to_str(&self.store).ok();
-            if let Err(rule) = function_rule(name.as_deref(), info.positions, &seen, limits) {
+        for f in &functions {
+            if let Err(rule) = function_rule(&f.name, f.positions, &seen, limits) {
                 return Ok(Err(rule));
             }
-            let name = name.unwrap_or_default().into_owned();
-            seen.insert(name.clone());
-            functions.push(FunctionInfo {
-                name,
-                positions: info.positions,
-            });
+            seen.insert(f.name.as_str());
         }
         Ok(Ok(functions))
     }
 
-    /// Runs `signatures` and applies the contract's rules to the raw list,
-    /// each before its part is copied. `Ok(Err(rule))` is the rule it
-    /// broke.
+    /// Runs `signatures` and applies the contract's rules to its list.
+    /// `Ok(Err(rule))` is the rule it broke.
     fn signatures(
         &mut self,
-        export: &TypedFunc<(), (WasmList<RawSignature>,)>,
+        export: &TypedFunc<(), (Vec<Signature>,)>,
         functions: &[FunctionInfo],
     ) -> wasmtime::Result<Result<Vec<Signature>, String>> {
-        let (list,) = match export.call(&mut self.store, ()) {
+        let (signatures,) = match export.call(&mut self.store, ()) {
             Err(e) if is_hostcall_fuel(&e) => return Ok(Err("the list is too long".into())),
+            Err(e) if is_not_utf8(&e) => return Ok(Err("a name is not UTF-8".into())),
             r => r?,
         };
-        let mut signatures: Vec<Signature> = Vec::new();
-        for i in 0..list.len() {
-            let Some(raw) = list.get(&mut self.store, i) else {
-                wasmtime::bail!("signatures: no entry {i}");
-            };
-            let raw = match raw {
-                Err(e) if is_hostcall_fuel(&e) => {
-                    return Ok(Err("a name or a list is too long".into()));
-                }
-                raw => raw?,
-            };
-            let name = raw.name.to_str(&self.store).ok();
-            let name = name.unwrap_or_default().into_owned();
-            let parameters = raw.parameters.len();
-            if let Err(rule) = signature_rule(&name, parameters, functions, &signatures) {
+        for (i, s) in signatures.iter().enumerate() {
+            let parameters = s.parameters.len();
+            if let Err(rule) = signature_rule(&s.name, parameters, functions, &signatures[..i]) {
                 return Ok(Err(rule));
             }
-            let parameters = raw.parameters.iter(&mut self.store)?;
-            let parameters = parameters.collect::<wasmtime::Result<Vec<Kind>>>()?;
-            signatures.push(Signature {
-                name,
-                parameters,
-                returns: raw.returns,
-            });
         }
         Ok(Ok(signatures))
     }
@@ -1990,17 +1905,14 @@ fn count_rule(n: usize, limits: &PackLimits) -> Result<(), String> {
     Ok(())
 }
 
-/// One `describe` entry against spec §3's rules. `name` is `None` when it
-/// is not UTF-8; `seen` holds the names before it.
+/// One `describe` entry against spec §3's rules. `seen` holds the names
+/// before it.
 fn function_rule(
-    name: Option<&str>,
+    name: &str,
     positions: Positions,
-    seen: &HashSet<String>,
+    seen: &HashSet<&str>,
     limits: &PackLimits,
 ) -> Result<(), String> {
-    let Some(name) = name else {
-        return Err("a name is not UTF-8".into());
-    };
     if name.len() > limits.name_bytes {
         return Err(format!(
             "a name is {} bytes; a name may be at most {}",
@@ -2056,60 +1968,29 @@ fn is_function_name(name: &str) -> bool {
 }
 
 /// A pack's `call-error`, its message cut to `message_bytes`.
-fn call_error(
-    e: &RawCallError,
-    store: &Store<PackState>,
-    limits: &PackLimits,
-) -> wasmtime::Result<CallError> {
-    let cut = |m: &WasmStr| -> wasmtime::Result<String> {
-        Ok(cut(&m.to_str(store)?, limits.message_bytes))
-    };
-    Ok(match e {
-        RawCallError::UnknownFunction(m) => CallError::UnknownFunction(cut(m)?),
-        RawCallError::BadArguments(m) => CallError::BadArguments(cut(m)?),
-        RawCallError::Failed(m) => CallError::Failed(cut(m)?),
-    })
+fn call_error(e: CallError, limits: &PackLimits) -> CallError {
+    let cut = |m: String| cut(&m, limits.message_bytes);
+    match e {
+        CallError::UnknownFunction(m) => CallError::UnknownFunction(cut(m)),
+        CallError::BadArguments(m) => CallError::BadArguments(cut(m)),
+        CallError::Failed(m) => CallError::Failed(cut(m)),
+    }
 }
 
-/// A pack's result, copied out once its size is checked.
-fn value(
-    v: RawValue,
-    store: &Store<PackState>,
-    limits: &PackLimits,
-) -> wasmtime::Result<Result<Value, CallFailure>> {
-    let too_large = |n: usize| {
-        CallFailure::ResultTooLarge(format!(
+/// A pack's result, unless it is over `result_bytes`.
+fn value(v: Value, limits: &PackLimits) -> Result<Value, CallFailure> {
+    let n = match &v {
+        Value::Text(s) | Value::Json(s) => s.len(),
+        Value::Image(bytes) => bytes.len(),
+        _ => 0,
+    };
+    if n > limits.result_bytes {
+        return Err(CallFailure::ResultTooLarge(format!(
             "the pack returned {n} bytes; a result may be at most {}",
             limits.result_bytes
-        ))
-    };
-    let text = |s: &WasmStr| -> wasmtime::Result<Result<String, CallFailure>> {
-        let s = s.to_str(store)?;
-        Ok(if s.len() > limits.result_bytes {
-            Err(too_large(s.len()))
-        } else {
-            Ok(s.into_owned())
-        })
-    };
-    Ok(Ok(match v {
-        RawValue::Text(s) => match text(&s)? {
-            Ok(s) => Value::Text(s),
-            Err(e) => return Ok(Err(e)),
-        },
-        RawValue::Json(s) => match text(&s)? {
-            Ok(s) => Value::Json(s),
-            Err(e) => return Ok(Err(e)),
-        },
-        RawValue::Image(bytes) if bytes.len() > limits.result_bytes => {
-            return Ok(Err(too_large(bytes.len())));
-        }
-        RawValue::Image(bytes) => Value::Image(bytes.as_le_slice(store).to_vec()),
-        RawValue::Int(n) => Value::Int(n),
-        RawValue::Boolean(b) => Value::Boolean(b),
-        RawValue::Float(f) => Value::Float(f),
-        RawValue::Duration(d) => Value::Duration(d),
-        RawValue::Color(c) => Value::Color(c),
-    }))
+        )));
+    }
+    Ok(v)
 }
 
 /// What a failed start, describe, check or call was (spec §7.4).
@@ -2148,6 +2029,11 @@ fn classify(e: &wasmtime::Error, refused: bool) -> Failure {
 /// hands the host is lifted past it.
 fn hostcall_fuel(limits: &PackLimits) -> usize {
     limits.result_bytes.saturating_mul(4)
+}
+
+/// Whether a string the host lifted is not UTF-8.
+fn is_not_utf8(e: &wasmtime::Error) -> bool {
+    e.downcast_ref::<std::str::Utf8Error>().is_some()
 }
 
 fn is_hostcall_fuel(e: &wasmtime::Error) -> bool {
@@ -2279,6 +2165,7 @@ fn cut(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::player::gooey::pack::types::Kind;
 
     /// A new empty directory for one test, removed when dropped.
     struct Scratch(PathBuf);
@@ -2583,31 +2470,27 @@ mod tests {
             Err("lists 3 functions; a pack may list at most 2".into())
         );
 
-        let seen: HashSet<String> = ["Upper".to_owned()].into();
+        let seen: HashSet<&str> = ["Upper"].into();
         let rule = |name, positions| function_rule(name, positions, &seen, &limits);
-        assert_eq!(rule(Some("Lower"), Positions::VALUE), Ok(()));
-        assert_eq!(rule(Some("_a9"), Positions::EVENT), Ok(()));
+        assert_eq!(rule("Lower", Positions::VALUE), Ok(()));
+        assert_eq!(rule("_a9", Positions::EVENT), Ok(()));
         assert_eq!(
-            rule(Some("Truncated"), Positions::VALUE),
+            rule("Truncated", Positions::VALUE),
             Err("a name is 9 bytes; a name may be at most 8".into())
         );
         for bad in ["", "9a", "a-b", "a.b", "é"] {
             assert_eq!(
-                rule(Some(bad), Positions::VALUE),
+                rule(bad, Positions::VALUE),
                 Err(format!("{bad} is not a markup function name"))
             );
         }
         assert_eq!(
-            rule(Some("Upper"), Positions::VALUE),
+            rule("Upper", Positions::VALUE),
             Err("Upper is listed twice".into())
         );
         assert_eq!(
-            rule(Some("Lower"), Positions::empty()),
+            rule("Lower", Positions::empty()),
             Err("Lower has no position".into())
-        );
-        assert_eq!(
-            rule(None, Positions::VALUE),
-            Err("a name is not UTF-8".into())
         );
     }
 

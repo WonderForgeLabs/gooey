@@ -94,12 +94,55 @@ fn setup_bytes(bytes: &[u8], policy: PackPolicy) -> Setup {
 }
 
 /// A hand-written pack whose `describe` lists `functions` entries: the
-/// first is `F` (value), the rest are blank. `call` asks for 10,000 more
+/// first two are `F` and `G` (value), the rest are blank. `call` asks for 10,000 more
 /// pages of memory, ignores the refusal and returns `text("ok")`; `check`
 /// traps.
 fn raw_pack(functions: usize) -> Vec<u8> {
     let wat = RAW_PACK.replace("FUNCTIONS", &functions.to_string());
     wat::parse_str(&wat).expect("the raw pack's WAT")
+}
+
+/// [`raw_pack`], keeping the canonical ABI's rule for its answers as Rust and
+/// JavaScript packs do: each lives until the export's `post-return`, which
+/// then overwrites it. `check` answers with an error instead of trapping.
+fn freeing_pack(functions: usize) -> Vec<u8> {
+    // The answers' bytes, kept out of reach at 8192 and copied down for each.
+    let fresh = "(memory.copy (i32.const 0) (i32.const 8192) (i32.const 1024))";
+    let mut wat = RAW_PACK.replace("FUNCTIONS", &functions.to_string());
+    for (was, now) in [
+        ("(data (i32.const 16)", "(data (i32.const 8208)".to_string()),
+        ("(data (i32.const 64)", "(data (i32.const 8256)".to_string()),
+        ("(data (i32.const 96)", "(data (i32.const 8288)".to_string()),
+        (
+            "(func (export \"describe\") (result i32)",
+            format!(
+                "(func (export \"free\") (param i32)
+                  (memory.fill (i32.const 0) (i32.const 0xff) (i32.const 1024)))
+                (func (export \"describe\") (result i32) {fresh}"
+            ),
+        ),
+        (
+            "(param i32 i32 i32 i32) (result i32) unreachable)",
+            format!(
+                "(param i32 i32 i32 i32) (result i32) {fresh}
+                  (i32.store8 (i32.const 128) (i32.const 1))
+                  (i32.store8 (i32.const 132) (i32.const 1))
+                  (i32.store (i32.const 136) (i32.const 96))
+                  (i32.store (i32.const 140) (i32.const 2))
+                  (i32.const 128))"
+            ),
+        ),
+        ("(drop (memory.grow (i32.const 10000)))", fresh.to_string()),
+        (
+            "(realloc (core func $i \"realloc\"))",
+            "(realloc (core func $i \"realloc\")) (post-return (core func $i \"free\"))"
+                .to_string(),
+        ),
+    ] {
+        assert!(wat.contains(was), "RAW_PACK has no {was}");
+        wat = wat.replace(was, &now);
+    }
+    wat::parse_str(&wat).expect("the freeing pack's WAT")
 }
 
 /// [`raw_pack`]'s component. It imports only the type-only
@@ -135,8 +178,8 @@ const RAW_PACK: &str = r#"(component
         (i32.xor (i32.sub (local.get 2) (i32.const 1)) (i32.const -1))))
       (global.set $next (i32.add (local.get $p) (local.get 3)))
       (local.get $p))
-    (data (i32.const 16) "\40\00\00\00\01\00\00\00\01")
-    (data (i32.const 64) "F")
+    (data (i32.const 16) "\40\00\00\00\01\00\00\00\01\00\00\00\41\00\00\00\01\00\00\00\01")
+    (data (i32.const 64) "FG")
     (data (i32.const 96) "ok")
     (func (export "describe") (result i32)
       (i32.store (i32.const 0) (i32.const 16))
@@ -1081,11 +1124,50 @@ fn a_describe_past_the_hostcall_fuel_is_invalid() {
     match s.load("raw") {
         Err(LoadError::Invalid(m)) => assert!(
             m.starts_with("p.wasm: describe: lists more than ")
-                && m.ends_with(" functions; a pack may list at most 256"),
+                && m.contains("a pack may list at most 256 functions"),
             "{m}"
         ),
         other => panic!("want invalid, got {other:?}"),
     }
+}
+
+#[test]
+fn an_answer_is_read_before_the_pack_frees_it() {
+    let mut s = setup_bytes(&freeing_pack(2), PackPolicy::default());
+    let fns = s.load("raw").unwrap();
+    same(
+        fns,
+        vec![
+            ("F".to_string(), Positions::VALUE),
+            ("G".to_string(), Positions::VALUE),
+        ],
+    );
+    // Twice: the pack's memory is overwritten after each answer.
+    for _ in 0..2 {
+        same(
+            s.host.call("raw".into(), "F".into(), Vec::new()),
+            Ok(Value::Text("ok".into())),
+        );
+        same(
+            s.host.check("raw".into(), "F".into(), Vec::new()),
+            Err(CallFailure::Pack(CallError::BadArguments("ok".into()))),
+        );
+    }
+}
+
+#[test]
+fn a_name_that_is_not_utf8_is_invalid() {
+    let wat = RAW_PACK.replace("FUNCTIONS", "1").replace(
+        "(data (i32.const 64) \"FG\")",
+        "(data (i32.const 64) \"\\ff\")",
+    );
+    let mut s = setup_bytes(&wat::parse_str(&wat).unwrap(), PackPolicy::default());
+    same(
+        s.load("raw"),
+        Err(LoadError::Invalid(
+            "p.wasm: describe: a name is not UTF-8".into(),
+        )),
+    );
 }
 
 #[test]

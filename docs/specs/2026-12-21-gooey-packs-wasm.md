@@ -717,7 +717,7 @@ wraps each as §5 says):
 | The limiter refuses a memory growth while it starts, whether the start fails at once or traps after | `invalid("<source> needs more memory than <limit> bytes to start")` |
 | The limiter refuses an instance, memory or table while it starts | `invalid("<source> needs more than <limit> <instances, memories or tables> to start")` |
 | Traps or runs out of fuel or time while starting or in `describe` (other than the two limiter rows above) | `trapped("<message>")`, as §4 |
-| `describe` breaks a §3 rule | `invalid("<source>: describe: <rule>")`, `<rule>` one of: `lists no function`; `lists <n> functions; a pack may list at most <limit>`; `a name is <n> bytes; a name may be at most <limit>`; `<name> is not a markup function name`; `<name> is listed twice`; `<name> has no position`; `a name is not UTF-8` |
+| `describe` breaks a §3 rule | `invalid("<source>: describe: <rule>")`, `<rule>` one of: `lists no function`; `lists <n> functions; a pack may list at most <limit>`; `a name is <n> bytes; a name may be at most <limit>`; `<name> is not a markup function name`; `<name> is listed twice`; `<name> has no position`; `a name is not UTF-8`; `lists more than <fuel> bytes; a pack may list at most <limit> functions, and a name may be at most <limit> bytes` (§7.4) |
 | An `Id` already loaded | `invalid("package \"<id>\" is already loaded")` |
 
 In the `gooey://` rows (docs/specs/2026-12-22-gooey-pack-registry.md),
@@ -923,8 +923,8 @@ In order, each step's failure being the §6.2 host row:
    import order.
 10. Link and pre-instantiate (`PackPre`); a link error and a missing
     export are `invalid` (§6.2's two rows).
-11. Start an instance (§7.4) and read `describe` through the raw type of
-    §7.4, applying §3's rules before any copy.
+11. Start an instance (§7.4) and read `describe`, applying §3's rules to
+    what it gave (§7.4).
 12. Keep it under `id`, and return the functions.
 
 ### 7.3 What a pack is linked with
@@ -976,13 +976,11 @@ wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
   import's argument) is decoded or copied past that bound. A result whose
   lift runs out of it is `result-too-large`, with the message of a result
   over `result_bytes` but `more than <fuel>` in place of its length, which
-  the lift never reached; a describe list past it is the `invalid` row
-  "lists more than <k> functions", and a describe name past it is
-  `invalid("<source>: describe: a name is more than <fuel> bytes; a name
-  may be at most <name_bytes>")`. A pack argument to a host import that
+  the lift never reached; a describe list past it, with its names, is the
+  `invalid` row "lists more than <fuel> bytes". A pack argument to a host import that
   runs out of it is reported the same way; `call_time` bounds a pack that
   repeats it (Ruling 13). Only `utf8` strings are loaded
-  (§6.2), so a UTF-8 result is borrowed, measured, then copied. The load
+  (§6.2). The load
   scan reads the string options of `canon lift` and `canon lower` only;
   the other intrinsics that take them (`task.return`, `stream.*`,
   `future.*`, `error-context.*`) fail to compile while the engine keeps
@@ -1001,17 +999,20 @@ wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
   refused a growth.
 - **Fuel.** Starting an instance sets `start_fuel`; each `describe`,
   `check` and `call` first sets the fuel to `call_fuel`.
-- **Reading results.** The host reads `describe`, `check` and `call`
-  through typed functions whose strings and lists are raw: `describe`
-  returns `WasmList<RawInfo>`, `RawInfo { name: WasmStr, positions:
-  Positions }` (`#[derive(ComponentType, Lift)]`); `check` and `call`
-  return a raw mirror of `result<value, call-error>` whose `text`, `json`
-  and message payloads are `WasmStr` and whose `image` is `WasmList<u8>`.
-  `WasmList::len` is checked against `functions` (or `result_bytes`) and
-  each `WasmStr`, borrowed with `to_str` (no copy), against `name_bytes`
-  (or `result_bytes`, or cut to `message_bytes`) before anything is
-  copied. A result over `result_bytes` is `result-too-large("the pack
-  returned <n> bytes; a result may be at most <limit>")`.
+- **Reading results.** The host reads `describe`, `signatures`, `check` and
+  `call` through typed functions that give it values of its own
+  (`Vec<FunctionInfo>`, `result<value, call-error>`), copied while wasmtime
+  lifts them. It must be then: the canonical ABI lets a pack free a result
+  in its export's `post-return`, and wasmtime's `TypedFunc::call` runs that
+  before it returns. (Until 2026-12-24 the host read raw pointers
+  (`WasmStr`, `WasmList`) after the call. A Go pack hid that; a Rust or a
+  JavaScript pack was refused or gave garbage,
+  [#790](https://github.com/WonderForgeLabs/gooey/issues/790).) The hostcall
+  fuel above bounds every copy, `4 * result_bytes` for one answer. The
+  smaller limits are checked on the copy: `functions` and `name_bytes`,
+  `result_bytes`, and `message_bytes`, to which a message is cut. A result
+  over `result_bytes` is `result-too-large("the pack returned <n> bytes; a
+  result may be at most <limit>")`.
 - **Failures.** A call that fails with a wasmtime error drops the
   instance, and the next call starts a new one from the `PackPre`; a
   failure starting that instance is the call's failure, classified the
