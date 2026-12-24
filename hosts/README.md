@@ -209,6 +209,10 @@ a script that checks that they do ([demo/README.md](demo/README.md)).
 
 ## WASM packs
 
+How the page, the host and the packs fit together, which languages can
+write a pack, and what may call what is [docs/wasm.md](../docs/wasm.md);
+this section is how to build and run them.
+
 A document can run a pack as a WASM component instead of the host's
 native copy. It names the component in `<Gooey.Packages>` by a path
 beside the document (or by a `gooey://` URL, "Pack registry" below) and
@@ -239,7 +243,8 @@ one the host registered natively.
   `fixture/` is the tests' pack, one function per way a pack can fail.
   `math/`, `chart/`, `dates/` and `cipher/` are samples of a pack of your
   own: each is a pure Go core with its tests and a `main.go` that
-  registers it, and nothing in `gooey` knows them.
+  registers it, and nothing in `gooey` knows them. `stocks/` is a larger
+  one, which also draws pictures.
 - **`build.sh`** builds one `.wasm` per pack, and `digests.txt` (the digests of all but the fixture) into
   `$OUT` (default `target/`), with the sample pages of
   `hosts/player/samples/modules` beside them, their digests filled in. It regenerates the
@@ -261,6 +266,14 @@ one the host registered natively.
   `gooey pull gooey://ghcr.io/wonderforgelabs/gooey-packs:dates` prints
   the new one. The `gooey-windows` job loads the page as it is committed,
   so a digest that nothing published fails there before a merge.
+
+  `stocks` is a play-money game of buying low and selling high over live
+  prices from CoinGecko. No real trade can be placed. It opens only when you
+  allow it that one address:
+
+  ```sh
+  gooey --allow gooey.dev/packs/net=net:https://api.coingecko.com hosts/packs/target/stocks.gooey
+  ```
 
 - **What a pack may import:** the type-only `gooey:pack/types@0.1.0`
   and the WASI interfaces Go's runtime imports, `gooey-host`

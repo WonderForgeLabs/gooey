@@ -7,8 +7,9 @@
 # only those its code uses
 # (docs/specs/2026-12-21-gooey-packs-wasm.md §8.3). digests.txt lists the
 # packs a document declares; the fixture is the tests' pack, and they
-# compute its digest. A sample page is ../player/samples/modules/*.gooey
-# with each Digest="@name@" filled in, so `gooey $OUT/budget.gooey` opens.
+# compute its digest. A sample page is ../player/samples/modules/*.gooey or
+# ../player/samples/stocks.gooey with each Digest="@name@" filled in, so
+# `gooey $OUT/budget.gooey` opens.
 #
 # Needs Go 1.27.1 or later and componentize-go v0.5.4 on PATH, as
 # ../player/build.sh does.
@@ -16,7 +17,7 @@ set -eu
 cd "$(dirname "$0")"
 out=${OUT:-target}
 world=gooey:host/capable-pack@0.1.0
-declared="str sets env fs net exec math chart dates cipher"
+declared="str sets env fs net exec math chart dates cipher stocks"
 packs="$declared fixture"
 
 # Before anything is deleted: a missing tool fails here, by name, and
@@ -76,7 +77,7 @@ for p in $declared; do
   printf '%s  %s\n' "$digest" "$p.wasm" >> "$out/digests.txt"
   fill="$fill;s/Digest=\"@$p@\"/Digest=\"$digest\"/"
 done
-for page in ../player/samples/modules/*.gooey; do
+for page in ../player/samples/modules/*.gooey ../player/samples/stocks.gooey; do
   sed "${fill#;}" "$page" > "$out/${page##*/}"
 done
 if grep -n 'Digest="@' "$out"/*.gooey; then

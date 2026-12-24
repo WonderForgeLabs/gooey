@@ -11,6 +11,7 @@ go 1.27.5
 require (
 	github.com/WonderForgeLabs/gooey v0.0.0-20261224075343-772f95178a1b
 	github.com/WonderForgeLabs/gooey/handlers/exec v0.0.0-20261224075343-772f95178a1b
+	github.com/WonderForgeLabs/gooey/hosts/player v0.0.0-20261224075343-772f95178a1b
 	go.bytecodealliance.org/pkg v0.4.1
 )
 
@@ -26,3 +27,5 @@ require (
 replace github.com/WonderForgeLabs/gooey => ../..
 
 replace github.com/WonderForgeLabs/gooey/handlers/exec => ../../handlers/exec
+
+replace github.com/WonderForgeLabs/gooey/hosts/player => ../player

@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gooey_host::packs::PackHost;
 use gooey_host::player::gooey::host::packs::{ArgShape, CallError, CallFailure, Host, Value};
-use gooey_host::{MemoryOutputPipe, PackPolicy, PlayerOptions, run_player};
+use gooey_host::{Grant, MemoryOutputPipe, PackPolicy, PlayerOptions, run_player};
 use sha2::{Digest, Sha256};
 use support::registry::{Reply, TestRegistry, blob_path};
 
@@ -387,6 +387,40 @@ fn the_sample_pages_render_through_wasm() {
     );
     assert_eq!(run.code, 0, "download: stderr: {}", run.stderr);
     assert_eq!(run.stdout, golden("download"), "download");
+}
+
+/// The stocks page draws through its packs' WASM what it draws natively
+/// (`hosts/packs/stocks/page_test.go`) once its one address is allowed, and
+/// does not open before: a page can't allow itself the network.
+#[test]
+fn the_stocks_page_renders_through_wasm() {
+    let (Some(wasm), Some(built)) = (
+        player(),
+        built("GOOEY_PACKS_DIR", "build hosts/packs/build.sh and set it"),
+    ) else {
+        return;
+    };
+    let args = ["--snapshot", "110x30"];
+    let allow = "gooey.dev/packs/net=net:https://api.coingecko.com";
+    let policy = PackPolicy {
+        grants: vec![Grant::parse(allow).unwrap()],
+        ..PackPolicy::default()
+    };
+    let run = play_with(&wasm, &built, &args, "stocks.gooey", policy);
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        read_repo("hosts/packs/stocks/testdata/stocks.txt")
+    );
+
+    let run = play(&wasm, &built, &args, "stocks.gooey");
+    assert_eq!(run.code, 1, "stdout: {}", run.stdout);
+    assert!(
+        run.stderr
+            .contains("start gooey with --allow gooey.dev/packs/net=net:"),
+        "stderr: {}",
+        run.stderr
+    );
 }
 
 #[test]
