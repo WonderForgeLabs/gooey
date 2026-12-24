@@ -1159,8 +1159,7 @@ func (c *Composer) Frame() (*Frame, int) {
 	// every path out — including the one a reset would supposedly cover.
 	// No edit to the reset can fail a test, which is the definition of a
 	// line that should not be here.
-	c.root.Measure(Size{c.cols, c.rows})
-	c.root.Arrange(Rect{0, 0, c.cols, c.rows})
+	layoutTree(c.root, c.cols, c.rows)
 	if f := TakeLayoutFault(); f != nil && c.fault == nil {
 		c.fault = f
 	}

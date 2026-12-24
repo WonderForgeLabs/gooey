@@ -277,16 +277,9 @@ type ToastOption func(*Toast)
 // While target cannot be pinned to — it left the tree, it or an
 // ancestor is Hidden or Collapsed, or it is arranged to nothing — the
 // toast is in the corner stack, and it pins again when target is back.
-// Asked every Arrange, like an adornment's anchor. Near(nil) is the
+// Asked every frame, when the whole tree has bounds (ArrangeLate), so the
+// host can be declared before or after target. Near(nil) is the
 // corner, so a caller with an optional target needs no branch.
-//
-// Declare the host AFTER the targets it pins to. Layout walks children
-// in document order, and the host reads target's bounds during its own
-// Arrange, so a host declared first reads the bounds of the frame before:
-// the toast follows a move one frame late, and a target added in the same
-// frame as the show puts the toast in the corner for one frame. Nothing
-// schedules the frame that corrects it. AdornmentLayer has the same
-// order dependency (#514), which is also where a fix for both belongs.
 func Near(target gooey.Component) ToastOption {
 	return func(t *Toast) { t.near = target }
 }
@@ -695,7 +688,14 @@ func (h *ToastHost) Measure(avail gooey.Size) gooey.Size {
 	return avail
 }
 
-// Arrange places each pinned toast against its target (see Near) and
+// Arrange leaves the toasts to ArrangeLate: a Near target declared after
+// the host has no bounds for this frame yet.
+func (h *ToastHost) Arrange(b gooey.Rect) {
+	h.Base.Arrange(b)
+	gooey.DeferArrange(h)
+}
+
+// ArrangeLate places each pinned toast against its target (see Near) and
 // stacks the rest in Corner, Inset from the host's edges, in Stack
 // order. The stack is anchored to the corner's edge, so at a bottom
 // corner it is laid out upward from there.
@@ -710,8 +710,8 @@ func (h *ToastHost) Measure(avail gooey.Size) gooey.Size {
 // clipped toast keeps its timer and comes back once there is room again.
 // A pinned toast is never clipped: PlacePopup already keeps it inside the
 // host.
-func (h *ToastHost) Arrange(b gooey.Rect) {
-	h.Base.Arrange(b)
+func (h *ToastHost) ArrangeLate() {
+	b := h.Bounds()
 	area := gooey.Rect{
 		X: b.X + h.Inset.L, Y: b.Y + h.Inset.T,
 		W: max(0, b.W-h.Inset.L-h.Inset.R), H: max(0, b.H-h.Inset.T-h.Inset.B),

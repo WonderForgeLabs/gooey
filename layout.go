@@ -279,6 +279,49 @@ func noteLayoutFaultAt(phase string, w Component, depth int) {
 	}
 }
 
+// LateArranger is a component whose placement depends on the bounds of
+// components that are not its children, so on siblings that layout may not
+// have reached yet. It calls DeferArrange from its Arrange and places its
+// children in ArrangeLate, when the whole tree has bounds.
+//
+// AdornmentLayer and ToastHost are the two. Before this they read those
+// bounds in Arrange itself, and a host declared before its target read the
+// bounds of the previous frame, or none (#514).
+type LateArranger interface {
+	Component
+	ArrangeLate()
+}
+
+// lateArrange is the pass in progress's queue. Package-level like
+// layoutDepth, and for the same reason.
+var lateArrange []LateArranger
+
+// DeferArrange asks for w.ArrangeLate at the end of the layout pass in
+// progress: the same frame, before anything paints. Late arrangers run in
+// the order they asked, and asking twice in one pass is asking once.
+func DeferArrange(w LateArranger) {
+	for _, q := range lateArrange {
+		if q == w {
+			return
+		}
+	}
+	lateArrange = append(lateArrange, w)
+}
+
+// layoutTree is one whole layout pass, for both paint paths.
+func layoutTree(root Component, cols, rows int) {
+	// A pass that panicked and was recovered (serve closes one session and
+	// keeps the others) leaves its queue behind, and those components are
+	// not in this tree.
+	lateArrange = clearToCap(lateArrange)
+	root.Measure(Size{cols, rows})
+	root.Arrange(Rect{0, 0, cols, rows})
+	for i := 0; i < len(lateArrange); i++ { // ArrangeLate may add to it
+		lateArrange[i].ArrangeLate()
+	}
+	lateArrange = clearToCap(lateArrange)
+}
+
 // MeasureChild measures w within avail, applying margin, explicit
 // size, and visibility, and caches the resulting desired size
 // (margin included) — the XAML Measure pass.

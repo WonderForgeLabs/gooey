@@ -645,8 +645,7 @@ func Compose(root Component, caps term.Caps, enc graphics.Encoder) *Frame {
 		CellH:    caps.CellH,
 		Caps:     caps,
 	}
-	root.Measure(Size{caps.Cols, caps.Rows})
-	root.Arrange(Rect{0, 0, caps.Cols, caps.Rows})
+	layoutTree(root, caps.Cols, caps.Rows)
 	renderTree(root, f, 0)
 	f.fault = TakeLayoutFault()
 	return f

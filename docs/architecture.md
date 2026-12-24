@@ -755,9 +755,16 @@ visibility sweep erases a container that turns `Hidden`.
 touching the graph:
 
 ```go
-c.root.Measure(Size{c.cols, c.rows})
-c.root.Arrange(Rect{0, 0, c.cols, c.rows})
+layoutTree(c.root, c.cols, c.rows)   // Measure, Arrange, then the late arrangers
 ```
+
+A component that is placed against another component's bounds, rather than
+in its parent's, cannot do it in its own `Arrange`: layout walks children
+in document order, and the other one may not have bounds yet. It
+implements `gooey.LateArranger`, asks with `gooey.DeferArrange`, and is
+called when the whole tree is arranged, in the same frame.
+`AdornmentLayer` and `ToastHost` do
+([#514](https://github.com/WonderForgeLabs/gooey/issues/514)).
 
 Two reasons, both deliberate. First, layout at terminal scale is cheap —
 the POC does not need `AffectsMeasure`-style layout invalidation, and
