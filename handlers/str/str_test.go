@@ -80,7 +80,7 @@ func TestFunctions(t *testing.T) {
 // runes are multi-byte and ONE column each, so this case pins the byte
 // half alone.
 //
-// It was called TestPadAndTruncateCountRunes, which was the reason given
+// It was called "TestPadAndTruncateCountRunes", which was the reason given
 // for the fix that made them count runes — "a terminal counts cells".
 // The reason was right and the unit was not, and the name went on
 // asserting the wrong one; see the column half below.

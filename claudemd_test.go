@@ -1980,10 +1980,10 @@ func TestEveryCitedSymbolResolves(t *testing.T) {
 					// the delegate's corpus. Adjudicating them HERE
 					// instead reported this file's and
 					// specclaims_test.go's own EXAMPLES of the citation
-					// form — markup.TestX, gooey.TestFoo, spelled without
-					// backticks now for the reason specclaims_test.go
-					// gives: a name that is not a live reference is not
-					// written as one. Raised in review of #490, twice.
+					// form — markup.TestX, gooey.TestX, spelled without
+					// backticks because a name that is not a live
+					// reference is not written as one. Raised in review
+					// of #490, twice.
 					continue
 				}
 				syms, ours := declared[pkg]
