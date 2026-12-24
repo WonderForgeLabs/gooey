@@ -63,7 +63,7 @@ phase('Assess')
 
 const PR_SCHEMA = {
   type: 'object',
-  required: ['pr', 'draft', 'draftReason', 'labels', 'baseRef', 'headSha', 'verdictSha', 'mergeable', 'checksGreen', 'failingChecks', 'verdictRendered', 'verdictSummary', 'openFindings', 'infraFailures', 'realFailures'],
+  required: ['pr', 'draft', 'draftReason', 'labels', 'baseRef', 'headSha', 'verdictSha', 'reviewRun', 'mergeable', 'checksGreen', 'failingChecks', 'verdictRendered', 'verdictSummary', 'openFindings', 'infraFailures', 'realFailures'],
   properties: {
     pr: { type: 'integer' },
     draft: { type: 'boolean' },
@@ -72,6 +72,7 @@ const PR_SCHEMA = {
     baseRef: { type: 'string', description: 'the branch the PR merges into' },
     headSha: { type: 'string', description: "full 40-character SHA of the PR's head commit" },
     verdictSha: { type: 'string', description: 'full 40-character head SHA of the review run that wrote the verdict; empty when no verdict is rendered or its commit is unknown' },
+    reviewRun: { type: 'string', enum: ['queued', 'in_progress', 'completed', 'none'], description: 'state of the newest review / pr-review run for headSha; none when no run exists for that commit' },
     mergeable: { type: 'string' },
     checksGreen: { type: 'boolean', description: 'code lanes only — review lanes are assessed separately' },
     failingChecks: { type: 'array', items: { type: 'string' } },
@@ -98,7 +99,7 @@ const assessments = await parallel(PRS.map((n) => () => agent(`${RULES}
 
 Assess **PR #${n}** and report its true state.
 
-Gather: draft status (and the "Draft reason:" line of the body, if any), labels, base branch, head SHA, mergeable state, every check with its conclusion, and all three comment surfaces.
+Gather: draft status (and the "Draft reason:" line of the body, if any), labels, base branch, head SHA, the newest review / pr-review run for that SHA and its state, mergeable state, every check with its conclusion, and all three comment surfaces.
 
 **Classify every failure as INFRA or REAL — this is the field that decides what happens next:**
 
@@ -161,14 +162,14 @@ ${JSON.stringify(ok, null, 2)}${dropped.length ? `\n\nNOT ASSESSED — the agent
 
 Per PR, set **state**:
 - **DONE** — code checks green, a verdict RENDERED for the head commit (verdictSha equals headSha), and every finding fixed or explicitly declined. All three. Green alone is not DONE. Its nextAction is to turn on auto-merge (gh pr merge <n> --auto --squash), unless the PR is on hold (labels has do-not-merge, or the owner said so) or its baseRef is not main; then say what it waits for instead.
-- **FIX** — there are realFailures or open findings. Name the single next action.
-- **WAIT** — only infra failures, checks still running, or a verdict that is missing or for an older commit. Nothing to do but wait.
-- **ASK** — genuinely ambiguous, or a decision that is not yours: whether to drop a severable PR, whether an unclassifiable failure is infra.
+- **FIX** — there are realFailures or open findings, or the review is over without a verdict: verdictRendered is false and reviewRun is completed or none. Waiting never fixes that one, so its nextAction is to re-run review / pr-review, or to recover the verdict from the edit history. Name the single next action.
+- **WAIT** — only infra failures, checks still running, or no verdict for the head commit yet while reviewRun is queued or in_progress. Nothing to do but wait.
+- **ASK** — genuinely ambiguous, or a decision that is not yours: whether to drop a severable PR, whether an unclassifiable failure is infra, what to do when the review cannot be re-run or a re-run (attempt 3+) still leaves no verdict.
 
 **readyForReview**: PRs open ready for review. A draft needs a "Draft reason:" line in its body, and waiting for CI or the review is not a reason. A draft with no such line (draftReason is empty), or whose reason no longer holds, should be marked ready now. Say so when it applies.
 
 **sleepSeconds** — the backoff, and be deliberate:
-- REAL failures present → small (60-300s). There is work to do; sleeping does nothing.
+- REAL failures present → small (60-300s). There is work to do; sleeping does nothing. The same goes for a review that must be re-run.
 - Checks genuinely running → moderate (300-900s).
 - INFRA failures, attempt ${ATTEMPT} → back off progressively. Roughly: attempt 1-2 → 900s, 3-4 → 3600s, 5+ → up to **28800s (8 hours)**. These faults recover on their own timescale, and hammering them burns runner capacity other sessions are queued behind.
 - Everything DONE → 0.
