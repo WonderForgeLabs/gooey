@@ -7,17 +7,17 @@
 # self-hosted Linux pool with cargo-xwin and runs nothing. This one builds
 # natively, with the MSVC already on GitHub's Windows image, on
 # GitHub-hosted runners, because the self-hosted pools have no Windows.
-name: Windows demo
+name: Native controls switch
 
 on:
   push:
-    branches: [demo/windows-build]
+    branches: [demo/native-switch]
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-demo
+  group: native-switch
   cancel-in-progress: true
 
 jobs:
@@ -98,6 +98,12 @@ jobs:
             sed -i "s/@$name@/$digest/" "$kit"/*.gooey
             if grep -q "Source=\"$file\"" "$kit"/*.gooey; then cp "$RUNNER_TEMP/packs/$file" "$kit/"; fi
           done < "$RUNNER_TEMP/packs/digests.txt"
+          # The WASM demo's pages, with the packs they name.
+          cp hosts/demo/page.gooey hosts/demo/sandbox.gooey "$RUNNER_TEMP"/packs/str.wasm "$RUNNER_TEMP"/packs/sets.wasm "$RUNNER_TEMP"/packs/fixture.wasm "$kit/"
+          for name in str sets fixture; do
+            digest=$(sha256sum "$RUNNER_TEMP/packs/$name.wasm" | cut -d' ' -f1)
+            sed -i "s/@$(echo $name | tr a-z A-Z)@/sha256:$digest/" "$kit/page.gooey" "$kit/sandbox.gooey"
+          done
           if grep -n 'Digest="@' "$kit"/*.gooey; then exit 1; fi
           cp "$RUNNER_TEMP/packs/digests.txt" "$kit/modules/"
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o "$kit/gooey-registry.exe" ./hosts/registry/cmd/gooey-registry
@@ -122,57 +128,6 @@ jobs:
           path: ${{ runner.temp }}/parts
           if-no-files-found: error
           retention-days: 7
-
-  # The Rust host's own tests, as ci.yml's `rust` job runs them, for a
-  # branch ci.yml does not run on.
-  host-tests:
-    name: Test the Rust host
-    needs: parts
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          lfs: true
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: parts
-          path: ${{ runner.temp }}/parts
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: packs
-          path: ${{ runner.temp }}/packs
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: hosts/rust
-          cache-on-failure: true
-      - name: Test
-        working-directory: hosts/rust
-        env:
-          GOTOOLCHAIN: go1.27.5
-          # wasmtime's compiler, unoptimized, takes minutes for a module.
-          CARGO_PROFILE_DEV_OPT_LEVEL: 1
-        run: |
-          set -euo pipefail
-          export GOOEY_PLAYER_WASM="$RUNNER_TEMP/parts/player.wasm" GOOEY_PACKS_DIR="$RUNNER_TEMP/packs"
-          rustup component add clippy rustfmt
-          failed=0 # the short one first, for its numbers
-          cargo test -p gooey-host --locked --test packs the_stocks_pack -- --nocapture || failed=1
-          cargo test --workspace --exclude gooey-web --no-default-features --locked --no-fail-fast -- --skip the_stocks_pack || failed=1
-          exit $failed
-      - name: Clippy
-        if: ${{ !cancelled() }}
-        working-directory: hosts/rust
-        env:
-          CARGO_PROFILE_DEV_OPT_LEVEL: 1
-          GOOEY_PLAYER_WASM: ${{ runner.temp }}/parts/player.wasm
-          GOOEY_PACKS_DIR: ${{ runner.temp }}/packs
-        run: cargo clippy --workspace --exclude gooey-web --all-targets --no-default-features --locked -- -D warnings
-      - name: Format
-        if: ${{ !cancelled() }}
-        working-directory: hosts/rust
-        run: cargo fmt --all --check
 
   exe:
     name: Build gooey.exe
@@ -240,70 +195,23 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  windows:
-    name: Download, register and open on Windows
-    needs: exe
-    runs-on: windows-latest
-    timeout-minutes: 60
-    steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          lfs: true
-          persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          name: gooey-windows-x64
-          path: ${{ runner.temp }}/gooey
-
-      # Windows PowerShell, not pwsh: it has UI Automation and System.Drawing.
-      # Each script runs whatever the one before it found.
-      - name: Download modules, refuse a wrong one, run without a network
-        shell: powershell
-        run: .github\scripts\windows-modules.ps1 -Kit "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\evidence\modules"
-
-      - name: Register, open a document from Explorer, unregister
-        if: ${{ !cancelled() }}
-        shell: powershell
-        run: .github\scripts\windows-demo.ps1 -Build "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\evidence\register"
-
-      - name: Open the pages that need no modules
-        if: ${{ !cancelled() }}
-        shell: powershell
-        run: .github\scripts\windows-pages.ps1 -Exe "$env:RUNNER_TEMP\gooey\gooey.exe" -Pages hosts\player\samples\more -Evidence "$env:RUNNER_TEMP\evidence\pages"
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always()
-        with:
-          name: evidence
-          path: ${{ runner.temp }}/evidence
-          if-no-files-found: warn
-          retention-days: 7
-
   # Beside the steps above, on a machine of its own, with the exe as built.
   compare:
-    name: "Compare the window with the console: ${{ matrix.pages }}${{ matrix.look && ' (desktop look)' || '' }}${{ matrix.kit && ' (earlier kit)' || '' }}"
+    name: "Compare the window with the console: ${{ matrix.pages }}${{ matrix.look && ' (switching)' || '' }}${{ matrix.kit && ' (earlier kit)' || '' }}"
     needs: exe
     strategy:
       fail-fast: false
       matrix:
         # The pages that call a service are together, so its calls stay few.
         include:
-          - { part: 1, pages: 'quest,pizza,download' }
+          - { part: 1, pages: 'quest,pizza,download,page' }
           - { part: 2, pages: 'files,colors,pictures,budget' }
           - { part: 3, pages: 'web,stocks,stocks-error' }
-          - { part: 4, pages: 'signup,diner,trip,secret,hello' }
-          - { part: 5, pages: 'the earlier exe' }
-          - { part: 6, pages: 'Windows Terminal' }
-          - { part: 7, pages: 'the stock page on a desktop' }
-          - { part: 11, look: desktop, pages: 'quest,pizza,download' }
-          - { part: 12, look: desktop, pages: 'files,colors,pictures,budget' }
-          - { part: 13, look: desktop, pages: 'web,stocks,stocks-error' }
-          - { part: 14, look: desktop, pages: 'signup,diner,trip,secret,hello' }
-          # The new pages with the exe of an earlier run, which is the one
-          # installed: they must work there without a new exe.
-          - { part: 8, kit: '51637245533', pages: 'budget,diner,trip,secret' }
-          - { part: 18, kit: '51637245533', look: desktop, pages: 'budget,diner,trip,secret' }
-          - { part: 9, kit: '51637245533', pages: 'the modules' }
+          - { part: 4, pages: 'signup,diner,trip,secret,hello,sandbox' }
+          - { part: 21, look: switch, pages: 'quest,pizza,download,page' }
+          - { part: 22, look: switch, pages: 'files,colors,pictures,budget' }
+          - { part: 23, look: switch, pages: 'web,stocks,stocks-error' }
+          - { part: 24, look: switch, pages: 'signup,diner,trip,secret,hello,sandbox' }
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -432,8 +340,8 @@ jobs:
   # with git. Only this job may write, and it runs none of the built code.
   publish:
     name: Save the evidence
-    needs: [windows, compare]
-    if: always() && needs.windows.result != 'skipped' && needs.windows.result != 'cancelled'
+    needs: [compare]
+    if: always() && needs.compare.result != 'skipped' && needs.compare.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -444,16 +352,16 @@ jobs:
           pattern: evidence*
           merge-multiple: true
           path: evidence
-      - name: Push to demo/windows-evidence
+      - name: Push to demo/native-switch-evidence
         env:
           TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           cd evidence
           echo "commit $GITHUB_SHA, run $GITHUB_RUN_ID" > run.txt
-          git init -q -b demo/windows-evidence
+          git init -q -b demo/native-switch-evidence
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add .
           git commit -q -m "Evidence of the Windows demo, run $GITHUB_RUN_ID"
-          git push -q --force "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:demo/windows-evidence
+          git push -q --force "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:demo/native-switch-evidence

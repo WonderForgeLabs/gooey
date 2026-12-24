@@ -1,4 +1,4 @@
-// parity.mjs EXE PAGES CONIO EVIDENCE [--old|--desktop]: opens every page in a console
+// parity.mjs EXE PAGES CONIO EVIDENCE [--old|--desktop|--switch]: opens every page in a console
 // and in the Web window, does the same things to both, and compares what they
 // show after each step: every cell of every row, the color behind every blank,
 // and what each step names must show and must not. Then ctrl+c must end both.
@@ -6,6 +6,11 @@
 // Both are drawn as cells whatever the page says. With --desktop the window
 // has the desktop look: its cells must be the console's all the same, and every
 // word in them must be on the page, in a control or a line of text.
+//
+// With --switch the window changes between the two looks after every step, by
+// its switch and by F9 in turn, and each time must show what the console, which
+// got the same input and no switch, shows: nothing typed, ticked, chosen or
+// scrolled is lost.
 //
 // --old is for a gooey whose window draws the element tree: it compares the
 // words the two show, not the cells.
@@ -15,9 +20,12 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const [exe, pages, conio, evidence, flag] = process.argv.slice(2);
-if (![undefined, "--old", "--desktop"].includes(flag) || process.argv.length > 7) throw new Error(`parity.mjs: ${process.argv.slice(6).join(" ")}?`);
-const old = flag === "--old", desktop = flag === "--desktop";
-const INSET = desktop ? 8 : 0; // free pixels on each side of that look
+if (![undefined, "--old", "--desktop", "--switch"].includes(flag) || process.argv.length > 7) throw new Error(`parity.mjs: ${process.argv.slice(6).join(" ")}?`);
+const old = flag === "--old", switching = flag === "--switch";
+let desktop = flag === "--desktop"; // the look the window has now
+const inset = () => (desktop ? 8 : 0); // free pixels on each side of that look
+// The pages with no control of a desktop's, whose window has no switch.
+const BARE = [];
 const COLS = 124, ROWS = 42;
 mkdirSync(evidence, { recursive: true });
 const log = join(evidence, "log.txt");
@@ -121,7 +129,17 @@ const PLANS = {
     S(click("[ Get prices ]"), { has: ["Couldn't get prices", "404"], lacks: ["Prices from"], slow: true }),
     S(click("[ Buy ]"), { has: ["Nothing traded", "cash $10,000.00"] }),
   ],
-  hello: [S({}, { has: ["hello"] })],
+  hello: [S({}, { has: ["hello"] }), S(click("rush")), S(click("Large")), S(click("read notes.txt"), { lacks: ["press the button"] }), S(click("name: w")), S(keys("end")), S(type("!"), { has: ["WORLD!"] })],
+  // The WASM demo's two pages (hosts/demo).
+  page: [
+    S({}, { has: ["Upper     WONDERFORGE", "Concat    Hover Nav Text"] }),
+    S(click("condition for When")),
+    S(click("text: wonder")), S(keys("end")), S(type("d ok"), { has: ["WONDERFORGED OK"], lacks: ["Upper     WONDERFORGE "] }),
+  ],
+  sandbox: [
+    S({}, { has: ["STILL HERE", "ERROR: loop:Loop", "ERROR: panic:Panic", "ERROR: hungry:Hungry"], slow: true }),
+    S(click("text: still")), S(keys("end")), S(type("!"), { has: ["STILL HERE!"], slow: true }),
+  ],
 };
 
 // Gestures as a terminal sends them, and as the window's keys.
@@ -212,7 +230,28 @@ class Web {
   async fit(cols, rows) {
     if (old) return;
     const [cw, ch] = await this.cell();
-    await this.cdp("Emulation.setDeviceMetricsOverride", { width: Math.ceil(cols * cw + 1) + 2 * INSET, height: rows * ch + 1, deviceScaleFactor: 1, mobile: false });
+    const bar = await this.eval(`document.querySelector("#app.barred") ? document.querySelector("#bar").offsetHeight : 0`);
+    await this.cdp("Emulation.setDeviceMetricsOverride", { width: Math.ceil(cols * cw + 1) + 2 * inset(), height: rows * ch + 1 + bar, deviceScaleFactor: 1, mobile: false });
+  }
+  // What the switch shows, and the part of the page that has the keyboard.
+  look() {
+    return this.eval(`(() => {
+      const app = document.querySelector("#app"), sw = document.querySelector("#bar [role=switch]"), r = sw?.getBoundingClientRect();
+      const s = document.querySelector("#screen").getBoundingClientRect();
+      return { bar: app.classList.contains("barred"), desktop: app.classList.contains("desktop"), on: sw?.getAttribute("aria-checked") === "true",
+        focus: document.querySelector("#parts [data-focused]")?.dataset.id ?? "", at: r ? [r.left + r.width / 2, r.top + r.height / 2] : [0, 0],
+        over: !!r && r.width > 0 && s.bottom > document.querySelector("#bar").getBoundingClientRect().top + 0.5 };
+    })()`);
+  }
+  // Presses the switch, and waits for the other look.
+  async flip(byKey) {
+    const was = await this.look();
+    if (byKey) await this.key("F9", 120); else await this.mouse(...was.at);
+    let now;
+    for (let i = 0; i < 50; i++) { now = await this.look(); if (now.desktop !== was.desktop && now.on === now.desktop) break; await sleep(100); }
+    if (now.desktop === was.desktop) throw new Error(`${byKey ? "F9" : "the switch"} did not change the look`);
+    desktop = now.desktop;
+    return { was, now };
   }
   cell() { return this.eval(`(() => { const s = document.querySelector("#screen"), r = document.querySelectorAll(".row"); return s && r.length ? [s.dataset.cw, s.dataset.ch].map(Number) : [0, 0]; })()`); }
   async read() {
@@ -285,7 +324,7 @@ class Web {
       return true;
     }
     const [cw, ch] = await this.cell();
-    await this.mouse((x + 0.5) * cw + INSET, (y + 0.5) * ch);
+    await this.mouse((x + 0.5) * cw + inset(), (y + 0.5) * ch);
     return true;
   }
   async shot(file) {
@@ -384,6 +423,7 @@ async function page(name, plan) {
   const file = join(pages, `${name}.gooey`);
   if (name === "stocks-error") writeFileSync(file, readFileSync(join(pages, "stocks.gooey"), "utf8").replace("/api/v3/coins/markets", "/api/v3/no-such-list"));
   const from = Date.now();
+  if (switching) desktop = false;
   await portFree();
   const con = new Console(file), web = new Web(file);
   try {
@@ -418,9 +458,27 @@ async function page(name, plan) {
         await web.shot(join(evidence, `${pic}-${desktop ? "desktop" : "web"}.png`));
         if (name === "web") say(flat(r.c).split("\n").filter((l) => /ERROR|bitcoin/.test(l)).map((l) => "  " + l).join("\n"));
         if (desktop) say(`      drawn: ${Object.entries(r.w.drawn).map(([k, v]) => `${v} ${k}`).join(", ")}`);
-        if (!old && !desktop && (n === 0 || n === plan.length - 1)) {
+        if (!old && !desktop && !switching && (n === 0 || n === plan.length - 1)) {
           const k = colors(pic, r.c, r.w);
           check(`${name}: ${what}: the ground is the same color in all ${k.seen} blank cells`, k.seen > 200 && k.off.length === 0, `      ${k.off.length} differ: ${k.off.slice(0, 6).join("; ")}`);
+        }
+      }
+      if (switching) {
+        const { bar } = await web.look();
+        if (n === 0) check(`${name}: the window ${BARE.includes(name) ? "has no switch" : "has the switch"}`, bar !== BARE.includes(name));
+        if (bar) {
+          const byKey = n % 2 === 1;
+          const { was, now } = await web.flip(byKey);
+          const c = con.read();
+          await web.fit(c.cols, c.rows);
+          const again = await settle(con, web, step);
+          const to = `${what}, then ${byKey ? "F9" : "the switch"} to ${desktop ? "native controls" : "cells"}`;
+          if (was.focus !== now.focus) again.wants.push(`      the keyboard went from part ${was.focus} to ${now.focus}`);
+          if ((await web.look()).over) again.wants.push("      the bar lies over the page");
+          const kept = !again.diff.length && !again.wants.length;
+          check(`${name}: ${to}: nothing is lost`, kept, [...again.wants, ...again.diff.slice(0, 6)].join("\n"));
+          await web.shot(join(evidence, `${name}-${n}-then-${desktop ? "native" : "cells"}.png`));
+          if (desktop) say(`      drawn: ${Object.entries(again.w.drawn).map(([k, v]) => `${v} ${k}`).join(", ")}`);
         }
       }
       n++;
@@ -458,12 +516,12 @@ async function copies() {
   } catch (e) { check("ctrl+c copies", false, `      ${e.stack}`); } finally { web.kill(); }
 }
 
-say(`node ${process.version}, ${exe}, ${old ? "the element tree" : desktop ? "the desktop look" : "cells"}`);
+say(`node ${process.version}, ${exe}, ${old ? "the element tree" : switching ? "switching between the looks" : desktop ? "the desktop look" : "cells"}`);
 const names = (process.env.PARITY_PAGES ?? "").split(",").filter(Boolean);
 for (const [name, plan] of Object.entries(PLANS)) if (!names.length || names.includes(name)) {
   await page(name, plan);
   if (!opened) { say("no window can be read: the rest is not run"); process.exit(1); }
 }
-if (!desktop && (!names.length || names.includes("signup"))) await copies();
+if (!desktop && !switching && (!names.length || names.includes("signup"))) await copies();
 say(failed.length ? `${failed.length} of ${passed + failed.length} checks failed:\n  ${failed.join("\n  ")}` : `every check passed (${passed})`);
 process.exit(failed.length ? 1 : 0);
