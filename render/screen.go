@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/rivo/uniseg"
 )
 
 // Screen is a terminal model: write the bytes a Flush produced into it and
@@ -48,6 +50,9 @@ import (
 // Not a complete VT — no scrollback, no origin mode, no character sets —
 // but enough that vim, a shell and top are modelled rather than mangled.
 //
+// A glyph takes the columns that StringWidth gives it, as in the buffer a
+// flush came from: a wide one moves the cursor two, a combining mark none.
+//
 // Deferred wrap is the subtle one and it is why gooey's own flush is
 // unaffected: writing to the LAST column sets a pending flag rather than
 // moving the cursor, so a frame that fills a row edge to edge and then
@@ -68,6 +73,10 @@ type Screen struct {
 	// wrapNext is the deferred-wrap flag: set after printing into the
 	// last column, consumed by the next printable rune.
 	wrapNext bool
+	// joins is true while the last thing written was a glyph, which is at
+	// lx, ly. A rune that continues its cluster goes into that cell.
+	joins  bool
+	lx, ly int
 	// nowrap tracks DECAWM (`ESC[?7l`). Inverted so the zero value is
 	// autowrap-on, which is what a terminal boots with.
 	nowrap bool
@@ -130,7 +139,7 @@ func (s *Screen) Resize(w, h int) {
 	s.Buf = NewBuffer(w, h)
 	s.x, s.y = 0, 0
 	s.top, s.bot = 0, h-1
-	s.wrapNext = false
+	s.wrapNext, s.joins = false, false
 }
 
 // Text is the visible screen as lines, trailing blanks trimmed.
@@ -168,6 +177,7 @@ func (s *Screen) Write(p []byte) (int, error) {
 	}
 	for len(buf) > 0 {
 		if buf[0] == 0x1b {
+			s.joins = false
 			used, complete := s.escape(buf)
 			if !complete {
 				// A sequence split across writes: hold it for the rest.
@@ -189,6 +199,11 @@ func (s *Screen) Write(p []byte) (int, error) {
 }
 
 func (s *Screen) put(r rune) {
+	// ASCII continues no cluster, so the common rune does not ask.
+	if s.joins && r >= utf8.RuneSelf && s.join(r) {
+		return
+	}
+	s.joins = false
 	switch r {
 	case '\r':
 		s.x, s.wrapNext = 0, false
@@ -219,20 +234,57 @@ func (s *Screen) put(r rune) {
 		if _, ok := controlPicture(r); ok {
 			return
 		}
-		if s.wrapNext && !s.nowrap {
+		cell := CellFor(string(r), s.cur)
+		w := StringWidth(string(r))
+		if w == 0 {
+			return // it continues a cluster, and there is none
+		}
+		// A wide glyph with one column left goes to the next row whole.
+		if (s.wrapNext || s.x+w > s.Buf.W) && !s.nowrap && w <= s.Buf.W {
 			s.x = 0
 			s.index()
 		}
-		s.wrapNext = false
-		s.Buf.Set(s.x, s.y, r, s.cur)
-		if s.x >= s.Buf.W-1 {
-			// Deferred wrap: the cursor STAYS on the last column and a
-			// flag is set. Moving now would scroll the screen every time
-			// a frame filled a row to its edge.
-			s.wrapNext = true
-			return
-		}
-		s.x++
+		s.Buf.SetCell(s.x, s.y, cell)
+		s.joins, s.lx, s.ly = true, s.x, s.y
+		s.advance(w)
+	}
+}
+
+// advance moves the cursor past a glyph of w columns at lx.
+//
+// Deferred wrap: past the last column the cursor STAYS on it and a flag is
+// set. Moving now would scroll the screen every time a frame filled a row to
+// its edge.
+func (s *Screen) advance(w int) {
+	s.x = min(s.lx+w, s.Buf.W-1)
+	s.wrapNext = s.lx+w >= s.Buf.W
+}
+
+// join adds r to the glyph before it, and reports whether r continues that
+// glyph's cluster: a combining mark, a joiner, the second half of a flag. The
+// cluster can become wider, and the cursor follows it.
+func (s *Screen) join(r rune) bool {
+	c := s.Buf.At(s.lx, s.ly)
+	text := c.Text() + string(r)
+	first, _, w, _ := uniseg.FirstGraphemeClusterInString(text, -1)
+	if first != text {
+		return false
+	}
+	if s.lx+w <= s.Buf.W {
+		s.Buf.SetCell(s.lx, s.ly, CellFor(text, c.Style))
+		s.advance(w)
+	}
+	return true
+}
+
+// healRow blanks each half of a wide glyph that a shift or an erase cut.
+func (s *Screen) healRow(y int) {
+	w := s.Buf.W
+	for x := 0; x < w; x++ {
+		s.Buf.healSeam(x, y)
+	}
+	if last := &s.Buf.Cells[(y+1)*w-1]; last.Width() >= 2 {
+		*last = Cell{Rune: ' ', Style: last.Style}
 	}
 }
 
@@ -328,6 +380,7 @@ func (s *Screen) insertChars(n int) {
 	for i := s.x; i < s.x+n; i++ {
 		row[i] = blank
 	}
+	s.healRow(s.y)
 }
 
 func (s *Screen) deleteChars(n int) {
@@ -347,6 +400,7 @@ func (s *Screen) deleteChars(n int) {
 	for i := w - n; i < w; i++ {
 		row[i] = blank
 	}
+	s.healRow(s.y)
 }
 
 func (s *Screen) eraseChars(n int) {
@@ -622,6 +676,9 @@ func (s *Screen) erase(mode int) {
 	blank := s.blank()
 	for i := max(0, from); i < min(to, len(s.Buf.Cells)); i++ {
 		s.Buf.Cells[i] = blank
+	}
+	if s.y < s.Buf.H {
+		s.healRow(s.y)
 	}
 }
 
