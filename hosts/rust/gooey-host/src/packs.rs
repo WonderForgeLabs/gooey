@@ -2026,7 +2026,10 @@ fn signature_rule(
     seen: &[Signature],
 ) -> Result<(), String> {
     if !functions.iter().any(|f| f.name == name) {
-        return Err(format!("entry {} names no function it describes", seen.len() + 1));
+        return Err(format!(
+            "entry {} names no function it describes",
+            seen.len() + 1
+        ));
     }
     if seen.iter().any(|s| s.name == name) {
         return Err(format!("{name} is listed twice"));

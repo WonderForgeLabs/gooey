@@ -268,9 +268,14 @@ fn every_kind_of_value_crosses_and_comes_back() {
     for (name, value) in &values {
         let signature = signatures.iter().find(|s| s.name == *name).unwrap();
         let kind = format!("{:?}", signature.returns).to_lowercase();
-        assert!(kind.ends_with(&name["Same".len()..].to_lowercase()), "{kind}");
+        assert!(
+            kind.ends_with(&name["Same".len()..].to_lowercase()),
+            "{kind}"
+        );
         same(&signature.parameters, &vec![signature.returns]);
-        let got = s.host.call("fx".into(), (*name).into(), vec![value.clone()]);
+        let got = s
+            .host
+            .call("fx".into(), (*name).into(), vec![value.clone()]);
         same(got, Ok(value.clone()));
     }
     same(
