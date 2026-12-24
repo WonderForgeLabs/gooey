@@ -1689,7 +1689,7 @@ func (p *pane) inset() int { return 1 }
 			wantExamined: 0,
 			src: `type number interface {
 	// int is one of them.
-	~int | ~float64
+	int8 | ~float64
 	int
 }
 `,
@@ -2013,10 +2013,9 @@ func stolenComments(fset *gotoken.FileSet, f *ast.File, pkg string) []string {
 			if fd.Doc == nil || len(own) == 0 {
 				continue
 			}
+			// No check that first is an entry's own name: Go refuses a
+			// second entry with that name, so nothing below can have it.
 			first := opensBy(fd.Doc)
-			if first == "" || slices.Contains(own, first) {
-				continue
-			}
 			for j, below := range fields[i+1:] {
 				if !slices.Contains(fieldNames(below), first) {
 					continue
