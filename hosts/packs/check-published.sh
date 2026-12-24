@@ -7,8 +7,9 @@
 # GOOEY_PACKS_DIR is as in publish.sh. For each pack, `gooey pull` by the
 # tag of its bytes must give the digest in digests.txt. Then a page that names str and
 # sets there must load, and so must each sample page that build.sh put
-# beside the packs, with its packs' sources replaced by the registry; each
-# page starts with an empty cache.
+# beside the packs, with its packs' files replaced by the registry; each
+# page starts with an empty cache. A page that names a server itself
+# (download.gooey) loads as it is, and only when it names this one.
 #
 # Exits 0 when all of it holds, 3 when the registry gives guests no access
 # (a package on ghcr.io starts private: an owner makes it public once, in
@@ -67,10 +68,12 @@ for page in "$dir"/*.gooey; do
   # Its digest is wrong on purpose. A registry finds bytes by their digest,
   # so it has none for this page, and there is nothing here to try.
   [ "$name" != tampered.gooey ] || continue
-  # A file beside the page, or a server's address (download.gooey).
-  sed -e "s|Source=\"[a-z]*\.wasm\"|Source=\"$source\"|" \
-    -e "s|Source=\"gooey://[^\"]*\"|Source=\"$source\"|" "$page" >"$work/$name"
-  grep -qF "Source=\"$source\"" "$work/$name" || fail "$name names no pack"
+  sed "s|Source=\"[a-z]*\.wasm\"|Source=\"$source\"|" "$page" >"$work/$name"
+  if ! grep -qF "Source=\"$source\"" "$work/$name"; then
+    grep -qF 'Source="gooey://' "$work/$name" || fail "$name names no pack"
+    printf 'left out %s: its packs are on another server\n' "$name"
+    continue
+  fi
   XDG_CACHE_HOME="$work/of-$name" "$GOOEY_BIN" --check "$work/$name" ||
     fail "$name, with its packs from $source, did not load"
   printf 'loaded %s\n' "$name"

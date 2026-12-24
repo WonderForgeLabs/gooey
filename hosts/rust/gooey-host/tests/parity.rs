@@ -359,18 +359,24 @@ fn the_sample_pages_render_through_wasm() {
     let cipher = digest_of(&std::fs::read(built.join("cipher.wasm")).unwrap());
     assert!(run.stderr.contains(&cipher), "stderr: {}", run.stderr);
 
-    // download's pack comes from GitHub's registry; the test has a server
-    // of its own.
+    // download pins a pack on GitHub's registry; here it gets the pack of
+    // this build, from a server of the test's own.
     let dates = std::fs::read(built.join("dates.wasm")).unwrap();
+    let digest = digest_of(&dates);
     let server = TestRegistry::start(vec![(
-        blob_path("wonderforgelabs/gooey-packs", &digest_of(&dates)),
+        blob_path("wonderforgelabs/gooey-packs", &digest),
         Reply::ok(dates),
     )]);
     let page = std::fs::read_to_string(built.join("download.gooey")).unwrap();
     let (from, to) = ("ghcr.io", format!("127.0.0.1:{}", server.port()));
     assert_eq!(page.matches(from).count(), 1, "download names one server");
+    let (_, pinned) = page.split_once("Digest=\"").expect("a digest");
+    let (pinned, _) = pinned.split_once('"').unwrap();
     let (dir, cache) = (TempDir::new(), TempDir::new());
-    dir.write("download.gooey", page.replace(from, &to).as_bytes());
+    dir.write(
+        "download.gooey",
+        page.replace(from, &to).replace(pinned, &digest).as_bytes(),
+    );
     let run = play_with(
         &wasm,
         &dir.0,

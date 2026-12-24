@@ -254,7 +254,8 @@ one the host registered natively.
 
   The pages are `budget`, `diner`, `trip` and `secret`; `tampered`, which
   `gooey` refuses because its digest is not its pack's; and `download`,
-  whose pack comes from GitHub's registry (see Pack registry, below).
+  whose pack comes from GitHub's registry (see Pack registry, below), so
+  it pins a published digest and not your build's.
 
 - **What a pack may import:** the type-only `gooey:pack/types@0.1.0`
   and the WASI interfaces Go's runtime imports, `gooey-host`
