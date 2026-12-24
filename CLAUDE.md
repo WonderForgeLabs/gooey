@@ -21,7 +21,8 @@ rules whose violation is *silent*, and the commands that catch it.
   for a stacked PR whose base is not `main`; the skill below says how a stack lands.
 - Shepherd each PR you open until it merges (skill `project-ops:shepherding-prs`): fix red checks
   and all review feedback.
-- A PR that the owner holds, in words or with the `do-not-merge` label, stays on hold.
+- A PR that the owner holds, in words or with a `do-not-merge` or `do not merge` label, stays
+  on hold.
 
 ## One workspace, one vendor directory
 
