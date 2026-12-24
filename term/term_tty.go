@@ -41,6 +41,9 @@ func hostSize() (cols, rows int, ok bool) { return 0, 0, false }
 // under a read deadline.
 const probeTerminal = true
 
+// hostGraphics does nothing: a native process asks the terminal itself.
+func hostGraphics(*Caps) {}
+
 // inputState is empty on a tty: Close cancels a pending Read.
 type inputState struct{}
 

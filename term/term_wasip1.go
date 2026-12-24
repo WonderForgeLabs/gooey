@@ -5,6 +5,7 @@ package term
 import (
 	"os"
 	"strconv"
+	"strings"
 	"structs"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,25 @@ func openTerminal() (*Screen, error) { return FromFiles(os.Stdin, os.Stdout), ni
 // terminal, and stdin has no read deadline, so a reply could only be
 // read in part and the rest would reach the decoder as keystrokes.
 const probeTerminal = false
+
+// hostGraphics is what the host found out by asking the terminal before
+// the module started (hosts/rust/gooey-host/src/terminal.rs, probe):
+// GOOEY_GRAPHICS names the image protocol and GOOEY_CELL a cell's size in
+// pixels, as WxH. The color depth comes in the variables color.go reads.
+func hostGraphics(caps *Caps) {
+	switch os.Getenv("GOOEY_GRAPHICS") {
+	case "kitty":
+		caps.Kitty = true
+	case "sixel":
+		caps.Sixel = true
+	}
+	w, h, _ := strings.Cut(os.Getenv("GOOEY_CELL"), "x")
+	cw, _ := strconv.Atoi(w)
+	ch, _ := strconv.Atoi(h)
+	if cw > 0 && ch > 0 && cw <= 200 && ch <= 200 {
+		caps.CellW, caps.CellH = cw, ch
+	}
+}
 
 // inputState is how a Screen reads stdin and stops reading it.
 type inputState struct {

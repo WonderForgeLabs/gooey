@@ -71,6 +71,13 @@ depends on is wasmtime-wasi's, in `hosts/wit/deps`.
   identifier. So a 24-bit terminal draws in 24-bit colour. When `TERM` is unset, `gooey` passes
   `TERM=xterm-256color`, so the app still picks 256 colours: Windows
   consoles set no `TERM`. `gooey-host` passes `TERM` only when it is set.
+- Before a console run starts, `gooey` asks the terminal what it can draw,
+  for at most half a second (`gooey-host` `terminal::probe`): the player
+  cannot ask, because WASI gives it no read with a deadline. The answer
+  reaches the player as `GOOEY_GRAPHICS` (`kitty` or `sixel`),
+  `GOOEY_CELL` (a cell's pixels, `10x20`) and `COLORTERM`. With a graphics
+  protocol a page's pictures are drawn in pixels, and else in half blocks.
+  Keys pressed before the answer comes are lost.
 - Exit codes: 0 on a normal run; 1 when the document fails to load, the
   player exits non-zero for any reason, or the terminal cannot enter raw
   mode (the error prints after the terminal is restored); 2 for a usage

@@ -291,7 +291,7 @@ func TestSixelPlacementIsReSentWhenCellsAreWrittenOverIt(t *testing.T) {
 
 	over.Set("hi")
 	out := flush(t, c)
-	if !strings.Contains(out, "\x1bP0;0;0q") {
+	if !strings.Contains(out, "\x1bP0;1;0q") {
 		t.Fatalf("cells written over a sixel image did not re-send it:\n%q", out)
 	}
 
@@ -302,7 +302,7 @@ func TestSixelPlacementIsReSentWhenCellsAreWrittenOverIt(t *testing.T) {
 	c.Flush(&discard)
 	over.Set("bye")
 	out = flush(t, c)
-	if strings.Contains(out, "\x1bP0;0;0q") {
+	if strings.Contains(out, "\x1bP0;1;0q") {
 		t.Fatalf("a change away from the image re-sent it anyway:\n%q", out)
 	}
 }
@@ -330,7 +330,7 @@ func pixelSignature(enc graphics.Encoder) string {
 	case "kitty":
 		return "\x1b_G"
 	case "sixel":
-		return "\x1bP0;0;0q"
+		return "\x1bP0;1;0q"
 	default:
 		return "\x1b]1337;File="
 	}

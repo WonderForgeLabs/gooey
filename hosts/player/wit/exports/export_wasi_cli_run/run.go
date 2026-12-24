@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/host"
 	"github.com/WonderForgeLabs/gooey/hosts/player/load"
 	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
@@ -103,7 +104,9 @@ func run(args []string) error {
 	// nil after a close or the App's quit (exit 0); a *gooey.SignalError
 	// after a signal (exitCode); a document that fails to load is an
 	// error (exit 1).
-	return view.Run(fsys, name, witHost{}, link)
+	// The probe reads what the host found out about its terminal
+	// (term/term_wasip1.go).
+	return view.Run(fsys, name, witHost{}, link, gooey.WithCapabilityProbe())
 }
 
 // terminalSize is the term.SetSizeSource source over the host's

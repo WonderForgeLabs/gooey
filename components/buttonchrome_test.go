@@ -102,7 +102,7 @@ func TestPixelButtonHoverRetransmitsWithoutIDs(t *testing.T) {
 		enc  graphics.Encoder
 		mark string
 	}{
-		{graphics.Sixel{}, "\x1bP0;0;0q"},
+		{graphics.Sixel{}, "\x1bP0;1;0q"},
 		{graphics.ITerm2{}, "\x1b]1337;File="},
 	} {
 		t.Run(tc.enc.Name(), func(t *testing.T) {
@@ -135,7 +135,7 @@ func TestPixelButtonMouseFeedbackReachesTheWireUnderAToastLayer(t *testing.T) {
 		enc  graphics.Encoder
 		mark string
 	}{
-		{graphics.Sixel{}, "\x1bP0;0;0q"},
+		{graphics.Sixel{}, "\x1bP0;1;0q"},
 		{graphics.ITerm2{}, "\x1b]1337;File="},
 	} {
 		t.Run(tc.enc.Name(), func(t *testing.T) {
