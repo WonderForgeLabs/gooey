@@ -222,7 +222,10 @@ func (Sixel) Encode(out *[]byte, img image.Image, cols, rows, cellW, cellH int) 
 		}
 	}
 
-	buf := append(*out, "\x1bP0;0;0q"...)
+	// The second parameter is 1: a pixel no register writes stays as the
+	// terminal had it. With 0 it takes register 0, which here is the
+	// picture's own first color, so a round picture came in a colored square.
+	buf := append(*out, "\x1bP0;1;0q"...)
 	buf = append(buf, fmt.Sprintf("\"1;1;%d;%d", pxW, pxH)...)
 	for i, c := range palette {
 		r, g, b := unpackSixel(c)

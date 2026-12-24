@@ -144,9 +144,10 @@ mod x11 {
     use x11rb::connection::Connection;
     use x11rb::protocol::Event;
     use x11rb::protocol::xproto::{
-        AtomEnum, ClientMessageEvent, ConnectionExt, CreateWindowAux, EventMask, InputFocus,
-        KEY_PRESS_EVENT, KEY_RELEASE_EVENT, MOTION_NOTIFY_EVENT, MapState, PropMode,
-        SELECTION_NOTIFY_EVENT, SelectionNotifyEvent, Window, WindowClass,
+        AtomEnum, BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT, ClientMessageEvent, ConnectionExt,
+        CreateWindowAux, EventMask, InputFocus, KEY_PRESS_EVENT, KEY_RELEASE_EVENT,
+        MOTION_NOTIFY_EVENT, MapState, PropMode, SELECTION_NOTIFY_EVENT, SelectionNotifyEvent,
+        Window, WindowClass,
     };
     use x11rb::protocol::xtest::ConnectionExt as _;
     use x11rb::rust_connection::RustConnection;
@@ -252,12 +253,14 @@ mod x11 {
     pub const CONTROL_L: u32 = 0xffe3;
     pub const V: u32 = 0x0076;
     pub const X: u32 = 0x0078;
+    pub const F9: u32 = 0xffc6;
 
     /// A keyboard aimed at one window, through XTEST: the key events the
     /// server makes are a real keyboard's, so they reach the page through
     /// GTK and WebKit as a user's keys do.
     pub struct Keyboard {
         conn: RustConnection,
+        root: Window,
         window: Window,
         codes: Vec<(u32, u8)>,
     }
@@ -280,27 +283,6 @@ mod x11 {
                 assert!(Instant::now() < deadline, "no window titled {title:?}");
                 thread::sleep(Duration::from_millis(50));
             };
-            let geometry = conn.get_geometry(window).unwrap().reply().unwrap();
-            let centre = conn
-                .translate_coordinates(
-                    window,
-                    root,
-                    (geometry.width / 2) as i16,
-                    (geometry.height / 2) as i16,
-                )
-                .unwrap()
-                .reply()
-                .unwrap();
-            conn.xtest_fake_input(
-                MOTION_NOTIFY_EVENT,
-                0,
-                CURRENT_TIME,
-                root,
-                centre.dst_x,
-                centre.dst_y,
-                0,
-            )
-            .unwrap();
             let setup = conn.setup();
             let (first, last) = (setup.min_keycode, setup.max_keycode);
             let map = conn
@@ -315,11 +297,48 @@ mod x11 {
                 .zip(first..=last)
                 .filter_map(|(syms, code)| syms.first().map(|&sym| (sym, code)))
                 .collect();
-            Keyboard {
+            let keyboard = Keyboard {
                 conn,
+                root,
                 window,
                 codes,
+            };
+            keyboard.point(|w, h| (w / 2, h / 2));
+            keyboard
+        }
+
+        /// Moves the pointer to where `at` says in the window, given its
+        /// width and height.
+        fn point(&self, at: impl Fn(i16, i16) -> (i16, i16)) {
+            let size = self.conn.get_geometry(self.window).unwrap();
+            let size = size.reply().unwrap();
+            let (x, y) = at(size.width as i16, size.height as i16);
+            let to = self
+                .conn
+                .translate_coordinates(self.window, self.root, x, y)
+                .unwrap()
+                .reply()
+                .unwrap();
+            self.conn
+                .xtest_fake_input(
+                    MOTION_NOTIFY_EVENT,
+                    0,
+                    CURRENT_TIME,
+                    self.root,
+                    to.dst_x,
+                    to.dst_y,
+                    0,
+                )
+                .unwrap();
+        }
+
+        /// Clicks the left button there.
+        pub fn click(&self, at: impl Fn(i16, i16) -> (i16, i16)) {
+            self.point(at);
+            for kind in [BUTTON_PRESS_EVENT, BUTTON_RELEASE_EVENT] {
+                self.fake(kind, 1);
             }
+            self.conn.get_input_focus().unwrap().reply().unwrap();
         }
 
         /// Presses `keys` in order and releases them in reverse, with the
@@ -654,6 +673,65 @@ fn types_and_pastes(view: &dyn View, clipboard: &str) -> Result<()> {
     pasted.extend(user_input(view));
     if events(&pasted) != [serde_json::json!({"paste": {"text": clipboard}})] {
         bail!("Ctrl+V sent {pasted:?}");
+    }
+    Ok(())
+}
+
+/// The real page's switch for native controls is on the window, at its
+/// lower right, and a click there asks for the desktop look; F9 asks for
+/// the cells again once the page is in it. Neither reaches the app as a key
+/// or a click.
+#[test]
+#[ignore = "needs a display"]
+fn the_real_page_switches_to_native_controls() {
+    let code = run(
+        Gui {
+            page: real_page(),
+            file: Some("/docs/hello.gooey".into()),
+            picker: None,
+            preset: None,
+        },
+        |_, _| panic!("no pick"),
+        |_, view| {
+            if let Err(e) = switches(&*view) {
+                fail_now(&format!("{e:#}"));
+            }
+            close_window("hello.gooey", hold());
+            if user_answer(&*view)? != [r#"{"close":{}}"#] {
+                fail_now("no close");
+            }
+            Ok(5)
+        },
+    );
+    assert_eq!(code.unwrap(), 5);
+    end();
+}
+
+/// The app's part of [`the_real_page_switches_to_native_controls`].
+fn switches(view: &dyn View) -> Result<()> {
+    view.publish(hello_tree());
+    let sized = answer(view)?;
+    if !events(&sized).first().is_some_and(is_resize) {
+        bail!("the shown document sent {sized:?}");
+    }
+    let keys = x11::Keyboard::of("hello.gooey");
+    keys.click(|w, h| (w - 70, h - 16));
+    let asked = user_answer(view)?;
+    if events(&asked) != [serde_json::json!({"render": "desktop"})] {
+        bail!("a click on the switch sent {asked:?}");
+    }
+    let mut tree: serde_json::Value = serde_json::from_str(&hello_tree())?;
+    tree["render"] = "desktop".into();
+    view.publish(tree.to_string());
+    // The rows are taller in it, so the page asks for fewer.
+    let sized = answer(view)?;
+    if !events(&sized).iter().any(is_resize) {
+        bail!("the desktop look sent {sized:?}");
+    }
+    keys.press(&[x11::F9]);
+    let asked = user_answer(view)?;
+    if events(&asked) != [serde_json::json!({"render": "cells"})] {
+        bail!("F9 sent {asked:?}");
     }
     Ok(())
 }

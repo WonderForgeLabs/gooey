@@ -20,6 +20,7 @@ import (
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/prop"
 	"github.com/WonderForgeLabs/gooey/render"
+	"github.com/WonderForgeLabs/gooey/term"
 )
 
 // These tests need no terminal: they drive styleOf, mirror, Apply and
@@ -42,6 +43,7 @@ func (h *fakeHost) Post(fn func())            { h.post(fn) }
 func (h *fakeHost) Composer() *gooey.Composer { return h.composer() }
 func (h *fakeHost) Swap(gooey.Component)      {}
 func (h *fakeHost) Size() (int, int)          { return cols, rows }
+func (h *fakeHost) SetCaps(term.Caps)         {}
 func (h *fakeHost) Done() <-chan struct{}     { return h.done }
 func (h *fakeHost) Quit()                     { h.quit.Do(func() { close(h.done) }) }
 

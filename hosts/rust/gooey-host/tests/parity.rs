@@ -328,6 +328,60 @@ fn the_demo_pages_render_through_wasm() {
     }
 }
 
+/// The sample pages `hosts/packs/build.sh` fills in draw through WASM what
+/// they draw natively (`hosts/packs/samples_test.go`), and the one whose
+/// digest is not its pack's does not open.
+#[test]
+fn the_sample_pages_render_through_wasm() {
+    let (Some(wasm), Some(built)) = (
+        player(),
+        built("GOOEY_PACKS_DIR", "build hosts/packs/build.sh and set it"),
+    ) else {
+        return;
+    };
+    let golden = |page: &str| read_repo(&format!("hosts/packs/testdata/samples/{page}.txt"));
+    let mut pages = Vec::new();
+    for entry in std::fs::read_dir(repo("hosts/packs/testdata/samples")).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        pages.push(name.strip_suffix(".txt").expect("a screen").to_owned());
+    }
+    pages.retain(|p| p != "download"); // below, from a server
+    assert!(!pages.is_empty(), "no sample screens");
+    for page in &pages {
+        let file = format!("{page}.gooey");
+        let run = play(&wasm, &built, &["--snapshot", "100x24"], &file);
+        assert_eq!(run.code, 0, "{page}: stderr: {}", run.stderr);
+        assert_eq!(run.stdout, golden(page), "{page}");
+    }
+
+    let run = play(&wasm, &built, &["--check"], "tampered.gooey");
+    assert_eq!(run.code, 1, "stderr: {}", run.stderr);
+    let cipher = digest_of(&std::fs::read(built.join("cipher.wasm")).unwrap());
+    assert!(run.stderr.contains(&cipher), "stderr: {}", run.stderr);
+
+    // download's pack comes from a server on port 5000; the test's has a
+    // port of its own.
+    let dates = std::fs::read(built.join("dates.wasm")).unwrap();
+    let server = TestRegistry::start(vec![(
+        blob_path("packs/dates", &digest_of(&dates)),
+        Reply::ok(dates),
+    )]);
+    let page = std::fs::read_to_string(built.join("download.gooey")).unwrap();
+    let (from, to) = ("127.0.0.1:5000", format!("127.0.0.1:{}", server.port()));
+    assert_eq!(page.matches(from).count(), 1, "download names one server");
+    let (dir, cache) = (TempDir::new(), TempDir::new());
+    dir.write("download.gooey", page.replace(from, &to).as_bytes());
+    let run = play_with(
+        &wasm,
+        &dir.0,
+        &["--snapshot", "100x24"],
+        "download.gooey",
+        remote(&cache.0, false),
+    );
+    assert_eq!(run.code, 0, "download: stderr: {}", run.stderr);
+    assert_eq!(run.stdout, golden("download"), "download");
+}
+
 #[test]
 fn a_check_of_a_page_with_a_wasm_package_exits_zero() {
     let (Some(wasm), Some(p)) = (player(), str_and_sets()) else {

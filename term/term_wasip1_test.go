@@ -87,3 +87,20 @@ func TestSizeSourceComesBeforeTheDeclaredSize(t *testing.T) {
 		t.Error("SizeSource() is not nil after SetSizeSource(nil)")
 	}
 }
+
+// What the host learned from the terminal reaches the capabilities.
+func TestDetectReadsTheHostsAnswer(t *testing.T) {
+	t.Setenv("GOOEY_GRAPHICS", "sixel")
+	t.Setenv("GOOEY_CELL", "9x18")
+	caps, err := FromFiles(os.Stdin, os.Stdout).Detect()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !caps.Sixel || caps.Kitty || caps.CellW != 9 || caps.CellH != 18 {
+		t.Errorf("caps = %+v, want sixel at 9x18", caps)
+	}
+	t.Setenv("GOOEY_CELL", "0x18")
+	if caps, _ := FromFiles(os.Stdin, os.Stdout).Detect(); caps.CellW != DefaultCellW {
+		t.Errorf("a cell 0 wide gave %dx%d, want the default", caps.CellW, caps.CellH)
+	}
+}

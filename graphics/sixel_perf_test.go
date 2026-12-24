@@ -76,7 +76,7 @@ func plainSixel(img image.Image, cols, rows, cellW, cellH int) []byte {
 			idx[i] = index[k]
 		}
 	}
-	buf := []byte("\x1bP0;0;0q")
+	buf := []byte("\x1bP0;1;0q")
 	buf = append(buf, fmt.Sprintf("\"1;1;%d;%d", pxW, pxH)...)
 	for i, c := range palette {
 		r, g, b := unpackSixel(c)

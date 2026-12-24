@@ -206,7 +206,7 @@ reason.
 What a headless capture *can* verify is that the right protocol bytes
 went out: run the app under a pty and count the signatures in the log —
 `\x1b_Ga=T` and `\x1b_Ga=p` for kitty transmissions and re-placements,
-`\x1bP0;0;0q` for sixel, `\x1b]1337;File=` for iTerm2.
+`\x1bP0;1;0q` for sixel, `\x1b]1337;File=` for iTerm2.
 
 One thing changed here with the incremental flush: **you can no longer
 find the final frame by looking for the last `\x1b[H` in a log.** Only
