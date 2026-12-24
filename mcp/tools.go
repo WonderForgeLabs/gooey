@@ -724,23 +724,34 @@ func hexColor(c render.Color) string {
 	if !c.Set {
 		return ""
 	}
+	if a := c.Alpha(); a != 0xff {
+		return fmt.Sprintf("#%02x%02x%02x%02x", a, c.R, c.G, c.B)
+	}
 	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
 }
 
 func parseHexColor(s string) (render.Color, error) {
 	t := strings.TrimPrefix(strings.TrimSpace(s), "#")
+	a := uint8(0xff)
+	if len(t) == 8 {
+		n, err := hexByte(t[0], t[1])
+		if err != nil {
+			return render.Color{}, fmt.Errorf("%q is not a #rrggbb or #aarrggbb color", s)
+		}
+		a, t = n, t[2:]
+	}
 	if len(t) != 6 {
-		return render.Color{}, fmt.Errorf("%q is not a #rrggbb color", s)
+		return render.Color{}, fmt.Errorf("%q is not a #rrggbb or #aarrggbb color", s)
 	}
 	var v [3]uint8
 	for i := 0; i < 3; i++ {
 		n, err := hexByte(t[i*2], t[i*2+1])
 		if err != nil {
-			return render.Color{}, fmt.Errorf("%q is not a #rrggbb color", s)
+			return render.Color{}, fmt.Errorf("%q is not a #rrggbb or #aarrggbb color", s)
 		}
 		v[i] = n
 	}
-	return render.RGB(v[0], v[1], v[2]), nil
+	return render.ARGB(a, v[0], v[1], v[2]), nil
 }
 
 func hexByte(hi, lo byte) (uint8, error) {

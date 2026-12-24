@@ -805,7 +805,7 @@ func TestSetValue(t *testing.T) {
 	// Error paths: a mismatch names both sides and changes nothing.
 	c.fails("set_value", map[string]any{"name": "Flag", "value": "yes"}, "boolean property")
 	c.fails("set_value", map[string]any{"name": "Note", "value": 3}, "string property")
-	c.fails("set_value", map[string]any{"name": "Tint", "value": "orange"}, "not a #rrggbb color")
+	c.fails("set_value", map[string]any{"name": "Tint", "value": "orange"}, "not a #rrggbb or #aarrggbb color")
 	c.fails("set_value", map[string]any{"name": "Missing", "value": 1}, `no value named "Missing"`)
 	c.fails("set_value", map[string]any{"name": "Increment", "value": 1}, "set_value handles")
 	if !vm.flag.Get() || vm.note.Get() != "written by a client" {
@@ -1172,7 +1172,7 @@ func TestRegisterPropertiesErrors(t *testing.T) {
 	}}, "not a duration")
 	c.fails("register_properties", map[string]any{"properties": []any{
 		map[string]any{"name": "X", "type": "color", "value": "orange"},
-	}}, "not a #rrggbb color")
+	}}, "not a #rrggbb or #aarrggbb color")
 	// A dotted path through an existing PROPERTY is not a scope.
 	c.fails("register_properties", map[string]any{"properties": []any{
 		map[string]any{"name": "Note.Deep", "type": "string"},

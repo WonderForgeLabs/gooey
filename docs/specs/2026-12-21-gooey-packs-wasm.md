@@ -366,8 +366,9 @@ The host does not parse `json`. The player does for a typed target, with
 `float64`, and in `records` a `null` is `""`, since a template cannot show
 a field with no type. It has `control.v1` `any_json`'s fidelity: nested
 values lose their Gooey kinds (a duration is a number of nanoseconds, a
-color its `#rrggbb`), and NaN and the infinities do not cross; an argument
-that holds one is a failure at the call.
+color its `#rrggbb`, or `#aarrggbb` with an alpha), and NaN and the infinities do not cross; an argument
+that holds one is a failure at the call. So is a see-through color for a
+`color` parameter, whose record has no alpha.
 
 **What a failure looks like.** A failure at load is a load error; a
 failure at a call is a value, the text `ERROR: <prefix>:<Fn>: <message>`,

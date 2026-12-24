@@ -294,7 +294,7 @@ misspelled name fails the load instead of silently not appearing.
 ### Background is a container attribute, not a style
 
 The panel fills come from `Background`, which `Border`, `Grid`,
-`VStack`/`HStack`, and `Canvas` accept directly — a `#rgb`/`#rrggbb`
+`VStack`/`HStack`, and `Canvas` accept directly — a `#rgb`/`#rrggbb` (or, with an alpha, `#argb`/`#aarrggbb`)
 literal or a binding to a `*prop.Property[render.Color]`:
 
 ```xml

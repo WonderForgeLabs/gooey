@@ -103,6 +103,7 @@ func TestAnArgumentOfAnotherTypeIsALoadError(t *testing.T) {
 		{packs.KindFloat, ".S", "F argument 1 takes a float; .S is"},
 		{packs.KindDuration, ".N", "F argument 1 takes a duration; .N is"},
 		{packs.KindColor, "`red`", `F argument 1 takes a color; "red" is not one`},
+		{packs.KindColor, "`#80ff0000`", `F argument 1 takes a color; "#80ff0000" is not one`},
 		{packs.KindJSON, "`{`", `F argument 1 takes JSON; "{" is not one`},
 		{packs.KindText, ".Rows", "F argument 1 takes text; .Rows is *prop.Property[[]map[string]"},
 		{packs.KindImage, ".Pic", "F argument 1 takes an image, which a page cannot give a pack; .Pic is"},
@@ -115,6 +116,21 @@ func TestAnArgumentOfAnotherTypeIsALoadError(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), c.want) || len(h.calls) != 0 {
 			t.Errorf("%s of %s: %v, want %q", c.kind, c.arg, err, c.want)
 		}
+	}
+}
+
+// A pack's color has no alpha, so one with an alpha is an error and not
+// the opaque color.
+func TestASeeThroughColorDoesNotCross(t *testing.T) {
+	h := typedHost(t, packs.KindText, packs.KindColor)
+	c := prop.NewSource(render.ARGB(0x80, 255, 0, 0))
+	p := mustBuild(t, "<Text>{{fx:F .C}}</Text>", map[string]any{"C": c})
+	if got := p.row(); !strings.Contains(got, "a pack takes no see-through color") || len(h.calls) != 0 {
+		t.Fatalf("screen reads %q after calls %+v", got, h.calls)
+	}
+	c.Set(render.RGB(255, 0, 0))
+	if p.row(); len(h.calls) != 1 {
+		t.Fatalf("the opaque color made %d calls, want 1", len(h.calls))
 	}
 }
 
