@@ -363,15 +363,12 @@ func (h *hitCandidate) beatenBy(overlay bool, rank, order int) bool {
 // THE DEPTH CAP ABORTS THE WHOLE WALK, not just the branch it fired on,
 // and that is the difference between a bound and a decoration.
 //
-// Every other walk in this package unwinds a cycle in MaxLayoutDepth
-// steps because it takes one branch at a time — Measure follows a
-// container's children in order and returns up; a cycle through a
-// single-child container is a LINE. This walk gave up the early return on
-// a hit (an earlier sibling can out-rank a later one, so every subtree
-// whose bounds contain the point has to be visited), and that early
-// return was the only thing bounding total work. On a container that is
-// its own child TWICE, each level then visits both children instead of
-// unwinding on the first hit: 2^MaxLayoutDepth visits.
+// The other walks refuse a component by identity (see LayoutFault, #506).
+// This one counts depth only, and it gave up the early return on a
+// hit (an earlier sibling can out-rank a later one, so every subtree whose
+// bounds contain the point has to be visited). On a container that is its
+// own child TWICE, each level then visits both children:
+// 2^MaxLayoutDepth visits.
 //
 // Measured in review of #478 — the base branch returned in 11ms, this
 // walk had not returned after 10 SECONDS, with the `depth >
@@ -387,33 +384,9 @@ func (h *hitCandidate) beatenBy(overlay bool, rank, order int) bool {
 // them. TestABranchingTreeUnderTheCapIsFullyVisited is what holds that
 // apart, and TestHitTestOnABranchingCycleTerminates the other side.
 //
-// CLAUDE.md's layout-cycle paragraph claims all seven ChildComponents
-// walks in this package are bounded, and this comment used to answer "it
-// was true of six". That is the wrong reading of what the other six buy,
-// and it flattered them.
-//
-// TWO of the seven — Compose and Focus — bound by IDENTITY: they already
-// key a map by component, so a cycle terminates however it is shaped.
-// The other five (Measure, Arrange, HitTest, Focusable, Render) bound by
-// DEPTH against MaxLayoutDepth, and a depth cap bounds the length of a
-// path, not the number of them. On a cycle that BRANCHES — a container
-// including itself twice — the visit count is exponential in the cap
-// rather than linear, so the walk terminates in the same sense that
-// 2^512 node visits terminate. TestHitTestOnABranchingCycleTerminates is
-// this walk's answer and TestABranchingTreeUnderTheCapIsFullyVisited is
-// what stops that answer from being truncation.
-//
-// So the scope of this change is "hitTest gained a whole-walk abort on
-// the depth cap", not "hitTest caught up with six walks that were
-// already safe". NOT a node budget, which is what this said until review
-// of #458: nothing here counts visits, and reading it as a budget is
-// exactly the claim TestABranchingTreeUnderTheCapIsFullyVisited exists
-// to forbid — a tree that branches under the cap is walked in full,
-// however many nodes that is. The other
-// four depth-bounded walks are unchanged and still explode on a
-// branching cycle; that is #375's seam, and the reason it is not fixed
-// here is that a budget belongs in one walk-the-children primitive
-// rather than in five copies. Raised in review of #458.
+// NOT a node budget: nothing here counts visits, and a tree that branches
+// under the cap is walked in full, however many nodes that is. Raised in
+// review of #458.
 func hitTest(w Component, x, y, depth int, parentOverlay bool, parentRank int, sparse bool, st *hitWalk) {
 	// ONE CHECK, HERE, and the sibling loop below deliberately has no
 	// second one. A `if st.aborted { return }` after each recursive call
@@ -948,17 +921,21 @@ func (m *FocusManager) focusTargetFor(w Component) Component {
 			return n
 		}
 	}
-	return firstFocusable(w, 0)
+	return firstFocusable(w, map[Component]bool{})
 }
 
-func firstFocusable(w Component, depth int) Component {
-	if depth > MaxLayoutDepth {
-		noteLayoutFaultAt("Focusable", w, depth)
-		return nil
-	}
+// firstFocusable searches w's subtree in document order. met is what the
+// search has been through: a component met twice is a cycle or one instance
+// in two places, and there is nothing new to find in it (#506).
+func firstFocusable(w Component, met map[Component]bool) Component {
 	if w == nil {
 		return nil
 	}
+	if met[w] {
+		noteIdentityFault("Focusable", w)
+		return nil
+	}
+	met[w] = true
 	if l := LayoutOf(w); l != nil && l.Visibility == Collapsed {
 		return nil
 	}
@@ -967,7 +944,7 @@ func firstFocusable(w Component, depth int) Component {
 	}
 	if c, ok := w.(Container); ok {
 		for _, ch := range c.ChildComponents() {
-			if hit := firstFocusable(ch, depth+1); hit != nil {
+			if hit := firstFocusable(ch, met); hit != nil {
 				return hit
 			}
 		}
