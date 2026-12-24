@@ -1835,7 +1835,7 @@ impl Live {
                     limits.name_bytes
                 )));
             }
-            Err(e) if is_not_utf8(&e) => return Ok(Err("a name is not UTF-8".into())),
+            Err(e) if is_not_utf8(&e) => return Ok(Err(NOT_UTF8.into())),
             r => r?,
         };
         if let Err(rule) = count_rule(functions.len(), limits) {
@@ -1860,7 +1860,7 @@ impl Live {
     ) -> wasmtime::Result<Result<Vec<Signature>, String>> {
         let (signatures,) = match export.call(&mut self.store, ()) {
             Err(e) if is_hostcall_fuel(&e) => return Ok(Err("the list is too long".into())),
-            Err(e) if is_not_utf8(&e) => return Ok(Err("a name is not UTF-8".into())),
+            Err(e) if is_not_utf8(&e) => return Ok(Err(NOT_UTF8.into())),
             r => r?,
         };
         for (i, s) in signatures.iter().enumerate() {
@@ -2030,6 +2030,11 @@ fn classify(e: &wasmtime::Error, refused: bool) -> Failure {
 fn hostcall_fuel(limits: &PackLimits) -> usize {
     limits.result_bytes.saturating_mul(4)
 }
+
+/// The rule a pack broke when [`is_not_utf8`]. It says "a string", not "a
+/// name": wasmtime gives the same error for a name in the answer and for a
+/// string the pack handed a host import on the way to it.
+const NOT_UTF8: &str = "a string is not UTF-8";
 
 /// Whether a string the host lifted is not UTF-8.
 fn is_not_utf8(e: &wasmtime::Error) -> bool {

@@ -717,7 +717,7 @@ wraps each as §5 says):
 | The limiter refuses a memory growth while it starts, whether the start fails at once or traps after | `invalid("<source> needs more memory than <limit> bytes to start")` |
 | The limiter refuses an instance, memory or table while it starts | `invalid("<source> needs more than <limit> <instances, memories or tables> to start")` |
 | Traps or runs out of fuel or time while starting or in `describe` (other than the two limiter rows above) | `trapped("<message>")`, as §4 |
-| `describe` breaks a §3 rule | `invalid("<source>: describe: <rule>")`, `<rule>` one of: `lists no function`; `lists <n> functions; a pack may list at most <limit>`; `a name is <n> bytes; a name may be at most <limit>`; `<name> is not a markup function name`; `<name> is listed twice`; `<name> has no position`; `a name is not UTF-8`; `lists more than <fuel> bytes; a pack may list at most <limit> functions, and a name may be at most <limit> bytes` (§7.4) |
+| `describe` breaks a §3 rule | `invalid("<source>: describe: <rule>")`, `<rule>` one of: `lists no function`; `lists <n> functions; a pack may list at most <limit>`; `a name is <n> bytes; a name may be at most <limit>`; `<name> is not a markup function name`; `<name> is listed twice`; `<name> has no position`; `a string is not UTF-8` (a name, or a string `describe` handed a host import); `lists more than <fuel> bytes; a pack may list at most <limit> functions, and a name may be at most <limit> bytes` (§7.4) |
 | An `Id` already loaded | `invalid("package \"<id>\" is already loaded")` |
 
 In the `gooey://` rows (docs/specs/2026-12-22-gooey-pack-registry.md),
