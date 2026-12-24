@@ -379,7 +379,7 @@ func (t *TextBox) Render(f *gooey.Frame) {
 	//
 	// The second is the one that matters: avail == 1 is reachable at an
 	// ordinary field width through a two-column prompt, not only at a
-	// one-column field. The per-rune loop this PR replaced wrote a
+	// one-column field. A per-rune loop wrote a
 	// reversed cell here — mangled, but visible — so the narrow
 	// condition made it a regression, and it falsifies
 	// docs/markup-reference.md's "scrolls horizontally to keep the caret
@@ -1309,25 +1309,23 @@ func (t *TextBox) HandleKey(ev input.KeyEvent) bool {
 //	typing 'Z' at caret 1   -> "eŹx"    (the accent moved onto the typed rune)
 //	backspace at caret 1    -> "́x"      (an orphan mark leads the value)
 //
-// This PR made it worse before it made it better: widening the caret
-// arm from caret == i to caret >= i && caret < i+n removed the one cue
-// there was, so a reachable destructive position became identical to a
-// safe one. A ZWJ family is the loud version — four of five presses do
+// Render's caret arm covers the whole cluster (caret >= i && caret < i+n),
+// so nothing on screen would tell such a position from a safe one. A ZWJ
+// family is the loud version — four of five presses do
 // nothing visible.
 //
 // THE COST, STATED: a stray combining mark can no longer be deleted by
-// arrowing between it and its base. It is still deletable — select it,
-// or delete the whole cluster and retype the base — and the trade is
-// the right way round, because reaching the split position by accident
-// is what a user does and reaching it on purpose is not.
+// arrowing between it and its base. One backspace at the cluster's right
+// edge deletes it and nothing else, because backspace and delete still
+// work on runes, on purpose. The trade is the right way round, because
+// reaching the split position by accident is what a user does and
+// reaching it on purpose is not.
 //
 // Home and End are already boundaries. Word motion goes through
-// wordLeft/wordRight, and this said they "move between runs of non-word
-// runes and cannot stop inside one" — which is false for a base letter
-// followed by a combining mark, because class() sorts an Mn into
-// classPunct and the run boundary lands mid-cluster. They snap through
-// snapOut now, and so does selectWord; the claim here is a consequence
-// of that rather than of the class walk. Raised in review of #521.
+// wordLeft/wordRight, whose class walk alone can stop inside a cluster:
+// class() sorts an Mn into classPunct, so the run boundary after a base
+// letter with a combining mark lands mid-cluster. That is why they snap
+// through snapOut, and so does selectWord.
 func (t *TextBox) moveKey(ev input.KeyEvent) bool {
 	// Anything carrying a modifier the box does not use — alt+left, say —
 	// is somebody else's gesture and must keep bubbling.
@@ -1773,9 +1771,8 @@ func (t *TextBox) indexAt(x int) int {
 	// goroutine, and motion arrives in bursts. Measured on the version
 	// this replaces — a full `string(runes)` copy plus two []int with an
 	// entry per cluster, per call: 202µs at 1,000 runes, 1.95ms at
-	// 10,000, 27.3ms at 100,000, 51.6ms at 200,000. That is the same
-	// O(len) shape this branch already took OUT of scrollFor, relocated
-	// to the input path.
+	// 10,000, 27.3ms at 100,000, 51.6ms at 200,000. That is the
+	// O(len) shape scrollFor avoids, reached instead on the input path.
 	//
 	// Render establishes that the answer only ever needs the clusters
 	// between the window and the click, so the walk is bounded by the
@@ -1835,21 +1832,13 @@ func (t *TextBox) indexAt(x int) int {
 	//	 50,000   11.2µs    8.05ms      8.4µs
 	//	200,000   11.3µs    32.6ms      8.3µs
 	//
+	// This walk runs once per MOUSE MOTION REPORT while a drag is live, on
+	// the UI goroutine, so 32.6ms is a third of a second of input latency
+	// over ten reports.
+	//
 	// This is the FOURTH walk of this shape on this path and the last
 	// one left uncapped; spanForCols' cap and windowFloor's reach are
 	// the other two bounds, and clusterStartAt's lookback the third.
-	//
-	// NAMED, NOT NUMBERED. This cited spanForCols:586 and
-	// windowFloor:935 until review of #521 round 8, and both were
-	// already off in the commit that wrote them — :586 was a line of
-	// that comment's own prose and :935 a row of a measurement table.
-	// Nothing in this tree resolves a line number written in a comment
-	// (TestEveryCitedTestNameResolves covers test NAMES cited in
-	// CLAUDE.md, which is a different claim), so they drift in silence;
-	// a symbol cannot. It
-	// runs once per MOUSE MOTION REPORT while a drag is live, on the UI
-	// goroutine, so 32.6ms here is a third of a second of input latency
-	// over ten reports.
 	//
 	// THE CAP IS TWO STATEMENTS, AND HERE THE `min` REALLY IS THE
 	// SILENT ONE — which is no longer true of spanForCols' copy of this

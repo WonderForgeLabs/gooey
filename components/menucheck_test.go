@@ -62,8 +62,8 @@ func TestAPlainItemAlignsWithItsCheckedNeighbour(t *testing.T) {
 
 	rows := frameRows(f)
 	// EVERY MATCH, not the last one — matchRows' own doc carries the
-	// reason. frameRows just widened from a fixed 14 rows to the whole
-	// frame, which is more rows for a second match to hide in.
+	// reason, and frameRows reads the whole frame, where a second match
+	// can hide anywhere.
 	const noItem = "This test compares ONE lead column against another, so " +
 		"an absent item leaves nothing to compare."
 	wrap := onlyMatch(t, rows, "Wrap", noItem)
@@ -82,8 +82,9 @@ func TestAPlainItemAlignsWithItsCheckedNeighbour(t *testing.T) {
 	// SCREEN — not that both matches are dropdown rows sharing a border
 	// prefix. A byte comparison over two rows with different prefixes is
 	// then a column comparison only by coincidence, and
-	// docs/specs/2026-09-05-menu-item-icons.md:118 records this exact
-	// trap springing twice already in menu code. The two widths are
+	// docs/specs/2026-09-05-menu-item-icons.md, at "`strings.IndexAny` over
+	// `render.RowText` returns BYTE offsets", records this exact trap
+	// springing twice already in menu code. The two widths are
 	// computed for the message regardless, so comparing them costs
 	// nothing.
 	wrapCol := render.StringWidth(rows[wrap.row][:wrap.byteAt])

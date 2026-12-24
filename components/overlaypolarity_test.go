@@ -302,9 +302,9 @@ func TestNoDocSaysASelfMarkedHostStaysInDocumentOrder(t *testing.T) {
 	for _, tc := range []struct{ name, path, text string }{
 		// A RECORD DATED AFTER THE MARKER IS NOT EXEMPT, which is the
 		// half of exemptSpec that has to fire rather than decline. The
-		// sentence is the one two rows down, so the only difference
-		// between this arm and its partner in the must-not table is the
-		// DATE in the filename. Raised in review of #541.
+		// sentence is the one in "README's feature table", so the only
+		// difference between this arm and its partner in the must-not
+		// table is the DATE in the filename.
 		{"a decision record written after the marker landed",
 			"../docs/specs/2026-09-30-zzfixture.md",
 			"`ToastHost` has no such lift yet, so for it document order is " +
@@ -374,7 +374,7 @@ func TestNoDocSaysASelfMarkedHostStaysInDocumentOrder(t *testing.T) {
 	// AND THE BLOCK SPLIT, which the tree cannot exercise.
 	//
 	// Measured: replacing strings.Split(body, "\n\n") with a single
-	// whole-file block left every test on this branch GREEN — the corpus
+	// whole-file block left every test GREEN — the corpus
 	// happens to contain no paragraph that ends without a period next to
 	// one that opens with a negation. A mechanism whose removal is
 	// silent is a state to resolve rather than ship, so the case the tree
