@@ -5,6 +5,7 @@ import (
 	goparser "go/parser"
 	gotoken "go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -356,10 +357,13 @@ func unresolved(cites []citation, funcs map[string]map[string]bool) []fault {
 			dirs, ok = funcs[c.joined]
 		}
 		if !ok && c.prefix {
-			for name := range funcs {
-				ok = ok || strings.HasPrefix(name, c.name)
+			dirs = map[string]bool{}
+			for name, in := range funcs {
+				if strings.HasPrefix(name, c.name) {
+					ok = true
+					maps.Copy(dirs, in)
+				}
 			}
-			dirs = nil
 		}
 		if c.retired {
 			if ok && (c.pkg == "" || dirs[c.pkg]) {
@@ -370,7 +374,7 @@ func unresolved(cites []citation, funcs map[string]map[string]bool) []fault {
 		switch {
 		case !ok:
 			out = append(out, fault{c, "no such test exists"})
-		case c.pkg != "" && dirs != nil && !dirs[c.pkg]:
+		case c.pkg != "" && !dirs[c.pkg]:
 			out = append(out, fault{c, "the test exists, but in " +
 				strings.Join(sortedKeys(dirs), "/") + ", not " + c.pkg})
 		}
@@ -821,6 +825,7 @@ func TestTheCitationGuardCatchesWhatItIsFor(t *testing.T) {
 			{"only at the end of the line", "// TestALongName is\n// ThatRan", []string{"TestALongName"}},
 			{"and not past other code", "// TestALongName\n\n// ThatRan", []string{"TestALongName"}},
 			{"an ellipsis is a prefix", "// TestALong…, TestALong* and TestALong...", nil},
+			{"and keeps its qualifier", "// markup.TestALong… and input.TestALong…", []string{"TestALong"}},
 			{"that has to open a test", "// TestGo…", []string{"TestGo"}},
 			{"a placeholder", "// markup.TestX and func TestX(", nil},
 			{"a code block", "//\tgo test -run TestGone", nil},
