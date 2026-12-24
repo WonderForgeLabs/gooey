@@ -113,6 +113,7 @@ jobs:
 
       # The same Go as ci.yml, from the same file.
       - uses: actions/setup-go@v6
+        id: setup-go
         with:
           go-version-file: go.work
           cache: false
@@ -186,10 +187,11 @@ jobs:
       # (#526: hosts/player and hosts/packs did not load at all).
       #
       # GOWORK=off is what makes tidy read the module alone, and -diff
-      # changes no file. Last, and also after a failure above, so that
-      # neither check hides the other.
+      # changes no file. Last, and also after a vendor failure, so that
+      # neither check hides the other. Not after a setup-go failure: the
+      # runner's own Go would then call every module untidy.
       - name: Check that every module is tidy
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
         env:
           GOTOOLCHAIN: local
           GOWORK: 'off'
