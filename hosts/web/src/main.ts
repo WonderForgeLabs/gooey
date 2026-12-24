@@ -72,16 +72,18 @@ body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .row span.wide { text-align: center; }
 /* The desktop look: taller rows, a softer ground, and #desk over the cells. */
 #app.live.desktop { --term-ink: #d5d9e2; --term-bright: #ffffff; --term-bg: #1a1d24; --ring: #6cb6e8; }
-#desk { position: absolute; inset: 0; overflow: hidden; pointer-events: none; user-select: none; }
+#app.desktop #screen { margin-left: 8px; }
+#desk { position: absolute; inset: 0; pointer-events: none; user-select: none; }
 #desk:empty { display: none; }
 #desk div { position: absolute; }
 #desk .t, #desk .face, #desk .opt { font: 16px "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif; white-space: pre; font-variant-numeric: tabular-nums; }
 #desk .t.end { text-align: right; }
 #desk .t.end span { position: relative; }
 .frame { border: 1px solid var(--fg); border-radius: 8px; }
-.gap { background: var(--on); }
-.face { display: flex; align-items: center; justify-content: center; overflow: hidden; color: var(--fg); border-radius: 5px;
+#desk .title span { background: var(--on); padding: 0 5px; margin-left: -5px; }
+.face { display: flex; align-items: center; justify-content: center; color: var(--fg); border-radius: 5px;
   border: 1px solid color-mix(in srgb, var(--fg) 34%, var(--on)); background: var(--face, color-mix(in srgb, var(--fg) 13%, var(--on))); }
+#desk .face, #desk .opt { line-height: 18px; padding-bottom: 2px; }
 .face.over { background: color-mix(in srgb, var(--fg) 24%, var(--face, var(--on))); }
 .pressing .face.over { background: color-mix(in srgb, var(--fg) 7%, var(--face, var(--on))); }
 .off { opacity: 0.45; }
@@ -95,9 +97,9 @@ body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .pill.on { border-color: var(--ring); background: var(--ring); }
 .pill.on::after { left: auto; right: 3px; background: #0f1a22; }
 .choice { border-radius: 6px; border: 1px solid color-mix(in srgb, var(--fg) 26%, var(--on)); background: color-mix(in srgb, var(--fg) 7%, var(--on)); }
-.opt { display: flex; align-items: center; justify-content: center; overflow: hidden; color: var(--fg); border-radius: 5px; }
+.opt { display: flex; align-items: center; justify-content: center; color: var(--fg); border-radius: 5px; }
 .opt.on { background: color-mix(in srgb, var(--ring) 34%, var(--on)); color: var(--term-bright); font-weight: 600 !important; }
-.field { border-radius: 4px; border: 1px solid color-mix(in srgb, var(--fg) 34%, var(--on)); border-bottom-color: color-mix(in srgb, var(--fg) 65%, var(--on)); background: var(--face, color-mix(in srgb, #000 28%, var(--on))); }
+.field { border-radius: 4px; border: 1px solid color-mix(in srgb, var(--fg) 34%, var(--on)); overflow: hidden; border-bottom-color: color-mix(in srgb, var(--fg) 65%, var(--on)); background: var(--face, color-mix(in srgb, #000 28%, var(--on))); }
 .field.focus { border-color: var(--ring); box-shadow: inset 0 -1px 0 var(--ring); }
 .field.wrong { border-color: #f87171; }
 .caret { width: 2px; background: var(--term-bright); animation: blink 1.1s steps(1) infinite; }
@@ -479,7 +481,7 @@ export function mount(win: Window & typeof globalThis): void {
       at.forEach((a, i) => {
         if (!a.w) return;
         const st = g[a.y]![a.x + 1]?.st ?? {};
-        add("opt" + (i === n.value ? " on" : "") + flags(n), box(a, 1, 3), inks({ ...st, bold: false }, on), "", (e) => { e.append(el("span", "fit", seen[i]!)); }, seen[i]!);
+        add("opt" + (i === n.value ? " on" : "") + flags(n), box(a, 1, 2), inks({ ...st, bold: false }, on), "", (e) => { e.append(el("span", "fit", seen[i]!)); }, seen[i]!);
       });
       for (let y = whole.y; y < whole.y + whole.h; y++) take(whole.x, y, whole.w, on);
     }
@@ -517,7 +519,7 @@ export function mount(win: Window & typeof globalThis): void {
           s.className = "mono";
           s.style.position = "absolute";
           s.style.top = "-2px"; // the box is a pixel down, with a border of one
-          s.style.left = px(r.x * cw - 1);
+          s.style.left = px(r.x * cw + 3);
           s.style.lineHeight = px(ch);
           s.style.whiteSpace = "pre";
           if (marked) s.style.backgroundColor = "color-mix(in srgb, var(--ring) 45%, transparent)";
@@ -525,7 +527,7 @@ export function mount(win: Window & typeof globalThis): void {
         }
         if (caret >= 0 && n.focused) {
           const c = el("div", "caret");
-          c.style.left = px(caret * cw - 1);
+          c.style.left = px(caret * cw + 2);
           c.style.top = "3px";
           c.style.height = px(ch - 10);
           e.append(c);
@@ -568,13 +570,12 @@ export function mount(win: Window & typeof globalThis): void {
       add("frame", [l + x, t + y, w - 2 * x, h - 2 * y], { ...vars, ...(st.bg && { background: st.bg }) });
       if (title) {
         const from = b.x + 1 + top.indexOf(title);
-        const [gl, , gw] = box({ x: from, y: b.y, w: title.length, h: 1 }) as [number, number, number, number];
-        add("gap", [gl + 3, t + y, gw - 6, 2], { "--on": st.bg || on || "var(--term-bg)" });
-        plainly(from, b.y, title.length, "");
-        for (let i = from; i < from + title.length; i++) { const c = g[b.y]![i]; if (c?.as) c.as.bg = on; }
+        const ink = g[b.y]![from + 1]!.st;
+        const [gl, , gw] = box({ x: from + 1, y: b.y, w: title.length - 1, h: 1 }) as [number, number, number, number];
+        add("t title", [gl, t, gw, ch], { ...inks(ink, st.bg || on), "line-height": px(ch), color: colors({ ...ink, bg: "" }).fg }, "", (e) => { e.append(el("span", "fit", title.trim())); }, title);
       }
       for (let i = b.x; i <= r; i++) {
-        if (isLine(at(i, b.y).codePointAt(0)!)) take(i, b.y, 1, on);
+        take(i, b.y, 1, on);
         take(i, low, 1, on);
       }
       for (let i = b.y + 1; i < low; i++) { take(b.x, i, 1, on); take(r, i, 1, on); }
@@ -611,6 +612,9 @@ export function mount(win: Window & typeof globalThis): void {
           if (next && words(next)) { end = i + 1; continue; }
           if (next && next.t !== " " || i > end) break;
         }
+        // Marks with no letter or digit among them are a drawing or a rule:
+        // they stay where they are.
+        if (!/[\p{L}\p{N}]/u.test(textAt(g, x, y, end - x))) { x = end - 1; continue; }
         const runs: [string, Style][] = [];
         for (let i = x; i < end; i++) {
           const k = row[i];
@@ -628,7 +632,7 @@ export function mount(win: Window & typeof globalThis): void {
         const number = /^[-+$\u20ac\u00a3(]*\d/.test(text) && (lefts.get(id(x, y)) ?? x) < x;
         let before = x;
         while (number && before > 0 && !(row[before - 1] && row[before - 1]!.t !== " ")) before--;
-        const room = number ? (end - before) * cw - 6 : (free - x) * cw - (free < msg.cols ? 6 : 0);
+        const room = number ? (end - before) * cw - (before < x ? 6 : 0) : (free - x) * cw - (free > end && free < msg.cols ? 6 : 0);
         const at = number ? [Math.round(end * cw - room), Math.round(y * ch), room, ch] : [Math.round(x * cw), Math.round(y * ch), room, ch];
         add("t" + (number ? " end" : ""), at, {}, "", (e) => {
           e.style.lineHeight = px(ch);
@@ -771,7 +775,8 @@ export function mount(win: Window & typeof globalThis): void {
   let asked = "";
   function fit(): void {
     if (dead || mode !== "tree" || !root || !(win.innerWidth > 0) || !(win.innerHeight > 0)) return;
-    const cols = Math.max(20, Math.min(1000, Math.floor(win.innerWidth / cw)));
+    // The desktop look keeps 8 pixels free on each side.
+    const cols = Math.max(20, Math.min(1000, Math.floor((win.innerWidth - (desktop ? 16 : 0)) / cw)));
     const rows = Math.max(5, Math.min(500, Math.floor(win.innerHeight / ch)));
     if (asked === `${cols}x${rows}`) return;
     asked = `${cols}x${rows}`;
@@ -820,7 +825,7 @@ export function mount(win: Window & typeof globalThis): void {
   const BUTTONS = ["left", "middle", "right"];
   function mouse(kind: string, e: MouseEvent, button = ""): TreeNode | null {
     const r = screen.getBoundingClientRect();
-    const x = Math.floor((e.clientX - r.left) / cw), y = Math.floor((e.clientY - r.top) / ch);
+    const x = Math.max(0, Math.floor((e.clientX - r.left) / cw)), y = Math.floor((e.clientY - r.top) / ch);
     const at = acts(root, x, y);
     if (kind === "move") {
       const key = `${x},${y},${button}`;

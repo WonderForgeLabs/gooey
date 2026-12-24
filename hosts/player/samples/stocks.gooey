@@ -39,7 +39,7 @@
   <x:Property Name="Qty"  Type="string" Default="5"/>
   <x:Property Name="Auto" Type="bool"/>
 
-  <Grid Rows="Auto,*,Auto,Auto" Cols="*" Margin="1,0">
+  <Grid Rows="Auto,*,Auto,Auto" Cols="*">
    <VStack>
     <HStack Gap="2">
       <Text Style="title">BUY LOW, SELL HIGH</Text>
