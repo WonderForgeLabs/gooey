@@ -41,6 +41,10 @@ func (Transport) RoundTrip(req *http.Request) (*http.Response, error) {
 			head = append(head, witTypes.Tuple2[string, []uint8]{F0: name, F1: []uint8(v)})
 		}
 	}
+	if _, set := req.Header["User-Agent"]; !set {
+		// As Go's own transport sends: some sites refuse a request with none.
+		head = append(head, witTypes.Tuple2[string, []uint8]{F0: "User-Agent", F1: []uint8("Go-http-client/1.1")})
+	}
 	fields := types.FieldsFromList(head)
 	if fields.IsErr() {
 		return nil, errors.New("wasihttp: the host does not take these headers")

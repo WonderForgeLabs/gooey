@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use gooey_host::packs::PackTrace;
 use gooey_host::{MemoryOutputPipe, PackPolicy, PlayerOptions, run_player};
 
-use crate::{FIXTURE, Folder, PAGE, PLAYER, SETS, STR, digest, page};
+use crate::{Folder, PACKS, PAGE, PLAYER, digest, pack, page};
 
 /// What drawing a page once gave.
 struct Shot {
@@ -100,13 +100,8 @@ pub fn run() -> Result<u8, String> {
         std::env::consts::OS,
         std::env::consts::ARCH
     );
-    for (name, bytes) in [
-        ("player.wasm", PLAYER),
-        ("str.wasm", STR),
-        ("sets.wasm", SETS),
-        ("fixture.wasm", FIXTURE),
-    ] {
-        println!("  {}  {:>9}  {name}", digest(bytes), bytes.len());
+    for (name, bytes) in [("player", PLAYER)].into_iter().chain(PACKS) {
+        println!("  {}  {:>9}  {name}.wasm", digest(bytes), bytes.len());
     }
 
     let folder = Folder::new("prove")?;
@@ -139,13 +134,13 @@ pub fn run() -> Result<u8, String> {
     );
 
     // Truncate's ellipsis is three bytes of the compiled module.
-    let (patched, n) = overwrite(STR, "…".as_bytes(), b"###");
+    let (patched, n) = overwrite(pack("str"), "…".as_bytes(), b"###");
     write(&folder, "str.wasm", &patched)?;
     write(
         &folder,
         "patched.gooey",
         page(PAGE)
-            .replace(&digest(STR), &digest(&patched))
+            .replace(&digest(pack("str")), &digest(&patched))
             .as_bytes(),
     )?;
     let shot = draw(PLAYER, &folder, "patched.gooey")?;
@@ -179,7 +174,7 @@ pub fn run() -> Result<u8, String> {
         shot.code == 1 && shot.stderr.contains("no such file"),
         shot.stderr,
     );
-    write(&folder, "str.wasm", STR)?;
+    write(&folder, "str.wasm", pack("str"))?;
 
     // The checkbox is drawn by Gooey's own code, which is only in the player.
     let (player, n) = overwrite(PLAYER, b"[x] ", b"[W] ");
@@ -196,6 +191,17 @@ pub fn run() -> Result<u8, String> {
         "modules that loop, panic and eat memory are stopped, and the rest of the page draws",
         shot.row("good pack") == "STILL HERE" && rows.iter().all(|r| r.starts_with("ERROR:")),
         rows.join("; "),
+    );
+
+    // Here nobody allowed it anything.
+    let shot = draw(PLAYER, &folder, "reach.gooey")?;
+    check(
+        "a page that asks for more than it was allowed does not open",
+        shot.code == 1
+            && shot
+                .stderr
+                .contains("which this package is not allowed to do"),
+        shot.stderr,
     );
 
     println!(
