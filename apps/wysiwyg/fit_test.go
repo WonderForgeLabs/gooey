@@ -186,7 +186,7 @@ func TestAnUnresolvableShellNameIsLoudAfterTheFirstFrame(t *testing.T) {
 //
 // # The assertion that was owed no longer has a defect to name
 //
-// b41aa2a's TestTheShellIsArrangedOffScreenBelowItsHardMinimum asserted
+// b41aa2a's "TestTheShellIsArrangedOffScreenBelowItsHardMinimum" asserted
 // that one row below the hard minimum the shell arranges children PAST
 // THE BOTTOM of the screen: Grid.offsets accumulated fixed tracks
 // unclamped, so once the fixed demand exceeded the extent, every track

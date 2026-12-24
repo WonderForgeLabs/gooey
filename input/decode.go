@@ -148,15 +148,15 @@ type deadline uint8
 //
 // What stood here said the opposite, in four clauses that were each
 // true when written and are now each false: that the guard was
-// markup.TestNoDocCommentNamesTheDeclarationBelowIt, that it lived in
+// "markup.TestNoDocCommentNamesTheDeclarationBelowIt", that it lived in
 // markup/doccomment_test.go, that it used goparser.ParseDir and so
 // could not see input/, and that panel.go's "scoped to markup/ today"
 // was the wording to copy. #483 moved the guard to the root and
 // deleted that file, and corrected panel.go's line in the same change.
 // The paragraph's own subject was a citation naming a guard that cannot
 // see the file it is written in — which is what it then became, and
-// nothing reddened: TestEveryCitedTestNameResolves reads CLAUDE.md and
-// docs/, not Go comments. Raised in review of #503.
+// nothing reddened: TestEveryCitedTestNameResolves read only names in
+// backticks here until #530. Raised in review of #503.
 //
 // ABOVE THE `const (`, NOT INSIDE IT. Written between the paren and the
 // first entry, godoc attaches it to deadlineLive — a paragraph about

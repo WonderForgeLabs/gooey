@@ -74,14 +74,9 @@ func TestAnOverlayTakesThePressFromALaterOrdinarySibling(t *testing.T) {
 // TestAHiddenComponentRendersNoContentAndIsNotHit is the RENDERS half
 // of the contract, and it was the half nothing checked.
 //
-// "RENDERS NO CONTENT", not "paints nothing" — the distinction mouse.go
-// argues for at length, and this test carried the retired wording in
-// its own NAME until #458's review. A hidden leaf still pre-clears its
-// own bounds, so "paints nothing" is measurably false of it and
-// TestAHiddenLeafStillWritesItsOwnCells is the measurement. The spec's
-// claims table stated the retired form three rows above its own
-// refutation. Renaming fixes the name, this doc and the table together,
-// which is what made the name the place to fix it.
+// Render is the claim, and not the cells: a hidden leaf cleared its own
+// bounds until #508. TestAHiddenLeafLeavesTheSiblingBeneathItOnScreen has
+// that half.
 //
 // Measured before the fix, with a Hidden component declared after a
 // visible sibling at the same rect:
@@ -747,7 +742,7 @@ func TestAnOverlayOutsideItsParentPaintsAndIsNotHit(t *testing.T) {
 // between it and the function it names, which left that test with two
 // stacked doc blocks and this one with none. gofmt and vet are both
 // blind to it. Third occurrence in this story (the rebase note in
-// TestTheHitTestExemptionIsLineScoped and qualifierRes's header were the
+// "TestTheHitTestExemptionIsLineScoped" and qualifierRes's header were the
 // first two), so it is filed rather than only fixed:
 // https://github.com/WonderForgeLabs/gooey/issues/483.
 func TestTheHitWalkAllocatesNothing(t *testing.T) {

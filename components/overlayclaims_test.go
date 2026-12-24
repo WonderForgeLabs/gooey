@@ -18,7 +18,7 @@ import (
 // THIS FILE IS WHAT SURVIVED THE EXPIRY, and the split is the point.
 //
 // It held two guards over docs/learn/concepts/overlays.md. The first,
-// TestTheHostsThisPageCallsPositionDependentStillAre, was EXPIRING by
+// "TestTheHostsThisPageCallsPositionDependentStillAre", was EXPIRING by
 // design: it read the hosts the page called position-dependent and
 // failed the moment either adopted gooey.Overlay. #439 is that moment,
 // so it is gone, along with the three paragraphs its failure message

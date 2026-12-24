@@ -304,7 +304,7 @@ func children(c gooey.Component) []gooey.Component {
 	return nil
 }
 
-// TestPaletteNeverOffersTheEditorsOwnChrome.
+// "TestPaletteNeverOffersTheEditorsOwnChrome" stood here.
 //
 // Dropping <Preview> from the palette into the document made the
 // document contain the thing that RENDERS the document. Measure
@@ -323,8 +323,8 @@ func children(c gooey.Component) []gooey.Component {
 // whatever it is called.
 // THE TWO "ABSENCE" TESTS HERE WENT VACUOUS AND WERE REPLACED.
 //
-// TestPaletteNeverOffersTheEditorsOwnChrome and
-// TestDocumentCannotBuildTheEditorsChrome both looped over
+// "TestPaletteNeverOffersTheEditorsOwnChrome" and
+// "TestDocumentCannotBuildTheEditorsChrome" both looped over
 // ed.ctx.Components and skipped any name also registered in docCtx. That
 // was right while <Preview> was the only shared name. Registering <Panel>
 // and <ActivityBar> as document vocabulary — they are reusable components,

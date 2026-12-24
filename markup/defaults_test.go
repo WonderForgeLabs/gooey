@@ -718,7 +718,7 @@ func TestDeclaredDefaultsAreDiscriminating(t *testing.T) {
 	}
 }
 
-// TestEveryDeclaredDefaultIsCategorised is the cheap half: a grid groups
+// TestCategoryOfDerivesAndOverrides is the cheap half: a grid groups
 // by CategoryOf, and a row that derives to Common when it is really
 // Layout is a presentation bug nobody would notice.
 func TestCategoryOfDerivesAndOverrides(t *testing.T) {
