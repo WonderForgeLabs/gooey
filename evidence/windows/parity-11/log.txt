@@ -25,7 +25,7 @@ PASS  quest: type "!": the window shows what the console shows
       drawn: 1 field, 2 box, 2 frame, 10 t, 2 choice, 6 opt
 PASS  quest: ctrl+c ends it in the console
 PASS  quest: ctrl+c ends it in the window
-      quest: 20 s
+      quest: 17 s
 PASS  pizza: opens: the window shows what the console shows
       drawn: 4 frame, 22 t, 3 choice, 8 opt, 5 box, 1 field
 PASS  pizza: click "Large": the window shows what the console shows
@@ -39,5 +39,5 @@ PASS  pizza: type "5 Elm Row": the window shows what the console shows
       drawn: 4 frame, 29 t, 3 choice, 8 opt, 5 box, 2 field
 PASS  pizza: ctrl+c ends it in the console
 PASS  pizza: ctrl+c ends it in the window
-      pizza: 12 s
+      pizza: 11 s
 every check passed (25)

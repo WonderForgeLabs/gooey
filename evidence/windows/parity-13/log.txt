@@ -6,12 +6,12 @@ PASS  web: click "fetch": the window shows what the console shows
 PASS  web: click "prices": the window shows what the console shows
 PASS  web: click "elsewhere": the window shows what the console shows
   ╭─ bitcoin, from CoinGecko ──────────────────────────────────────────────────────────────╮
-  │ {"bitcoin":{"usd":47113}}                                                              │
+  │ {"bitcoin":{"usd":47095}}                                                              │
   │ ERROR: Get "https://example.com/": this page does not say that it uses example.com; ad │
       drawn: 3 face, 3 frame, 11 t
 PASS  web: ctrl+c ends it in the console
 PASS  web: ctrl+c ends it in the window
-      web: 20 s
+      web: 14 s
 PASS  stocks: opens: the window shows what the console shows
       drawn: 6 face, 1 box, 1 choice, 8 opt, 3 frame, 29 t, 1 field
 PASS  stocks: click "Practice": the window shows what the console shows
@@ -34,7 +34,7 @@ PASS  stocks: click "[ Get prices ]": the window shows what the console shows
       drawn: 6 face, 1 box, 1 choice, 8 opt, 3 frame, 49 t, 1 field
 PASS  stocks: ctrl+c ends it in the console
 PASS  stocks: ctrl+c ends it in the window
-      stocks: 21 s
+      stocks: 20 s
 PASS  stocks-error: opens: the window shows what the console shows
       drawn: 6 face, 1 box, 1 choice, 8 opt, 3 frame, 29 t, 1 field
 PASS  stocks-error: click "[ Get prices ]": the window shows what the console shows
@@ -43,5 +43,5 @@ PASS  stocks-error: click "[ Buy ]": the window shows what the console shows
       drawn: 6 face, 1 box, 1 choice, 8 opt, 3 frame, 30 t, 1 field
 PASS  stocks-error: ctrl+c ends it in the console
 PASS  stocks-error: ctrl+c ends it in the window
-      stocks-error: 17 s
+      stocks-error: 16 s
 every check passed (23)

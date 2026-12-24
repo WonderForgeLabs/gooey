@@ -1,5 +1,5 @@
-﻿gooey.exe sha256 9c6fb2a48018e72024a9f6fd672b8e65e9eeb1a8a300921ddac7cc5adc9db707
-gooey-registry.exe sha256 ffd7cf4a5d9892dbaa3fbccfd733b9a902a9e8573af5c3427de3c2448008b0ca
+﻿gooey.exe sha256 091f068ac362879bc912d43eaacc0139cc0363ece1727c46eab4b8c188517fff
+gooey-registry.exe sha256 4e415a977096d87f15d16b18e7dddf1f092a28805e689ff6a35b966a37c464fe
 --- no server, nothing downloaded yet
   gooey --check D:\a\_temp\gooey\budget.gooey -> exit 1: gooey: package "gooey.dev/packs/math" (gooey://127.0.0.1:5000/packs/math): gooey://127.0.0.1:5000/packs/math: cannot reach 127.0.0.1:5000: error sending request: client error (Connect): tcp connect error: No connection could be made because the target machine actively refused it. (os error 10061)
 PASS  with no server a page says what it cannot reach

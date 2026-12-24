@@ -16,28 +16,28 @@ PASS  signup: click "Studio": the window shows what the console shows
 PASS  signup: click "Studio": the ground is the same color in all 4606 blank cells
 PASS  signup: ctrl+c ends it in the console
 PASS  signup: ctrl+c ends it in the window
-      signup: 20 s
+      signup: 18 s
 PASS  diner: opens: the window shows what the console shows
 PASS  diner: opens: the ground is the same color in all 4784 blank cells
 PASS  diner: click "milkshake": the window shows what the console shows
 PASS  diner: click "milkshake": the ground is the same color in all 4765 blank cells
 PASS  diner: ctrl+c ends it in the console
 PASS  diner: ctrl+c ends it in the window
-      diner: 15 s
+      diner: 18 s
 PASS  trip: opens: the window shows what the console shows
 PASS  trip: opens: the ground is the same color in all 4732 blank cells
 PASS  trip: ctrl+c ends it in the console
 PASS  trip: ctrl+c ends it in the window
-      trip: 16 s
+      trip: 20 s
 PASS  secret: opens: the window shows what the console shows
 PASS  secret: opens: the ground is the same color in all 4301 blank cells
 PASS  secret: ctrl+c ends it in the console
 PASS  secret: ctrl+c ends it in the window
-      secret: 12 s
+      secret: 15 s
 PASS  hello: opens: the window shows what the console shows
 PASS  hello: opens: the ground is the same color in all 5094 blank cells
 PASS  hello: ctrl+c ends it in the console
 PASS  hello: ctrl+c ends it in the window
-      hello: 10 s
+      hello: 13 s
 PASS  ctrl+c copies the selected text to the clipboard and leaves the window open
 every check passed (36)
