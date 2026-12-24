@@ -2847,6 +2847,60 @@ func TestAShadowingHostDefStillRefusesNameWhereItsReaderTakesOver(t *testing.T) 
 	}
 }
 
+// TestTheDesignerOffersNoLayoutRowWhereTheLoaderHonoursOne pins the gap
+// Grant.AttrsFor's comment states for a host def that is Pseudo and has a
+// real Build: the loader applies every layout attribute to what Build
+// returns, and the grid offers none of them (#551). The Name test below is
+// the same gap for the identity row.
+func TestTheDesignerOffersNoLayoutRowWhereTheLoaderHonoursOne(t *testing.T) {
+	layoutOf := func(attr string) string {
+		t.Helper()
+		ctx := hostDeckCtx()
+		if _, err := Build([]byte(`<Gooey><Deck><Panel Label="a" Name="p"`+attr+
+			`><Text>x</Text></Panel></Deck></Gooey>`), ctx); err != nil {
+			t.Fatalf("the loader refuses%s on a host ParsedBy def with a real "+
+				"Build, which closes this gap from the other side — correct "+
+				"Grant.AttrsFor's comment with it: %v", attr, err)
+		}
+		return fmt.Sprintf("%+v", *gooey.LayoutOf(ctx.Named["p"]))
+	}
+	ctx := hostDeckCtx()
+	deck, _ := ctx.spec("Deck")
+	panel, _ := ctx.spec("Panel")
+	offered := map[string]bool{}
+	for _, a := range deck.Grants.AttrsFor(panel) {
+		offered[a.Name] = true
+	}
+	if !offered["Label"] {
+		t.Fatal("the grid does not offer <Panel>'s own Label, so its silence " +
+			"about the layout rows says nothing")
+	}
+
+	plain, checked := layoutOf(""), 0
+	for _, a := range universalAttrs {
+		if a.Category != CategoryLayout {
+			continue
+		}
+		checked++
+		value := "2"
+		if a.Kind == KindEnum {
+			value = a.Enum[0]
+		}
+		if layoutOf(fmt.Sprintf(" %s=%q", a.Name, value)) == plain {
+			t.Errorf("<Panel %s=%q> loads and changes nothing in the Layout, so "+
+				"the loader drops it in silence", a.Name, value)
+		}
+		if offered[a.Name] {
+			t.Errorf("the grid now offers %s, which the loader honours. That "+
+				"closes this gap: delete this test and correct Grant.AttrsFor's "+
+				"comment", a.Name)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("no universal attribute is in CategoryLayout, so nothing was checked")
+	}
+}
+
 // TestTheDesignerOffersNoNameRowWhereTheLoaderHonoursOne is the identity
 // row's version of the shape above, and it is round 8's finding 2.
 //

@@ -630,9 +630,10 @@ func (g Grant) AttachedAttrs() []AttrSpec {
 // TestTheGridOffersLayoutRowsTheLoaderWillRefuse, which goes red the
 // moment either gate moves. Raised in review of #486.
 //
-// THE CONVERSE IS CLOSED. It used to be
-// unguarded: TakesLayout read HasLayout, which ElementDef.axes derives
-// from the PROTO, so a HOST's def with a real Build and no Proto
+// THE CONVERSE IS CLOSED FOR A DEF THAT IS NOT PSEUDO, and open for one
+// that is. It used to be unguarded: TakesLayout read HasLayout, which
+// ElementDef.axes derives from the PROTO, so a HOST's def with a real
+// Build and no Proto
 // answered false while build() ran applyLayout on the component that
 // Build returns — it LOADED with the margin honoured and this offered
 // no row for it. AxesKnown is what separated "does not" from "cannot
@@ -641,6 +642,14 @@ func (g Grant) AttachedAttrs() []AttrSpec {
 // TestTheDesignerAndTheLoaderAgreeAboutAnUnknowableDef, which is what
 // goes red if either side drifts. Raised in review of #486 and closed
 // in round 10 of it.
+//
+// ROUND 11 REOPENED IT FOR A HOST DEF THAT IS PSEUDO AND BUILDS (#551).
+// Context.vocabulary admits the layout attributes there, because it knows
+// that the element is being built; TakesLayout keeps its !Pseudo conjunct,
+// because the spec alone cannot tell this def from defMenu. Measured on
+// hostDeckCtx's <Panel>: Margin loads and is honoured, and this offers
+// [Label]. It is the Name gap below, for the layout rows, and it is pinned
+// by TestTheDesignerOffersNoLayoutRowWhereTheLoaderHonoursOne.
 //
 // AND THE PARENT IS THE OTHER THING THIS CANNOT SEE, which is a second
 // unguarded direction rather than a restatement of the first. Whether
@@ -664,9 +673,7 @@ func (g Grant) AttachedAttrs() []AttrSpec {
 // the sentence below calls the one that must agree. It cannot be closed
 // from here without the parent, and adding a parent parameter would
 // make a catalog query depend on where the element is about to be put —
-// so it is STATED and pinned. The layout direction above USED to be
-// stated the same way and is now closed, which is why this paragraph
-// no longer points at it as the precedent. Raised in review of #486.
+// so it is STATED and pinned. Raised in review of #486.
 func (g Grant) AttrsFor(e ElementSpec) []AttrSpec {
 	out := append([]AttrSpec(nil), e.Attrs...)
 	if TakesLayout(e) {

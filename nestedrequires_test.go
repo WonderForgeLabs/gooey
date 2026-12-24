@@ -1594,9 +1594,8 @@ func stampSlot(v string) bool {
 // Go's pseudo-version form requires EXACTLY 14 digits, so each of these
 // is read as an ordinary prerelease and the proxy is asked for a tag of
 // that name — the same unresolvable require as the clipped revision,
-// with shapeMsg silent and skewFrom filing it under `tagged`, which is
-// the mis-filing shapeMalformedRevision's own comment calls "what let it
-// every check in this file".
+// with shapeMsg silent and skewFrom filing it under `tagged`.
+// shapeMalformedStamp is the arm that reports all four now.
 //
 // THE DISCRIMINATOR IS THE TAIL, asked directly rather than through
 // revisionOf's conjunction. `>= 2` dashes is what keeps a legitimate
