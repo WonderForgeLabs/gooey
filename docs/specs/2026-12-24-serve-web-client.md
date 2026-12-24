@@ -82,7 +82,9 @@ Section 4.5 there gives `open(hello, onTree)`, `act` and `close`. A status
 page that quietly shows ten-minute-old values is worse than none, and an
 interface that only delivers trees cannot say that it stopped. So `open`
 takes an optional `onNotice`: a session started, the server answered, it
-does not answer, it never will, an act was not done.
+does not answer, it never will, an act was not done. And `onTree` returns
+whether the tree fitted, so that a renderer which cannot apply a diff gets
+a snapshot from the same session.
 
 **An act is never sent twice, and never kept for later.** When an answer
 does not come, the page says that the act may not have gone through. While

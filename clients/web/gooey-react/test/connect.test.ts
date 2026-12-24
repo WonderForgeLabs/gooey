@@ -15,7 +15,7 @@ const refusal = (code: string, status: number, message = "no") =>
   new Response(JSON.stringify({ code, message }), { status, headers: { "Content-Type": "application/json" } });
 
 /** Runs a transport whose calls get the replies, in order. The last one is given again. */
-function run(replies: Reply[], pollMs = 5) {
+function run(replies: Reply[], pollMs = 5, fits: (tree: Tree) => boolean = () => true) {
   const calls: Call[] = [];
   const seen: string[] = [];
   const transport = connectTransport({
@@ -32,9 +32,12 @@ function run(replies: Reply[], pollMs = 5) {
     },
   });
   const open = () => transport.open({ client: "t", roleSetVersion: 1 },
-    (t: Tree) => seen.push(t.$typeName.endsWith("Snapshot")
-      ? `tree ${(toJson(SnapshotSchema, t as never) as JsonObject).revision}`
-      : `diff ${(toJson(DiffSchema, t as never) as JsonObject).toRevision}`),
+    (t: Tree) => {
+      seen.push(t.$typeName.endsWith("Snapshot")
+        ? `tree ${(toJson(SnapshotSchema, t as never) as JsonObject).revision}`
+        : `diff ${(toJson(DiffSchema, t as never) as JsonObject).toRevision}`);
+      return fits(t);
+    },
     (n: Notice) => {
       const s = "message" in n ? `${n.kind}: ${n.message}` : n.kind;
       if (s !== "live" || seen.at(-1) !== "live") seen.push(s);
@@ -86,6 +89,14 @@ test("a diff from another revision makes it ask for the whole tree", async () =>
   await t.until(() => t.seen.includes("tree 5"));
   assert.deepEqual(t.calls[2]!.body, { sessionId: "one" });
   assert.ok(!t.seen.includes("diff 5"));
+  t.transport.close();
+});
+
+test("a diff the page cannot apply is followed by the whole tree, in the same session", async () => {
+  const t = run([opened, { diff: step(1, 2) }, { snapshot: tree(2) }, { diff: step(2, 2) }], 5, (tree) => tree.$typeName.endsWith("Snapshot"));
+  await t.until(() => t.seen.includes("tree 2"));
+  assert.deepEqual(t.calls.slice(0, 3).map((c) => c.rpc), ["Open", "Get", "Get"]);
+  assert.deepEqual(t.calls[2]!.body, { sessionId: "one" });
   t.transport.close();
 });
 

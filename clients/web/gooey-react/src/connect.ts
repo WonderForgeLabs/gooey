@@ -48,7 +48,7 @@ class ConnectSession implements Transport {
   /** Says goodbye: its request outlives the page. */
   readonly #farewell: Client<typeof ServeService>;
   #hello: Hello = {};
-  #onTree: (tree: Tree) => void = () => {};
+  #onTree: (tree: Tree) => boolean = () => true;
   #onNotice: (notice: Notice) => void = () => {};
   #session: { readonly id: string; revision: bigint } | undefined;
   #acts: Act[] = [];
@@ -79,7 +79,7 @@ class ConnectSession implements Transport {
     this.#farewell = client(true);
   }
 
-  open(hello: Hello, onTree: (tree: Tree) => void, onNotice?: (notice: Notice) => void): void {
+  open(hello: Hello, onTree: (tree: Tree) => boolean, onNotice?: (notice: Notice) => void): void {
     this.close();
     this.#hello = hello;
     this.#onTree = onTree;
@@ -186,9 +186,11 @@ class ConnectSession implements Transport {
 
   async #ask(run: number): Promise<void> {
     const s = this.#session!;
+    const whole = this.#resync;
     const r = await this.#client.get(
-      { sessionId: s.id, sinceRevision: this.#resync ? undefined : s.revision }, { timeoutMs: CALL_TIMEOUT });
+      { sessionId: s.id, sinceRevision: whole ? undefined : s.revision }, { timeoutMs: CALL_TIMEOUT });
     if (run !== this.#run || s !== this.#session) return;
+    if (whole && r.result.case !== "snapshot") throw new ConnectError("no snapshot where one was asked for", Code.Internal);
     this.#deliver(s, r.result.value);
   }
 
@@ -211,15 +213,14 @@ class ConnectSession implements Transport {
       this.#onTree(tree);
       return;
     }
-    if (tree.fromRevision !== s.revision) {
-      // Asked for the whole tree, it gave a step again.
-      if (this.#resync) throw new ConnectError("a diff where a snapshot was asked for", Code.Internal);
+    // While the whole tree is due, a step from an act has nothing to add.
+    if (this.#resync || tree.fromRevision !== s.revision) {
       this.#resync = true;
       return;
     }
     if (tree.toRevision === tree.fromRevision) return;
-    s.revision = tree.toRevision;
-    this.#onTree(tree);
+    if (this.#onTree(tree)) s.revision = tree.toRevision;
+    else this.#resync = true;
   }
 
   /** Says what a failed call means. It returns whether to go on at once. */

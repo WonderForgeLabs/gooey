@@ -178,7 +178,7 @@ const Draw = memo(function Draw(p: DrawProps): ReactNode {
  * Draws a node's children. An input reports no name of its own, so the text
  * just before it is its label, as it is for a person who looks.
  */
-function Children({ of, style }: { of: TreeNode; style?: (n: TreeNode) => CSSProperties }): ReactNode {
+function Children({ of, style }: { of: TreeNode; style?: (n: TreeNode) => CSSProperties | undefined }): ReactNode {
   const d = useDrawing();
   return of.children.map((n, i) => {
     const before = of.children[i - 1];
@@ -212,16 +212,27 @@ function Grid({ node, style }: DrawProps): ReactNode {
   const star = (c: number): boolean => columns[c]?.endsWith("*") ?? false;
   const stars = columns.filter((_, c) => star(c)).length;
   const cells = columns.reduce((n, c, i) => n + (star(i) ? STAR_CELLS : Number(c) || 0), 0);
-  const place = (n: TreeNode): CSSProperties => {
+  // A place is made once for each child, or a child that did not change would
+  // be drawn again for its new style object.
+  const [places, hints] = [useRef(new WeakMap<TreeNode, CSSProperties>()), useRef(node.hints)];
+  if (hints.current !== node.hints) {
+    hints.current = node.hints;
+    places.current = new WeakMap();
+  }
+  const place = (n: TreeNode): CSSProperties | undefined => {
     const cell = plain(n.hints.cell);
-    if (!Array.isArray(cell)) return {};
+    if (!Array.isArray(cell)) return undefined;
+    const had = places.current.get(n);
+    if (had !== undefined) return had;
     const [r = 0, c = 0, rows = 1, cols = 1] = cell.map(Number);
     const wide = Array.from({ length: cols }, (_, i) => c + i).some(star);
-    return {
+    const made: CSSProperties = {
       gridArea: `${r + 1} / ${c + 1} / span ${rows} / span ${cols}`,
       // Read only where the grid is taken apart, on a phone (gooey.css).
       flex: wide ? "1 1 100%" : "0 1 auto",
     };
+    places.current.set(n, made);
+    return made;
   };
   return (
     <div {...base(d, node, "gooey-grid")} data-wide={stars > 1 || cells > PHONE_CELLS ? "" : undefined}

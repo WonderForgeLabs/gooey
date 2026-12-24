@@ -31,9 +31,10 @@ export interface Transport {
   /**
    * Starts the view. onTree gets the first snapshot, and then every later
    * snapshot or diff in revision order; a diff always starts at the
-   * revision delivered last.
+   * revision delivered last. onTree returns false for a diff that does not
+   * fit the tree, and then gets a snapshot next.
    */
-  open(hello: Hello, onTree: (tree: Tree) => void, onNotice?: (notice: Notice) => void): void;
+  open(hello: Hello, onTree: (tree: Tree) => boolean, onNotice?: (notice: Notice) => void): void;
   /** Sends one act. Its effect arrives through onTree. */
   act(act: Act): void;
   /** Ends the view. */

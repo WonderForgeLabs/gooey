@@ -10,9 +10,11 @@ export class FakeTransport implements Transport {
   hello: Hello | undefined;
   opens = 0;
   closed = false;
-  onTree: (tree: Tree) => void = () => {};
+  onTree: (tree: Tree) => boolean = () => true;
+  /** What onTree said to each tree. */
+  readonly fits: boolean[] = [];
   onNotice: (notice: Notice) => void = () => {};
-  open(hello: Hello, onTree: (tree: Tree) => void, onNotice: (notice: Notice) => void = () => {}): void {
+  open(hello: Hello, onTree: (tree: Tree) => boolean, onNotice: (notice: Notice) => void = () => {}): void {
     this.opens++;
     this.closed = false;
     this.hello = hello;
@@ -51,7 +53,7 @@ export async function draw(first: Snapshot, props: Omit<GooeyProps, "transport">
   const root = createRoot(body);
   await act(async () => root.render(<Gooey transport={transport} {...props} />));
   const tree = async (...trees: Tree[]): Promise<void> => {
-    for (const t of trees) await act(async () => transport.onTree(t));
+    for (const t of trees) await act(async () => void transport.fits.push(transport.onTree(t)));
   };
   await tree(first);
   return {
