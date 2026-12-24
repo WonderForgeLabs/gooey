@@ -1,0 +1,130 @@
+? Verifying lockfile against supply-chain policies (44 entries)...
+Downloading @typescript/typescript-linux-x64@7.1.2: 0.00 B/11.18 MB
+✓ Lockfile passes supply-chain policies (44 entries in 436ms)
+Lockfile is up to date, resolution step is skipped
+Packages are hard linked from the content-addressable store to the virtual store.
+  Content-addressable store is at: /home/runner/.local/share/pnpm/store/v11
+  Virtual store is at:             node_modules/.pnpm
+Packages: +24
+++++++++++++++++++++++++
+Progress: resolved 24, reused 0, downloaded 24, added 24, done
+
+devDependencies:
++ @types/node 24.19.5
++ linkedom 0.18.15
++ typescript 7.1.2
+
+Done in 1.1s using pnpm v12.6.0
+$ ./build.sh && tsc -p tsconfig.test.json && node --test "dist/test/test/*.test.js"
+✔ the screen in hello.tree.json is drawn row by row (11.99083ms)
+✔ a span is at its cell, in its style (1.348395ms)
+✔ bold text in no color of its own is brighter, its reverse too (0.795314ms)
+✔ a wide glyph keeps its cells and a block fills its own (1.070255ms)
+✔ only a changed row is drawn again (0.768424ms)
+✔ a picture is over its cells, and only from the message (1.120667ms)
+✔ the parts are there for a screen reader (1.497771ms)
+✖ in the desktop look each control lies over its own cells (9.386417ms)
+✖ in the desktop look a part that is not what its cells say stays cells (6.388712ms)
+✔ in the desktop look words keep their columns (1.778997ms)
+✔ the desktop look keeps what did not change, and can be left (2.618794ms)
+✔ the mouse is reported at its cell (1.228536ms)
+✔ the wheel is one event for each step (0.764625ms)
+✔ the app is asked to be as large as the window, once for each size (0.39069ms)
+✔ ctrl+c reaches the app and the browser, and copies the app's selection (1.280708ms)
+✔ text selected in the page is the browser's to copy (0.344134ms)
+✔ loading shows before the first message (0.428536ms)
+✔ typing posts keys.text (0.511462ms)
+✔ tab posts keys.gestures and the browser does not act (0.408202ms)
+✔ a bare modifier posts nothing (0.247056ms)
+✔ the picker posts pick with always (1.093002ms)
+✔ cancel posts cancel (0.521632ms)
+✔ in the picker keys are not sent to the app (0.319554ms)
+✔ AltGr sends the character as text (0.23388ms)
+✔ Option on macOS sends the produced character as text (0.09471ms)
+✔ alt with an ASCII letter or digit stays a gesture; shift keeps the case (0.118602ms)
+✔ insert and function keys are left to the browser (0.053457ms)
+✔ a held key in the picker acts once (0.456111ms)
+✔ an engine named constructor does not throw (0.397539ms)
+✔ ctrl+alt with an ASCII letter is a gesture; AltGraph state makes text (0.150144ms)
+✔ loading shows before the first picker too (0.411887ms)
+✔ error shows the message as text (0.427141ms)
+✔ error replaces the picker (0.384969ms)
+✔ no input after error (0.504746ms)
+✔ no pick or cancel after error (0.378418ms)
+✔ a paste posts one paste event and no keys (0.329879ms)
+✔ beforepaste is cancelled in the app, so WebKit enables Paste (0.308178ms)
+✔ beforepaste is left alone in the picker and after an error (0.424559ms)
+✔ ctrl+shift+v is left to the browser too (0.229058ms)
+✔ ctrl+v is left to the browser so the paste event fires (0.16958ms)
+✔ the page never posts close (0.411308ms)
+✔ the meta policy pins the inlined script (0.945083ms)
+✔ the inlined script is a classic script that defines window.gooey as it runs (3.075322ms)
+✔ the error view has a heading, the message as preformatted text and a way out (0.548888ms)
+✔ the error view without a known file says something went wrong (0.334517ms)
+✔ the error view names the file a tree's title gives (0.637446ms)
+✔ build.sh refuses a script with a carriage return or an HTML comment opener (37.265786ms)
+ℹ tests 47
+ℹ suites 0
+ℹ pass 45
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 295.850878
+
+✖ failing tests:
+
+test at dist/test/test/page.test.js:149:1
+✖ in the desktop look each control lies over its own cells (9.386417ms)
+  AssertionError [ERR_ASSERTION]:  
+  + actual - expected
+  
+  + 'var(--term-ink)'
+  - 'transparent'
+  
+      at TestContext.<anonymous> (file:///home/runner/work/gooey/gooey/hosts/web/dist/test/test/page.test.js:181:16)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 'var(--term-ink)',
+    expected: 'transparent',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at dist/test/test/page.test.js:183:1
+✖ in the desktop look a part that is not what its cells say stays cells (6.388712ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  + actual - expected
+  
+    [
+      '[ Stop',
+      ']',
+      '[ Go ]',
+      '[ ] rush',
+  +   'men',
+  +   'u',
+  -   'menu',
+      'a menu'
+    ]
+  
+      at TestContext.<anonymous> (file:///home/runner/work/gooey/gooey/hosts/web/dist/test/test/page.test.js:191:12)
+      at Test.runInAsyncScope (node:async_hooks:227:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: [ '[ Stop', ']', '[ Go ]', '[ ] rush', 'men', 'u', 'a menu' ],
+    expected: [ '[ Stop', ']', '[ Go ]', '[ ] rush', 'menu', 'a menu' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+[ELIFECYCLE] Test failed. See above for more details.
