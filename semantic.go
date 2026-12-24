@@ -35,6 +35,12 @@ const (
 	StyleFault   = "fault"
 )
 
+// StyleTokens returns every style token. The slice is a new copy on each
+// call.
+func StyleTokens() []string {
+	return []string{StyleAccent, StyleMuted, StyleSuccess, StyleWarn, StyleFault}
+}
+
 // States are the flags a client shows or announces. Invalid is the
 // validation message; empty means valid.
 type States struct {

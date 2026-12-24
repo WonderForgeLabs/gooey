@@ -153,7 +153,7 @@ func TestAStyleTokenNeedsNoRegistration(t *testing.T) {
 		}
 		return root.(*components.Text).Style.Get()
 	}
-	for _, name := range []string{gooey.StyleAccent, gooey.StyleMuted, gooey.StyleSuccess, gooey.StyleWarn, gooey.StyleFault} {
+	for _, name := range gooey.StyleTokens() {
 		if want, ok := components.TokenStyle(name); !ok || look(&Context{}, name) != want {
 			t.Errorf("%s looks like %+v, want %+v", name, look(&Context{}, name), want)
 		}
@@ -193,6 +193,35 @@ func TestAStyleBoundToAStringFollowsItsName(t *testing.T) {
 		}
 		if at() != tc.want {
 			t.Errorf("%q paints %+v, want %+v", tc.name, at(), tc.want)
+		}
+	}
+}
+
+// A gauge whose bound state is empty has no style, and keeps the colors of
+// its thresholds.
+func TestAGaugeWithNoStateKeepsItsThresholds(t *testing.T) {
+	name := prop.NewSource("")
+	paint := func(attr string) func() render.Style {
+		root, err := Build([]byte(`<Gooey><Gauge Value="{{.V}}"`+attr+`/></Gooey>`),
+			&Context{Values: map[string]any{"V": prop.NewSource(90), "State": name}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := gooey.NewComposer(root, 20, 1)
+		return func() render.Style { f, _ := c.Frame(); return f.Cells.At(0, 0).Style }
+	}
+	own, bound := paint("")(), paint(` Style="{{.State}}"`)
+	if own.Fg == (render.Color{}) {
+		t.Fatal("a plain gauge has no color")
+	}
+	good, _ := components.TokenStyle(gooey.StyleSuccess)
+	for _, tc := range []struct {
+		state string
+		want  render.Style
+	}{{"", own}, {"success", good}, {"nobody named this", own}} {
+		name.Set(tc.state)
+		if got := bound(); got != tc.want {
+			t.Errorf("%q paints %+v, want %+v", tc.state, got, tc.want)
 		}
 	}
 }

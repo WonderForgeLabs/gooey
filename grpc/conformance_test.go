@@ -875,7 +875,7 @@ func TestConformanceCasesCoverTheRoleSet(t *testing.T) {
 			missing = append(missing, string(r))
 		}
 	}
-	for _, s := range serve.StyleTokens() {
+	for _, s := range gooey.StyleTokens() {
 		if !styles[s] {
 			missing = append(missing, "style "+s)
 		}

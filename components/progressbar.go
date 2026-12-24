@@ -130,9 +130,7 @@ func (p *ProgressBar) renderValue(f *gooey.Frame, x, y, w int) {
 	if p.Thresholds {
 		st = thresholdStyle(v)
 	}
-	if p.Style != nil {
-		st = p.Style.Get()
-	}
+	st = styleOr(p.Style, st)
 	// The whole remainder is track, less the reserved readout; the empty
 	// half is dimmed, so a Progress track reads as work not yet done
 	// rather than as a second color of progress.
@@ -146,10 +144,7 @@ func (p *ProgressBar) renderBusy(f *gooey.Frame, x, y, w int) {
 	if w <= 0 {
 		return
 	}
-	st := styleGood
-	if p.Style != nil {
-		st = p.Style.Get()
-	}
+	st := styleOr(p.Style, styleGood)
 	band := max(1, w/4)
 	pos := p.phaseProp().Get() % w
 	lit := make([]bool, w)

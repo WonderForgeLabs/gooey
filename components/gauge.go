@@ -15,7 +15,7 @@ type Gauge struct {
 	gooey.Base
 	Value *prop.Property[int] // 0-100; clamped on read
 	Label *prop.Property[string]
-	Style *prop.Property[render.Style] // nil: color by threshold
+	Style *prop.Property[render.Style] // nil, or no style: color by threshold
 	Width int                          // preferred width in cells; 0 = 34
 }
 
@@ -26,10 +26,7 @@ func (g *Gauge) Measure(avail gooey.Size) gooey.Size { return meterSize(g.Width,
 func (g *Gauge) Render(f *gooey.Frame) {
 	b := g.Bounds()
 	v := g.value()
-	st := thresholdStyle(v)
-	if g.Style != nil {
-		st = g.Style.Get()
-	}
+	st := styleOr(g.Style, thresholdStyle(v))
 	label := getStr(g.Label)
 	// Nothing to paint into: a Visible component inside a Collapsed
 	// ancestor is arranged to nothing, and writing a row at b.Y

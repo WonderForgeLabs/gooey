@@ -163,7 +163,7 @@ func styleToken(c gooey.Component, s gooey.Semantics) string {
 	if l := gooey.LayoutOf(c); name == "" && l != nil {
 		name = l.StyleName()
 	}
-	if !slices.Contains(StyleTokens(), name) {
+	if !slices.Contains(gooey.StyleTokens(), name) {
 		return ""
 	}
 	return name

@@ -46,6 +46,16 @@ func TokenStyle(name string) (render.Style, bool) {
 	return render.Style{}, false
 }
 
+// styleOr is the style p holds, or own when p is nil or holds the zero
+// Style. The zero Style is no style, so a meter whose style is bound keeps
+// its own colors while there is none.
+func styleOr(p *prop.Property[render.Style], own render.Style) render.Style {
+	if s := getSty(p); s != (render.Style{}) {
+		return s
+	}
+	return own
+}
+
 // thresholdStyle is the good/warn/crit ramp shared by Gauge and
 // Sparkline, so a value means the same color in both.
 func thresholdStyle(v int) render.Style {

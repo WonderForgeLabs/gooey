@@ -210,7 +210,7 @@ func TestRoleSetV1HasEveryRoleButNone(t *testing.T) {
 	if RoleSetVersion != 2 {
 		t.Fatalf("RoleSetVersion = %d, want 2", RoleSetVersion)
 	}
-	for _, name := range StyleTokens() {
+	for _, name := range gooey.StyleTokens() {
 		if _, ok := components.TokenStyle(name); !ok {
 			t.Errorf("the style token %s has no look in a terminal", name)
 		}
