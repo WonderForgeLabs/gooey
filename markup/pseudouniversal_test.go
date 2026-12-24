@@ -3,6 +3,7 @@ package markup
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -2847,13 +2848,15 @@ func TestAShadowingHostDefStillRefusesNameWhereItsReaderTakesOver(t *testing.T) 
 	}
 }
 
-// TestTheDesignerOffersNoLayoutRowWhereTheLoaderHonoursOne pins the gap
+// TestTheDesignerOffersNoUniversalRowWhereTheLoaderHonoursOne pins the gap
 // Grant.AttrsFor's comment states for a host def that is Pseudo and has a
-// real Build: the loader applies every layout attribute to what Build
+// real Build: the loader applies every universal attribute to what Build
 // returns, and the grid offers none of them (#551). The Name test below is
 // the same gap for the identity row.
-func TestTheDesignerOffersNoLayoutRowWhereTheLoaderHonoursOne(t *testing.T) {
-	layoutOf := func(attr string) string {
+func TestTheDesignerOffersNoUniversalRowWhereTheLoaderHonoursOne(t *testing.T) {
+	// applied is what the attribute can change on the built component: its
+	// Layout, and what is attached to it.
+	applied := func(attr string) string {
 		t.Helper()
 		ctx := hostDeckCtx()
 		if _, err := Build([]byte(`<Gooey><Deck><Panel Label="a" Name="p"`+attr+
@@ -2862,7 +2865,9 @@ func TestTheDesignerOffersNoLayoutRowWhereTheLoaderHonoursOne(t *testing.T) {
 				"Build, which closes this gap from the other side — correct "+
 				"Grant.AttrsFor's comment with it: %v", attr, err)
 		}
-		return fmt.Sprintf("%+v", *gooey.LayoutOf(ctx.Named["p"]))
+		p := ctx.Named["p"]
+		return fmt.Sprintf("%+v, %d attached", *gooey.LayoutOf(p),
+			len(p.(gooey.Attacher).Attachments()))
 	}
 	ctx := hostDeckCtx()
 	deck, _ := ctx.spec("Deck")
@@ -2873,21 +2878,25 @@ func TestTheDesignerOffersNoLayoutRowWhereTheLoaderHonoursOne(t *testing.T) {
 	}
 	if !offered["Label"] {
 		t.Fatal("the grid does not offer <Panel>'s own Label, so its silence " +
-			"about the layout rows says nothing")
+			"about the universal rows says nothing")
 	}
 
-	plain, checked := layoutOf(""), 0
+	plain, checked := applied(""), 0
 	for _, a := range universalAttrs {
-		if a.Category != CategoryLayout {
-			continue
+		if a.Name == "Name" {
+			continue // the test below
 		}
 		checked++
-		value := "2"
-		if a.Kind == KindEnum {
-			value = a.Enum[0]
+		// Not the default, which would change nothing.
+		value := ""
+		for _, v := range append(slices.Clone(a.Enum), "2", "3") {
+			if v != a.Default {
+				value = v
+				break
+			}
 		}
-		if layoutOf(fmt.Sprintf(" %s=%q", a.Name, value)) == plain {
-			t.Errorf("<Panel %s=%q> loads and changes nothing in the Layout, so "+
+		if applied(fmt.Sprintf(" %s=%q", a.Name, value)) == plain {
+			t.Errorf("<Panel %s=%q> loads and changes nothing, so "+
 				"the loader drops it in silence", a.Name, value)
 		}
 		if offered[a.Name] {
@@ -2897,7 +2906,7 @@ func TestTheDesignerOffersNoLayoutRowWhereTheLoaderHonoursOne(t *testing.T) {
 		}
 	}
 	if checked == 0 {
-		t.Fatal("no universal attribute is in CategoryLayout, so nothing was checked")
+		t.Fatal("universalAttrs holds only Name, so nothing was checked")
 	}
 }
 

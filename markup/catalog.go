@@ -644,12 +644,14 @@ func (g Grant) AttachedAttrs() []AttrSpec {
 // in round 10 of it.
 //
 // ROUND 11 REOPENED IT FOR A HOST DEF THAT IS PSEUDO AND BUILDS (#551).
-// Context.vocabulary admits the layout attributes there, because it knows
-// that the element is being built; TakesLayout keeps its !Pseudo conjunct,
+// Context.vocabulary admits every universal attribute and the parent's
+// attached properties there, because it knows that the element is being
+// built; TakesLayout keeps its !Pseudo conjunct,
 // because the spec alone cannot tell this def from defMenu. Measured on
-// hostDeckCtx's <Panel>: Margin loads and is honoured, and this offers
-// [Label]. It is the Name gap below, for the layout rows, and it is pinned
-// by TestTheDesignerOffersNoLayoutRowWhereTheLoaderHonoursOne.
+// hostDeckCtx's <Panel>: Margin and Tooltip load and are honoured, and
+// this offers [Label]. It is the Name gap below, for the other universal
+// rows, and it is pinned by
+// TestTheDesignerOffersNoUniversalRowWhereTheLoaderHonoursOne.
 //
 // AND THE PARENT IS THE OTHER THING THIS CANNOT SEE, which is a second
 // unguarded direction rather than a restatement of the first. Whether
