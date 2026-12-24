@@ -483,7 +483,7 @@ func TestTheScrollWindowIsWalkedNotResummed(t *testing.T) {
 // clusterseam.Segmented seam, and a bounded walk hands it the same number at
 // 1,000 runes and at 200,000. Measured with Render's bound removed
 // (spanForCols replaced by len(runes)): 100,851 runes against 1,351.
-// The cost is scope: clusterseam.Segmented' doc names the walks it cannot see.
+// The cost is scope: clusterseam.Segmented's doc names the walks it cannot see.
 //
 // THE ROW FIRST, because two equal counts over a field that paints too
 // little prove nothing — the exact hazard spanForCols introduces, since a
@@ -2155,7 +2155,7 @@ func TestWordMotionAndDoubleClickLandOnClusterBoundaries(t *testing.T) {
 // seam, and no runner can move a count. The cost is scope: the seam sees
 // only walks through render.EachClusterFrom, so an O(n) walk that does not
 // segment (a per-rune width sum, the regional-indicator runStart scan)
-// passes this test. clusterseam.Segmented' doc names what it cannot see.
+// passes this test. clusterseam.Segmented's doc names what it cannot see.
 //
 // TWO CARETS, BECAUSE THE TWO BOUNDS GUARD OPPOSITE DIRECTIONS. With
 // the caret at the END the window is already at the tail, and with the

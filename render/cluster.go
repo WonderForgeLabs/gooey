@@ -159,11 +159,13 @@ func ClusterStart(runes []rune, i int) (start int, known bool) {
 			}
 			return true
 		})
-		// found is NOT redundant with at > origin. A span that is one
-		// fragment reports nothing, and at is then still i, which is right of
-		// the origin: without the flag the loop never retries.
-		// The other way round it is: EachClusterFrom drops the cluster at the
-		// origin, so found implies at > origin.
+		// found is needed: a span that is one fragment reports nothing, and at
+		// is then still i, which is right of the origin. Without found, the
+		// loop never retries.
+		//
+		// at > origin is a guard. found implies it today: the dropped first
+		// cluster starts at the origin, or one rune before it in a run of
+		// flags, and reaches past the origin.
 		if (found && at > origin) || origin == 0 {
 			return at, true
 		}
