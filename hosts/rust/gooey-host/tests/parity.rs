@@ -340,7 +340,14 @@ fn the_sample_pages_render_through_wasm() {
         return;
     };
     let golden = |page: &str| read_repo(&format!("hosts/packs/testdata/samples/{page}.txt"));
-    for page in ["budget", "diner", "trip", "secret"] {
+    let mut pages = Vec::new();
+    for entry in std::fs::read_dir(repo("hosts/packs/testdata/samples")).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        pages.push(name.strip_suffix(".txt").expect("a screen").to_owned());
+    }
+    pages.retain(|p| p != "download"); // below, from a server
+    assert!(!pages.is_empty(), "no sample screens");
+    for page in &pages {
         let file = format!("{page}.gooey");
         let run = play(&wasm, &built, &["--snapshot", "100x24"], &file);
         assert_eq!(run.code, 0, "{page}: stderr: {}", run.stderr);

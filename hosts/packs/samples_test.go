@@ -42,7 +42,8 @@ func TestTheModuleSamplesRender(t *testing.T) {
 	if err != nil || len(pages) == 0 {
 		t.Fatalf("no module samples: %v", err)
 	}
-	placeholder := regexp.MustCompile(`Digest="@([a-z]+)@"`)
+	placeholder := regexp.MustCompile(`Digest="@[a-z]+@"`)
+	entry := regexp.MustCompile(`<Package Id="([^"]+)"[^>]*Digest="@([a-z]+)@"`)
 	const stamped = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 	for _, page := range pages {
 		t.Run(filepath.Base(page), func(t *testing.T) {
@@ -50,14 +51,17 @@ func TestTheModuleSamplesRender(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			names := placeholder.FindAllStringSubmatch(string(src), -1)
+			names := map[string]string{} // the pack each Id's placeholder names
+			for _, m := range entry.FindAllStringSubmatch(string(src), -1) {
+				names[m[1]] = m[2]
+			}
 			src = placeholder.ReplaceAll(src, []byte(`Digest="`+stamped+`"`))
 			pkgs, err := markup.Packages(src)
 			if err != nil {
 				t.Fatal(err)
 			}
 			loaded := map[string]markup.PackageDecl{}
-			for i, d := range pkgs {
+			for _, d := range pkgs {
 				loaded[d.ID] = d
 				name := strings.TrimPrefix(d.ID, "gooey.dev/packs/")
 				want := name + ".wasm" // beside the page, so it opens with no server
@@ -67,8 +71,8 @@ func TestTheModuleSamplesRender(t *testing.T) {
 				if d.Source != want {
 					t.Errorf("%s comes from %s, want %s", d.ID, d.Source, want)
 				}
-				if d.Digest == stamped && names[i][1] != name {
-					t.Errorf("%s has the digest of %s", d.ID, names[i][1])
+				if d.Digest == stamped && names[d.ID] != name {
+					t.Errorf("%s has the digest of %q", d.ID, names[d.ID])
 				}
 			}
 			decls, err := markup.Declarations(src)
