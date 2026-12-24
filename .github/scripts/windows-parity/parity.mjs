@@ -479,6 +479,10 @@ const samples = join(import.meta.dirname, "../../../hosts/player/samples");
 const found = readdirSync(samples, { recursive: true }).filter((f) => f.endsWith(".gooey")).map((f) => basename(f, ".gooey"));
 const unplanned = found.filter((n) => !PLANS[n] && !UNOPENED[n]);
 check("every sample page has a plan", found.length > 0 && !unplanned.length, `      ${found.length} pages, no plan: ${unplanned.join(" ")}`);
+// run.ps1 copies them into one folder, where one of two with the same name
+// would replace the other.
+const twice = found.filter((n, i) => found.indexOf(n) !== i);
+check("no two sample pages share a name", !twice.length, `      two pages: ${twice.join(" ")}`);
 for (const [name, plan] of Object.entries(PLANS)) {
   await page(name, plan);
   if (!opened) { say("no window can be read: the rest is not run"); process.exit(1); }
