@@ -1,0 +1,100 @@
+node v24.24.0, D:\a\_temp\gooey\gooey.exe, switching between the looks
+PASS  signup: opens: the window shows what the console shows
+PASS  signup: the window has the switch
+PASS  signup: opens, then the switch to native controls: nothing is lost
+      drawn: 3 frame, 22 t, 7 field, 1 choice, 3 opt, 1 pill, 1 box
+PASS  signup: click "name": the window shows what the console shows
+PASS  signup: click "name", then F9 to cells: nothing is lost
+PASS  signup: type "Ada": the window shows what the console shows
+PASS  signup: type "Ada", then the switch to native controls: nothing is lost
+      drawn: 3 frame, 22 t, 7 field, 1 choice, 3 opt, 1 pill, 1 box
+PASS  signup: keys tab: the window shows what the console shows
+PASS  signup: keys tab, then F9 to cells: nothing is lost
+PASS  signup: type "ada@example": the window shows what the console shows
+PASS  signup: type "ada@example", then the switch to native controls: nothing is lost
+      drawn: 3 frame, 22 t, 7 field, 1 choice, 3 opt, 1 pill, 1 box
+PASS  signup: keys tab: the window shows what the console shows
+PASS  signup: keys tab, then F9 to cells: nothing is lost
+PASS  signup: keys tab tab tab: the window shows what the console shows
+PASS  signup: keys tab tab tab, then the switch to native controls: nothing is lost
+      drawn: 3 frame, 22 t, 7 field, 1 choice, 3 opt, 1 pill, 1 box
+PASS  signup: type "ada": the window shows what the console shows
+PASS  signup: type "ada", then F9 to cells: nothing is lost
+PASS  signup: keys tab: the window shows what the console shows
+PASS  signup: keys tab, then the switch to native controls: nothing is lost
+      drawn: 3 frame, 21 t, 7 field, 1 choice, 3 opt, 1 pill, 1 box
+PASS  signup: type "ad": the window shows what the console shows
+PASS  signup: type "ad", then F9 to cells: nothing is lost
+PASS  signup: type "a": the window shows what the console shows
+PASS  signup: type "a", then the switch to native controls: nothing is lost
+      drawn: 3 frame, 20 t, 7 field, 1 choice, 3 opt, 1 pill, 1 box
+PASS  signup: click "I read the house rules": the window shows what the console shows
+PASS  signup: click "I read the house rules", then F9 to cells: nothing is lost
+PASS  signup: click "Studio": the window shows what the console shows
+PASS  signup: click "Studio", then the switch to native controls: nothing is lost
+      drawn: 3 frame, 20 t, 7 field, 1 choice, 3 opt, 1 pill, 1 box
+PASS  signup: ctrl+c ends it in the console
+PASS  signup: ctrl+c ends it in the window
+      signup: 16 s
+PASS  diner: opens: the window shows what the console shows
+PASS  diner: the window has the switch
+PASS  diner: opens, then the switch to native controls: nothing is lost
+      drawn: 2 frame, 28 t, 4 field, 4 box
+PASS  diner: click "milkshake": the window shows what the console shows
+      drawn: 2 frame, 30 t, 4 field, 4 box
+PASS  diner: click "milkshake", then F9 to cells: nothing is lost
+PASS  diner: ctrl+c ends it in the console
+PASS  diner: ctrl+c ends it in the window
+      diner: 7 s
+PASS  trip: opens: the window shows what the console shows
+PASS  trip: the window has the switch
+PASS  trip: opens, then the switch to native controls: nothing is lost
+      drawn: 2 frame, 19 t, 6 field
+PASS  trip: ctrl+c ends it in the console
+PASS  trip: ctrl+c ends it in the window
+      trip: 9 s
+PASS  secret: opens: the window shows what the console shows
+PASS  secret: the window has the switch
+PASS  secret: opens, then the switch to native controls: nothing is lost
+      drawn: 2 field, 3 frame, 9 t
+PASS  secret: ctrl+c ends it in the console
+PASS  secret: ctrl+c ends it in the window
+      secret: 4 s
+PASS  hello: opens: the window shows what the console shows
+PASS  hello: the window has the switch
+PASS  hello: opens, then the switch to native controls: nothing is lost
+      drawn: 1 field, 1 box, 1 choice, 3 opt, 1 face, 5 t
+PASS  hello: click "rush": the window shows what the console shows
+PASS  hello: click "rush", then F9 to cells: nothing is lost
+PASS  hello: click "Large": the window shows what the console shows
+PASS  hello: click "Large", then the switch to native controls: nothing is lost
+      drawn: 1 field, 1 box, 1 choice, 3 opt, 1 face, 5 t
+PASS  hello: click "read notes.txt": the window shows what the console shows
+PASS  hello: click "read notes.txt", then F9 to cells: nothing is lost
+PASS  hello: click "name: w": the window shows what the console shows
+PASS  hello: click "name: w", then the switch to native controls: nothing is lost
+      drawn: 1 field, 1 box, 1 choice, 3 opt, 1 face, 5 t
+PASS  hello: keys end: the window shows what the console shows
+PASS  hello: keys end, then F9 to cells: nothing is lost
+PASS  hello: type "!": the window shows what the console shows
+PASS  hello: type "!", then the switch to native controls: nothing is lost
+      drawn: 1 field, 1 box, 1 choice, 3 opt, 1 face, 5 t
+PASS  hello: ctrl+c ends it in the console
+PASS  hello: ctrl+c ends it in the window
+      hello: 5 s
+PASS  sandbox: opens: the window shows what the console shows
+PASS  sandbox: the window has the switch
+PASS  sandbox: opens, then the switch to native controls: nothing is lost
+      drawn: 1 field, 11 t
+PASS  sandbox: click "text: still": the window shows what the console shows
+PASS  sandbox: click "text: still", then F9 to cells: nothing is lost
+PASS  sandbox: keys end: the window shows what the console shows
+PASS  sandbox: keys end, then the switch to native controls: nothing is lost
+      drawn: 1 field, 11 t
+PASS  sandbox: type "!": the window shows what the console shows
+      drawn: 1 field, 11 t
+PASS  sandbox: type "!", then F9 to cells: nothing is lost
+PASS  sandbox: ctrl+c ends it in the console
+PASS  sandbox: ctrl+c ends it in the window
+      sandbox: 9 s
+every check passed (74)
