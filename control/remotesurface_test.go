@@ -20,10 +20,11 @@ var helpers = []string{"Bind", "Grant", "VisibleDamage"}
 // TestTheArchitectureDocListsEveryRemoteMethod holds docs/architecture.md to
 // its claim that the methods it names are the whole remote surface.
 //
-// What makes a method remote is that it RETURNS AN ERROR: a call from outside
-// runs on the UI goroutine through do, and that can fail. A new method that
-// returns none is reported as well, unless helpers names it, so neither kind
-// can be added in silence.
+// What makes a method remote is that it RETURNS AN ERROR: the app may have no
+// live composition yet, the name may be unknown, or the session's Grant may not
+// reach it, and a client has to be told which. A new method that returns none
+// is reported as well, unless helpers names it, so neither kind can be added in
+// silence.
 func TestTheArchitectureDocListsEveryRemoteMethod(t *testing.T) {
 	methods := map[string]bool{}
 	files, err := filepath.Glob("*.go")

@@ -1817,10 +1817,10 @@ markup operations (`SwapMarkup`, `PatchMarkup`, `Validate`, `Styles`,
 gRPC into status codes, MCP into tool errors.
 
 `control.TestTheArchitectureDocListsEveryRemoteMethod` checks that list
-against the code. A method that returns an error is remote, because it
-runs on the UI goroutine for a caller outside and can fail there. The
-exported methods that return none (`Grant`, `Bind`, `VisibleDamage`) are
-helpers for the transports and the runtime.
+against the code. A method that returns an error is remote, because the
+service can refuse a client's call and has to say why. The exported
+methods that return none (`Grant`, `Bind`, `VisibleDamage`) are helpers
+for the transports and the runtime.
 
 The snapshot serializes the tree without reflection, from the same
 interfaces the Composer and the FocusManager already walk —
