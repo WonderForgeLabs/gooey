@@ -7,8 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -118,10 +120,29 @@ type ServeServer struct {
 // have read the host's store just before the host changed it.
 type serveOpening struct {
 	surfaceID string
-	// set is what the calls set, the later value of a name winning, so it
-	// is no larger than the surface's values however long resolve takes.
-	// Guarded by the server's mu.
-	set map[string]any
+	// sets holds the calls in order, each with its names and types. A
+	// session takes or refuses a call by those alone, so a call replaces
+	// an earlier one that has the same: only the kinds of call a host
+	// makes take room here, however long resolve takes. Guarded by the
+	// server's mu.
+	sets []openSet
+}
+
+type openSet struct {
+	kind   string
+	values map[string]any
+}
+
+// keep adds a call of SetValues. It does not merge two that differ in kind,
+// because one of them may be refused, and is then refused whole.
+func (o *serveOpening) keep(values map[string]any) {
+	var b strings.Builder
+	for _, k := range slices.Sorted(maps.Keys(values)) {
+		fmt.Fprintf(&b, "%q %T\n", k, values[k])
+	}
+	kind := b.String()
+	o.sets = slices.DeleteFunc(o.sets, func(c openSet) bool { return c.kind == kind })
+	o.sets = append(o.sets, openSet{kind, cloneValues(values)})
 }
 
 // NewServeServer returns the gooey.serve.v1 server.
@@ -322,16 +343,11 @@ func (s *ServeServer) Open(ctx context.Context, req *servev1.OpenRequest) (*serv
 	// Held from before the session is live until it holds what the host set
 	// meanwhile, so that a later SetValues comes after those.
 	e.histMu.Lock()
-	dropped, set, err := s.add(id, e, o)
-	if len(set) == 0 {
-		// Nothing was set meanwhile.
-	} else if _, serr := sess.SetValues(set); serr != nil {
-		// The host set something this surface does not take. As in a live
-		// session, that is no fault of the client's: the session keeps what
-		// resolve gave for it, and takes the rest.
-		for k, v := range set {
-			sess.SetValues(map[string]any{k: v})
-		}
+	dropped, sets, err := s.add(id, e, o)
+	for _, c := range sets {
+		// A refused call is no fault of the client's. It changes nothing,
+		// as in a session that is live.
+		sess.SetValues(c.values)
 	}
 	tree, rev := sess.Snapshot()
 	e.histMu.Unlock()
@@ -482,9 +498,9 @@ func (s *ServeServer) surfaceLen(surfaceID string) int {
 // held. A surface at its own limit drops its least recently used
 // session; no other surface loses one.
 //
-// o is e's opening, which ends here: add returns the values set since it
-// began, and from now on SetValues finds e itself.
-func (s *ServeServer) add(id string, e *serveEntry, o *serveOpening) ([]*serveEntry, map[string]any, error) {
+// o is e's opening, which ends here: add returns the calls of SetValues since
+// it began, and from now on SetValues finds e itself.
+func (s *ServeServer) add(id string, e *serveEntry, o *serveOpening) ([]*serveEntry, []openSet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
@@ -512,11 +528,11 @@ func (s *ServeServer) add(id string, e *serveEntry, o *serveOpening) ([]*serveEn
 	e.surfElem = sl.PushFront(e)
 	s.live[id] = e
 	delete(s.opening, o)
-	return dropped, o.set, nil
+	return dropped, o.sets, nil
 }
 
 func (s *ServeServer) beginOpen(surfaceID string) *serveOpening {
-	o := &serveOpening{surfaceID: surfaceID, set: map[string]any{}}
+	o := &serveOpening{surfaceID: surfaceID}
 	s.mu.Lock()
 	s.opening[o] = struct{}{}
 	s.mu.Unlock()
@@ -541,8 +557,8 @@ func (s *ServeServer) endOpen(o *serveOpening) {
 //
 // The error joins those of the sessions that refused the values, for a name
 // or a type the surface was not opened with. Such a session keeps what it
-// had, and the others are set all the same. A session that is opening takes
-// what it can and has no way to report the rest.
+// had, and the others are set all the same. A session that is opening does
+// the same, but has no way to report it.
 //
 // Calls run one at a time, in one order for every session. It does not call
 // WithOnChange's hook, because the host knows what it set, and it does not
@@ -555,7 +571,7 @@ func (s *ServeServer) SetValues(surfaceID string, values map[string]any) error {
 	s.mu.Lock()
 	for o := range s.opening {
 		if o.surfaceID == surfaceID {
-			maps.Copy(o.set, cloneValues(values))
+			o.keep(values)
 		}
 	}
 	if sl := s.bySurface[surfaceID]; sl != nil {

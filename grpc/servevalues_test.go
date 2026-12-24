@@ -150,7 +150,13 @@ func TestServeServerSetValuesDuringAnOpenIsNotLost(t *testing.T) {
 func TestServeServerARefusedValueDuringAnOpenIsDropped(t *testing.T) {
 	var h *serveHarness
 	h = newServeHarness(t, func(_ context.Context, id string) (serve.Surface, serve.Config, error) {
-		for _, vals := range []map[string]any{{"Tag": "new"}, {"Who": 7}, {"Nope": "x"}} {
+		for _, vals := range []map[string]any{
+			{"Tag": "new"},
+			{"Who": "ann"},
+			{"Tag": 7},
+			{"Who": 7},
+			{"Tag": "half", "Nope": "x"},
+		} {
 			if err := h.srv.SetValues(id, vals); err != nil {
 				t.Error(err)
 			}
@@ -161,8 +167,29 @@ func TestServeServerARefusedValueDuringAnOpenIsDropped(t *testing.T) {
 	if got := tagText(o.snap.Node); got != "new" {
 		t.Errorf("the new session shows %q", got)
 	}
-	if got := fieldNode(o.snap.Node).GetValue().GetStringValue(); got != "" {
-		t.Errorf("the refused value is set: %q", got)
+	if got := fieldNode(o.snap.Node).GetValue().GetStringValue(); got != "ann" {
+		t.Errorf("the field holds %q", got)
+	}
+}
+
+// However many calls come while a surface resolves, only the last of each
+// kind is kept, in the order of the calls.
+func TestServeOpeningKeepsTheLastCallOfEachKind(t *testing.T) {
+	var o serveOpening
+	for i := range 1000 {
+		o.keep(map[string]any{"Tag": "a", "N": i})
+		o.keep(map[string]any{"Tag": "b"})
+		o.keep(map[string]any{"Tag": i})
+	}
+	o.keep(map[string]any{"Tag": "last", "N": 0})
+	if len(o.sets) != 3 {
+		t.Fatalf("%d calls are kept", len(o.sets))
+	}
+	if got := o.sets[0].values["Tag"]; got != "b" {
+		t.Errorf("the first kept call sets %v", got)
+	}
+	if got := o.sets[2].values["Tag"]; got != "last" {
+		t.Errorf("the last kept call sets %v", got)
 	}
 }
 
