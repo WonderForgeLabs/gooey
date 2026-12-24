@@ -1069,12 +1069,9 @@ jobs:
         with:
           name: gooey-packs
           path: |
-            ${{ runner.temp }}/packs/str.wasm
-            ${{ runner.temp }}/packs/sets.wasm
-            ${{ runner.temp }}/packs/env.wasm
-            ${{ runner.temp }}/packs/fs.wasm
-            ${{ runner.temp }}/packs/net.wasm
-            ${{ runner.temp }}/packs/exec.wasm
+            ${{ runner.temp }}/packs/*.wasm
+            ${{ runner.temp }}/packs/*.gooey
+            !${{ runner.temp }}/packs/fixture.wasm
             ${{ runner.temp }}/packs/digests.txt
           if-no-files-found: error
 

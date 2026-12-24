@@ -1,0 +1,40 @@
+<!-- Counts days with a module from a server: gooey downloads dates when the
+     page opens, checks it against its Digest, and keeps it for the next
+     time. The server is gooey-registry on this machine, and it must run
+     first (hosts/README.md, Pack registry). The other pages here need none. -->
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x"
+       xmlns:dates="gooey.dev/packs/dates">
+  <Gooey.Packages>
+    <Package Id="gooey.dev/packs/dates" Mode="wasm"
+             Source="gooey://127.0.0.1:5000/packs/dates" Digest="@dates@"/>
+  </Gooey.Packages>
+  <Gooey.Resources>
+    <Style Key="title" Fg="#7dd3fc" Bold="true"/>
+    <Style Key="panel" Fg="#4f7f99"/>
+    <Style Key="dim" Fg="#7f8c99"/>
+  </Gooey.Resources>
+
+  <x:Property Name="From" Type="string" Default="2026-12-24"/>
+  <x:Property Name="To"   Type="string" Default="2027-07-04"/>
+
+  <VStack>
+    <VStack Margin="2,1" Gap="1">
+      <Text Style="title">Count the days</Text>
+      <Border Title="yyyy-mm-dd" Style="panel" Width="46">
+        <VStack Margin="1,0">
+          <TextBox Prompt="from  " Text="{{.From}}"/>
+          <TextBox Prompt="to    " Text="{{.To}}"/>
+        </VStack>
+      </Border>
+      <Border Title="what that means" Style="panel" Width="46">
+        <VStack Margin="1,0">
+          <Text>{{dates:Long .From}}</Text>
+          <Text>{{dates:Long .To}}</Text>
+          <Text Bold="true">days between: {{dates:Between .From .To}}</Text>
+        </VStack>
+      </Border>
+      <Text Style="dim">the dates module came from a server · tab: next field · ctrl+c quits</Text>
+    </VStack>
+  </VStack>
+</Gooey>
