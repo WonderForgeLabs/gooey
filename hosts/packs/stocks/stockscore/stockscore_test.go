@@ -3,6 +3,7 @@ package stockscore
 import (
 	"bytes"
 	"fmt"
+	"hash/adler32"
 	"image/png"
 	"math"
 	"strings"
@@ -220,6 +221,24 @@ func BenchmarkRefresh(b *testing.B) {
 		last.body = ""
 		if _, err := call("Chart", []string{body, "0", ""}); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// adler is hash/adler32's sum on every length around its block's, and on
+// the bytes that fill its lanes most.
+func TestAdlerIsAdler32(t *testing.T) {
+	full := bytes.Repeat([]byte{0xff}, 600_000)
+	mixed := make([]byte, 1000)
+	for i := range mixed {
+		mixed[i] = byte(i * i >> 3)
+	}
+	if got, want := adler(full), adler32.Checksum(full); got != want {
+		t.Errorf("all ones: %08x, want %08x", got, want)
+	}
+	for n := range mixed {
+		if got, want := adler(mixed[:n]), adler32.Checksum(mixed[:n]); got != want {
+			t.Fatalf("%d bytes: %08x, want %08x", n, got, want)
 		}
 	}
 }

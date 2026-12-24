@@ -889,7 +889,7 @@ fn a_refused_growth_does_not_outlive_its_call() {
 }
 
 /// The stocks pack's calls against the fuel limit, on eight weeks of hourly
-/// prices: none needs more than half of what a call gets. The answer is
+/// prices: each needs well under half of what a call gets. The answer is
 /// printed, because a page's author wants the number.
 #[test]
 fn the_stocks_pack_leaves_fuel_over() {
@@ -934,7 +934,7 @@ fn the_stocks_pack_leaves_fuel_over() {
             high as f64 / 1e6,
             limit / 1_000_000
         );
-        if high > limit / 2 {
+        if high >= limit / 2 {
             over.push(name);
         }
     }

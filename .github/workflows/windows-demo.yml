@@ -156,8 +156,10 @@ jobs:
           set -euo pipefail
           export GOOEY_PLAYER_WASM="$RUNNER_TEMP/parts/player.wasm" GOOEY_PACKS_DIR="$RUNNER_TEMP/packs"
           rustup component add clippy rustfmt
-          cargo test --workspace --exclude gooey-web --no-default-features --locked --no-fail-fast -- --skip the_stocks_pack
-          cargo test -p gooey-host --locked --test packs the_stocks_pack -- --nocapture
+          failed=0 # the short one first, for its numbers
+          cargo test -p gooey-host --locked --test packs the_stocks_pack -- --nocapture || failed=1
+          cargo test --workspace --exclude gooey-web --no-default-features --locked --no-fail-fast -- --skip the_stocks_pack || failed=1
+          exit $failed
       - name: Clippy
         if: ${{ !cancelled() }}
         working-directory: hosts/rust

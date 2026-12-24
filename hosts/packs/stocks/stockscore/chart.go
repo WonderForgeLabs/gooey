@@ -2,9 +2,9 @@ package stockscore
 
 import (
 	"encoding/binary"
-	"hash/adler32"
 	"hash/crc32"
 	"math"
+	"unsafe"
 )
 
 // The pictures' sizes in pixels: ten by twenty to a cell, for the page's
@@ -44,11 +44,22 @@ func heat(t float64) rgb {
 // pack's every instruction counts against the host's fuel for the call.
 type canvas struct {
 	w, h, stride int
-	pix          []byte
+	pix          []byte // with room for one byte more, for load and store of the last pixel
+}
+
+// load and store are a machine word at any address, little-endian, as
+// WebAssembly has it and every machine the packs' tests run on. Neither
+// checks its bounds: the two loops over a whole picture that use them do.
+func load[T uint32 | uint64](p *byte, at int) T {
+	return *(*T)(unsafe.Add(unsafe.Pointer(p), at))
+}
+
+func store[T uint32 | uint64](p *byte, at int, v T) {
+	*(*T)(unsafe.Add(unsafe.Pointer(p), at)) = v
 }
 
 func newCanvas(w, h int) *canvas {
-	c := &canvas{w: w, h: h, stride: 1 + w*3, pix: make([]byte, h*(1+w*3))}
+	c := &canvas{w: w, h: h, stride: 1 + w*3, pix: make([]byte, h*(1+w*3), h*(1+w*3)+1)}
 	for x := range w {
 		p := c.pix[1+x*3:]
 		p[0], p[1], p[2] = uint8(night.r), uint8(night.g), uint8(night.b)
@@ -114,10 +125,42 @@ func (c *canvas) png() []byte {
 			out = append(out, last, byte(size), byte(size>>8), ^byte(size), ^byte(size>>8))
 			out = append(out, c.pix[at:at+size]...)
 		}
-		out = be.AppendUint32(out, adler32.Checksum(c.pix))
+		out = be.AppendUint32(out, adler(c.pix))
 	})
 	chunk("IEND", 0, func() {})
 	return out
+}
+
+// adler is adler32.Checksum eight bytes at a time. Every byte adds to a,
+// and a to b once a byte; a word's bytes add up in lanes of 16 bits, the
+// even ones and the odd ones apart. Nothing here outgrows its 64 bits
+// before the end for any picture this package draws.
+func adler(p []byte) uint32 {
+	const lanes = 0x00ff00ff00ff00ff
+	const words = 22 // the most whose sums of sums fit a lane: 255*(0+1+...+21)
+	a, b := uint64(1), uint64(0)
+	for ; len(p) >= words*8; p = p[words*8:] {
+		first := &p[0]
+		var even, odd, evens, odds uint64 // each word's bytes, and the sums before each word
+		for at := 0; at < words*8; at += 8 {
+			v := load[uint64](first, at)
+			evens += even
+			odds += odd
+			even += v & lanes
+			odd += v >> 8 & lanes
+		}
+		b += a * (words * 8)
+		for i := 0; i < 4; i++ {
+			e, o := even>>(16*i)&0xffff, odd>>(16*i)&0xffff
+			b += 8*(evens>>(16*i)&0xffff+odds>>(16*i)&0xffff) + e*uint64(8-2*i) + o*uint64(7-2*i)
+			a += e + o
+		}
+	}
+	for _, x := range p {
+		a += uint64(x)
+		b += a
+	}
+	return uint32(b%65521<<16 | a%65521)
 }
 
 // plot maps a week of prices onto a canvas, with margins above and below.
@@ -153,23 +196,33 @@ func (p plot) line(width, fill float64) {
 		slope := (p.y(p.at(float64(x)+0.5)) - p.y(p.at(float64(x)-0.5)))
 		half := width / 2 * math.Sqrt(1+slope*slope)
 		colour := heat(t)
-		r, g, b := int32(colour.r), int32(colour.g), int32(colour.b)
+		// Red and blue share a word, eight bits apart, and green has its own.
+		rb, g := uint32(colour.r)|uint32(colour.b)<<16, uint32(colour.g)<<8
 		// The fill's share falls evenly to nothing at the bottom, in 65536ths.
 		from := max(0, int(y))
-		share := int32(fill * 65536)
-		step := share / int32(max(1, p.c.h-from))
-		// mix, written out: this loop is most of the picture's cost.
-		pix := p.c.pix
-		for at := 1 + from*p.c.stride + x*3; at+2 < len(pix) && share > 0xff; at += p.c.stride {
+		share := uint32(fill * 65536)
+		step := share / uint32(max(1, p.c.h-from))
+		// mix, three colours in two multiplications: this loop is most of the
+		// picture's cost. The fourth byte is the next pixel's, and stays.
+		pix := p.c.pix[:len(p.c.pix)+1]
+		at, stride, end := 1+from*p.c.stride+x*3, p.c.stride, len(pix)-4
+		for first := &pix[0]; at <= end && share > 0xff; at += stride {
 			t := share >> 8
-			r0, g0, b0 := int32(pix[at]), int32(pix[at+1]), int32(pix[at+2])
-			pix[at] = uint8(r0 + (r-r0)*t>>8)
-			pix[at+1] = uint8(g0 + (g-g0)*t>>8)
-			pix[at+2] = uint8(b0 + (b-b0)*t>>8)
+			v := load[uint32](first, at)
+			store(first, at, v&0xff000000|
+				((v&0xff00ff)*(256-t)+rb*t)>>8&0xff00ff|
+				((v&0x00ff00)*(256-t)+g*t)>>8&0x00ff00)
 			share -= step
 		}
-		for row := int(y - half - 1); row <= int(y+half+1); row++ {
-			p.c.blend(x, row, colour, half+0.5-math.Abs(float64(row)-y))
+		for row := max(0, int(y-half-1)); row <= min(p.c.h-1, int(y+half+1)); row++ {
+			// Most of a steep line's pixels are wholly inside it.
+			cover := half + 0.5 - math.Abs(float64(row)-y)
+			if cover < 1 {
+				p.c.blend(x, row, colour, cover)
+				continue
+			}
+			q := pix[1+row*p.c.stride+x*3:]
+			q[0], q[1], q[2] = uint8(colour.r), uint8(colour.g), uint8(colour.b)
 		}
 	}
 }
