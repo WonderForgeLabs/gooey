@@ -16,8 +16,7 @@
 # input.arguments   for exec, what the page adds after the command's own
 #                   arguments; null for the rest
 # data.grants       [{"package", "capability", "scope": [resource, ...]}];
-#                   an empty scope is the whole capability; for exec also
-#                   "command": {"program", "args", "more"}
+#                   for exec also "command": {"program", "args", "more"}
 package gooey.packs
 
 import rego.v1
@@ -36,9 +35,10 @@ for_this_package(grant) if grant.package == input.package
 
 for_this_package(grant) if grant.package == input.digest
 
-in_scope(grant) if grant.scope == []
-
 in_scope(grant) if input.resource in grant.scope
 
-# At load the question is whether there is any grant at all.
-in_scope(_) if input.resource == null
+# At load the question is whether there is anything the pack may use.
+in_scope(grant) if {
+	input.resource == null
+	count(grant.scope) > 0
+}

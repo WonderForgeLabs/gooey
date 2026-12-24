@@ -1135,7 +1135,8 @@ fn a_grant_by_digest_is_for_that_file() {
     let mut s = setup("env", grants(&[&by_digest])).unwrap();
     s.load("any-id").unwrap();
     // Another file under the same grant.
-    let other = digest.replace(&digest[7..9], "00");
+    let flipped = if digest.ends_with('0') { "1" } else { "0" };
+    let other = format!("{}{flipped}", &digest[..digest.len() - 1]);
     let mut s = setup("env", grants(&[&format!("{other}=env:PATH")])).unwrap();
     refusal(s.load("any-id"));
 }

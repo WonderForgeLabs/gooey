@@ -2,7 +2,6 @@ package packs_test
 
 import (
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -445,6 +444,10 @@ func clicker(t *testing.T, b *built, name string) func() {
 	return btn.Click.Run
 }
 
+func sameCall(a, b callCall) bool {
+	return a.id == b.id && a.fn == b.fn && slices.Equal(a.args, b.args)
+}
+
 func said(s string) packs.Value { return packs.Value{Kind: packs.KindText, Text: s} }
 
 // An event starts the call and returns, and each result comes to its own
@@ -461,7 +464,7 @@ func TestAnEventFunctionDeliversItsResult(t *testing.T) {
 	clicker(t, b, "two")()
 
 	want := []callCall{{"acme:a", "Shout", []packs.Value{said("hey\uFFFD")}}, {"acme:a", "Shout", []packs.Value{said("b")}}}
-	if !reflect.DeepEqual(h.started, want) || len(h.calls) != 0 {
+	if !slices.EqualFunc(h.started, want, sameCall) || len(h.calls) != 0 {
 		t.Fatalf("started %+v, called %+v; want %+v started", h.started, h.calls, want)
 	}
 	b.disp.Drain()
