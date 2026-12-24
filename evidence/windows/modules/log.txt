@@ -1,0 +1,54 @@
+﻿gooey.exe sha256 3344837d581c88cd09cca2d3f741c62248256f94234a768fb58f30d10ba40e6c
+gooey-registry.exe sha256 340fac8cf7584117c5c26172c68d558f020716002cff41353add06cfb6b0c093
+--- no server, nothing downloaded yet
+  gooey --check D:\a\_temp\gooey\budget.gooey -> exit 1: gooey: package "gooey.dev/packs/math" (gooey://127.0.0.1:5000/packs/math): gooey://127.0.0.1:5000/packs/math: cannot reach 127.0.0.1:5000: error sending request: client error (Connect): tcp connect error: No connection could be made because the target machine actively refused it. (os error 10061)
+PASS  with no server a page says what it cannot reach
+  gooey --offline --check D:\a\_temp\gooey\budget.gooey -> exit 1: gooey: package "gooey.dev/packs/math" (gooey://127.0.0.1:5000/packs/math): gooey://127.0.0.1:5000/packs/math: sha256:76b1c752486a4206264f2c35fcd5b188edfcdd27ad5ecce7008b35a4c123a559 is not in the pack cache, and gooey is offline
+PASS  offline with nothing downloaded it says so
+PASS  nothing was saved
+--- the server is on
+  gooey --check D:\a\_temp\gooey\tampered.gooey -> exit 1: gooey: package "gooey.dev/packs/cipher" (gooey://127.0.0.1:5000/packs/cipher): gooey://127.0.0.1:5000/packs/cipher: the server answered 404 Not Found for sha256:0000000000000000000000000000000000000000000000000000000000000000
+PASS  a wrong Digest is refused
+PASS  and nothing was saved
+  gooey --check D:\a\_temp\gooey\budget.gooey -> exit 0
+PASS  budget.gooey downloads its modules
+  gooey --check D:\a\_temp\gooey\diner.gooey -> exit 0
+PASS  diner.gooey downloads its modules
+  gooey --check D:\a\_temp\gooey\trip.gooey -> exit 0
+PASS  trip.gooey downloads its modules
+  gooey --check D:\a\_temp\gooey\secret.gooey -> exit 0
+PASS  secret.gooey downloads its modules
+downloaded: 76941415c7b0... 2784447 bytes, 76b1c752486a... 2693332 bytes, a4064106daf0... 2691524 bytes, e41df6c7c0f9... 2818281 bytes, eefa1170ce97... 2661295 bytes
+PASS  five modules were downloaded
+PASS  each file is what its digest says
+  gooey pull gooey://127.0.0.1:5000/packs/math:v1 -> exit 0: Source="gooey://127.0.0.1:5000/packs/math" Digest="sha256:76b1c752486a4206264f2c35fcd5b188edfcdd27ad5ecce7008b35a4c123a559"
+PASS  gooey pull prints the line a page needs
+--- the pages, drawn; Web first, from an empty cache
+  budget in a window: budget.gooey | budget.gooey - Web content | Where the month goes | type your own | 3200 | 1350 | 620 | 280 | 400 | share of the pay |   | ████████████████▉······················· home 42% | ███████▊································ food 19% | ███▌···································· fun  9% | █████··································· save 13% | going out $2,650.00 | left over $550.00 | at a glance █▄▂▃ | saved in a year $4,800.00, in ten $48,000.00 | tab: next field · ctrl+c quits
+PASS  budget.gooey shows its modules' answers in a window
+  diner in a window: diner.gooey | diner.gooey - Web content | Open all night | the order | table 6 | 2 | milkshake 6.50 | pancake stack 11.00 | eggs and hash 12.75 | slice of pie 5.25 | 18 | the bill | TABLE 6 | coffee x 2   $6.50 | pancake stack  $11.00 | slice of pie    $5.25 | ---------------------- | food      $22.75 | with tip  $26.84 | each pays $13.42 | tab: move · space: tick · ctrl+c quits
+PASS  diner.gooey shows its modules' answers in a window
+  trip in a window: trip.gooey | trip.gooey - Web content | Off to Lisbon | plan | Lisbon | 2027-03-12 | 2027-03-19 | 640 | 910 | 420 | what that means | out   Friday, March 12, 2027 | home  Friday, March 19, 2027 | nights away: 7 | flights ███████▋················ | hotel   ██████████▉············· | eating  █████··················· | all in $1,970.00 · book by 2027-01-11 | tab: next field · dates are yyyy-mm-dd · ctrl+c quits
+PASS  trip.gooey shows its modules' answers in a window
+  secret in a window: secret.gooey | secret.gooey - Web content | Secret decoder ring | Meet me at noon | 3 | shifted | Phhw ph dw qrrq | backwards | noon ta em teeM | morse | -- . . - / -- . / .- - / -. --- --- -. | to decode, paste the shifted text and turn by the same number with a minus · ctrl+c quits
+PASS  secret.gooey shows its modules' answers in a window
+PASS  budget.gooey runs in a console
+PASS  diner.gooey runs in a console
+PASS  trip.gooey runs in a console
+PASS  secret.gooey runs in a console
+--- the server is gone, the modules are here
+  gooey --offline --check D:\a\_temp\gooey\budget.gooey -> exit 0
+PASS  budget.gooey opens offline from what was downloaded
+  gooey --offline --check D:\a\_temp\gooey\diner.gooey -> exit 0
+PASS  diner.gooey opens offline from what was downloaded
+  gooey --offline --check D:\a\_temp\gooey\trip.gooey -> exit 0
+PASS  trip.gooey opens offline from what was downloaded
+  gooey --offline --check D:\a\_temp\gooey\secret.gooey -> exit 0
+PASS  secret.gooey opens offline from what was downloaded
+  gooey --check D:\a\_temp\gooey\budget.gooey -> exit 0
+PASS  and without --offline
+--- a server whose cipher module was changed by one byte
+  gooey --check D:\a\_temp\gooey\secret.gooey -> exit 1: gooey: package "gooey.dev/packs/cipher" (gooey://127.0.0.1:5000/packs/cipher): gooey://127.0.0.1:5000/packs/cipher has digest sha256:424c854672c42628e3cc2c6265a978515edc2b9593317a69385554293f7411b9; the document says sha256:eefa1170ce974e1480d1140aee1e6c8f8c4f6fa893051b909fddea8389b474ff
+PASS  a changed module is refused
+PASS  and not saved
+every check passed

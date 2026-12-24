@@ -1,0 +1,215 @@
+node v24.24.0, D:\a\_temp\before\gooey.exe
+FAIL  quest: opens: the window shows what the console shows
+      web shows "says the cat, disappointed"
+      web shows "Your pockets are empty"
+      web shows "purrs like a wound spring"
+      web shows "too dark to see"
+      web shows "The lamp finds the great clock"
+      web shows "The path leads back"
+      web shows "brass cat"
+      web shows "dry well"
+      only in the console: name
+      only in the window: brass blocks path Password says lunch stare back tick' offer well drops beside ladder catch breath down walk Tock disappointed closes else Your pockets empty amused anything purrs like wound spring hands ROBIN winding dark third step Back finds great clock itself sets right leads Gardens that
+FAIL  quest: click "push the gate": the window shows what the console shows
+      web shows "The ticking does not wait"
+      web shows "says the cat, disappointed"
+      web shows "Your pockets are empty"
+      web shows "purrs like a wound spring"
+      web shows "too dark to see"
+      web shows "The lamp finds the great clock"
+      web shows "The path leads back"
+      web shows "dry well"
+      only in the console: name
+      only in the window: well drops beside with ladder catch breath down walk ticking does Tock disappointed closes else Your pockets empty amused anything purrs like wound spring hands ROBIN winding dark third step Back finds great clock itself sets right leads Gardens that
+FAIL  quest: click "say 'tick'": the window shows what the console shows
+      web shows "The ticking does not wait"
+      web shows "Your pockets are empty"
+      web shows "purrs like a wound spring"
+      web shows "too dark to see"
+      web shows "The lamp finds the great clock"
+      web shows "The path leads back"
+      only in the console: name
+      only in the window: well drops beside with ladder catch breath down walk ticking does Your pockets empty amused anything purrs like wound spring hands ROBIN winding dark third step Back finds great clock itself sets right leads Gardens that
+FAIL  quest: click "offer lunch": the window shows what the console shows
+      web shows "The ticking does not wait"
+      web shows "says the cat, disappointed"
+      web shows "purrs like a wound spring"
+      web shows "too dark to see"
+      web shows "The lamp finds the great clock"
+      web shows "The path leads back"
+      only in the console: name
+      only in the window: well drops beside with ladder catch breath down walk ticking does Tock disappointed closes else purrs like wound spring hands ROBIN winding dark third step Back finds great clock itself sets right leads Gardens that
+FAIL  quest: click "pack a dried fish": the window shows what the console shows
+      web shows "The ticking does not wait"
+      web shows "says the cat, disappointed"
+      web shows "Your pockets are empty"
+      web shows "too dark to see"
+      web shows "The lamp finds the great clock"
+      web shows "The path leads back"
+      only in the console: name
+      only in the window: well drops beside with ladder catch breath down walk ticking does Tock disappointed closes else Your pockets empty amused anything dark third step Back finds great clock itself sets right leads Gardens that
+FAIL  quest: click "climb the wall": the window shows what the console shows
+      web shows "The ticking does not wait"
+      web shows "says the cat, disappointed"
+      web shows "Your pockets are empty"
+      web shows "purrs like a wound spring"
+      web shows "too dark to see"
+      web shows "The lamp finds the great clock"
+      web shows "The path leads back"
+      web shows "brass cat"
+      only in the console: name
+      only in the window: brass blocks path Password says lunch stare back tick' offer ticking does Tock disappointed closes else Your pockets empty amused anything purrs like wound spring hands ROBIN winding dark third step Back finds great clock itself sets right leads Gardens that
+FAIL  quest: click "climb down": the window shows what the console shows
+      web shows "The ticking does not wait"
+      web shows "says the cat, disappointed"
+      web shows "Your pockets are empty"
+      web shows "purrs like a wound spring"
+      web shows "The lamp finds the great clock"
+      web shows "The path leads back"
+      only in the console: name
+      only in the window: brass blocks path Password says lunch stare back tick' offer ticking does Tock disappointed closes else Your pockets empty amused anything purrs like wound spring hands ROBIN winding finds great clock itself sets right leads Gardens that
+FAIL  quest: click "pack a lamp": the window shows what the console shows
+      web shows "The ticking does not wait"
+      web shows "says the cat, disappointed"
+      web shows "Your pockets are empty"
+      web shows "purrs like a wound spring"
+      web shows "too dark to see"
+      web shows "The path leads back"
+      only in the console: name
+      only in the window: brass blocks path Password says lunch stare back tick' offer ticking does Tock disappointed closes else Your pockets empty amused anything purrs like wound spring hands winding dark third step Back leads Gardens that
+FAIL  quest: click "walk on": the window shows what the console shows
+      web shows "The ticking does not wait"
+      web shows "says the cat, disappointed"
+      web shows "Your pockets are empty"
+      web shows "purrs like a wound spring"
+      web shows "too dark to see"
+      web shows "The lamp finds the great clock"
+      only in the console: name
+      only in the window: brass blocks Password says lunch stare tick' offer ticking does Tock disappointed closes else Your pockets empty amused anything purrs like wound spring hands ROBIN winding dark third step Back finds great clock itself sets right
+FAIL  quest: click "your name": the window shows what the console shows
+      the window has nothing to click for "your name"
+      only in the console: name
+      only in the window: brass blocks Password says lunch stare tick' offer ticking does Tock disappointed closes else Your pockets empty amused anything purrs like wound spring hands ROBIN winding dark third step Back finds great clock itself sets right
+FAIL  quest: keys end: the window shows what the console shows
+      only in the console: name
+      only in the window: brass blocks Password says lunch stare tick' offer ticking does Tock disappointed closes else Your pockets empty amused anything purrs like wound spring hands ROBIN winding dark third step Back finds great clock itself sets right
+FAIL  quest: type "!": the window shows what the console shows
+      web does not show "Robin! stands"
+      only in the console: name
+      only in the window: brass blocks Password says lunch stare tick' offer ticking does Tock disappointed closes else Your pockets empty amused anything purrs like wound spring hands ROBIN winding dark third step Back finds great clock itself sets right
+PASS  quest: ctrl+c ends it in the console
+FAIL  quest: ctrl+c ends it in the window
+      still open
+      quest: 140 s
+FAIL  pizza: opens: the window shows what the console shows
+      web shows "1 small"
+      web shows "1 large"
+      web shows "pan crust"
+      web shows "+ chili"
+      web shows "which street"
+      web shows "just cheese"
+      web shows "a word"
+      only in the console: -
+      only in the window: small large stuffed just cheese which street kitchen would like word
+FAIL  pizza: click "Large": the window shows what the console shows
+      web shows "1 medium"
+      only in the console: -
+      only in the window: small medium stuffed just cheese which street kitchen would like word
+FAIL  pizza: click "Stuffed": the window shows what the console shows
+      web shows "pan crust"
+      only in the console: -
+      only in the window: small medium just cheese which street kitchen would like word
+FAIL  pizza: click "mushrooms": the window shows what the console shows
+      only in the console: -
+      only in the window: small medium just cheese which street kitchen would like word
+FAIL  pizza: click "chili": the window shows what the console shows
+      web shows "a word"
+      only in the console: -
+      only in the window: small medium just cheese which street kitchen would like word
+FAIL  pizza: click "pineapple": the window shows what the console shows
+      only in the console: -
+      only in the window: small medium just cheese which street
+FAIL  pizza: click "Deliver": the window shows what the console shows
+      web shows "ready at the counter"
+      only in the console: -
+      only in the window: small medium just cheese ready counter
+FAIL  pizza: click "street": the window shows what the console shows
+      the window has nothing to click for "street  "
+      only in the console: -
+      only in the window: small medium just cheese ready counter
+FAIL  pizza: type "5 Elm Row": the window shows what the console shows
+      web does not show "to 5 Elm Row"
+      web shows "which street?"
+      only in the console: -
+      only in the window: small medium just cheese ready counter which
+PASS  pizza: ctrl+c ends it in the console
+FAIL  pizza: ctrl+c ends it in the window
+      still open
+      pizza: 104 s
+FAIL  files: opens: the window shows what the console shows
+      web does not show "Open"
+      web does not show "Find"
+      only in the console: Open Find
+      only in the window: -
+FAIL  files: click "Open": the window shows what the console shows
+      web does not show "Read me"
+      web does not show "Haiku"
+      web does not show "ctrl+u"
+      the window has nothing to click for "Open"
+      only in the console: Open Find Read Haiku This page's source
+      only in the window: readme what says pick file above type
+FAIL  files: click "Haiku": the window shows what the console shows
+      web shows "pick a file above"
+      the window has nothing to click for "Haiku"
+      only in the console: Open Find cursor blinks then leaps sound return
+      only in the window: pick file above type
+FAIL  files: keys alt+f: the window shows what the console shows
+      web does not show "All pages"
+      web does not show "All text files"
+      only in the console: Open Find pages text files cursor blinks then leaps sound return
+      only in the window: readme what says pick file above type
+FAIL  files: keys down enter: the window shows what the console shows
+      only in the console: Open Find cursor blinks then leaps sound return
+      only in the window: pick file above type
+FAIL  files: keys ctrl+u: the window shows what the console shows
+      only in the console: -
+      only in the window: Property Name Path Type string Default Pattern Content pick file above type press Found Info Live Watch bool VStack Margin MenuBar Menu Title MenuItem Text Read Command into Haiku Separator This page's source Gesture files pages Glob text HStack TextBox Prompt Width Button Click Stat Border Height Toggle Checked Label Spinner Frames Enabled Timer Interval Tick KeyBinding
+FAIL  files: click "details": the window shows what the console shows
+      only in the console: -
+      only in the window: Property Name Path Type string Default Pattern Content pick file above type press Found Info Live Watch bool VStack Margin MenuBar Menu Title MenuItem Text Read Command into Haiku Separator This page's source Gesture files pages Glob text HStack TextBox Prompt Width Button Click Stat Border Height Toggle Checked Label Spinner Frames Enabled Timer Interval Tick KeyBinding
+PASS  files: ctrl+c ends it in the console
+FAIL  files: ctrl+c ends it in the window
+      still open
+      files: 84 s
+31 of 34 checks failed:
+  quest: opens: the window shows what the console shows
+  quest: click "push the gate": the window shows what the console shows
+  quest: click "say 'tick'": the window shows what the console shows
+  quest: click "offer lunch": the window shows what the console shows
+  quest: click "pack a dried fish": the window shows what the console shows
+  quest: click "climb the wall": the window shows what the console shows
+  quest: click "climb down": the window shows what the console shows
+  quest: click "pack a lamp": the window shows what the console shows
+  quest: click "walk on": the window shows what the console shows
+  quest: click "your name": the window shows what the console shows
+  quest: keys end: the window shows what the console shows
+  quest: type "!": the window shows what the console shows
+  quest: ctrl+c ends it in the window
+  pizza: opens: the window shows what the console shows
+  pizza: click "Large": the window shows what the console shows
+  pizza: click "Stuffed": the window shows what the console shows
+  pizza: click "mushrooms": the window shows what the console shows
+  pizza: click "chili": the window shows what the console shows
+  pizza: click "pineapple": the window shows what the console shows
+  pizza: click "Deliver": the window shows what the console shows
+  pizza: click "street": the window shows what the console shows
+  pizza: type "5 Elm Row": the window shows what the console shows
+  pizza: ctrl+c ends it in the window
+  files: opens: the window shows what the console shows
+  files: click "Open": the window shows what the console shows
+  files: click "Haiku": the window shows what the console shows
+  files: keys alt+f: the window shows what the console shows
+  files: keys down enter: the window shows what the console shows
+  files: keys ctrl+u: the window shows what the console shows
+  files: click "details": the window shows what the console shows
+  files: ctrl+c ends it in the window

@@ -1,0 +1,12 @@
+﻿gooey.exe sha256 3344837d581c88cd09cca2d3f741c62248256f94234a768fb58f30d10ba40e6c
+PASS  gooey --check colors.gooey
+PASS  colors.gooey runs in a console
+PASS  gooey --check files.gooey
+PASS  files.gooey runs in a console
+PASS  gooey --check pizza.gooey
+PASS  pizza.gooey runs in a console
+PASS  gooey --check quest.gooey
+PASS  quest.gooey runs in a console
+PASS  gooey --check signup.gooey
+PASS  signup.gooey runs in a console
+every check passed

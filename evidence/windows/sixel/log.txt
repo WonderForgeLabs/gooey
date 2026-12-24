@@ -1,0 +1,3 @@
+﻿Windows Terminal 1.25.261221001 terminal-1.25.3551.0
+102 colors down one column
+PASS  the picture is drawn in pixels

@@ -1,0 +1,39 @@
+node v24.24.0, D:\a\_temp\gooey\gooey.exe
+PASS  files: opens: the window shows what the console shows
+PASS  files: opens: the ground is the same color in all 4761 blank cells
+PASS  files: click "Open": the window shows what the console shows
+PASS  files: click "Haiku": the window shows what the console shows
+PASS  files: keys alt+f: the window shows what the console shows
+PASS  files: keys down enter: the window shows what the console shows
+PASS  files: keys ctrl+u: the window shows what the console shows
+PASS  files: click "details": the window shows what the console shows
+PASS  files: click "details": the ground is the same color in all 4277 blank cells
+PASS  files: ctrl+c ends it in the console
+PASS  files: ctrl+c ends it in the window
+      files: 19 s
+PASS  colors: opens: the window shows what the console shows
+PASS  colors: opens: the ground is the same color in all 4434 blank cells
+PASS  colors: keys tab right right right: the window shows what the console shows
+PASS  colors: keys tab down left: the window shows what the console shows
+PASS  colors: click "show the colour codes": the window shows what the console shows
+PASS  colors: click "show the colour codes": the ground is the same color in all 4455 blank cells
+PASS  colors: ctrl+c ends it in the console
+PASS  colors: ctrl+c ends it in the window
+      colors: 14 s
+PASS  pictures: opens: the window shows what the console shows
+PASS  pictures: opens: the ground is the same color in all 3709 blank cells
+PASS  pictures: click "show the moon": the window shows what the console shows
+PASS  pictures: click "show the moon": the window shows what the console shows
+PASS  pictures: click "show the moon": the ground is the same color in all 3709 blank cells
+PASS  pictures: ctrl+c ends it in the console
+PASS  pictures: ctrl+c ends it in the window
+      pictures: 14 s
+PASS  budget: opens: the window shows what the console shows
+PASS  budget: opens: the ground is the same color in all 4675 blank cells
+PASS  budget: click "food  $": the window shows what the console shows
+PASS  budget: keys end backspace: the window shows what the console shows
+PASS  budget: keys end backspace: the ground is the same color in all 4674 blank cells
+PASS  budget: ctrl+c ends it in the console
+PASS  budget: ctrl+c ends it in the window
+      budget: 18 s
+every check passed (33)
