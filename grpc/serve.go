@@ -7,6 +7,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -99,11 +103,46 @@ type ServeServer struct {
 	done chan struct{}
 	once sync.Once
 
+	// setMu puts SetValues calls in one order for every session. It is
+	// taken before mu.
+	setMu sync.Mutex
+
 	mu        sync.Mutex
 	shut      bool
 	live      map[string]*serveEntry
 	byUse     *list.List            // every session, most recently used first
 	bySurface map[string]*list.List // each surface's sessions, most recently used first
+	opening   map[*serveOpening]struct{}
+}
+
+// serveOpening is an Open between its call of resolve and its session's
+// going live. SetValues leaves its values here too, because resolve may
+// have read the host's store just before the host changed it.
+type serveOpening struct {
+	surfaceID string
+	// sets holds the calls in order, each with its names and types. A
+	// session takes or refuses a call by those alone, so a call replaces
+	// an earlier one that has the same: only the kinds of call a host
+	// makes take room here, however long resolve takes. Guarded by the
+	// server's mu.
+	sets []openSet
+}
+
+type openSet struct {
+	kind   string
+	values map[string]any
+}
+
+// keep adds a call of SetValues. It does not merge two that differ in kind,
+// because one of them may be refused, and is then refused whole.
+func (o *serveOpening) keep(values map[string]any) {
+	var b strings.Builder
+	for _, k := range slices.Sorted(maps.Keys(values)) {
+		fmt.Fprintf(&b, "%q %T\n", k, values[k])
+	}
+	kind := b.String()
+	o.sets = slices.DeleteFunc(o.sets, func(c openSet) bool { return c.kind == kind })
+	o.sets = append(o.sets, openSet{kind, cloneValues(values)})
 }
 
 // NewServeServer returns the gooey.serve.v1 server.
@@ -139,9 +178,9 @@ type ServeServer struct {
 // principal. A host binds each surface to one person, so that only they
 // can open it.
 //
-// The server reads the host's store only at Open: a change the host
-// makes to a stored surface reaches a client only through a new Open,
-// and nothing pushes it into a live session. Capability requests live in
+// The server reads the host's store only at Open. A value the host changes
+// later reaches the open sessions through SetValues; other markup reaches a
+// client only through a new Open. Capability requests live in
 // the session's memory, so a request is lost when its session is evicted
 // or the server restarts, and a session that a host rebuilds from stored
 // values holds none.
@@ -156,7 +195,8 @@ func NewServeServer(
 	s := &ServeServer{resolve: resolve, authorize: authorize,
 		ttl: DefaultSessionTTL, max: DefaultMaxSessions, perSurface: DefaultMaxSessionsPerSurface,
 		now: time.Now, done: make(chan struct{}),
-		live: map[string]*serveEntry{}, byUse: list.New(), bySurface: map[string]*list.List{}}
+		live: map[string]*serveEntry{}, byUse: list.New(), bySurface: map[string]*list.List{},
+		opening: map[*serveOpening]struct{}{}}
 	for _, o := range opts {
 		o(s)
 	}
@@ -191,8 +231,13 @@ func closeAll(es []*serveEntry) {
 	}
 }
 
-// serveEntry is one session: its serve.Session and the diffs of its
-// recent acts. mu orders acts, so the history is in revision order.
+// serveEntry is one session: its serve.Session and the diffs of its recent
+// steps. mu makes acts and Gets run one at a time. histMu guards the
+// history, and is held across a SetValues and across a Get's reading of the
+// tree with its history, so that the two agree. It is not mu, because a
+// host's OnCommand runs inside an act, with mu held, and may call
+// SetValues. It is taken after mu, never before it, and no host code runs
+// while it is held.
 //
 // notify is a one-slot lock, held across an act AND its onChange call, so
 // that those calls come in revision order. It is a channel so that a wait
@@ -212,8 +257,10 @@ type serveEntry struct {
 
 	notify chan struct{}
 
-	mu       sync.Mutex
-	history  []*servev1.Diff
+	mu sync.Mutex
+
+	histMu   sync.Mutex
+	history  []*servev1.Diff // in revision order
 	answered map[string]bool
 }
 
@@ -254,6 +301,8 @@ func (s *ServeServer) Open(ctx context.Context, req *servev1.OpenRequest) (*serv
 	if err := s.admits(req.SurfaceId); err != nil {
 		return nil, err
 	}
+	o := s.beginOpen(req.SurfaceId)
+	defer s.endOpen(o)
 	surf, cfg, err := s.resolve(ctx, req.SurfaceId)
 	if err != nil {
 		if errors.Is(err, ErrSurfaceNotFound) {
@@ -282,7 +331,6 @@ func (s *ServeServer) Open(ctx context.Context, req *servev1.OpenRequest) (*serv
 		sess.Close()
 		return nil, status.Error(codes.Internal, "the session could not be started")
 	}
-	tree, rev := sess.Snapshot()
 	e := &serveEntry{
 		surfaceID: surf.ID,
 		surface:   &servev1.Surface{Id: surf.ID, Kind: string(surf.Kind), Version: surf.Version},
@@ -292,10 +340,24 @@ func (s *ServeServer) Open(ctx context.Context, req *servev1.OpenRequest) (*serv
 	if s.onChange != nil {
 		e.notify = make(chan struct{}, 1)
 	}
-	dropped, err := s.add(id, e)
+	// Held from before the session is live until it holds what the host set
+	// meanwhile, so that a later SetValues comes after those.
+	e.histMu.Lock()
+	dropped, sets, err := s.add(id, e, o)
+	for _, c := range sets {
+		// A refused call is no fault of the client's. It changes nothing,
+		// as in a session that is live.
+		sess.SetValues(c.values)
+	}
+	tree, rev := sess.Snapshot()
+	e.histMu.Unlock()
 	closeAll(dropped)
+	if err == nil && tree == nil {
+		// Another Open, or Close, dropped it already.
+		err = status.Error(codes.Unavailable, "the session ended as it opened; try again")
+	}
 	if err != nil {
-		sess.Close()
+		s.end(id, e)
 		return nil, err
 	}
 	return &servev1.OpenResponse{SessionId: id, Snapshot: e.snapshot(tree, rev)}, nil
@@ -308,6 +370,8 @@ func (s *ServeServer) Get(ctx context.Context, req *servev1.GetRequest) (*servev
 	}
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	e.histMu.Lock()
+	defer e.histMu.Unlock()
 	tree, rev := e.sess.Snapshot()
 	if tree == nil {
 		return nil, s.closed(req.SessionId, e)
@@ -366,10 +430,12 @@ func (s *ServeServer) act(id string, e *serveEntry, a serve.Act) (*servev1.ActRe
 	}
 	// The act ran even when the host's command failed, so its diff is
 	// kept for Get, and the host told, before the error is answered.
+	e.histMu.Lock()
 	d := e.record(e.surfaceID, res)
 	if a.CapabilityResult != nil {
 		e.answered[a.CapabilityResult.RequestID] = true
 	}
+	e.histMu.Unlock()
 	var change *serveChange
 	if s.onChange != nil && d.ToRevision != d.FromRevision {
 		if vals := e.sess.Values(); vals != nil {
@@ -431,13 +497,16 @@ func (s *ServeServer) surfaceLen(surfaceID string) int {
 // status error when the server is at its limit or closed and e is not
 // held. A surface at its own limit drops its least recently used
 // session; no other surface loses one.
-func (s *ServeServer) add(id string, e *serveEntry) ([]*serveEntry, error) {
+//
+// o is e's opening, which ends here: add returns the calls of SetValues since
+// it began, and from now on SetValues finds e itself.
+func (s *ServeServer) add(id string, e *serveEntry, o *serveOpening) ([]*serveEntry, []openSet, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := s.now()
 	dropped := s.sweep(now)
 	if s.shut {
-		return dropped, errServeClosed
+		return dropped, nil, errServeClosed
 	}
 	sl := s.bySurface[e.surfaceID]
 	if sl == nil {
@@ -452,13 +521,97 @@ func (s *ServeServer) add(id string, e *serveEntry) ([]*serveEntry, error) {
 		if sl.Len() == 0 {
 			delete(s.bySurface, e.surfaceID)
 		}
-		return dropped, errServeFull
+		return dropped, nil, errServeFull
 	}
 	e.id, e.lastUsed = id, now
 	e.useElem = s.byUse.PushFront(e)
 	e.surfElem = sl.PushFront(e)
 	s.live[id] = e
-	return dropped, nil
+	delete(s.opening, o)
+	return dropped, o.sets, nil
+}
+
+func (s *ServeServer) beginOpen(surfaceID string) *serveOpening {
+	o := &serveOpening{surfaceID: surfaceID}
+	s.mu.Lock()
+	s.opening[o] = struct{}{}
+	s.mu.Unlock()
+	return o
+}
+
+func (s *ServeServer) endOpen(o *serveOpening) {
+	s.mu.Lock()
+	delete(s.opening, o)
+	s.mu.Unlock()
+}
+
+// SetValues gives every open session of the surface new values, such as a
+// status page's readings. A client sees them the next time it calls Get, as
+// a diff, with nobody acting; the page of grpc/web calls it every two
+// seconds.
+//
+// values holds the ones that change, as serve.Session.SetValues says. A
+// surface nobody has open is no error: its next Open reads the host's
+// store. So change the store first and call SetValues after: then a session
+// that opens at the same moment has the new values too.
+//
+// The error joins those of the sessions that refused the values, for a name
+// or a type the surface was not opened with. Such a session keeps what it
+// had, and the others are set all the same. A session that is opening does
+// the same, but has no way to report it.
+//
+// Calls run one at a time, in one order for every session. It does not call
+// WithOnChange's hook, because the host knows what it set, and it does not
+// keep a session that nobody uses from timing out. It may be called from
+// anywhere, OnCommand and that hook included.
+func (s *ServeServer) SetValues(surfaceID string, values map[string]any) error {
+	s.setMu.Lock()
+	defer s.setMu.Unlock()
+	var live []*serveEntry
+	s.mu.Lock()
+	for o := range s.opening {
+		if o.surfaceID == surfaceID {
+			o.keep(values)
+		}
+	}
+	if sl := s.bySurface[surfaceID]; sl != nil {
+		for el := sl.Front(); el != nil; el = el.Next() {
+			live = append(live, el.Value.(*serveEntry))
+		}
+	}
+	s.mu.Unlock()
+	var errs []error
+	for _, e := range live {
+		if err := e.setValues(values); err != nil && !errors.Is(err, serve.ErrClosed) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+func (e *serveEntry) setValues(values map[string]any) error {
+	e.histMu.Lock()
+	defer e.histMu.Unlock()
+	res, err := e.sess.SetValues(values)
+	if err == nil {
+		e.record(e.surfaceID, res)
+	}
+	return err
+}
+
+// cloneValues copies what a caller of SetValues may change after the call.
+func cloneValues(values map[string]any) map[string]any {
+	out := maps.Clone(values)
+	for k, v := range out {
+		if rows, ok := v.([]map[string]any); ok {
+			rows = slices.Clone(rows)
+			for i, r := range rows {
+				rows[i] = maps.Clone(r)
+			}
+			out[k] = rows
+		}
+	}
+	return out
 }
 
 // remove takes e out of every index. The caller holds mu.
@@ -547,8 +700,8 @@ func requestsToServeProto(rs []serve.CapabilityRequest) []*servev1.CapabilityReq
 	return out
 }
 
-// record turns an act's Result into the Diff the act answers with, and
-// keeps it when the revision moved.
+// record turns a step's Result into its Diff, which an act answers with,
+// and keeps it when the revision moved. The caller holds histMu.
 func (e *serveEntry) record(id string, res serve.Result) *servev1.Diff {
 	d := &servev1.Diff{SurfaceId: id, FromRevision: res.Revision, ToRevision: res.Revision}
 	if len(res.Ops) == 0 && len(res.Requests) == 0 {
@@ -560,7 +713,13 @@ func (e *serveEntry) record(id string, res serve.Result) *servev1.Diff {
 		d.Ops = append(d.Ops, opToServeProto(o))
 	}
 	d.Requests = requestsToServeProto(res.Requests)
-	e.history = append(e.history, d)
+	// In its place, not at the end: a SetValues that the act's own command
+	// made is recorded before the act is.
+	i := len(e.history)
+	for i > 0 && e.history[i-1].FromRevision > d.FromRevision {
+		i--
+	}
+	e.history = slices.Insert(e.history, i, d)
 	if len(e.history) > maxServeHistory {
 		// Copy into place and clear the tail: a resliced front would
 		// keep the dropped diffs, and the subtrees their inserts hold,

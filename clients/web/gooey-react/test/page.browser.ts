@@ -21,7 +21,7 @@ class Server {
   #child: ChildProcess | undefined;
   address = "127.0.0.1:0";
   async start(): Promise<void> {
-    const child = this.#child = spawn(demo!, ["-addr", this.address], { stdio: ["ignore", "pipe", "pipe"] });
+    const child = this.#child = spawn(demo!, ["-addr", this.address, "-every", "500ms"], { stdio: ["ignore", "pipe", "pipe"] });
     createInterface(child.stderr!).on("line", (l) => this.log.push(l));
     for await (const line of createInterface(child.stdout!)) {
       const at = /http:\/\/([^/]+)\/board/.exec(line)?.[1];
@@ -104,6 +104,18 @@ for (const [at, options] of [["computer", COMPUTER], ["phone", PHONE], ["phone-d
     assert.equal(await page.getByRole("alert").count(), 0);
   }));
 }
+
+test("a value the host changes shows with nobody touching the page", () => visit("board", COMPUTER, async (page) => {
+  const read = page.getByText(/^Read at /);
+  const cpu = page.getByRole("progressbar", { name: "CPU" });
+  const first = [await read.textContent(), await cpu.getAttribute("aria-valuenow")];
+  const kept = await cpu.elementHandle();
+  // The page asks every 2 seconds.
+  await page.waitForFunction((was) => [...document.querySelectorAll(".gooey-text")]
+    .some((e) => e.textContent!.startsWith("Read at ") && e.textContent !== was), first[0], { timeout: 5_000 });
+  await page.waitForFunction((was) => document.querySelector("[aria-label=CPU]")!.getAttribute("aria-valuenow") !== was, first[1], { timeout: 15_000 });
+  assert.ok(await cpu.evaluate((now, was) => now === was, kept), "the bar was drawn anew, not changed");
+}));
 
 test("it says when the server is gone, keeps what it had, and comes back by itself", () => visit("board", COMPUTER, async (page) => {
   await server.stop();
