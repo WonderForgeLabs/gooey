@@ -290,6 +290,7 @@ jobs:
           - { part: 4, pages: 'signup,diner,trip,secret,hello' }
           - { part: 5, pages: 'the earlier exe' }
           - { part: 6, pages: 'Windows Terminal' }
+          - { part: 7, pages: 'the stock page on a desktop' }
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -368,10 +369,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: .github\scripts\windows-sixel.ps1 -Kit "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\sixel\sixel"
 
+      # The Web window as it opens and maximized, where a page that is cut
+      # off or leaves the window empty shows.
+      - name: The stock page's window on a desktop
+        if: matrix.part == 7
+        shell: powershell
+        run: .github\scripts\windows-desktop-picture.ps1 -Kit "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\sixel\desktop"
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always() && matrix.part == 6
+        if: always() && matrix.part > 5
         with:
-          name: evidence-sixel
+          name: evidence-screen-${{ matrix.part }}
           path: ${{ runner.temp }}/sixel
           if-no-files-found: warn
           retention-days: 7
