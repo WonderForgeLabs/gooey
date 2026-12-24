@@ -832,6 +832,11 @@ fn find<'a, T: StdError + 'static>(e: &'a (dyn StdError + 'static)) -> Option<&'
     None
 }
 
+/// What to do about a page's package whose server does not answer. A
+/// `gooey pull` reads no page, so its error leaves this out.
+const UNREACHED: &str = "Check that its server is running, or put the package's file beside the \
+                         page and name that file in Source";
+
 /// The load error of a transport fault; `what` is the digest or tag
 /// requested.
 fn fault_error(fault: &Fault, source: &str, origin: &Origin, what: &str) -> LoadError {
@@ -1132,9 +1137,19 @@ impl Session {
     }
 
     fn blob_error(&self, e: &OciDistributionError, source: &str, digest: &str) -> LoadError {
-        match find::<Fault>(e) {
-            Some(fault) => fault_error(fault, source, &self.origin, digest),
-            None => fault_error(&Fault::Reach(chain(e)), source, &self.origin, digest),
+        let unreached;
+        let fault = match find::<Fault>(e) {
+            Some(fault) => fault,
+            None => {
+                unreached = Fault::Reach(chain(e));
+                &unreached
+            }
+        };
+        match (fault, fault_error(fault, source, &self.origin, digest)) {
+            (Fault::Reach(_), LoadError::Invalid(m)) => {
+                LoadError::Invalid(format!("{m}. {UNREACHED}"))
+            }
+            (_, error) => error,
         }
     }
 

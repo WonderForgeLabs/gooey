@@ -599,6 +599,20 @@ fn a_closed_port_cannot_be_reached() {
         m.starts_with(&format!("{source}: cannot reach 127.0.0.1:{port}: ")),
         "{m}"
     );
+    assert!(
+        m.ends_with(
+            ". Check that its server is running, or put the package's file beside the page and \
+             name that file in Source"
+        ),
+        "{m}"
+    );
+    // A pull reads no page, so it does not speak of one.
+    let err = pull(cache.path(), &format!("{source}:v1")).expect_err("the pull fails");
+    assert!(
+        err.contains(&format!("cannot reach 127.0.0.1:{port}: ")),
+        "{err}"
+    );
+    assert!(!err.contains("beside the page"), "{err}");
 }
 
 /// A TLS server on loopback that answers one handshake with a
