@@ -84,6 +84,9 @@ func plainSixel(img image.Image, cols, rows, cellW, cellH int) []byte {
 	}
 	line := make([]byte, pxW)
 	for y0 := 0; y0 < pxH; y0 += 6 {
+		if y0 > 0 {
+			buf = append(buf, '-')
+		}
 		first := true
 		for reg := 0; reg < len(palette); reg++ {
 			any := false
@@ -123,7 +126,6 @@ func plainSixel(img image.Image, cols, rows, cellW, cellH int) []byte {
 				i = j
 			}
 		}
-		buf = append(buf, '-')
 	}
 	return append(buf, "\x1b\\"...)
 }
