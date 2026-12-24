@@ -62,9 +62,10 @@ import (
 // constructing a host is something no scan can do — and stops being the
 // thing that decides scope. Raised in review of #456.
 //
-// TWO ARMS, one for each spelling RETIRED by #437 and #439: a denial of the
-// lift, and an instruction to declare the host last. A third one flagged "declare it anywhere" for a host that placed its
-// children in its own Arrange. No host does since #514, so the claim is true.
+// TWO ARMS, one for each spelling RETIRED by #437 and #439: a denial of
+// the lift, and an instruction to declare the host last. A third one
+// flagged "declare it anywhere" for a host that placed its children in its
+// own Arrange. No host does since #514, so the claim is true.
 func TestNoDocSaysASelfMarkedHostStaysInDocumentOrder(t *testing.T) {
 	hosts := selfMarkedHosts(t)
 	if len(hosts) == 0 {
@@ -126,7 +127,7 @@ func TestNoDocSaysASelfMarkedHostStaysInDocumentOrder(t *testing.T) {
 	// flagged is the FIXTURES' form of the question, and calling it the
 	// one place the walk and the fixtures both ask was wrong twice
 	// over: the walk below does not call it and cannot, because each of
-	// its three arms has its own failure message naming which rule the
+	// its two arms has its own failure message naming which rule the
 	// sentence broke, and one bool cannot carry that. Saying "in one
 	// place" while the walk re-implemented the arms inline described
 	// the arrangement it warned against. Raised in review of #541.
