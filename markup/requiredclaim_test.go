@@ -14,8 +14,20 @@ var undeclarable = map[string]string{
 	// Name is a universal attribute, so no element can declare it
 	// Required, and <Companion> alone refuses to build without one.
 	"Companion": `Name="probe"`,
+	// Src or Ref: one arm of a choice.
+	"Image": `Src="{{.Img}}"`,
 	// Text or Separator="true": one arm of a choice.
 	"MenuItem": `Text="Open"`,
+}
+
+// withUndeclarable adds what def needs beyond its spec to a probe that
+// does not already have it.
+func withUndeclarable(def *ElementDef, el string) string {
+	extra := undeclarable[def.Name]
+	if extra == "" || strings.Contains(el, extra) {
+		return el
+	}
+	return strings.Replace(el, "<"+def.Name, "<"+def.Name+" "+extra, 1)
 }
 
 // TestEveryBuiltinBuildsFromItsOwnRequiredAttributes checks the claim
@@ -45,14 +57,9 @@ func TestEveryBuiltinBuildsFromItsOwnRequiredAttributes(t *testing.T) {
 		el := without(def, "")
 		err := build(el)
 		extra, exempt := undeclarable[def.Name]
-		// with adds what an exempt element needs. The omissions below need
-		// it too: without it they fail for that reason, whatever they omit.
-		with := func(el string) string {
-			if !exempt {
-				return el
-			}
-			return strings.Replace(el, "<"+def.Name, "<"+def.Name+" "+extra, 1)
-		}
+		// The omissions below need the extra too: without it they fail for
+		// that reason, whatever they omit.
+		with := func(el string) string { return withUndeclarable(def, el) }
 		switch {
 		case exempt && err == nil:
 			t.Errorf("<%s> builds from its spec alone now; delete its undeclarable entry", def.Name)
