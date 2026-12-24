@@ -29,7 +29,9 @@
    declares under that `Id`; by digest it goes to those bytes only.
 7. **`env` has no whole-environment grant.** The environment is where
    credentials are kept, beside `HOME` and `TERM`
-   (`handlers/env/README.md`), so `--allow ID=env` is a usage error.
+   (`handlers/env/README.md`), so `--allow ID=env` is a usage error. The
+   policy holds to it too: a grant that an embedding program makes with an
+   empty scope allows nothing.
 8. **A document handed to a window that is already open gets no grants.**
    The command line named one document; its grants go with that one.
 
@@ -68,7 +70,7 @@ committed file is not what it writes.
 | `input.digest` | its file's digest, `sha256:<hex>` |
 | `input.capability` | `env` or `fs` |
 | `input.resource` | what is asked for: the variable's name, or the directory as the grant writes it; `null` at load, which asks whether there is any grant |
-| `data.grants` | `[{package, capability, scope}]`; an empty `scope` is the whole capability |
+| `data.grants` | `[{package, capability, scope}]`; `scope` lists each resource, so an empty one allows nothing |
 
 The entrypoint is `gooey/packs/allow`, a boolean. A policy that needs a
 built-in OPA does not compile into WASM cannot run: the host provides none,

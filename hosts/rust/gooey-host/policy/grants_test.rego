@@ -6,7 +6,7 @@ import rego.v1
 grants := [
 	{"package": "a", "capability": "env", "scope": ["HOME", "USER"]},
 	{"package": "sha256:d", "capability": "env", "scope": ["TERM"]},
-	{"package": "whole", "capability": "env", "scope": []},
+	{"package": "empty", "capability": "env", "scope": []},
 ]
 
 ask(name, resource) := {"package": name, "digest": "sha256:x", "capability": "env", "resource": resource}
@@ -29,7 +29,10 @@ test_a_grant_by_digest if {
 	packs.allow with input as object.union(ask("b", "TERM"), {"digest": "sha256:d"}) with data.grants as grants
 }
 
-test_the_whole_capability if packs.allow with input as ask("whole", "ANY") with data.grants as grants
+test_an_empty_scope_is_nothing if {
+	not packs.allow with input as ask("empty", "ANY") with data.grants as grants
+	not packs.allow with input as ask("empty", null) with data.grants as grants
+}
 
 test_no_grants if not packs.allow with input as ask("a", "HOME") with data.grants as []
 

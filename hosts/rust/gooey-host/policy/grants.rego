@@ -11,8 +11,7 @@
 # input.capability  "env" or "fs"
 # input.resource    what the pack asks for: for env, the variable's name;
 #                   for fs, the directory as the grant writes it
-# data.grants       [{"package", "capability", "scope": [resource, ...]}];
-#                   an empty scope is the whole capability
+# data.grants       [{"package", "capability", "scope": [resource, ...]}]
 package gooey.packs
 
 import rego.v1
@@ -31,9 +30,10 @@ for_this_package(grant) if grant.package == input.package
 
 for_this_package(grant) if grant.package == input.digest
 
-in_scope(grant) if grant.scope == []
-
 in_scope(grant) if input.resource in grant.scope
 
-# At load the question is whether there is any grant at all.
-in_scope(_) if input.resource == null
+# At load the question is whether there is anything the pack may use.
+in_scope(grant) if {
+	input.resource == null
+	count(grant.scope) > 0
+}
