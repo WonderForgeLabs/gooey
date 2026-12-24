@@ -448,9 +448,14 @@ export function mount(win: Window & typeof globalThis): void {
     function button(n: TreeNode, b: Bounds): void {
       const m = /^\[ (.*\S) \](?: |$)/.exec(textAt(g, b.x, b.y, b.w));
       if (!m || !same(m[1]!, n.label ?? "")) return;
-      const at = { x: b.x, y: b.y, w: [...m[1]!].length + 4, h: 1 };
+      // Counted in cells: a glyph may be several characters in two of them.
+      let end = b.x + b.w - 1;
+      while (end > b.x && g[b.y]?.[end]?.t !== "]") end--;
+      if (end === b.x) return;
+      const at = { x: b.x, y: b.y, w: end - b.x + 1, h: 1 };
       const on = ground(g, msg.cols, at);
-      const st = g[b.y]![b.x + 2]!.st;
+      // The label's first letter: a blank before it has no cell.
+      const st = g[b.y]!.slice(b.x + 2, end).find((c) => c && c.t !== " ")?.st ?? {};
       // A letter underlined alone is the button's key.
       const lines = [...m[1]!].map((_, i) => g[b.y]![b.x + 2 + i]?.st.underline === true);
       const key = lines.filter(Boolean).length === 1 && lines.length > 1 ? lines.indexOf(true) : -1;
@@ -555,10 +560,14 @@ export function mount(win: Window & typeof globalThis): void {
       if (!m || typeof n.value !== "number") return;
       const full = [...m[0]].lastIndexOf("\u2588") + 1, w = m[0].length;
       if (Math.abs(full - (n.value * w) / 100) > 1 || m[0].slice(0, full).includes("\u2591")) return;
-      const at = { x: b.x + m.index, y: b.y, w, h: 1 };
+      // The bar's own first cell, since a wide glyph before it is not one
+      // character for each of its cells.
+      const from = (g[b.y] ?? []).findIndex((c, x) => x >= b.x && (c?.t === "\u2588" || c?.t === "\u2591"));
+      if (!same(textAt(g, from, b.y, w), m[0])) return;
+      const at = { x: from, y: b.y, w, h: 1 };
       const on = ground(g, msg.cols, at);
       const value = Math.max(0, Math.min(100, n.value));
-      add("track", box(at, 0, Math.round((ch - 10) / 2)), inks(g[at.y]![at.x]!.st, on), "", (e) => {
+      add("track", box(at, 0, Math.round((ch - 10) / 2)), inks(g[at.y]![at.x]?.st ?? {}, on), "", (e) => {
         const bar = el("div");
         bar.style.width = `${value}%`;
         e.append(bar);
@@ -584,7 +593,7 @@ export function mount(win: Window & typeof globalThis): void {
       add("frame", [l + x, t + y, w - 2 * x, h - 2 * y], { ...vars, ...(st.bg && { background: st.bg }) });
       if (title) {
         const from = b.x + 1 + top.indexOf(title);
-        const ink = g[b.y]![from + 1]!.st;
+        const ink = g[b.y]!.slice(from).find((c) => c && c.t !== " " && c.t !== "\u2500")?.st ?? {};
         const [gl, , gw] = box({ x: from + 1, y: b.y, w: title.length - 1, h: 1 }) as [number, number, number, number];
         add("t title", [gl, t, gw, ch], { ...inks(ink, st.bg || on), "line-height": px(ch), color: colors({ ...ink, bg: "" }).fg }, "", (e) => { e.append(el("span", "fit", title.trim())); }, title);
       }

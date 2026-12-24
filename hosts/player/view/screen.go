@@ -83,7 +83,9 @@ func (plane) Encode(*[]byte, image.Image, int, int, int, int) error { return nil
 
 // drawer reads screens, and keeps the pictures it encoded for the last one.
 type drawer struct {
-	kept []encoded
+	desktop bool // the page draws a desktop's controls (markup.RenderDesktop)
+	kept    []encoded
+	top     []int32 // desktop's scratch: the last piece on each cell
 }
 
 type encoded struct {
@@ -121,7 +123,7 @@ func (d *drawer) screen(c *gooey.Composer) *Screen {
 			}
 		}
 		if e.src == "" {
-			e.src = pngURL(p)
+			e.src = pngURL(p, d.desktop)
 		}
 		if e.src != "" {
 			kept = append(kept, e)
@@ -209,17 +211,22 @@ func plain(t string) bool {
 		r[0] >= 0x2500 && r[0] < 0x2580)
 }
 
-// pngURL is p's image as a data: URL, or "" when it cannot be encoded. One
-// with more than two pixels for each of its cells' both ways is made
-// smaller, in its own shape.
-func pngURL(p graphics.Placement) string {
+// pngURL is p's image as a data: URL, or "" when it cannot be encoded. It is
+// no larger than twice the cells it covers. For a desktop page, which shows
+// some pictures in their own shape and not in their cells', a larger one is
+// made smaller in its own shape, until one side fits.
+func pngURL(p graphics.Placement, desktop bool) string {
 	img := p.Img
 	size := img.Bounds().Size()
 	if size.X <= 0 || size.Y <= 0 {
 		return ""
 	}
-	if by := max(float64(p.Cols*cellW*2)/float64(size.X), float64(p.Rows*desktopCellH*2)/float64(size.Y)); by < 1 {
-		img = graphics.Scale(img, max(1, int(float64(size.X)*by+0.5)), max(1, int(float64(size.Y)*by+0.5)))
+	if desktop {
+		if by := max(float64(p.Cols*cellW*2)/float64(size.X), float64(p.Rows*desktopCellH*2)/float64(size.Y)); by < 1 {
+			img = graphics.Scale(img, max(1, int(float64(size.X)*by+0.5)), max(1, int(float64(size.Y)*by+0.5)))
+		}
+	} else if w, h := p.Cols*cellW*2, p.Rows*cellH*2; size.X > w || size.Y > h {
+		img = graphics.Scale(img, min(size.X, w), min(size.Y, h))
 	}
 	var b bytes.Buffer
 	if err := png.Encode(&b, img); err != nil {

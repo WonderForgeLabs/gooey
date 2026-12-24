@@ -221,6 +221,33 @@ test("in the desktop look a part that is not what its cells say stays cells", ()
   assert.match((doc.querySelectorAll(".row")[4]!.children[0] as HTMLElement).style.transform, /^scaleY\(1\.33/);
 });
 
+// A plain blank has no cell in the message, and a wide glyph has fewer cells
+// than characters.
+test("in the desktop look a label may start with a blank or a wide glyph", () => {
+  const { g, doc } = setup();
+  const family = "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}";
+  g.tree(desk(page(
+    { role: "button", label: " OK", bounds: b(0, 0, 7, 1) },
+    { role: "group", label: " Box", bounds: b(0, 1, 12, 2) },
+    { role: "progress", value: 50, label: family, bounds: b(0, 3, 9, 1) },
+    { role: "button", label: `${family} us`, bounds: b(0, 4, 9, 1) },
+    { role: "text", label: "next", bounds: b(10, 4, 4, 1) },
+  ), [
+    [at(0, "["), at(3, "OK", 1), at(6, "]")],
+    [at(0, "\u256d\u2500"), at(4, "Box"), at(8, "\u2500\u2500\u2500\u256e")],
+    [at(0, "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f")],
+    [{ x: 0, w: 2, t: family }, at(3, "\u2588\u2588\u2588\u2591\u2591\u2591")],
+    [at(0, "["), { x: 2, w: 2, t: family }, at(5, "us"), at(8, "]"), at(10, "next")],
+  ], [{ fg: "#ff0000" }]));
+  const [ok, us] = over(doc, "face");
+  assert.equal(ok!.textContent!.trim(), "OK");
+  assert.equal(ok!.style.getPropertyValue("--fg"), "#ff0000");
+  assert.equal(us!.style.width, `${9 * CW - 2}px`, "nine cells, however many characters");
+  assert.equal(over(doc, "title").length, 1);
+  assert.equal(over(doc, "track")[0]!.style.left, `${3 * CW}px`);
+  assert.equal(over(doc, "t").at(-1)!.textContent, "next");
+});
+
 test("in the desktop look words keep their columns", () => {
   const { g, doc } = setup();
   g.tree(desk(page(
