@@ -131,6 +131,8 @@ impl Children {
         let (stdout, out) = std::io::pipe().map_err(cannot)?;
         let (stderr, err) = std::io::pipe().map_err(cannot)?;
         let err = if combined {
+            // Or this end stays open here, and the reader never ends.
+            drop(err);
             out.try_clone().map_err(cannot)?
         } else {
             err
@@ -326,13 +328,29 @@ mod tests {
 
     #[cfg(unix)]
     fn sh(script: &str, time: Duration) -> Result<Output, String> {
+        sh_to(false, script, time)
+    }
+
+    #[cfg(unix)]
+    fn sh_to(combined: bool, script: &str, time: Duration) -> Result<Output, String> {
         let command = Command {
             program: "sh".into(),
             args: vec!["-c".into(), script.into()],
             more: true,
         };
         let more = ["sh".into(), "a b;c".into()];
-        Children::default().run(&command, &more, false, 10, Instant::now() + time)
+        Children::default().run(&command, &more, combined, 10, Instant::now() + time)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_program_can_write_both_streams_as_one() {
+        let long = Duration::from_secs(60);
+        let out = sh_to(true, "echo out; echo err >&2; exit 3", long).unwrap();
+        assert_eq!(
+            (out.stdout.as_slice(), out.stderr.as_slice(), out.ended),
+            (&b"out\nerr\n"[..], &b""[..], Ok(3))
+        );
     }
 
     #[cfg(unix)]

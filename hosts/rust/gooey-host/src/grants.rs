@@ -307,6 +307,10 @@ impl Gate {
     }
 }
 
+/// The most a page may add to a command, in bytes: the policy is asked
+/// about all of it, in the memory a policy has.
+pub(crate) const ARGUMENT_BYTES: usize = 64 << 10;
+
 /// The longest resource a policy is asked about, whichever it is. The pack
 /// writes it, so it is bounded before the policy sees it.
 const RESOURCE_BYTES: usize = 4096;

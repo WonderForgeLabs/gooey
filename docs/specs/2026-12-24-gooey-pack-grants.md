@@ -206,6 +206,7 @@ is the player's.
 - **A page adds arguments only where the command ends in `...`**
   (`exec:log=git log ...`). What they can make the program do is then the
   page's choice, so it is written out in the grant.
+  They are at most 64 KiB in all; the policy is asked about them.
 - Two commands of one name are refused at the load.
 - The program starts in the directory `gooey` was started in, with an empty
   stdin, no terminal, and only the variables in `commands.rs`

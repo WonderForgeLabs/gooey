@@ -15,6 +15,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
@@ -178,18 +179,20 @@ func wait(ctx context.Context, p *poll.Pollable) error {
 		p.Block()
 		return nil
 	}
-	left := time.Until(deadline)
-	if left <= 0 {
-		return context.DeadlineExceeded
-	}
-	timer := clock.SubscribeDuration(uint64(left))
-	defer timer.Drop()
-	for _, i := range poll.Poll([]*poll.Pollable{p, timer}) {
-		if i == 0 {
+	for {
+		left := time.Until(deadline)
+		if left <= 0 {
+			return context.DeadlineExceeded
+		}
+		// The host can end the wait early: outside an event call it lets no
+		// pack sleep. So the timer says only to look at the time again.
+		timer := clock.SubscribeDuration(uint64(left))
+		ready := poll.Poll([]*poll.Pollable{p, timer})
+		timer.Drop()
+		if slices.Contains(ready, 0) {
 			return nil
 		}
 	}
-	return context.DeadlineExceeded
 }
 
 // failure is what the host's error means.

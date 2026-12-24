@@ -1516,7 +1516,11 @@ fn site(s: &mut Setup, args: &[&str]) -> String {
 #[cfg(unix)]
 #[test]
 fn a_pack_runs_the_commands_it_was_granted_and_no_others() {
+    let dir = TempDir::new();
+    let script = dir.0.join("both.sh");
+    std::fs::write(&script, "echo out; echo err >&2").unwrap();
     let Some(mut s) = exec_pack(&[
+        &format!("both=sh {}", script.display()),
         "words=printf %s,%s a b",
         "say=echo ...",
         "fail=ls /none/such",
@@ -1545,6 +1549,23 @@ fn a_pack_runs_the_commands_it_was_granted_and_no_others() {
         text(s.event("Run", &["fail", "capture=both", "jq=.exit > 0"])),
         "true"
     );
+    assert_eq!(site(&mut s, &["both", "capture=combined"]), "ok");
+    assert_eq!(
+        text(s.event("Run", &["both", "capture=combined"])),
+        "out\nerr\n"
+    );
+    // The most a page may add is asked about and run, and no more is.
+    let most = "x".repeat((64 << 10) - 1);
+    assert_eq!(
+        text(s.event("Run", &["say", "--", &most])),
+        format!("{most}\n")
+    );
+    same(
+        s.event("Run", &["say", "--", &most, ""]),
+        Err(CallFailure::Pack(CallError::Failed(
+            "\"say\" was given 65537 bytes of arguments; it may have 65536".into(),
+        ))),
+    );
     let failed = text(s.event("Run", &["fail"]));
     assert!(
         failed.starts_with("ERROR: fail: exit status ") && failed.contains("/none/such"),
@@ -1554,7 +1575,7 @@ fn a_pack_runs_the_commands_it_was_granted_and_no_others() {
     // Each refusal at the load, and again at a call that did not ask.
     assert_eq!(
         site(&mut s, &["id"]),
-        "command \"id\" is not registered; registered commands: [fail say words]"
+        "command \"id\" is not registered; registered commands: [both fail say words]"
     );
     assert!(site(&mut s, &["words", "c"]).contains("takes no arguments from markup"));
     assert!(site(&mut s, &["say", ".Text"]).contains("write `--` before .Text"));
