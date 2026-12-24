@@ -1347,6 +1347,15 @@ func TestAValueThatEndsInAnOverlongClusterKeepsItsCaret(t *testing.T) {
 		{"only a long cluster", "a" + marks},
 		{"a long cluster with no base", marks},
 		{"marks and ZWNJ", xs + "a" + strings.Repeat("\u0301\u200c", 2500)},
+		// The scan for the start must stop where the segmenter does.
+		{"a ZWJ that joins no emoji", xs + "c\u200dd" + marks},
+		{"a ZWJ between text and an emoji", xs + "c\u200d👨" + marks},
+		{"a ZWJ between an emoji and text", xs + "👨\u200dd" + marks},
+		{"a joined pair", xs + "👨🏽\u0301\u200d👩🏽" + marks},
+		{"a spacing mark that extends", xs + "ka\u093e" + marks},
+		{"a spacing mark that does not", xs + "k\u102b" + marks},
+		{"a zero-width space", xs + "a\u200b" + marks},
+		{"tags", xs + "🏴" + strings.Repeat("\U000e0067", 5000)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runes := []rune(tc.value)

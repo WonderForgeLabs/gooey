@@ -1107,8 +1107,10 @@ func windowFloor(runes []rune, end, reserve, avail int) int {
 	//
 	// longClusterStart gave some of that back on purpose (#555): it looks
 	// at every rune of the cluster. Measured per repaint, caret at the
-	// end, on another machine: 0.49ms before and 1.15ms after at 50,000
-	// marks, and no change at 1,000.
+	// end, on another machine: 0.49ms before and 1.3ms after at 50,000
+	// marks, and no change at 1,000. A run that the segmenter has to be
+	// asked about rune by rune costs more: 10ms at 50,000 emoji tags, or
+	// 25,000 emoji joined by ZWJ.
 	//
 	// Raised in review of #521.
 	// THE REACH IS MEASURED, NOT A CONSTANT — see spanReach, which
@@ -1210,26 +1212,62 @@ func windowFloor(runes []rune, end, reserve, avail int) int {
 // cluster too long for clusterStartAt to walk. ok is false when the start
 // is not known.
 //
-// IT IS O(THE CLUSTER), and it is a category test per rune that segments
-// and copies nothing, the same trade eachClusterFrom makes for a run of
-// regional indicators. Bounding it is not possible: any bound is a
-// cluster length at which the caret leaves the screen again (#555).
+// IT IS O(THE CLUSTER), and it copies nothing for the marks that make a
+// cluster long: the same trade eachClusterFrom makes for a run of regional
+// indicators. Bounding it is not possible: any bound is a cluster length
+// at which the caret leaves the screen again (#555).
 //
-// Only marks, joiners and ZWJ sequences are followed, which are the
-// clusters that a paste can make long. A run of conjoining jamo is not: the
-// scan stops inside it, and findClusterStart then finds no boundary.
+// A run of conjoining jamo is not followed. The scan stops inside it, and
+// findClusterStart then finds no boundary.
 //
 // A LONG ZWJ CHAIN CAN COME OUT A FEW COLUMNS SHORT. eachClusterFrom's
 // restart inside "👨 ZWJ 👨 ZWJ …" reports a boundary after a ZWJ that is not
 // one, so the caller's last can be wrong before this function is asked.
 // The window then opens too far right and the caret stays on screen.
 func longClusterStart(runes []rune, end int) (start int, ok bool) {
-	const zwnj, zwj = 0x200C, 0x200D
-	i := max(end-1, 0)
-	for i > 0 && (runes[i] == zwj || runes[i] == zwnj || runes[i-1] == zwj || unicode.Is(unicode.M, runes[i])) {
-		i--
+	// base is the rune that the extending runes at or before i follow.
+	base := func(i int) int {
+		for i > 0 && extends(runes[i]) {
+			i--
+		}
+		return i
+	}
+	i := base(max(end-1, 0))
+	for i > 0 && runes[i-1] == zwj {
+		// A ZWJ joins only two pictographs. Anything else after one starts
+		// its own cluster.
+		b := base(i - 1)
+		if !oneCluster(runes[b], zwj, runes[i]) {
+			break
+		}
+		i = b
+	}
+	// A control character takes no marks, so the run is a cluster itself.
+	if i+1 < end && !oneCluster(runes[i], runes[i+1]) {
+		return i + 1, true
 	}
 	return findClusterStart(runes, i)
+}
+
+const zwj = 0x200D
+
+// extends reports whether r joins the cluster in front of it. The
+// categories answer for the marks a long cluster is made of, and the
+// segmenter answers for the rest: some spacing marks extend and some do
+// not, and emoji modifiers and tags do without being marks.
+func extends(r rune) bool {
+	return r == zwj || unicode.In(r, unicode.Mn, unicode.Me) ||
+		r > unicode.MaxASCII && oneCluster('a', r)
+}
+
+// oneCluster reports whether rs segment as a single cluster.
+func oneCluster(rs ...rune) bool {
+	n := 0
+	render.EachCluster(string(rs), func(string, int, int, int) bool {
+		n++
+		return n < 2
+	})
+	return n == 1
 }
 
 // HandleKey owns text editing while focused. Keys it does not use bubble
