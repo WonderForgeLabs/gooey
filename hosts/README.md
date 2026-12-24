@@ -225,7 +225,7 @@ one the host registered natively.
   `gooey:pack/functions@0.1.0` export (`hosts/wit/deps/gooey-pack`).
   `fixture/` is the tests' pack, one function per way a pack can fail.
 - **`build.sh`** builds `str.wasm`, `sets.wasm`, `fixture.wasm` and
-  `env.wasm`, and `digests.txt` (the digests of all but the fixture) into
+  `env.wasm`, `fs.wasm`, and `digests.txt` (the digests of all but the fixture) into
   `$OUT` (default `target/`), and regenerates the
   committed bindings in `hosts/packs/wit` first. It needs what
   `hosts/player/build.sh` needs:
@@ -244,6 +244,10 @@ one the host registered natively.
   an empty stdin, stdout discarded, and a clock that never waits, so
   `time.Sleep` runs the call out of fuel instead of blocking. Only
   `utf8` string encodings load.
+- **A function called for an event may wait** (a file, a server): it runs on
+  an instance and a thread of its own, where the clock waits too, for up
+  to `event_time`, and its result comes to the page when it ends. The page
+  goes on meanwhile, and up to `events` calls of one pack run at once.
 - **What a pack may reach** is only what you allow when you start
   `gooey` ([the contract](../docs/specs/2026-12-24-gooey-pack-grants.md)).
   A page cannot allow itself anything. A pack that wants something it was
@@ -251,11 +255,13 @@ one the host registered natively.
 
   ```sh
   gooey --allow gooey.dev/packs/env=env:USER,TERM page.gooey
+  gooey --allow gooey.dev/packs/fs=fs:docs page.gooey
   ```
 
   The package is named by its `Id` in the document, or by its `sha256:…`
   digest to allow those bytes only. `env` lets a pack read the
-  variables named, and there is no way to allow them all. An Open Policy
+  variables named, and there is no way to allow them all; `fs` lets it read
+  the files under one directory, and change nothing. An Open Policy
   Agent policy decides (`gooey-host/policy/grants.rego`), at the load and
   again at each use; `gooey-host/policy/build.sh` compiles it to the
   committed `grants.wasm`.

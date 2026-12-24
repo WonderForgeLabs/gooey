@@ -1,7 +1,7 @@
 # What a WASM pack may reach
 
-- **Status:** contract for the grants and for `env`, the first capability.
-  `fs`, `net` and `exec` add a section each when they land.
+- **Status:** contract for the grants, and for the capabilities `env` and
+  `fs`. `net` and `exec` add a section each when they land.
 - **Builds on:** `docs/specs/2026-12-21-gooey-packs-wasm.md` (the packs
   spec) §1 Rulings 1 and 4, §7 and §11.
 
@@ -36,11 +36,13 @@
 ## 2. The command line
 
 ```
-gooey --allow PACKAGE=CAPABILITY:RESOURCE[,RESOURCE…] page.gooey
+gooey --allow PACKAGE=env:NAME[,NAME…] page.gooey
+gooey --allow PACKAGE=fs:DIR page.gooey
 ```
 
 `--allow` may be repeated, and works with a run and with `--check`.
-`PACKAGE` ends at the last `=`, so an `Id` may hold one. With `--picker` it
+`PACKAGE` ends at the first `=` that a capability follows, so an `Id` and a
+directory may each hold one. With `--picker` it
 is a usage error: no document has been picked yet for it to be about.
 
 ```
@@ -64,8 +66,8 @@ committed file is not what it writes.
 |---|---|
 | `input.package` | the package's `Id` |
 | `input.digest` | its file's digest, `sha256:<hex>` |
-| `input.capability` | `env` |
-| `input.resource` | what is asked for: the variable's name; `null` at load, which asks whether there is any grant |
+| `input.capability` | `env` or `fs` |
+| `input.resource` | what is asked for: the variable's name, or the directory as the grant writes it; `null` at load, which asks whether there is any grant |
 | `data.grants` | `[{package, capability, scope}]`; an empty `scope` is the whole capability |
 
 The entrypoint is `gooey/packs/allow`, a boolean. A policy that needs a
@@ -111,6 +113,34 @@ both; the host words it here. It is read-only:
 WASI's own `wasi:cli/environment` stays empty for every pack. Go's runtime
 imports it whatever the pack does, so it can tell the host nothing about
 which packs want the environment.
+
+### 4.2 `fs`: `gooey:host/files`
+
+```wit
+interface files {
+  root: func() -> result<string, string>;
+}
+```
+
+The files come through WASI: the granted directory is preopened, read-only,
+as the pack's `/`, and `root` answers `/`. WASI keeps the pack inside it,
+links included. The interface is there because every Go program imports
+WASI's file system, so that import cannot say which packs want files. A
+pack that does not import `files` gets no directory, whatever it was
+granted.
+
+- A grant names one directory, relative to where `gooey` was started. A
+  package with two is refused at the load, and so is one whose directory
+  cannot be read.
+- The directory is decided at the load and again at each event call.
+- **Only an event call reads files** (packs spec §7.5). For any other call
+  `root` is an error and there is no directory: a file can make its reader
+  wait (a slow disk, a FIFO), and the page waits for those calls.
+
+The pack is `hosts/packs/fs`, over the same core as the native
+`handlers/fs` (`handlers/fs/fscore`): `Read`, `List`, `Stat` and `Glob`,
+with the same results, less that bytes which are not UTF-8 are read as
+U+FFFD. `Write` and `Append` stay native.
 
 ## 5. Left open
 
