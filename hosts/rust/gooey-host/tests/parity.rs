@@ -576,7 +576,7 @@ fn a_pack_draws_the_picture_of_an_image() {
     let Some(wasm) = player() else { return };
     let Some(dir) = fixture_doc(
         "",
-        "    <Image Src=\"{{fx:Dot}}\" Cols=\"4\" Rows=\"2\"/>\n    <Text>under it</Text>\n",
+        "    <Image Src=\"{{fx:Dot}}\" Cols=\"4\" Rows=\"2\" HAlign=\"Start\"/>\n    <Text>under it</Text>\n",
     ) else {
         return;
     };
