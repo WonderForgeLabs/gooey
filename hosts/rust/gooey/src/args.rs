@@ -99,7 +99,9 @@ GRANT lets one WASM package do one thing. PACKAGE is its Id in the document, or
 its digest.
        PACKAGE=env:NAME[,NAME...]   read those environment variables
        PACKAGE=fs:DIR               read the files under DIR
-       PACKAGE=net:https://HOST[,...]   send HTTP requests to those addresses";
+       PACKAGE=net:https://HOST[,...]   send HTTP requests to those addresses
+       'PACKAGE=exec:NAME=PROGRAM ARG...'   run that command, by that name;
+                                    a last ... lets the page add arguments";
 
 fn usage(msg: impl Into<String>) -> Usage {
     Usage(format!("{}\n{USAGE}", msg.into()))
@@ -205,7 +207,7 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
                 })?),
                 None => {
                     return Err(usage(
-                        "--allow needs PACKAGE=env:NAME, PACKAGE=fs:DIR or PACKAGE=net:https://HOST",
+                        "--allow needs PACKAGE=env:NAME, PACKAGE=fs:DIR, PACKAGE=net:https://HOST or PACKAGE=exec:NAME=PROGRAM",
                     ));
                 }
             },
@@ -407,7 +409,7 @@ mod tests {
         for (bad, why) in [
             (
                 &["--allow"][..],
-                "--allow needs PACKAGE=env:NAME, PACKAGE=fs:DIR or PACKAGE=net:https://HOST",
+                "--allow needs PACKAGE=env:NAME, PACKAGE=fs:DIR, PACKAGE=net:https://HOST or PACKAGE=exec:NAME=PROGRAM",
             ),
             (
                 &["--allow", "a=env", "p.gooey"],

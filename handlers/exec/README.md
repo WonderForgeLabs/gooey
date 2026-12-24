@@ -100,3 +100,11 @@ Results marshal back to the UI goroutine through the document's
 [handler-namespaces reference](../../docs/markup-reference.md#handler-namespaces)
 and the design record `docs/specs/2026-08-10-exec-pack.md` — including
 how the capture enum and the jq option map onto pipeline grammar v2.
+
+## As a WASM pack
+
+`hosts/packs/exec` is this namespace as a WebAssembly component, over the
+same core as this provider (`execcore`). There the commands are not in the
+program but on the command line of the person who runs the page:
+`gooey --allow 'gooey.dev/packs/exec=exec:status=git status --short' page.gooey`
+([hosts/README.md](../../hosts/README.md) "WASM packs").

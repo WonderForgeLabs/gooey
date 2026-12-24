@@ -1573,6 +1573,8 @@ fn a_program_does_not_outlive_the_host() {
         let stat = std::fs::read_to_string(format!("/proc/{sleeper}/stat"));
         there() && !stat.is_ok_and(|s| s.contains(") Z "))
     };
+    // Well inside the time a program may take, which would end it too.
+    let end = Instant::now() + Duration::from_secs(10);
     while runs() {
         assert!(Instant::now() < end, "it outlived the host");
         std::thread::sleep(Duration::from_millis(5));
