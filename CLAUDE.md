@@ -632,9 +632,9 @@ allocates nothing **of its own** — but it allocates whatever
 `ChildComponents` does, on every **uncaptured** motion event, so a
 container should keep the slice it returns and drop it on a change.
 `ToastHost` and `AdornmentLayer` built a fresh one per call until
-[#513](https://github.com/WonderForgeLabs/gooey/issues/513); `Border` and
-other single-child containers still do
-([#725](https://github.com/WonderForgeLabs/gooey/issues/725)). While the
+[#513](https://github.com/WonderForgeLabs/gooey/issues/513), and `Border`
+and the other single-child containers until
+[#725](https://github.com/WonderForgeLabs/gooey/issues/725). While the
 pointer is captured the walk does not run for a move at all.
 `Popup` never depended on any of it: it holds pointer capture while
 open, which routes presses before the walk runs — that is Popup's

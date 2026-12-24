@@ -609,16 +609,22 @@ type dockHost struct {
 	dropSlot dockSlot
 
 	style *prop.Property[render.Style]
+
+	kids []gooey.Component // what ChildComponents last returned
 }
 
 func (h *dockHost) SetFocusManager(fm *gooey.FocusManager) { h.mgr = fm }
 
 func (h *dockHost) ChildComponents() []gooey.Component {
-	out := make([]gooey.Component, 0, len(h.dock.panes))
-	for _, p := range h.dock.panes {
-		out = append(out, p)
+	// Kept between calls: the hit walk asks on every motion event. Panes
+	// are only ever added, so the length says whether it is current.
+	if len(h.kids) != len(h.dock.panes) {
+		h.kids = make([]gooey.Component, len(h.dock.panes))
+		for i, p := range h.dock.panes {
+			h.kids[i] = p
+		}
 	}
-	return out
+	return h.kids
 }
 
 func (h *dockHost) headerStyle() render.Style {

@@ -151,9 +151,9 @@ type PointerFollower interface{ FollowsPointer() bool }
 // design was built under — UNCAPTURED motion runs it, and ?1003h sends
 // one report per cell crossed. It still allocates whatever
 // ChildComponents allocates, so a container should keep the slice it returns
-// instead of building one per call. ToastHost and AdornmentLayer do
-// since https://github.com/WonderForgeLabs/gooey/issues/513; Border and
-// other single-child containers do not yet (https://github.com/WonderForgeLabs/gooey/issues/725).
+// instead of building one per call. The shipped ones do, since
+// https://github.com/WonderForgeLabs/gooey/issues/513 and
+// https://github.com/WonderForgeLabs/gooey/issues/725.
 //
 // A DRAG REACHES IT ON NO MOTION EVENT AT ALL, which is the scoping
 // this sentence lacked: while the pointer is captured, DispatchMouse

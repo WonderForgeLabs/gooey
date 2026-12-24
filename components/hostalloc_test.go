@@ -89,3 +89,37 @@ func TestAHostsChildrenFollowEveryChange(t *testing.T) {
 	layer.ArrangeLate()
 	check("the layer dropped the one without an anchor", layer)
 }
+
+// TestASingleChildContainerKeepsItsSlice is the same cost for the containers
+// that are on most pages (#725), and the same two promises: the answer follows
+// Child, and a slice handed out earlier stays as it was.
+func TestASingleChildContainerKeepsItsSlice(t *testing.T) {
+	one, two := &Text{Content: Str("one")}, &Text{Content: Str("two")}
+	border, frozen := &Border{Child: one}, &Frozen{Child: one}
+	seg := &Segmented{Options: Strs([]string{"a"}), Child: one}
+	for _, tc := range []struct {
+		name string
+		w    gooey.Container
+		set  func(gooey.Component)
+	}{
+		{"Border", border, func(c gooey.Component) { border.Child = c }},
+		{"Frozen", frozen, func(c gooey.Component) { frozen.Child = c }},
+		{"Segmented", seg, func(c gooey.Component) { seg.Child = c }},
+	} {
+		held := tc.w.ChildComponents()
+		if n := testing.AllocsPerRun(100, func() { tc.w.ChildComponents() }); n != 0 {
+			t.Errorf("%s: asking for the children allocated %v times, want 0", tc.name, n)
+		}
+		tc.set(two)
+		if got := tc.w.ChildComponents(); !slices.Equal(got, []gooey.Component{two}) {
+			t.Errorf("%s: after Child changed the children are %v, want the new one", tc.name, got)
+		}
+		if !slices.Equal(held, []gooey.Component{one}) {
+			t.Errorf("%s: the slice handed out earlier became %v", tc.name, held)
+		}
+	}
+	seg.Child = nil
+	if got := seg.ChildComponents(); len(got) != 0 {
+		t.Errorf("a Segmented with no Child has the children %v", got)
+	}
+}

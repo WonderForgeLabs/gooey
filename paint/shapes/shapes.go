@@ -178,6 +178,8 @@ type Figure struct {
 	// shared between apps the way panel's Art cache is.
 	memo    *raster
 	memoKey string
+
+	kids []gooey.Component // what ChildComponents last returned
 }
 
 // raster is one drawn canvas, plus the ring slices when the figure
@@ -919,9 +921,12 @@ func (f *Figure) Attachments() []gooey.Component { return f.attach }
 
 func (f *Figure) ChildComponents() []gooey.Component {
 	if f.Child == nil {
-		return nil
+		f.kids = nil
+	} else if len(f.kids) != 1 || f.kids[0] != f.Child {
+		// Kept between calls: the hit walk asks on every motion event.
+		f.kids = []gooey.Component{f.Child}
 	}
-	return []gooey.Component{f.Child}
+	return f.kids
 }
 
 // inset is how many cells the art claims on each side. Only a ring

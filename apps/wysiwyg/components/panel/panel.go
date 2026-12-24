@@ -190,6 +190,8 @@ type Pane struct {
 	art    *Art
 	style  render.Style
 	attach []gooey.Component
+
+	kids []gooey.Component // what ChildComponents last returned
 }
 
 // Art rasterizes and caches frames. One per app: the cache is keyed by
@@ -231,9 +233,12 @@ func (p *Pane) Attachments() []gooey.Component { return p.attach }
 
 func (p *Pane) ChildComponents() []gooey.Component {
 	if p.Child == nil {
-		return nil
+		p.kids = nil
+	} else if len(p.kids) != 1 || p.kids[0] != p.Child {
+		// Kept between calls: the hit walk asks on every motion event.
+		p.kids = []gooey.Component{p.Child}
 	}
-	return []gooey.Component{p.Child}
+	return p.kids
 }
 
 // inset is the ring plus the padding, per side.
