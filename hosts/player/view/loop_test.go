@@ -203,7 +203,7 @@ func TestATreeReadErrorIsWrittenEscaped(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		Loop(ctx, h, nil, "t", func(string) {}, func() []string { return nil })
+		Loop(ctx, h, nil, "t", "", func(string) {}, func() []string { return nil })
 	}()
 	time.Sleep(20 * pace)
 	cancel()
