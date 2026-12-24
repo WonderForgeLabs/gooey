@@ -1119,13 +1119,26 @@ jobs:
         with:
           workspaces: hosts/rust
 
+      # ziglang.org can take minutes to send this file (6 and 11 minutes in
+      # two runs on 2026-12-23), so runs share one download. The checksum is
+      # checked on every run, whether or not the file came from the cache.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/zig/zig.tar.xz
+          key: zig-x86_64-linux-${{ env.ZIG_VERSION }}-${{ env.ZIG_SHA256 }}
+
       - name: Install Zig
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/zig"
           mkdir -p "$dir"
-          curl -fsSL -o "$dir/zig.tar.xz" \
-            "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          if [ ! -f "$dir/zig.tar.xz" ]; then
+            # A transfer under 10 KB/s for a minute is given up and tried
+            # again; a slow one that still moves is left alone.
+            curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 \
+              --speed-limit 10240 --speed-time 60 -o "$dir/zig.tar.xz" \
+              "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          fi
           echo "$ZIG_SHA256  $dir/zig.tar.xz" | sha256sum -c -
           tar -xJf "$dir/zig.tar.xz" -C "$dir"
           echo "$dir/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
