@@ -353,8 +353,8 @@ the pin:
   or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%`
   on Windows. Each load checks the entry's digest again, so `gooey`
   fetches a corrupted entry again and does not run it.
-- **No credentials.** `gooey` sends none of yours. A 401 or 403 is a load error:
-  `<source>: the server asks for credentials; gooey sends none`.
+- **No credentials.** `gooey` sends none of yours. A 401 or 403 is a load
+  error: `<source>: the server asks for credentials; gooey sends none`.
 - **An embedder** opts in: `gooey-host` `PackPolicy::remote` is `false`
   by default, and the `gooey` binary sets it. `gooey-host` reads no
   `GOOEY_*` variable; the `gooey` binary fills `offline` and

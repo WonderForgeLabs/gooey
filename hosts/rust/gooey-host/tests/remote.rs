@@ -1263,6 +1263,12 @@ fn a_public_registry_that_wants_more_than_a_guest_is_refused() {
     let no_token: Result<Vec<String>, LoadError> = invalid(format!(
         "{source}: the server answered a guest's token request without a token"
     ));
+    let too_large: Result<Vec<String>, LoadError> = invalid(format!(
+        "{source}: the server's answer to a guest's token request is more than 65536 bytes"
+    ));
+    let busy: Result<Vec<String>, LoadError> = invalid(format!(
+        "{source}: the server answered 429 Too Many Requests to a guest's token request"
+    ));
     let bearer = |realm: &str| {
         Reply::status(401).header("WWW-Authenticate", &format!("Bearer realm=\"{realm}\""))
     };
@@ -1335,7 +1341,16 @@ fn a_public_registry_that_wants_more_than_a_guest_is_refused() {
                 (path.clone(), challenge(port)),
                 token(&format!("{{\"token\":\"{}\"}}", "a".repeat(64 << 10))),
             ],
-            &no_token,
+            &too_large,
+            vec![blob.clone(), ask.clone()],
+        ),
+        // The token request fails, not the pack's.
+        (
+            vec![
+                (path.clone(), challenge(port)),
+                (TOKEN_PATH.to_string(), Reply::status(429)),
+            ],
+            &busy,
             vec![blob, ask],
         ),
     ];
@@ -1351,6 +1366,40 @@ fn a_public_registry_that_wants_more_than_a_guest_is_refused() {
         assert_eq!(paths(&server.seen()), requests, "case {n}");
     }
     assert!(elsewhere.seen().is_empty(), "the other server saw nothing");
+}
+
+#[test]
+fn a_public_registry_that_is_not_a_host_is_an_error() {
+    let digest = digest_of(b"a pack");
+    let port = free_port();
+    let source = source(port);
+    for (registry, downloads, bad) in [
+        (
+            "ghcr.io",
+            "https://packs.example",
+            "downloads of a public registry is \"https://packs.example\"",
+        ),
+        (
+            "ghcr.io/acme",
+            "packs.example",
+            "registry of a public registry is \"ghcr.io/acme\"",
+        ),
+    ] {
+        let cache = TempDir::new();
+        let policy = PackPolicy {
+            public_registries: vec![PublicRegistry {
+                registry: registry.into(),
+                downloads: downloads.into(),
+            }],
+            ..policy(cache.path())
+        };
+        same(
+            load(&policy, &source, &digest),
+            invalid(format!(
+                "{source}: cannot start a fetch: the {bad}, not host or host:port"
+            )),
+        );
+    }
 }
 
 /// The rule for GitHub's registry is on by default, and only for it.

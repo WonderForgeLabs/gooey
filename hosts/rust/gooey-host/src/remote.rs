@@ -51,8 +51,8 @@ pub const MANIFEST_BYTES: usize = 4 << 20;
 /// origin or to a [`PublicRegistry`]'s download host.
 pub const REDIRECTS: usize = 5;
 
-/// The largest answer to a guest token request that is read.
-const TOKEN_BYTES: usize = 64 << 10;
+/// The largest answer to a guest's token request that is read.
+pub const TOKEN_BYTES: usize = 64 << 10;
 
 const SCHEME: &str = "gooey://";
 /// The longest a fetch waits, after its work ends, for its connection
@@ -736,7 +736,9 @@ fn pull_text(arg: &str, e: LoadError) -> String {
 /// it redirects a blob request to another host.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PublicRegistry {
-    /// `host` or `host:port`, as [`SourceUrl::registry`] writes it.
+    /// `host` or `host:port`, as [`SourceUrl::registry`] writes them; one
+    /// without a port means the scheme's own. Every fetch and pull fails
+    /// when either field of any entry is not of this form.
     pub registry: String,
     /// The one other `host` or `host:port` its blob requests may be
     /// redirected to, over the registry's own scheme.
@@ -810,6 +812,19 @@ impl Origin {
                 .is_some_and(|base| base.host().is_some() && target.host() == base.host())
             && target.port_or_known_default() == Some(self.port)
     }
+
+    /// Whether `other` is this origin.
+    fn is(&self, other: &Origin) -> bool {
+        let host = |o: &Origin| {
+            o.base
+                .as_ref()
+                .and_then(|b| b.host_str().map(str::to_owned))
+        };
+        self.scheme == other.scheme
+            && self.port == other.port
+            && host(self).is_some()
+            && host(self) == host(other)
+    }
 }
 
 impl fmt::Display for Origin {
@@ -833,7 +848,12 @@ enum Fault {
     TooManyRedirects,
     /// A manifest whose `Content-Length` is over [`MANIFEST_BYTES`].
     ManifestTooLarge,
-    /// A public registry's answer to a token request that holds no token.
+    /// A public registry's answer to a guest's token request that is not
+    /// success, not a 401 and not a 403.
+    GuestStatus(u16),
+    /// One over [`TOKEN_BYTES`].
+    GuestTokenTooLarge,
+    /// One that holds no token.
     GuestToken,
     /// A connect, TLS or other request error: its text and its sources.
     Reach(String),
@@ -850,6 +870,10 @@ impl fmt::Display for Fault {
             }
             Fault::TooManyRedirects => f.write_str("too many redirects"),
             Fault::ManifestTooLarge => f.write_str("the manifest is too large"),
+            Fault::GuestStatus(code) => {
+                write!(f, "the server answered a guest's token request {code}")
+            }
+            Fault::GuestTokenTooLarge => f.write_str("the guest token's answer is too large"),
             Fault::GuestToken => f.write_str("the server gave no guest token"),
             Fault::Reach(e) => f.write_str(e),
         }
@@ -894,6 +918,17 @@ fn find<'a, T: StdError + 'static>(e: &'a (dyn StdError + 'static)) -> Option<&'
 const UNREACHED: &str = ". Check that its server is running, or put the package's file beside \
                          the page and name that file in Source";
 
+/// `404 Not Found`, or the code alone when it has no known reason.
+fn status_text(code: u16) -> String {
+    let reason = http::StatusCode::from_u16(code)
+        .ok()
+        .and_then(|s| s.canonical_reason());
+    match reason {
+        Some(reason) => format!("{code} {reason}"),
+        None => code.to_string(),
+    }
+}
+
 /// The load error of a transport fault; `what` is the digest or tag
 /// requested.
 fn fault_error(fault: &Fault, source: &str, route: &Route, what: &str) -> LoadError {
@@ -906,15 +941,10 @@ fn fault_error(fault: &Fault, source: &str, route: &Route, what: &str) -> LoadEr
         Fault::Credentials => LoadError::Refused(format!(
             "{source}: the server asks for credentials; gooey sends none"
         )),
-        Fault::Status(code) => {
-            let reason = http::StatusCode::from_u16(*code)
-                .ok()
-                .and_then(|s| s.canonical_reason());
-            LoadError::Invalid(match reason {
-                Some(reason) => format!("{source}: the server answered {code} {reason} for {what}"),
-                None => format!("{source}: the server answered {code} for {what}"),
-            })
-        }
+        Fault::Status(code) => LoadError::Invalid(format!(
+            "{source}: the server answered {} for {what}",
+            status_text(*code)
+        )),
         Fault::Redirected(url) => LoadError::Refused(format!(
             "{source}: the server redirected to {url}; gooey follows a redirect only to {origin}, \
              the Source's own origin{downloads}"
@@ -927,6 +957,14 @@ fn fault_error(fault: &Fault, source: &str, route: &Route, what: &str) -> LoadEr
         )),
         Fault::ManifestTooLarge => LoadError::Invalid(format!(
             "{source}: the manifest is more than {MANIFEST_BYTES} bytes"
+        )),
+        Fault::GuestStatus(code) => LoadError::Invalid(format!(
+            "{source}: the server answered {} to a guest's token request",
+            status_text(*code)
+        )),
+        Fault::GuestTokenTooLarge => LoadError::Invalid(format!(
+            "{source}: the server's answer to a guest's token request is more than {TOKEN_BYTES} \
+             bytes"
         )),
         Fault::GuestToken => LoadError::Invalid(format!(
             "{source}: the server answered a guest's token request without a token"
@@ -951,20 +989,39 @@ struct Route {
 }
 
 impl Route {
-    fn new(policy: &PackPolicy, url: &SourceUrl, resolved: &str, http: bool) -> Route {
-        let registry = url.registry();
-        let downloads = policy
-            .public_registries
-            .iter()
-            .find(|p| p.registry == registry)
-            .and_then(|p| SourceUrl::parse(&format!("{SCHEME}{}/{}", p.downloads, url.name)))
-            .map(|to| Origin::new(&to, &to.registry(), http));
-        Route {
-            origin: Origin::new(url, resolved, http),
+    /// The error names a [`PublicRegistry`] field that is not a host.
+    fn new(
+        policy: &PackPolicy,
+        url: &SourceUrl,
+        resolved: &str,
+        http: bool,
+    ) -> Result<Route, String> {
+        let origin = Origin::new(url, resolved, http);
+        let of = |field: &str, host: &str| {
+            SourceUrl::parse(&format!("{SCHEME}{host}/{}", url.name))
+                // A path in `host` would read as part of the name.
+                .filter(|to| to.registry() == host)
+                .map(|to| Origin::new(&to, &to.registry(), http))
+                .ok_or_else(|| {
+                    format!("the {field} of a public registry is {host:?}, not host or host:port")
+                })
+        };
+        let mut downloads = None;
+        for public in &policy.public_registries {
+            let (registry, to) = (
+                of("registry", &public.registry)?,
+                of("downloads", &public.downloads)?,
+            );
+            if downloads.is_none() && registry.is(&origin) {
+                downloads = Some(to);
+            }
+        }
+        Ok(Route {
+            origin,
             downloads,
             name: url.name.clone(),
             blobs: format!("/v2/{}/blobs/", url.name),
-        }
+        })
     }
 
     /// Whether a redirect of the request for `first` may go to `to`.
@@ -1042,7 +1099,7 @@ impl Wire {
             return Err(Fault::Credentials);
         }
         if !status.is_success() {
-            return Err(Fault::Status(status.as_u16()));
+            return Err(Fault::GuestStatus(status.as_u16()));
         }
         let mut body = Vec::new();
         while let Some(chunk) = response
@@ -1051,7 +1108,7 @@ impl Wire {
             .map_err(|e| Fault::Reach(chain(&e.without_url())))?
         {
             if body.len() + chunk.len() > TOKEN_BYTES {
-                return Err(Fault::GuestToken);
+                return Err(Fault::GuestTokenTooLarge);
             }
             body.extend_from_slice(&chunk);
         }
@@ -1202,7 +1259,7 @@ impl Session {
         keep_manifest_digest: bool,
     ) -> Result<Session, Box<dyn StdError + Send + Sync>> {
         let http = allows_http(url, &policy.insecure_registries);
-        let route = Arc::new(Route::new(policy, url, reference.resolve_registry(), http));
+        let route = Arc::new(Route::new(policy, url, reference.resolve_registry(), http)?);
         let hops = route.clone();
         let client = reqwest::Client::builder()
             .tls_backend_preconfigured(tls_config()?)
@@ -1708,6 +1765,22 @@ mod tests {
         assert!(!holds("gooey://h/a", "https://h:8443/x"));
         assert!(holds("gooey://[::1]:5000/a", "http://[::1]:5000/x"));
         assert!(!holds("gooey://[::1]:5000/a", "https://[::1]:5000/x"));
+    }
+
+    #[test]
+    fn a_public_registry_is_one_with_its_default_port() {
+        let downloads = |source: &str| {
+            let url = SourceUrl::parse(source).unwrap();
+            Route::new(&PackPolicy::default(), &url, &url.registry(), false)
+                .unwrap()
+                .downloads
+                .map(|to| to.to_string())
+        };
+        let to = Some("https://pkg-containers.githubusercontent.com".to_string());
+        assert_eq!(downloads("gooey://ghcr.io/acme/fx"), to);
+        assert_eq!(downloads("gooey://ghcr.io:443/acme/fx"), to);
+        assert_eq!(downloads("gooey://ghcr.io:8443/acme/fx"), None);
+        assert_eq!(downloads("gooey://packs.example/acme/fx"), None);
     }
 
     #[test]

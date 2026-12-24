@@ -139,8 +139,9 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
   `Source` names: any https host, or a loopback or
   `GOOEY_INSECURE_REGISTRIES` host over http. That server may redirect it
   up to 5 times, on the same origin only, so a document reaches only the
-  host it names (and, for `ghcr.io`, GitHub's download host). Nothing of the answer reaches the document. An embedder
-  that does not want this leaves `PackPolicy::remote` false.
+  host it names (and, for `ghcr.io`, GitHub's download host). Nothing of
+  the answer reaches the document. An embedder that does not want this
+  leaves `PackPolicy::remote` false.
 
 ### `gooey pull`
 
@@ -251,11 +252,11 @@ setting; `new_with_transport` takes a custom transport), and oras-go v2's
 6. **No credentials.** `auth()` is never called; a 401 or 403 is the
    load error above, and `oci-client` fetches no token from a
    `WWW-Authenticate` realm (a public registry's guest token is the
-   transport's own request, Ruling 5). Not calling `auth()` is not enough for that: in `oci-client`
-   0.20, `pull_manifest_raw` stores the `RegistryAuth` it is given, even
-   `Anonymous`, and with one stored, `RequestBuilder::send` answers a
-   401's bearer challenge with a token request (read in its
-   `client/request.rs` and `client/auth.rs`). So the transport turns a
+   transport's own request, Ruling 5). Not calling `auth()` is not enough
+   for that: in `oci-client` 0.20, `pull_manifest_raw` stores the
+   `RegistryAuth` it is given, even `Anonymous`, and with one stored,
+   `RequestBuilder::send` answers a 401's bearer challenge with a token
+   request (read in its `client/request.rs` and `client/auth.rs`). So the transport turns a
    401 or 403 into an error before `oci-client` sees the response, and
    refuses a request that carries `oci-client`'s `NoRedirect` extension
    (a token request) or that goes to another origin than the source's.

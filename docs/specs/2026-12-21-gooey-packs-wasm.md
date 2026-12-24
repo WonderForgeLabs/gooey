@@ -677,6 +677,9 @@ wraps each as §5 says):
 | A redirect to another origin | `refused("<source>: the server redirected to <url>; gooey follows a redirect only to <origin>, the Source's own origin")` |
 | A redirect whose `Location` carries a user name or a password | `refused("<source>: the server redirected to a URL with credentials; gooey sends none")` |
 | The same, for a public registry (`PackPolicy::public_registries`) | the row above, ending `, the Source's own origin, and for a pack's bytes to <download origin>` |
+| A public registry that answers a guest's token request with another status than success, 401 or 403 | `invalid("<source>: the server answered <code> <reason> to a guest's token request")` |
+| One whose answer to it is over 64 KiB | `invalid("<source>: the server's answer to a guest's token request is more than 65536 bytes")` |
+| A `PackPolicy::public_registries` entry that is not of hosts | the cannot-start row, with `the registry of a public registry is "<value>", not host or host:port` (or `the downloads of …`) as its error |
 | A public registry whose answer to a guest's token request holds no token | `invalid("<source>: the server answered a guest's token request without a token")` |
 | A sixth redirect | `invalid("<source>: the server redirected more than 5 times")` |
 | 401 or 403 | `refused("<source>: the server asks for credentials; gooey sends none")` |
