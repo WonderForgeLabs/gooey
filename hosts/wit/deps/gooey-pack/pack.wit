@@ -35,6 +35,19 @@ interface types {
 
   record function-info { name: string, positions: positions }
 
+  /// The cases of `value`, in its order.
+  enum kind { text, int, boolean, float, duration, color, json, image }
+
+  /// What a function takes and gives.
+  record signature {
+    name: string,
+    /// The kind of each argument. The last is also the kind of every
+    /// argument after it.
+    parameters: list<kind>,
+    /// The kind of a result.
+    returns: kind,
+  }
+
   /// Why a pack produced no value. The message is shown as written.
   variant call-error {
     unknown-function(string),
@@ -54,6 +67,16 @@ interface functions {
   check: func(name: string, args: list<arg-shape>) -> result<_, call-error>;
   /// Runs a function on its arguments' current values.
   call: func(name: string, args: list<value>) -> result<value, call-error>;
+}
+
+/// What a pack may export beside `functions`: the types its functions
+/// take and give. A function it does not name takes text, and may give any
+/// value.
+interface signatures {
+  use types.{signature};
+
+  /// Each entry names a function `describe` lists, once.
+  signatures: func() -> list<signature>;
 }
 
 world pack {

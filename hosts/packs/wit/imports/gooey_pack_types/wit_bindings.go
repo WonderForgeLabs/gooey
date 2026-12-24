@@ -181,6 +181,30 @@ type FunctionInfo struct {
 }
 
 const (
+	Kind_Text     uint8 = 0
+	Kind_Int      uint8 = 1
+	Kind_Boolean  uint8 = 2
+	Kind_Float    uint8 = 3
+	Kind_Duration uint8 = 4
+	Kind_Color    uint8 = 5
+	Kind_Json     uint8 = 6
+	Kind_Image    uint8 = 7
+)
+
+// The cases of `value`, in its order.
+type Kind = uint8
+
+// What a function takes and gives.
+type Signature struct {
+	Name string
+	// The kind of each argument. The last is also the kind of every
+	// argument after it.
+	Parameters []Kind
+	// The kind of a result.
+	Returns Kind
+}
+
+const (
 	CallError_UnknownFunction uint8 = 0
 	CallError_BadArguments    uint8 = 1
 	CallError_Failed          uint8 = 2

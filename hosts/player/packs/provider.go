@@ -3,7 +3,6 @@ package packs
 import (
 	"errors"
 	"fmt"
-	"strings"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/markup"
@@ -17,9 +16,12 @@ import (
 type provider struct {
 	h   Host
 	id  string
-	fns map[string]Position
+	fns map[string]Function
 	ev  *events
 }
+
+// TypedCalls marks provider as a markup.TypedProvider.
+func (*provider) TypedCalls() {}
 
 // registerProviders registers id's value provider and its handler
 // provider, whatever positions its functions list (Ruling 10), so a site
@@ -27,9 +29,9 @@ type provider struct {
 // only for the other position gets the player's message, and an unlisted
 // one goes to the host's check.
 func registerProviders(h Host, id string, fns []Function) {
-	p := &provider{h: h, id: id, fns: make(map[string]Position, len(fns)), ev: eventsOf(h)}
+	p := &provider{h: h, id: id, fns: make(map[string]Function, len(fns)), ev: eventsOf(h)}
 	for _, f := range fns {
-		p.fns[f.Name] = f.Positions
+		p.fns[f.Name] = f
 	}
 	markup.RegisterValues(id, p)
 	markup.RegisterHandlers(id, p)
@@ -40,16 +42,28 @@ func registerProviders(h Host, id string, fns []Function) {
 // the host's check, so the pack's own unknown-function message is the
 // error.
 func (p *provider) NewValue(c *markup.Call) (*prop.Property[string], error) {
-	if pos, ok := p.fns[c.Fn]; ok && pos&ValuePosition == 0 {
+	fn, ok := p.fns[c.Fn]
+	if ok && fn.Positions&ValuePosition == 0 {
 		return nil, fmt.Errorf(`{{%s:%s …}} is in a value position, but %s is an event function of package "%s": invoke it from an event attribute`,
 			c.Prefix, c.Fn, c.Fn, p.id)
 	}
 	if err := p.check(c); err != nil {
 		return nil, err
 	}
+	args, err := arguments(c, fn.Types)
+	if err != nil {
+		return nil, err
+	}
 	// Every argument is read before the call, inside the computed, so
 	// each one is a dependency whatever the pack does with it.
-	return prop.NewComputed(func() string { return p.call(c) }), nil
+	return prop.NewComputed(func() string {
+		vals, err := read(args)
+		if err != nil {
+			return failed(c, err)
+		}
+		v, err := p.h.Call(p.id, c.Fn, vals)
+		return text(c, fn.Types, v, err)
+	}), nil
 }
 
 // NewCommand is an event site. The command runs on the UI goroutine, as
@@ -57,7 +71,8 @@ func (p *provider) NewValue(c *markup.Call) (*prop.Property[string], error) {
 // the result comes to the site's target when the call ends, so a function
 // that waits holds up no page.
 func (p *provider) NewCommand(c *markup.Call) (gooey.Command, error) {
-	if pos, ok := p.fns[c.Fn]; ok && pos&EventPosition == 0 {
+	fn, ok := p.fns[c.Fn]
+	if ok && fn.Positions&EventPosition == 0 {
 		return nil, fmt.Errorf(`%s is a value function of package "%s": write {{%s:%s …}} where a binding goes`,
 			c.Fn, p.id, c.Prefix, c.Fn)
 	}
@@ -67,11 +82,54 @@ func (p *provider) NewCommand(c *markup.Call) (gooey.Command, error) {
 	if !c.Target.Valid() {
 		return nil, fmt.Errorf("%s needs a result target — add `| into .SomeProperty`", c.Fn)
 	}
+	args, err := arguments(c, fn.Types)
+	if err != nil {
+		return nil, err
+	}
+	done, err := delivery(c, fn.Types)
+	if err != nil {
+		return nil, err
+	}
 	return gooey.Command(func() {
-		p.ev.start(p.id, c.Fn, args(c), func(v Value, err error) {
-			c.Target.Deliver(text(c, v, err))
-		})
+		vals, err := read(args)
+		if err != nil {
+			done(Value{}, err)
+			return
+		}
+		p.ev.start(p.id, c.Fn, vals, done)
 	}), nil
+}
+
+// delivery is what becomes of an event call's answer: the target's text,
+// or for a target that is not text its value, with a failure's text in
+// the property beside it (markup.Target.Errors), which a success clears.
+func delivery(c *markup.Call, t *Types) (func(Value, error), error) {
+	target := c.Target
+	if target.Errors() == nil {
+		return func(v Value, err error) { target.Deliver(text(c, t, v, err)) }, nil
+	}
+	if t == nil {
+		return nil, fmt.Errorf("%s does not say what it gives, so its result goes to a string property; .%s is %T",
+			c.Fn, target.Path(), target.Raw())
+	}
+	set, ok := setterOf(target.Raw(), t.Returns)
+	if !ok {
+		return nil, fmt.Errorf("%s gives %s, which .%s, a %T, cannot hold", c.Fn, t.Returns, target.Path(), target.Raw())
+	}
+	return func(v Value, err error) {
+		var apply func()
+		if err = kept(t, v, err); err == nil {
+			apply, err = set(v)
+		}
+		target.Post(func() {
+			if err != nil {
+				target.Errors().Set(failed(c, err))
+				return
+			}
+			apply()
+			target.Errors().Set("")
+		})
+	}, nil
 }
 
 // check runs the host's check with each argument's shape and returns
@@ -98,30 +156,27 @@ func (p *provider) check(c *markup.Call) error {
 	return errors.New(EscapeControls(err.Error()))
 }
 
-// call reads every argument, calls the host, and returns the text result
-// or the spec's §4 error text.
-func (p *provider) call(c *markup.Call) string {
-	v, err := p.h.Call(p.id, c.Fn, args(c))
-	return text(c, v, err)
-}
-
-// args reads every argument as text, valid UTF-8.
-func args(c *markup.Call) []Value {
-	vals := make([]Value, len(c.Args))
-	for i, a := range c.Args {
-		vals[i] = Value{Kind: KindText, Text: strings.ToValidUTF8(a.String(), "\uFFFD")}
-	}
-	return vals
-}
-
 // text is what a call's answer shows as: its text, or the spec's §4 error
 // text.
-func text(c *markup.Call, v Value, err error) string {
-	switch {
-	case err != nil:
-		return fmt.Sprintf("ERROR: %s:%s: %s", c.Prefix, c.Fn, err)
-	case v.Kind != KindText:
-		return fmt.Sprintf("ERROR: %s:%s: the pack returned %s; markup takes text", c.Prefix, c.Fn, v.Kind)
+func text(c *markup.Call, t *Types, v Value, err error) string {
+	if err = kept(t, v, err); err != nil {
+		return failed(c, err)
 	}
-	return v.Text
+	s, err := shown(v)
+	if err != nil {
+		return failed(c, err)
+	}
+	return s
+}
+
+// kept is err, or that a result is not of the kind its pack said.
+func kept(t *Types, v Value, err error) error {
+	if err == nil && t != nil && v.Kind != t.Returns {
+		return fmt.Errorf("the pack returned %s; it says %s", v.Kind, t.Returns)
+	}
+	return err
+}
+
+func failed(c *markup.Call, err error) string {
+	return fmt.Sprintf("ERROR: %s:%s: %s", c.Prefix, c.Fn, err)
 }

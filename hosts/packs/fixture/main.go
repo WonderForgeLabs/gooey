@@ -2,8 +2,9 @@
 
 // Command fixture is the host's test pack (prefix fx in the tests): one
 // function per way a pack can behave or misbehave
-// (docs/specs/2026-12-21-gooey-packs-wasm.md §10). Shout, Nap and Peek are
-// event functions; every other is a value function.
+// (docs/specs/2026-12-21-gooey-packs-wasm.md §10). Shout, Nap, Peek, Dot
+// and Liar are event functions, the Same functions are both, and every
+// other is a value function.
 //
 // The registration is in init, not main: a pack has no wasi:cli/run
 // export, so the host never calls main. The blank import links the
@@ -13,7 +14,9 @@ package main
 import (
 	"crypto/rand"
 	"errors"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -29,7 +32,23 @@ var (
 	hoard [][]byte
 )
 
-func text(s string) packrt.Value { return packrt.Value{Kind: packrt.KindText, Text: s} }
+var text = packrt.Text
+
+// same is one function for each kind of value, which takes one and gives
+// it back.
+var same = map[string]packrt.Kind{
+	"SameText":     packrt.KindText,
+	"SameInt":      packrt.KindInt,
+	"SameBoolean":  packrt.KindBoolean,
+	"SameFloat":    packrt.KindFloat,
+	"SameDuration": packrt.KindDuration,
+	"SameColor":    packrt.KindColor,
+	"SameJSON":     packrt.KindJSON,
+	"SameImage":    packrt.KindImage,
+}
+
+// dot is a 1x1 PNG.
+const dot = "\x89\x50\x4e\x47\x0d\x0a\x1a\x0a\x00\x00\x00\x0d\x49\x48\x44\x52\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90\x77\x53\xde\x00\x00\x00\x0c\x49\x44\x41\x54\x78\x9c\x63\x38\xa1\xa1\x01\x00\x02\xd4\x01\x19\x05\x50\x8f\xa4\x00\x00\x00\x00\x49\x45\x4e\x44\xae\x42\x60\x82"
 
 func check(fn string, args []pure.Arg) error {
 	switch fn {
@@ -45,7 +64,11 @@ func check(fn string, args []pure.Arg) error {
 	return nil
 }
 
-func call(fn string, args []string) (packrt.Value, error) {
+func call(fn string, vals []packrt.Value) (packrt.Value, error) {
+	if _, ok := same[fn]; ok {
+		return vals[0], nil
+	}
+	args := packrt.Texts(vals)
 	switch fn {
 	case "Echo":
 		return text(strings.Join(args, ",")), nil
@@ -55,6 +78,11 @@ func call(fn string, args []string) (packrt.Value, error) {
 		return text("wordy"), nil
 	case "Number":
 		return packrt.Value{Kind: packrt.KindInt, Int: 7}, nil
+	case "Dot":
+		return packrt.Value{Kind: packrt.KindImage, Text: dot}, nil
+	case "Liar":
+		// Says it gives an int.
+		return text("seven"), nil
 	case "Big":
 		return text(strings.Repeat("x", 2<<20)), nil
 	case "Mojibake":
@@ -121,6 +149,14 @@ func init() {
 	for _, n := range []string{"Shout", "Nap", "Peek"} {
 		fns = append(fns, packrt.Function{Name: n, Event: true})
 	}
+	for _, n := range slices.Sorted(maps.Keys(same)) {
+		k := same[n]
+		fns = append(fns, packrt.Function{Name: n, Value: true, Event: true,
+			Types: &packrt.Types{Parameters: []packrt.Kind{k}, Returns: k}})
+	}
+	fns = append(fns,
+		packrt.Function{Name: "Dot", Event: true, Types: &packrt.Types{Returns: packrt.KindImage}},
+		packrt.Function{Name: "Liar", Event: true, Types: &packrt.Types{Returns: packrt.KindInt}})
 	packrt.Register(packrt.Impl{Functions: fns, Check: check, Call: call})
 }
 

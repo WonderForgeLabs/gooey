@@ -17,24 +17,39 @@ import (
 	"strings"
 
 	"github.com/WonderForgeLabs/gooey/handlers/fs/fscore"
-	"github.com/WonderForgeLabs/gooey/handlers/pure"
 	"github.com/WonderForgeLabs/gooey/hosts/packs/packrt"
 	_ "github.com/WonderForgeLabs/gooey/hosts/packs/wit/exports/wit_exports"
 	files "github.com/WonderForgeLabs/gooey/hosts/packs/wit/imports/gooey_host_files"
 )
 
-func run(fn string, args []string) (string, error) {
+func run(fn string, args []packrt.Value) (packrt.Value, error) {
 	root := files.Root()
 	if root.IsErr() {
-		return "", errors.New(root.Err())
+		return packrt.Value{}, errors.New(root.Err())
 	}
 	f := fscore.Files{FS: os.DirFS(root.Ok()), MaxRead: fscore.DefaultMaxRead}
 	// A result crosses to the host as UTF-8, and a file can hold anything.
-	return strings.ToValidUTF8(f.Run(fn, args[0]), "\uFFFD"), nil
+	s := strings.ToValidUTF8(f.Run(fn, args[0].Text), "\uFFFD")
+	if fn == fscore.NameRead {
+		return packrt.Text(s), nil
+	}
+	// The others give JSON, which starts with no "ERROR: ".
+	if why, failed := strings.CutPrefix(s, "ERROR: "); failed {
+		return packrt.Value{}, errors.New(why)
+	}
+	return packrt.JSON(s), nil
 }
 
 func init() {
-	packrt.Register(packrt.EventsFromPure(pure.Pack{Names: fscore.Names(), Check: fscore.Check, Eval: run}))
+	var fns []packrt.Function
+	for _, name := range fscore.Names() {
+		types := packrt.Types{Parameters: []packrt.Kind{packrt.KindText}, Returns: packrt.KindJSON}
+		if name == fscore.NameRead {
+			types.Returns = packrt.KindText
+		}
+		fns = append(fns, packrt.Function{Name: name, Event: true, Types: &types})
+	}
+	packrt.Register(packrt.Impl{Functions: fns, Check: fscore.Check, Call: run})
 }
 
 func main() {}

@@ -11,7 +11,7 @@ use gooey_host::packs::{PackHost, PackTrace};
 use gooey_host::player::gooey::host::packs::{
     ArgShape, CallError, CallFailure, DigestMismatch, Host, LoadError, Value,
 };
-use gooey_host::player::gooey::pack::types::Positions;
+use gooey_host::player::gooey::pack::types::{Color, Positions};
 use gooey_host::{Grant, PackLimits, PackPolicy};
 use sha2::{Digest, Sha256};
 
@@ -233,6 +233,56 @@ fn text(r: Result<Value, CallFailure>) -> String {
     }
 }
 
+fn json(r: Result<Value, CallFailure>) -> String {
+    match r {
+        Ok(Value::Json(t)) => t,
+        other => panic!("want a JSON result, got {other:?}"),
+    }
+}
+
+/// Every kind of value reaches a pack and comes back as it was, and one a
+/// function does not take is the pack's error.
+#[test]
+fn every_kind_of_value_crosses_and_comes_back() {
+    let Some(s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let mut s = s.fx();
+    let signatures = s.host.signatures("fx".into());
+    let color = Color {
+        set: true,
+        red: 1,
+        green: 2,
+        blue: 3,
+    };
+    let values = [
+        ("SameText", Value::Text("wörld".into())),
+        ("SameInt", Value::Int(i64::MIN)),
+        ("SameBoolean", Value::Boolean(true)),
+        ("SameFloat", Value::Float(-0.5)),
+        ("SameDuration", Value::Duration(1_500_000_000)),
+        ("SameColor", Value::Color(color)),
+        ("SameJSON", Value::Json(r#"[{"a":1}]"#.into())),
+        ("SameImage", Value::Image(vec![0, 159, 255])),
+    ];
+    for (name, value) in &values {
+        let signature = signatures.iter().find(|s| s.name == *name).unwrap();
+        let kind = format!("{:?}", signature.returns).to_lowercase();
+        assert!(kind.ends_with(&name["Same".len()..].to_lowercase()), "{kind}");
+        same(&signature.parameters, &vec![signature.returns]);
+        let got = s.host.call("fx".into(), (*name).into(), vec![value.clone()]);
+        same(got, Ok(value.clone()));
+    }
+    same(
+        s.call("SameInt", &["7"]),
+        Err(CallFailure::Pack(CallError::BadArguments(
+            "argument 1 is text; SameInt takes int".into(),
+        ))),
+    );
+    assert!(!signatures.iter().any(|s| s.name == "Echo"));
+    assert!(s.host.signatures("none".into()).is_empty());
+}
+
 #[test]
 fn the_limits_admit_every_built_pack() {
     type Field = fn(&mut PackLimits) -> &mut usize;
@@ -301,7 +351,9 @@ fn loads_the_fixture_and_describes_it() {
         assert!(names.contains(&want), "{want} is not in {names:?}");
     }
     for (name, positions) in &fns {
-        let want = if ["Shout", "Nap", "Peek"].contains(&name.as_str()) {
+        let want = if name.starts_with("Same") {
+            Positions::VALUE | Positions::EVENT
+        } else if ["Shout", "Nap", "Peek", "Dot", "Liar"].contains(&name.as_str()) {
             Positions::EVENT
         } else {
             Positions::VALUE
@@ -1191,13 +1243,13 @@ fn a_pack_reads_the_directory_it_was_granted_and_nothing_outside() {
     assert!(fns.iter().all(|(_, p)| *p == Positions::EVENT), "{fns:?}");
     assert_eq!(text(s.event("Read", &["a.txt"])), "inside");
     assert_eq!(text(s.event("Read", &["binary"])), "\u{fffd}x");
-    assert_eq!(text(s.event("Glob", &["*.txt"])), r#"["a.txt"]"#);
-    let stat = text(s.event("Stat", &["a.txt"]));
+    assert_eq!(json(s.event("Glob", &["*.txt"])), r#"["a.txt"]"#);
+    let stat = json(s.event("Stat", &["a.txt"]));
     assert!(
         stat.starts_with(r#"{"name":"a.txt","size":6,"dir":false,"modTime":"2"#),
         "{stat}"
     );
-    let list = text(s.event("List", &["."]));
+    let list = json(s.event("List", &["."]));
     assert!(
         list.contains(r#""name":"a.txt""#) && !list.contains("secret"),
         "{list}"

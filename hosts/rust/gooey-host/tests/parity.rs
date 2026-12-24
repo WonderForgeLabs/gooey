@@ -552,19 +552,22 @@ fn fixture_doc(decls: &str, body: &str) -> Option<TempDir> {
 }
 
 #[test]
-fn a_non_text_result_renders_as_an_error_through_the_player() {
+fn typed_values_cross_through_the_player() {
     let Some(wasm) = player() else { return };
-    let Some(dir) = fixture_page(&["{{fx:Number}}"]) else {
+    let Some(dir) = fixture_page(&[
+        "{{fx:Number}}",
+        "{{fx:SameInt `-9`}}",
+        "{{fx:SameBoolean `true`}}",
+        "{{fx:SameFloat `0.25`}}",
+        "{{fx:SameDuration `90s`}}",
+        "{{fx:SameColor `#0af`}}",
+        "{{fx:SameJSON `[1]`}}",
+    ]) else {
         return;
     };
-    let run = play(&wasm, &dir.0, &["--snapshot", "100x3"], "page.gooey");
+    let run = play(&wasm, &dir.0, &["--snapshot", "100x7"], "page.gooey");
     assert_eq!(run.code, 0, "stderr: {}", run.stderr);
-    let want = "ERROR: fx:Number: the pack returned int; markup takes text";
-    assert!(
-        run.stdout.contains(want),
-        "the screen\n{}\ndoes not hold {want:?}",
-        run.stdout
-    );
+    assert_eq!(run.stdout, "7\n-9\ntrue\n0.25\n1m30s\n#00aaff\n[1]\n");
 }
 
 #[test]

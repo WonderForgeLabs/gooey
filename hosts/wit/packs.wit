@@ -2,7 +2,7 @@
 /// (docs/specs/2026-12-21-gooey-packs-wasm.md). The host reads, checks,
 /// limits and runs each pack; the player only names them.
 interface packs {
-  use gooey:pack/types@0.1.0.{value, arg-shape, function-info, call-error};
+  use gooey:pack/types@0.1.0.{value, arg-shape, function-info, signature, call-error};
 
   record digest-mismatch { declared: string, actual: string }
 
@@ -55,6 +55,9 @@ interface packs {
   /// against digest ("sha256:" and 64 lowercase hex digits), and returns
   /// what it defines.
   load: func(id: string, source: string, digest: string) -> result<list<function-info>, load-error>;
+  /// What a loaded pack says its functions take and give: empty for one
+  /// that says nothing, or is not loaded.
+  signatures: func(id: string) -> list<signature>;
   check: func(id: string, name: string, args: list<arg-shape>) -> result<_, call-failure>;
   /// Runs a function and waits for it: for a value, which the page is
   /// being drawn with.
