@@ -257,13 +257,13 @@ func TestTheCheckBoxIsDrawn(t *testing.T) {
 	// EVERY row starts with the four-column box, or it is a separator.
 	labels := 0
 	for _, row := range dropdown {
-		if strings.Trim(row, "─ ") == "" {
+		if strings.Contains(row, "─") && strings.Trim(row, "─ ") == "" {
 			continue
 		}
 		labels++
 		box := render.ClipCols(row, 4)
 		label := strings.TrimPrefix(row, box)
-		if (box != "[x] " && box != "[ ] " && box != "    ") || strings.HasPrefix(label, " ") {
+		if (box != "[x] " && box != "[ ] " && box != "    ") || strings.HasPrefix(label, " ") || label == "" {
 			t.Errorf("the row %q does not start with a four-column box and then its label", row)
 		}
 	}
