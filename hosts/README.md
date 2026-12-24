@@ -120,6 +120,9 @@ refines the runner design, `docs/specs/2026-12-21-gooey-runner-design.md`.
   a sink, and publishes a JSON mirror of its tree (`gooey.view.v0`). The
   page (`hosts/web`, embedded in `gooey`) draws that tree and sends the
   window's keys, clicks and pastes back. Closing the window ends the run.
+  A page with controls has a "Native controls" switch at the window's
+  lower edge, F9 on the keyboard: it changes between the terminal's cells
+  and a desktop's buttons, boxes and fields while the page runs.
   The Web engine needs a desktop. On Linux, when `DISPLAY` and
   `WAYLAND_DISPLAY` are both unset or empty, or GTK cannot reach the
   display, `gooey` says so, names `--engine console` and exits 2.
