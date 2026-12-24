@@ -18,10 +18,11 @@ use gooey_host::escape;
 use gooey_host::packs::PackTrace;
 use gooey_host::remote;
 use gooey_host::terminal::{self, RawTerminal};
-use gooey_host::{Grant, MemoryOutputPipe, PackPolicy, PlayerOptions, run_player};
+use gooey_host::{Grant, MemoryOutputPipe, PackPolicy, PlayerOptions, run_precompiled_player};
 
-/// The player component, built by `hosts/player/build.sh`.
-static PLAYER: &[u8] = include_bytes!(env!("GOOEY_PLAYER_WASM"));
+/// The player component, built by `hosts/player/build.sh` and compiled for
+/// this system by build.rs.
+static PLAYER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/player.cwasm"));
 
 /// The Web engine's page, built by `hosts/web/build.sh`.
 #[cfg(feature = "gui")]
@@ -179,7 +180,7 @@ fn console(
             return Ok(1);
         }
     };
-    let result = run_player(PLAYER, opts);
+    let result = run_player(opts);
     // The player's errors go out only now: raw mode includes the
     // alternate screen, which would hide them, and a newline does not
     // return the cursor there. They are line-oriented text that is not
@@ -389,7 +390,7 @@ fn gui(gui: gooey_web::Gui, render: Option<Render>, packs: PackPolicy) -> ! {
             stdout: Some(terminal::no_output()),
             stderr: Some(stderr),
         };
-        match run_player(PLAYER, opts)? {
+        match run_player(opts)? {
             0 => Ok(0),
             code => Err(wasmtime::Error::msg(play_error(code, &tail.contents()))),
         }
@@ -565,8 +566,14 @@ fn pull(reference: &str) -> u8 {
     }
 }
 
+/// Runs the embedded player.
+fn run_player(opts: PlayerOptions) -> gooey_host::Result<i32> {
+    // SAFETY: build.rs compiled PLAYER, and it is part of this executable.
+    unsafe { run_precompiled_player(PLAYER, opts) }
+}
+
 fn play(opts: PlayerOptions) -> u8 {
-    report(run_player(PLAYER, opts))
+    report(run_player(opts))
 }
 
 /// The player's exit code ([`gooey_host::exit_code`]); an error is

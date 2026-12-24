@@ -8,27 +8,22 @@ use std::sync::Arc;
 
 use wasmtime::component::{Component, HasSelf, Linker, ResourceTable};
 use wasmtime::error::Context;
-use wasmtime::{Config, Engine, Result, Store};
+use wasmtime::{Engine, Result, Store};
 use wasmtime_wasi::cli::{AsyncStdinStream, StdoutStream};
 use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
 use crate::packs::{PackHost, PackPolicy};
+use crate::player_config;
 use crate::process::{Handoff, ProcessHost};
 use crate::view::{View, ViewHost};
 use gooey::host::terminal::Dimensions;
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "player" });
 
-/// The most stack wasm code may use. Gooey overflows wasmtime's default
-/// (measured; `docs/plans/2026-12-21-gooey-runner-m1.md`, Global
-/// Constraints).
-const MAX_WASM_STACK: usize = 8 << 20;
-/// Wasmtime refuses a `MAX_WASM_STACK` above this.
-const ASYNC_STACK: usize = 16 << 20;
 /// The thread the component runs on. In a sync store wasm runs on the
 /// calling thread's stack, and exhausting that stack aborts the process
 /// rather than trapping, so no `Drop` runs and the terminal stays raw.
-/// This is room for `MAX_WASM_STACK` and the host calls below it.
+/// This is room for `player_config::MAX_WASM_STACK` and the host calls below it.
 const THREAD_STACK: usize = 16 << 20;
 
 /// What the host gives the player. It sees these arguments and variables
@@ -92,18 +87,45 @@ impl WasiView for PlayerState {
     }
 }
 
-/// Runs `component` (the player's bytes) on a thread of its own and
-/// returns its exit code. `opts` gives it the process grant, if any, and
-/// its stdin, stdout and stderr.
+/// Compiles `component` (the player's bytes) and runs it on a thread of its
+/// own. Returns its exit code. `opts` gives it the process grant, if any,
+/// and its stdin, stdout and stderr.
 ///
 /// The code is the one the player passed to `exit`, 0 when `run` returned
 /// `ok`, and 1 when it returned `err`. A trap is an `Err`.
 pub fn run_player(component: &[u8], opts: PlayerOptions) -> Result<i32> {
+    on_player_thread(opts, |engine| {
+        Component::new(engine, component).context("loading the player component")
+    })
+}
+
+/// [`run_player`] for a player that is already compiled
+/// ([`player_config::precompile`]), so a start does not wait for the
+/// compiler. One compiled by another version of wasmtime, with another
+/// configuration or for another system is an `Err`.
+///
+/// # Safety
+///
+/// `precompiled` is native code, and the checks above do not make it safe
+/// to run: it must be what `precompile` returned, from a place nobody else
+/// can write to. `gooey` embeds it.
+pub unsafe fn run_precompiled_player(precompiled: &[u8], opts: PlayerOptions) -> Result<i32> {
+    on_player_thread(opts, |engine| {
+        // SAFETY: the caller's promise.
+        unsafe { Component::deserialize(engine, precompiled) }
+            .context("loading the precompiled player")
+    })
+}
+
+fn on_player_thread(
+    opts: PlayerOptions,
+    load: impl FnOnce(&Engine) -> Result<Component> + Send,
+) -> Result<i32> {
     std::thread::scope(|s| {
         let player = std::thread::Builder::new()
             .name("gooey-player".into())
             .stack_size(THREAD_STACK)
-            .spawn_scoped(s, move || run_here(component, opts))
+            .spawn_scoped(s, move || run_here(opts, load))
             .context("starting the player's thread")?;
         player
             .join()
@@ -111,12 +133,9 @@ pub fn run_player(component: &[u8], opts: PlayerOptions) -> Result<i32> {
     })
 }
 
-fn run_here(component: &[u8], opts: PlayerOptions) -> Result<i32> {
-    let mut config = Config::new();
-    config.async_stack_size(ASYNC_STACK);
-    config.max_wasm_stack(MAX_WASM_STACK);
-    let engine = Engine::new(&config)?;
-    let component = Component::new(&engine, component).context("loading the player component")?;
+fn run_here(opts: PlayerOptions, load: impl FnOnce(&Engine) -> Result<Component>) -> Result<i32> {
+    let engine = Engine::new(&player_config::config())?;
+    let component = load(&engine)?;
 
     let mut linker: Linker<PlayerState> = Linker::new(&engine);
     wasmtime_wasi::p2::add_to_linker_sync(&mut linker)?;
