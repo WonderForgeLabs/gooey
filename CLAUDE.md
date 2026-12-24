@@ -51,7 +51,10 @@ Two consequences that are easy to trip over:
   can serve. It must also require them all at the SAME commit: these paths
   are published by one push, so two revisions is skew, and core sitting
   behind its own siblings is a module that builds in here and fails every
-  `go get` outside. The `replace … => ../..` beside it
+  `go get` outside. One commit that is too OLD does the same, and no test
+  in here can see it: `.github/workflows/build-outside.yml` installs each
+  module from outside every week, and `.github/scripts/bump-own-requires.sh`
+  moves every require when it fails. The `replace … => ../..` beside it
   does not save you — a replace in a *dependency's* go.mod is ignored by
   whoever depends on it, and applies only here, where the workspace has
   already made it redundant.

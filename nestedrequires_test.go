@@ -122,19 +122,13 @@ func TestNestedModulesRequireResolvableGooeyVersions(t *testing.T) {
 	// are read. Inside it, all 25 modules were green. Measured in review
 	// of #497, where the bump that introduced the skew passed the shape
 	// checks above with nothing to say.
-	// CONSISTENCY, NEVER CURRENCY, and the distinction is worth stating
-	// because the failure this test narrates can survive it. All the
-	// pins naming one commit is what it checks; whether that commit is
-	// anywhere near origin/main it cannot ask, since a go.mod cannot
-	// name the merge that will contain it. So the moment this lands they
-	// name main's parent, and every push after widens the gap uniformly
-	// with nothing red — and uniform lag reproduces the symptom exactly:
-	// `go get …/mcp@latest` resolves core to a commit predating an API
-	// mcp's HEAD compiles against. Round 6's skew was visible only
-	// because the siblings happened to be current. Closing that needs a
-	// scheduled bump or a distance-from-main check, neither of which is
-	// this guard — so it is #515 rather than a caveat with no owner.
-	// Raised in review of #497.
+	// CONSISTENCY, NEVER CURRENCY. All the pins naming one commit is what
+	// this checks. If that commit is too old, a module can use a part of core
+	// that is newer, and it does not build outside this repo, with nothing
+	// red here. A test cannot ask for more: a pull request that changes core
+	// and mcp together cannot name its own commit. So
+	// .github/workflows/build-outside.yml builds each module from outside
+	// every week, and .github/scripts/bump-own-requires.sh moves the pins.
 	_, newestRev, behind, tagged := skewFrom(seen)
 	// REPORTED, NOT CHECKED. A require naming a plain tag is legitimate
 	// and is also the one shape this guard cannot compare without
@@ -163,9 +157,8 @@ func TestNestedModulesRequireResolvableGooeyVersions(t *testing.T) {
 	// requires tagged, at least one pseudo-version left, comparedNothing
 	// false and nothing red — has no signal available to it short of
 	// failing, which would be the two-distinct-commits rule that reds a
-	// correct tree. That residue is #515's, which already owns "this
-	// guard's claim is narrower than it reads". Raised in review of
-	// #497 round 8.
+	// correct tree. A tag that is too old to build with is what
+	// build-outside.yml reports.
 	//
 	// Combined with skewFrom's
 	// early return on fewer than two revisions, a tree whose own-module
