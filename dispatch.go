@@ -16,7 +16,7 @@ import "sync"
 // The loop selects on Wake and calls Drain:
 //
 //	for running {
-//	    for needsFrame { needsFrame = false; … } // Frame can ask again
+//	    if needsFrame { needsFrame = false; … }
 //	    select {
 //	    case <-disp.Wake():
 //	        disp.Drain()
@@ -24,6 +24,9 @@ import "sync"
 //	        comp.Handle(ev)
 //	    }
 //	}
+//
+// Frame can ask for another frame. App.Run then takes one more ready case
+// in this select instead of waiting, so input still gets its turn.
 //
 // Drained funcs run on the loop goroutine, so they may Set freely; the
 // Sets mark dependents dirty, the scheduler hook asks for a frame, and

@@ -312,13 +312,22 @@ func main() {
 		comp.HandleKey(ev.Key)
 	}
 
+	ready := make(chan struct{})
+	close(ready)
 	for !quit {
-		for needsFrame {
+		if needsFrame {
 			needsFrame = false // before Frame, which can ask for another
 			comp.Frame()
 			comp.Flush(screen.File())
 		}
+		// Do not wait for an event when Frame asked for another one, and do
+		// not skip the select either, so that the keys still get their turn.
+		var again <-chan struct{}
+		if needsFrame {
+			again = ready
+		}
 		select {
+		case <-again:
 		case <-reloads:
 			reload()
 		case r := <-results:

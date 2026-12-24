@@ -207,7 +207,11 @@ for {
 The loop body: render until nothing asks for a frame, then block on
 input. A request that comes while `Frame` runs is for the next frame (a
 validation message added during a re-sync is one), so the flag is cleared
-before `Frame` and the loop looks at it again. `comp.Frame()`
+before `Frame` and the loop looks at it again. The loops on this page
+have one limit: if something asks on *every* frame, for example a
+`Render` that sets a property each time, they never get back to the
+input, and ctrl+c does nothing. `gooey.App` reads input between any two
+frames, so it does not have that limit. `comp.Frame()`
 runs layout (Measure/Arrange — unconditional, cheap at terminal scale)
 and re-paints only the components whose paint nodes are dirty into a
 persistent cell buffer; it returns the frame and how many components
