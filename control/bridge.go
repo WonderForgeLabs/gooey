@@ -1,6 +1,7 @@
 package control
 
 import (
+	"errors"
 	"fmt"
 	"time"
 )
@@ -17,6 +18,7 @@ import (
 type Bridge struct {
 	post    func(func())
 	timeout time.Duration
+	ended   <-chan struct{}
 }
 
 // NewBridge builds a bridge that posts through post (Host.Post) and
@@ -27,6 +29,18 @@ func NewBridge(post func(func()), timeout time.Duration) *Bridge {
 	}
 	return &Bridge{post: post, timeout: timeout}
 }
+
+// Until is b with an end: once ended closes, a round still waiting
+// returns ErrEnded instead of waiting out the timeout. For a caller that
+// joins its goroutine after the run loop has returned, when nothing is
+// left to run what the round posted. What it posted is not taken back, so
+// close ended only once the run loop is over, or fn may still run.
+func (b *Bridge) Until(ended <-chan struct{}) *Bridge {
+	return &Bridge{post: b.post, timeout: b.timeout, ended: ended}
+}
+
+// ErrEnded is Do's error once the channel given to Until has closed.
+var ErrEnded = errors.New("the app has ended")
 
 // Do runs fn on the UI goroutine and returns once the UI has SETTLED.
 //
@@ -48,20 +62,13 @@ func NewBridge(post func(func()), timeout time.Duration) *Bridge {
 // A round that outlives the timeout returns a *TimeoutError: the run
 // loop is blocked or not running, and that is reported, never hung on.
 func (b *Bridge) Do(fn func() error) error {
-	err, ok := b.round(fn)
-	if !ok {
-		return &TimeoutError{Timeout: b.timeout}
-	}
-	if err != nil {
+	if err := b.round(fn); err != nil {
 		return err
 	}
-	if _, ok := b.round(nil); !ok {
-		return &TimeoutError{Timeout: b.timeout}
-	}
-	return nil
+	return b.round(nil)
 }
 
-func (b *Bridge) round(fn func() error) (error, bool) {
+func (b *Bridge) round(fn func() error) error {
 	// Buffered so a closure that arrives after we gave up on it can still
 	// complete and be collected instead of parking a goroutine forever.
 	done := make(chan error, 1)
@@ -81,9 +88,11 @@ func (b *Bridge) round(fn func() error) (error, bool) {
 	defer timer.Stop()
 	select {
 	case err := <-done:
-		return err, true
+		return err
+	case <-b.ended:
+		return ErrEnded
 	case <-timer.C:
-		return nil, false
+		return &TimeoutError{Timeout: b.timeout}
 	}
 }
 

@@ -1,6 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 use gooey_host::player::gooey::host::process::{Host, RunError};
 use gooey_host::process::ProcessHost;
@@ -40,6 +42,7 @@ fn check(dir: PathBuf, file: &str) -> PlayerOptions {
         dir,
         processes: None,
         packs: PackPolicy::default(),
+        view: None,
         stdin: None,
         stdout: None,
         stderr: None,
@@ -97,6 +100,52 @@ impl tokio::io::AsyncRead for Keys {
     }
 }
 
+/// The hello sample runs as a console app with no view attached: its
+/// first frame reaches the screen and ctrl+c ends it with 0, as before
+/// `gooey:host/view` existed.
+#[cfg(unix)] // Keys needs tokio, a unix-only dependency
+#[test]
+fn a_console_run_has_no_view() {
+    use std::time::{Duration, Instant};
+    use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
+
+    let Some(wasm) = player() else { return };
+    let screen = MemoryOutputPipe::new(1 << 20);
+    let (keys, rx) = tokio::sync::mpsc::unbounded_channel();
+    let shown = |s: &str| String::from_utf8_lossy(&screen.contents()).contains(s);
+    let opts = PlayerOptions {
+        args: vec!["player".into(), "/hello.gooey".into()],
+        env: vec![
+            ("COLUMNS".into(), "120".into()),
+            ("LINES".into(), "40".into()),
+        ],
+        dir: samples(),
+        processes: None,
+        view: None,
+        packs: PackPolicy::default(),
+        stdin: Some(wasmtime_wasi::cli::AsyncStdinStream::new(Keys(rx))),
+        stdout: Some(Box::new(screen.clone())),
+        stderr: None,
+    };
+    let code = std::thread::scope(|s| {
+        // The thread owns `keys`, so its end is the end of input too.
+        s.spawn(move || {
+            let end = Instant::now() + FIRST_TREE;
+            while !shown("hello, WORLD") && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let _ = keys.send(b"\x03".to_vec()); // ctrl+c quits
+        });
+        run_player(&wasm, opts).unwrap()
+    });
+    assert_eq!(code, 0);
+    assert!(
+        shown("hello, WORLD"),
+        "the first frame never reached the screen:\n{}",
+        String::from_utf8_lossy(&screen.contents())
+    );
+}
+
 /// A document's fs:Read result reaches the screen. In the component the
 /// read waits in Go's network poller, so this fails if anything keeps
 /// the poller from running. A goroutine that is always runnable does
@@ -143,6 +192,7 @@ fn a_click_that_reads_a_file_shows_the_file() {
         dir: dir.clone(),
         processes: None,
         packs: PackPolicy::default(),
+        view: None,
         stdin: Some(wasmtime_wasi::cli::AsyncStdinStream::new(Keys(rx))),
         stdout: Some(Box::new(screen.clone())),
         stderr: None,
@@ -214,6 +264,7 @@ fn a_click_that_fetches_shows_the_net_error() {
         dir: dir.clone(),
         processes: None,
         packs: PackPolicy::default(),
+        view: None,
         stdin: Some(wasmtime_wasi::cli::AsyncStdinStream::new(Keys(rx))),
         stdout: Some(Box::new(screen.clone())),
         stderr: Some(Box::new(err.clone())),
@@ -328,4 +379,189 @@ fn a_run_of_a_broken_document_puts_the_error_in_the_captured_stderr() {
     assert_eq!(code, 1);
     let text = String::from_utf8_lossy(&err.contents()).into_owned();
     assert!(text.contains("gooey:"), "captured stderr: {text:?}");
+}
+
+/// A view for the player's view mode: it keeps every published tree and
+/// hands out the queued input events.
+#[derive(Default)]
+struct TestView {
+    trees: std::sync::Mutex<Vec<String>>,
+    input: std::sync::Mutex<Vec<String>>,
+}
+
+impl gooey_host::View for TestView {
+    fn publish(&self, tree: String) {
+        self.trees.lock().unwrap().push(tree);
+    }
+    fn take_input(&self) -> Vec<String> {
+        std::mem::take(&mut *self.input.lock().unwrap())
+    }
+}
+
+impl TestView {
+    fn send(&self, event: &str) {
+        self.input.lock().unwrap().push(event.into());
+    }
+
+    /// Waits up to `limit` for a published tree that `ok` accepts, and
+    /// returns it parsed.
+    fn wait_for(
+        &self,
+        limit: Duration,
+        ok: impl Fn(&serde_json::Value) -> bool,
+    ) -> Option<serde_json::Value> {
+        let end = Instant::now() + limit;
+        while Instant::now() < end {
+            for tree in self.trees.lock().unwrap().iter() {
+                let tree: serde_json::Value = serde_json::from_str(tree)
+                    .unwrap_or_else(|e| panic!("a published tree does not parse: {e}\n{tree}"));
+                if ok(&tree) {
+                    return Some(tree);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        None
+    }
+}
+
+/// The wait for the first tree or frame. It includes compiling the
+/// player component, which takes most of a minute on a loaded machine.
+const FIRST_TREE: Duration = Duration::from_secs(180);
+/// The wait for a tree or frame after the first.
+const LATER_TREE: Duration = Duration::from_secs(60);
+/// How long a test waits for the player to end after a close. The window
+/// host waits 2 s and then returns without the player (spec Surface 4):
+/// that is the host's bound, not the player's. This one leaves room for a
+/// loaded machine and checks only that a close ends the player.
+const CLOSE_BOUND: Duration = Duration::from_secs(10);
+
+/// Whether `node` or a node under it has the label `label`.
+fn has_label(node: &serde_json::Value, label: &str) -> bool {
+    node["label"] == label
+        || node["children"]
+            .as_array()
+            .is_some_and(|c| c.iter().any(|n| has_label(n, label)))
+}
+
+/// Runs the hello sample in view mode. See [`view_mode_of`].
+fn view_mode(wasm: Vec<u8>, view: Arc<TestView>) -> mpsc::Receiver<i32> {
+    view_mode_of(wasm, view, samples(), "hello.gooey", None)
+}
+
+/// Runs `file` in `dir` in view mode, as `gooey --engine web` runs it
+/// (Surface 1 and 4 of `docs/specs/2026-12-21-gooey-web-engine.md`): a
+/// view attached, exactly the fixed environment, a stdout that keeps
+/// nothing and a stdin that never yields, on a thread of its own. The
+/// receiver gets the exit code. Nothing but a close ends a player whose
+/// document loads, so a test bounds its wait with [`closed`] instead of
+/// joining the thread.
+fn view_mode_of(
+    wasm: Vec<u8>,
+    view: Arc<TestView>,
+    dir: PathBuf,
+    file: &str,
+    stderr: Option<Box<dyn wasmtime_wasi::cli::StdoutStream + Sync>>,
+) -> mpsc::Receiver<i32> {
+    let opts = PlayerOptions {
+        args: vec!["player".into(), "--view".into(), format!("/{file}")],
+        env: vec![
+            ("COLUMNS".into(), "120".into()),
+            ("LINES".into(), "40".into()),
+            ("TERM".into(), "xterm-256color".into()),
+            ("COLORTERM".into(), "truecolor".into()),
+        ],
+        dir,
+        processes: None,
+        view: Some(view),
+        packs: PackPolicy::default(),
+        stdin: Some(gooey_host::terminal::no_input()),
+        stdout: Some(gooey_host::terminal::no_output()),
+        stderr,
+    };
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(run_player(&wasm, opts).unwrap());
+    });
+    rx
+}
+
+/// Sends a close and returns the player's exit code. It panics unless the
+/// player ends within [`CLOSE_BOUND`].
+fn closed(view: &TestView, player: &mpsc::Receiver<i32>) -> i32 {
+    view.send(r#"{"close":{}}"#);
+    player
+        .recv_timeout(CLOSE_BOUND)
+        .unwrap_or_else(|e| panic!("the player did not end within {CLOSE_BOUND:?} of a close: {e}"))
+}
+
+/// The player in view mode publishes a `gooey.view.v0` tree message that
+/// names the sample's button, and a close event ends it with 0.
+#[test]
+fn view_mode_publishes_the_tree() {
+    let Some(wasm) = player() else { return };
+    let view = Arc::new(TestView::default());
+    let player = view_mode(wasm, view.clone());
+    let tree = view.wait_for(FIRST_TREE, |t| has_label(&t["root"], "read notes.txt"));
+    let code = closed(&view, &player);
+    let tree = tree.unwrap_or_else(|| {
+        panic!(
+            "no published tree names the button: {:?}",
+            view.trees.lock().unwrap()
+        )
+    });
+    assert_eq!(code, 0);
+    assert_eq!(tree["v"], 0);
+    assert_eq!(tree["rev"], 1);
+    assert_eq!(tree["cols"], 120);
+    assert_eq!(tree["rows"], 40);
+    assert_eq!(tree["title"], "hello.gooey");
+}
+
+/// A `keys` event from the view types into the focused TextBox, and the
+/// heading bound to it changes in a later published tree.
+#[test]
+fn view_mode_takes_keys() {
+    let Some(wasm) = player() else { return };
+    let view = Arc::new(TestView::default());
+    let player = view_mode(wasm, view.clone());
+    let typed = view
+        .wait_for(FIRST_TREE, |t| has_label(&t["root"], "hello, WORLD"))
+        .and_then(|_| {
+            view.send(r#"{"keys":{"text":"X"}}"#);
+            view.wait_for(LATER_TREE, |t| has_label(&t["root"], "hello, XWORLD"))
+        });
+    let code = closed(&view, &player);
+    assert!(
+        typed.is_some(),
+        "the heading never changed: {:?}",
+        view.trees.lock().unwrap().last()
+    );
+    assert_eq!(code, 0);
+}
+
+/// A document that fails to load in view mode ends the player with 1 and
+/// the reason on its stderr, and publishes nothing.
+#[test]
+fn view_mode_load_failure_exits_one() {
+    let Some(wasm) = player() else { return };
+    let dir = temp_dir("view-broken");
+    std::fs::write(dir.join("bad.gooey"), "<Gooey><Nope/></Gooey>").unwrap();
+    let err = gooey_host::MemoryOutputPipe::new(1 << 16);
+    let view = Arc::new(TestView::default());
+    let player = view_mode_of(
+        wasm,
+        view.clone(),
+        dir.clone(),
+        "bad.gooey",
+        Some(Box::new(err.clone())),
+    );
+    let code = player
+        .recv_timeout(FIRST_TREE)
+        .unwrap_or_else(|e| panic!("the player did not end: {e}"));
+    std::fs::remove_dir_all(&dir).unwrap();
+    let text = String::from_utf8_lossy(&err.contents()).into_owned();
+    assert_eq!(code, 1, "stderr: {text}");
+    assert!(text.contains("Nope"), "stderr names no reason: {text:?}");
+    assert!(view.trees.lock().unwrap().is_empty());
 }

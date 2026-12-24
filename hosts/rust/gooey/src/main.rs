@@ -1,12 +1,19 @@
 //! `gooey FILE.gooey` runs a markup-only Gooey document in this terminal
-//! through the embedded player component (`hosts/player`).
+//! through the embedded player component (`hosts/player`);
+//! `--engine web` runs it in a desktop window, `--picker` asks which, and
+//! `register` makes gooey the handler for `.gooey` files
+//! (`docs/specs/2026-12-21-gooey-web-engine.md`, Surfaces 4 to 6).
 
 mod args;
+mod engine;
+mod launch;
+mod register;
 
 use std::io::{IsTerminal, Write};
+use std::path::Path;
 use std::process::ExitCode;
 
-use args::{Cmd, USAGE, Usage};
+use args::{Cmd, Engine, USAGE, Usage};
 use gooey_host::remote;
 use gooey_host::terminal::{self, RawTerminal};
 use gooey_host::{MemoryOutputPipe, PackPolicy, PlayerOptions, run_player};
@@ -14,17 +21,51 @@ use gooey_host::{MemoryOutputPipe, PackPolicy, PlayerOptions, run_player};
 /// The player component, built by `hosts/player/build.sh`.
 static PLAYER: &[u8] = include_bytes!(env!("GOOEY_PLAYER_WASM"));
 
+/// The Web engine's page, built by `hosts/web/build.sh`.
+#[cfg(feature = "gui")]
+static PAGE: &str = include_str!(env!("GOOEY_WEB_PAGE"));
+
 const USAGE_EXIT: u8 = 2;
 
 fn main() -> ExitCode {
-    let argv: Vec<String> = std::env::args().skip(1).collect();
-    match args::parse(&argv).and_then(go) {
+    // An unknown executable path reads as outside an app bundle; the path
+    // matters only to a bare launch on macOS.
+    let exe = std::env::current_exe().unwrap_or_default();
+    let cmd = utf8_args(std::env::args_os().skip(1))
+        .and_then(|argv| args::command(&argv, &exe, cfg!(target_os = "macos")));
+    match cmd.and_then(go) {
         Ok(code) => ExitCode::from(code),
         Err(usage) => {
-            eprintln!("gooey: {usage}");
+            say(&format!("gooey: {usage}"));
             ExitCode::from(USAGE_EXIT)
         }
     }
+}
+
+/// The arguments as text. One that is not valid UTF-8 is a usage error
+/// rather than a panic: the player names documents by UTF-8 paths.
+fn utf8_args(argv: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Vec<String>, Usage> {
+    argv.into_iter()
+        .map(|a| {
+            a.into_string().map_err(|a| {
+                Usage(format!(
+                    "{} is not valid UTF-8; gooey takes only UTF-8 paths and arguments",
+                    a.to_string_lossy()
+                ))
+            })
+        })
+        .collect()
+}
+
+/// Shows one of gooey's own messages: on stderr, or in a message box once
+/// a Windows `--picker` has released Explorer's console.
+fn say(msg: &str) {
+    #[cfg(windows)]
+    if launch::console_freed() {
+        launch::message_box(msg);
+        return;
+    }
+    eprintln!("{msg}");
 }
 
 /// Runs the command and returns the exit code; a `Usage` is exit 2.
@@ -42,68 +83,333 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
         }
         Cmd::Run {
             file,
-            allow_process,
+            engine: Engine::Web,
             offline,
-        } => {
-            let (dir, guest) = args::document(&file)?;
-            if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
-                return Err(Usage(format!(
-                    "{0} needs a terminal on stdin and stdout; use `gooey --check {0}` to load it without one\n{USAGE}",
-                    file.display(),
-                )));
-            }
-            // Everything that can refuse comes before the terminal changes.
-            let grant = if allow_process {
-                Some(terminal::process_grant().map_err(|e| Usage(e.to_string()))?)
-            } else {
-                None
-            };
-            let (cols, rows) = terminal::size().map_err(|e| Usage(format!("{e:#}")))?;
-            let err = MemoryOutputPipe::new(1 << 20);
-            let (processes, stdin) = match grant {
-                Some(g) => (Some(g.processes), Some(g.stdin)),
-                None => (None, None),
-            };
-            let mut env = vec![
-                ("COLUMNS".into(), cols.to_string()),
-                ("LINES".into(), rows.to_string()),
-                (
-                    "TERM".into(),
-                    std::env::var("TERM").unwrap_or_else(|_| "xterm-256color".into()),
-                ),
-            ];
-            env.extend(terminal::color_env(|k| std::env::var(k).ok()));
-            let opts = PlayerOptions {
-                args: vec!["gooey".into(), guest],
-                env,
-                dir,
-                processes,
-                packs: pack_policy(offline, |k| std::env::var(k).ok()),
-                stdin,
-                stdout: None,
-                stderr: Some(Box::new(err.clone())),
-            };
-            #[cfg(unix)]
-            if let Err(e) = terminal::restore_on_signal() {
-                eprintln!("gooey: {e:#}");
-                return Ok(1);
-            }
-            let raw = match RawTerminal::enter() {
-                Ok(raw) => raw,
-                Err(e) => {
-                    eprintln!("gooey: {e:#}");
-                    return Ok(1);
-                }
-            };
-            let result = run_player(PLAYER, opts);
-            // The player's errors go out only now: raw mode includes the
-            // alternate screen, which would hide them, and a newline does
-            // not return the cursor there.
-            drop(raw);
-            let _ = std::io::stderr().write_all(&err.contents());
-            Ok(report(result))
+            ..
+        } => web(&file, offline),
+        Cmd::Picker { file } => picker(file.as_deref()),
+        Cmd::Register => registration(true),
+        Cmd::Unregister => registration(false),
+        Cmd::ForgetEngine => forget(),
+        Cmd::Run {
+            file,
+            allow_process,
+            engine: Engine::Console,
+            offline,
+        } => console(&file, allow_process, offline),
+    }
+}
+
+/// The document in this terminal.
+fn console(file: &Path, allow_process: bool, offline: bool) -> Result<u8, Usage> {
+    let (dir, guest) = args::document(file)?;
+    if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
+        return Err(Usage(format!(
+            "{0} needs a terminal on stdin and stdout; use `gooey --check {0}` to load it without one\n{USAGE}",
+            file.display(),
+        )));
+    }
+    // Everything that can refuse comes before the terminal changes.
+    let grant = if allow_process {
+        Some(terminal::process_grant().map_err(|e| Usage(e.to_string()))?)
+    } else {
+        None
+    };
+    let (cols, rows) = terminal::size().map_err(|e| Usage(format!("{e:#}")))?;
+    let err = MemoryOutputPipe::new(1 << 20);
+    let (processes, stdin) = match grant {
+        Some(g) => (Some(g.processes), Some(g.stdin)),
+        None => (None, None),
+    };
+    let mut env = vec![
+        ("COLUMNS".into(), cols.to_string()),
+        ("LINES".into(), rows.to_string()),
+        (
+            "TERM".into(),
+            std::env::var("TERM").unwrap_or_else(|_| "xterm-256color".into()),
+        ),
+    ];
+    env.extend(terminal::color_env(|k| std::env::var(k).ok()));
+    let opts = PlayerOptions {
+        args: vec!["gooey".into(), guest],
+        env,
+        dir,
+        processes,
+        packs: pack_policy(offline, |k| std::env::var(k).ok()),
+        view: None,
+        stdin,
+        stdout: None,
+        stderr: Some(Box::new(err.clone())),
+    };
+    #[cfg(unix)]
+    if let Err(e) = terminal::restore_on_signal() {
+        eprintln!("gooey: {e:#}");
+        return Ok(1);
+    }
+    let raw = match RawTerminal::enter() {
+        Ok(raw) => raw,
+        Err(e) => {
+            eprintln!("gooey: {e:#}");
+            return Ok(1);
+        }
+    };
+    let result = run_player(PLAYER, opts);
+    // The player's errors go out only now: raw mode includes the
+    // alternate screen, which would hide them, and a newline does not
+    // return the cursor there.
+    drop(raw);
+    let _ = std::io::stderr().write_all(&err.contents());
+    Ok(report(result))
+}
+
+/// `settings --forget`.
+fn forget() -> Result<u8, Usage> {
+    let Some(config) = engine::config_dir() else {
+        eprintln!("gooey: this user has no config directory, so nothing is remembered");
+        return Ok(0);
+    };
+    match engine::forget(&config) {
+        Ok(()) => Ok(0),
+        Err(e) => {
+            eprintln!("gooey: removing {}: {e}", engine::file(&config).display());
+            Ok(1)
         }
     }
+}
+
+/// `register` (`on`) or `unregister`.
+#[cfg(feature = "gui")]
+fn registration(on: bool) -> Result<u8, Usage> {
+    let mut warn = |w: String| eprintln!("gooey: {w}");
+    let done = if on {
+        register::register(&mut warn)
+    } else {
+        register::unregister(&mut warn)
+    };
+    match done {
+        Ok(()) => Ok(0),
+        Err(e) => {
+            eprintln!("gooey: {e}");
+            Ok(1)
+        }
+    }
+}
+
+/// A registered document opens with `--picker`, which this build lacks.
+#[cfg(not(feature = "gui"))]
+fn registration(_on: bool) -> Result<u8, Usage> {
+    Err(Usage(
+        "this gooey has no GUI (built without the gui feature), and a registered .gooey file \
+         opens with --picker, which needs it; run documents with `gooey FILE.gooey`"
+            .into(),
+    ))
+}
+
+/// The player's environment in a window, exactly: none of this process's
+/// variables pass, so a run from a shell and a double-click draw alike.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+fn view_env() -> Vec<(String, String)> {
+    [
+        ("COLUMNS", "120"),
+        ("LINES", "40"),
+        ("TERM", "xterm-256color"),
+        ("COLORTERM", "truecolor"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.into(), v.into()))
+    .collect()
+}
+
+/// The message of a window player's non-zero exit: the tail of its
+/// stderr, decoded lossily, or the code when it wrote nothing.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+fn play_error(code: i32, tail: &[u8]) -> String {
+    let text = String::from_utf8_lossy(tail);
+    let text = text.trim();
+    if text.is_empty() {
+        format!("the document exited with code {code}")
+    } else {
+        text.to_string()
+    }
+}
+
+/// `file` as an absolute path, without touching the file system: a
+/// document that cannot be opened is the window's error to show.
+#[cfg(feature = "gui")]
+fn absolute(file: &Path) -> Result<std::path::PathBuf, Usage> {
+    std::path::absolute(file).map_err(|e| Usage(format!("cannot open {}: {e}", file.display())))
+}
+
+/// `--engine web`: the document in a window.
+#[cfg(feature = "gui")]
+fn web(file: &Path, offline: bool) -> Result<u8, Usage> {
+    let gui_args = gooey_web::Gui {
+        page: PAGE,
+        file: Some(absolute(file)?),
+        picker: None,
+        preset: None,
+    };
+    gui(gui_args, offline)
+}
+
+/// `--picker`: always through the event loop, so its errors show in the
+/// window. The remembered engine is the preset (not saved again); else
+/// the picker asks.
+#[cfg(feature = "gui")]
+fn picker(file: Option<&Path>) -> Result<u8, Usage> {
+    // First: from here on Explorer's console is gone, and gooey's own
+    // messages show in message boxes, a usage error below among them.
+    #[cfg(windows)]
+    launch::free_explorer_console();
+    let file = file.map(absolute).transpose()?;
+    let remembered = engine::config_dir().as_deref().and_then(engine::load);
+    // Explorer's command line carries no --offline: GOOEY_OFFLINE does.
+    gui(picker_gui(file, remembered), false)
+}
+
+/// The event loop's arguments for `--picker`.
+#[cfg(feature = "gui")]
+fn picker_gui(file: Option<std::path::PathBuf>, remembered: Option<Engine>) -> gooey_web::Gui {
+    use gooey_web::{Engine as Offered, Pick};
+    gooey_web::Gui {
+        page: PAGE,
+        file,
+        picker: Some(vec![Offered::Console, Offered::Web]),
+        preset: remembered.map(|engine| Pick {
+            engine: match engine {
+                Engine::Console => Offered::Console,
+                Engine::Web => Offered::Web,
+            },
+            always: false,
+        }),
+    }
+}
+
+/// Runs the event loop: the picker, the window, or both. A pick of
+/// Console starts a terminal (Surface 6); the window's player runs the
+/// document in view mode. Then it ends the process through
+/// [`end_after_run`], with the usage error (exit 2) shown first.
+#[cfg(feature = "gui")]
+fn gui(gui: gooey_web::Gui, offline: bool) -> ! {
+    use gooey_web::{Engine as Picked, Pick};
+    use std::sync::Arc;
+
+    let config = engine::config_dir();
+    let on_pick = move |file: &Path, pick: &Pick| -> wasmtime::Result<bool> {
+        if pick.always
+            && let Some(config) = &config
+        {
+            let engine = match pick.engine {
+                Picked::Console => Engine::Console,
+                Picked::Web => Engine::Web,
+            };
+            if let Err(e) = engine::save(config, engine) {
+                say(&format!(
+                    "gooey: remembering the engine in {}: {e}",
+                    engine::file(config).display()
+                ));
+            }
+        }
+        match pick.engine {
+            Picked::Web => Ok(true),
+            Picked::Console => {
+                let exe = std::env::current_exe()?;
+                launch::console(&exe, file).map_err(|e| {
+                    wasmtime::Error::msg(format!("starting a terminal for {}: {e}", file.display()))
+                })?;
+                Ok(false)
+            }
+        }
+    };
+    let play = move |file: &Path, view: Arc<dyn gooey_host::View>| -> wasmtime::Result<i32> {
+        let (dir, guest) = args::document(file).map_err(|u| wasmtime::Error::msg(u.0))?;
+        let (stderr, tail) = terminal::stderr_with_tail(16 * 1024);
+        let opts = PlayerOptions {
+            args: vec!["gooey".into(), "--view".into(), guest],
+            env: view_env(),
+            dir,
+            processes: None,
+            packs: pack_policy(offline, |k| std::env::var(k).ok()),
+            view: Some(view),
+            stdin: Some(terminal::no_input()),
+            stdout: Some(terminal::no_output()),
+            stderr: Some(stderr),
+        };
+        match run_player(PLAYER, opts)? {
+            0 => Ok(0),
+            code => Err(wasmtime::Error::msg(play_error(code, &tail.contents()))),
+        }
+    };
+    let code = match gui_exit(gooey_web::run(gui, on_pick, play)) {
+        Ok(code) => code,
+        Err(usage) => {
+            say(&format!("gooey: {usage}"));
+            USAGE_EXIT
+        }
+    };
+    end_after_run(code)
+}
+
+/// Ends the process after `gooey_web::run`, without exit handlers:
+/// libc's `exit()` runs native libraries' handlers, and one (Mesa's
+/// u_queue) joins threads a stopped event loop leaves behind, which can
+/// hang; the player's thread may also still be running (spec Surface 4,
+/// "Ending the process after `run`"). Our own output is flushed first.
+#[cfg(feature = "gui")]
+fn end_after_run(code: u8) -> ! {
+    let _ = std::io::stdout().flush();
+    let _ = std::io::stderr().flush();
+    #[cfg(unix)]
+    {
+        // SAFETY: _exit takes any status, runs no atexit handler and no
+        // destructor, and does not return.
+        unsafe { libc::_exit(libc::c_int::from(code)) }
+    }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, TerminateProcess};
+        // SAFETY: the pseudo-handle of this process; TerminateProcess on
+        // it does not return.
+        unsafe { TerminateProcess(GetCurrentProcess(), u32::from(code)) };
+        // Reached only if TerminateProcess failed.
+        std::process::exit(i32::from(code))
+    }
+    #[cfg(not(any(unix, windows)))]
+    std::process::exit(i32::from(code))
+}
+
+/// The exit for what `gooey_web::run` returned: a `gooey_web::Usage` is
+/// exit 2 (through [`Usage`]); any other error is shown and is 1.
+#[cfg(feature = "gui")]
+fn gui_exit(result: wasmtime::Result<i32>) -> Result<u8, Usage> {
+    match result {
+        Ok(code) => Ok(gooey_host::exit_code(code)),
+        Err(e) => match e.downcast_ref::<gooey_web::Usage>() {
+            Some(usage) => Err(Usage(usage.to_string())),
+            None => {
+                say(&format!("gooey: {e:#}"));
+                Ok(1)
+            }
+        },
+    }
+}
+
+#[cfg(not(feature = "gui"))]
+fn web(_file: &Path, _offline: bool) -> Result<u8, Usage> {
+    Err(no_gui("--engine web"))
+}
+
+#[cfg(not(feature = "gui"))]
+fn picker(_file: Option<&Path>) -> Result<u8, Usage> {
+    Err(no_gui("--picker"))
+}
+
+#[cfg(not(feature = "gui"))]
+fn no_gui(what: &str) -> Usage {
+    Usage(format!(
+        "{what} needs the GUI, and this gooey has none (built without the gui feature); \
+         run the document in this terminal with --engine console\n{USAGE}"
+    ))
 }
 
 fn check_options(dir: std::path::PathBuf, guest: String, packs: PackPolicy) -> PlayerOptions {
@@ -113,6 +419,7 @@ fn check_options(dir: std::path::PathBuf, guest: String, packs: PackPolicy) -> P
         dir,
         processes: None,
         packs,
+        view: None,
         stdin: None,
         stdout: None,
         stderr: None,
@@ -176,6 +483,104 @@ fn report<E: std::fmt::Display>(result: Result<i32, E>) -> u8 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn utf8_args_pass_and_others_are_usage() {
+        let ok = utf8_args(["--check".into(), "größe doc.gooey".into()]);
+        assert_eq!(
+            ok,
+            Ok(vec!["--check".to_string(), "größe doc.gooey".into()])
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt;
+            let bad = std::ffi::OsString::from_vec(b"doc\xff.gooey".to_vec());
+            let e = utf8_args([bad]).unwrap_err();
+            assert!(e.0.contains("not valid UTF-8"), "{e}");
+            assert!(e.0.contains("doc\u{fffd}.gooey"), "{e}");
+        }
+    }
+
+    #[test]
+    fn view_env_is_fixed() {
+        let env = view_env();
+        let pairs: Vec<(&str, &str)> = env.iter().map(|(k, v)| (&k[..], &v[..])).collect();
+        assert_eq!(
+            pairs,
+            [
+                ("COLUMNS", "120"),
+                ("LINES", "40"),
+                ("TERM", "xterm-256color"),
+                ("COLORTERM", "truecolor"),
+            ]
+        );
+    }
+
+    #[test]
+    fn play_error_carries_the_stderr_tail() {
+        assert_eq!(
+            play_error(1, b"gooey: open /a.gooey: no such file\n"),
+            "gooey: open /a.gooey: no such file"
+        );
+        // Bytes that are not UTF-8 are decoded lossily, not dropped.
+        assert_eq!(play_error(1, b"bad \xff byte"), "bad \u{fffd} byte");
+        assert_eq!(play_error(3, b""), "the document exited with code 3");
+        assert_eq!(play_error(3, b" \n"), "the document exited with code 3");
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn only_a_gooey_web_usage_is_exit_2() {
+        let usage = gooey_web::Usage("no display".into());
+        assert_eq!(gui_exit(Err(usage.into())), Err(Usage("no display".into())));
+        let other = wasmtime::Error::msg("the webview failed");
+        assert_eq!(gui_exit(Err(other)), Ok(1));
+        assert_eq!(gui_exit(Ok(0)), Ok(0));
+        assert_eq!(gui_exit(Ok(3)), Ok(3));
+        assert_eq!(gui_exit(Ok(-1)), Ok(1));
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn a_remembered_engine_is_the_preset_with_the_full_picker() {
+        use gooey_web::{Engine as Offered, Pick};
+        let all = Some(vec![Offered::Console, Offered::Web]);
+        // macOS: no file yet, Console remembered.
+        let gui = picker_gui(None, Some(Engine::Console));
+        assert_eq!(gui.file, None);
+        assert_eq!(gui.picker, all);
+        assert_eq!(
+            gui.preset,
+            Some(Pick {
+                engine: Offered::Console,
+                always: false
+            })
+        );
+        let doc = std::path::PathBuf::from("/home/zoë/my doc.gooey");
+        let gui = picker_gui(Some(doc.clone()), Some(Engine::Web));
+        assert_eq!(gui.file, Some(doc.clone()));
+        assert_eq!(gui.picker, all);
+        assert_eq!(
+            gui.preset,
+            Some(Pick {
+                engine: Offered::Web,
+                always: false
+            })
+        );
+        // Nothing remembered: the picker asks.
+        let gui = picker_gui(Some(doc), None);
+        assert_eq!(gui.picker, all);
+        assert_eq!(gui.preset, None);
+    }
+
+    #[cfg(feature = "gui")]
+    #[test]
+    fn a_window_file_is_made_absolute_without_the_file_system() {
+        let abs = absolute(Path::new("no such dir/größe doc.gooey")).unwrap();
+        assert!(abs.is_absolute());
+        assert!(abs.ends_with("no such dir/größe doc.gooey"));
+    }
+
+    // One name lookup over a table, for pack_policy's `get`.
     fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
         move |k| {
             pairs

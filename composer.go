@@ -320,6 +320,11 @@ func (c *Composer) Root() Component { return c.root }
 // this buffer every frame.
 func (c *Composer) Cells() *render.Buffer { return c.frame.Cells }
 
+// Placements is the pixel plane beside Cells: every image the composition
+// shows, in paint order. It is live, not a snapshot, and stays empty when no
+// graphics protocol is set, because an image is then half blocks in Cells.
+func (c *Composer) Placements() []graphics.Placement { return c.frame.Placements() }
+
 // Handle routes one input event — key, mouse or paste — through the tree.
 func (c *Composer) Handle(ev input.Event) bool {
 	// Routed on Kind, exhaustively, rather than as "mouse or else a

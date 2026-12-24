@@ -214,10 +214,13 @@ export GOOEY_PACKS_DIR=$PWD/hosts/packs/target
 (export GOOS=wasip1 GOARCH=wasm && go build -o "$(mktemp -d)/" ./... &&
   go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/) \
     $(go list ./hosts/packs/... | grep -v -e /wit/imports/ -e /wit/exports/wit_exports))
+  go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/))
+(cd hosts/web && pnpm test)   # builds dist/page.html, then the page's tests
+export GOOEY_WEB_PAGE=$PWD/hosts/web/dist/page.html
 cd hosts/rust
 cargo fmt --all --check
-cargo clippy --workspace --all-targets --locked -- -D warnings
-CI=true cargo test --workspace --locked
+cargo clippy --workspace --exclude gooey-web --all-targets --no-default-features --locked -- -D warnings
+CI=true cargo test --workspace --exclude gooey-web --no-default-features --locked
 ```
 
 The pack registry's end-to-end check runs real `oras` against
@@ -228,9 +231,36 @@ version and its sha256), build `gooey`, and run it from the repo root with
 (`hosts/README.md`, "Pack registry"):
 
 ```sh
-(cd hosts/rust && cargo build --locked -p gooey)
+(cd hosts/rust && cargo build --locked --no-default-features -p gooey)
 GOOEY_BIN=$PWD/hosts/rust/target/debug/gooey hosts/registry/cross-check.sh
 ```
+
+That block builds `gooey` with its `gui` feature off (a console-only
+`gooey`), so it needs no WebKitGTK on the machine. The `gui` feature,
+on by default, is the Web engine (`gooey-web`: the window and the
+picker). With it on, `gooey` also embeds the page, so `GOOEY_WEB_PAGE`
+must be the absolute path of `hosts/web/dist/page.html`, and on Linux
+the build needs WebKitGTK's development files. `hosts/web/build.sh`
+writes that file and needs Node 24 and pnpm. CI's `gooey-linux` job
+checks the whole workspace with `gui` on in a container, and the same
+two scripts run it here (Docker, from the repo root, with the three
+variables above set):
+
+```sh
+.github/scripts/gooey-linux-image.sh gooey-linux:local
+.github/scripts/gooey-linux-gui.sh gooey-linux:local
+```
+
+`gooey-linux-gui.sh` runs fmt, clippy and `cargo test --workspace` with
+`gui` on, then the desktop tests (`gooey-web/tests/window.rs`, which open
+real windows) through `.github/scripts/gooey-desktop-tests.sh`: each in
+its own process under `xvfb-run` and `dbus-run-session`, with a 60
+second limit, in a container started with `--shm-size=1g`, because
+WebKitGTK needs more shared memory than Docker's 64 MB default. A desktop
+test passes only when it exits 0 and prints its `GOOEY-DESKTOP-PASS`
+line. `the_real_page_picks_types_and_pastes` loads the page that
+`GOOEY_WEB_PAGE` names and presses keys at it through XTEST. Then the script builds the Linux desktop `gooey` and checks with
+`ldd` that it links `libwebkit2gtk-4.1`.
 
 The wasip1-only Go code is invisible to the native `go vet` and `go test`
 above. The `GOOS=wasip1` subshell compiles and vets it (vet skips the
@@ -405,14 +435,14 @@ not a shortcut.
 Inside an evaluating node — a paint node's `Render`, a validator, a style
 computed — `Get` subscribes. Anywhere else — `Measure`/`Arrange`, an event
 handler, a Composer sweep — the identical call is a plain read. Layout runs
-deliberately outside any evaluation context (`composer.go:1097`, in
+deliberately outside any evaluation context (`composer.go:1102`, in
 `Composer.Frame`), which is why `MeasureChild` can sync `Layout.Visibility`
 from a bound source without creating a dependency; the Composer arms a
-separate observer for that (`Composer.armVisibility`, `composer.go:809`).
+separate observer for that (`Composer.armVisibility`, `composer.go:814`).
 
 **Every component's `Render` is its own paint node.** `Composer.build`
-(`composer.go:678`) wraps each `Render` in a `prop.NewComputed`
-(`composer.go:709`), so reading a property while painting *is* the damage
+(`composer.go:683`) wraps each `Render` in a `prop.NewComputed`
+(`composer.go:714`), so reading a property while painting *is* the damage
 declaration — there is no `AffectsRender` and no `InvalidateVisual`. A
 change repaints exactly the components that read it.
 
@@ -465,7 +495,7 @@ were eleven sites of one missing idea — the framework has no single
 record is `docs/specs/2026-08-23-layout-cycle-bounds.md`.
 
 Pre-clearing is the subtle half, and it is no longer a two-case rule
-(`composer.go:712-752`; the design record is the container-backgrounds and
+(`composer.go:717-757`; the design record is the container-backgrounds and
 z-order epic [#26](https://github.com/WonderForgeLabs/gooey/issues/26),
 landed in [PR #88](https://github.com/WonderForgeLabs/gooey/pull/88)):
 
@@ -514,7 +544,7 @@ about layers and never needed to — none of them paints.
 `docs/specs/2026-09-05-overlay-ranks.md`). `gooey.OverlayRanker` is an
 optional companion to the marker — `OverlayRankPopup` 0,
 `OverlayRankToast` 10, `OverlayRankAdornment` 20, spaced so an app can sit
-between two — and `appendByRank` (`composer.go:482`, a package-level
+between two — and `appendByRank` (`composer.go:487`, a package-level
 function, not a method) buckets by it, so equal ranks
 keep document order and nothing else does. An `Overlay` that does not
 implement it is rank 0, and `overlayRank` **clamps**: a negative rank

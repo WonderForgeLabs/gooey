@@ -9,17 +9,25 @@ WASI runtime. Both are here.
 ```sh
 (cd hosts/player && OUT=$PWD/target ./build.sh)   # the player component
 export GOOEY_PLAYER_WASM=$PWD/hosts/player/target/player.wasm
+hosts/web/build.sh                                 # the Web engine's page
+export GOOEY_WEB_PAGE=$PWD/hosts/web/dist/page.html
 (cd hosts/rust && cargo build --release --locked -p gooey)
 hosts/rust/target/release/gooey hosts/player/samples/hello.gooey
 ```
 
-The `gooey` build embeds the player and fails unless `GOOEY_PLAYER_WASM`
-is the absolute path of its `player.wasm`.
+The `gooey` build embeds the player and the page, and fails unless
+`GOOEY_PLAYER_WASM` and `GOOEY_WEB_PAGE` are the absolute paths of
+`player.wasm` and `page.html`. `hosts/web/build.sh` needs Node 24 and
+pnpm. On Linux the build also needs WebKitGTK's development files
+(`libwebkit2gtk-4.1-dev` on Debian and Ubuntu). `cargo build -p gooey
+--no-default-features` builds a console-only `gooey`, which needs
+neither the page nor WebKitGTK.
 
 `gooey` is one standalone binary. It embeds the player, a Go component
 (`hosts/player`) that exports `wasi:cli/run`, and runs it on the
 `wasmtime` crate. The host protocol is the WIT world `gooey:host` in
 `hosts/wit` (world `player`: it imports `process` and `packs`). The WASI WIT it
+`hosts/wit` (world `player`: it imports `process` and `view`). The WASI WIT it
 depends on is wasmtime-wasi's, in `hosts/wit/deps`.
 
 - `gooey [--allow-process] FILE` runs the document. `--allow-process`
@@ -69,8 +77,108 @@ depends on is wasmtime-wasi's, in `hosts/wit/deps`.
 `hosts/player/build.sh` needs componentize-go on `PATH` and Go 1.27.1 or
 later, which every build in this Go workspace needs
 ([ADR-001](../docs/ADR/001-wasm-core-and-rust-host.md), Consequences).
-CI builds Linux (musl) and Windows (gnu) binaries of `gooey`
-(`.github/workflows/ci.yml`, job `gooey-binaries`).
+CI builds the artifacts in Surface 7 of the Web engine spec
+(`docs/specs/2026-12-21-gooey-web-engine.md`): Windows (MSVC, with the
+Web engine), Linux with the Web engine (WebKitGTK linked dynamically),
+Linux console-only (musl, static) and macOS (arm64). The jobs are
+`gooey-binaries`, `gooey-linux` and `gooey-macos` in
+`.github/workflows/ci.yml`.
+
+## Engines, the picker and `register`
+
+The surfaces are in `docs/specs/2026-12-21-gooey-web-engine.md`, which
+refines the runner design, `docs/specs/2026-12-21-gooey-runner-design.md`.
+
+`gooey` has two engines:
+
+- **Console**, the default from a shell: the document runs in the
+  terminal `gooey` started in, as above.
+- **Web**: `gooey --engine web FILE.gooey` opens a desktop window (`wry`
+  and `tao`, crate `hosts/rust/gooey-web`) and draws the running app in
+  it. The player runs the App as in the console, on a 120 × 40 grid into
+  a sink, and publishes a JSON mirror of its tree (`gooey.view.v0`). The
+  page (`hosts/web`, embedded in `gooey`) draws that tree and sends the
+  window's keys, clicks and pastes back. Closing the window ends the run.
+  The Web engine needs a desktop. On Linux, when `DISPLAY` and
+  `WAYLAND_DISPLAY` are both unset or empty, or GTK cannot reach the
+  display, `gooey` says so, names `--engine console` and exits 2.
+
+**The picker.** `gooey --picker FILE.gooey` is the command a file
+manager runs for a double-clicked document. It shows a window with the
+document's name and the two engines. Web turns that window into the
+app's window. Console opens a terminal that runs `gooey FILE.gooey`.
+When that run exits non-zero, the terminal stays open, shows the exit
+code and waits for Enter (on Windows, for any key). The terminal is, on
+Linux, the first that exists of `$TERMINAL` (only when its name is one
+`gooey` knows), `x-terminal-emulator`, `gnome-terminal`, `ptyxis`,
+`kgx`, `konsole` and `xterm`; on Windows, a new `cmd.exe` console; on
+macOS, Terminal. "Always use this for .gooey files" remembers the
+engine, and the next double-click uses it with no picker. `gooey
+settings --forget` clears it. The remembered engine is one line,
+`console` or `web`, in `gooey/engine` under the user's config directory:
+`$XDG_CONFIG_HOME` or `~/.config` on Linux, `%APPDATA%` on Windows,
+`~/Library/Application Support` on macOS. Finder starts an app bundle
+with no file name and sends the document as an event, so on macOS
+`gooey --picker` with no file waits for the document. On other systems
+`--picker` with no file is a usage error.
+
+**The grants.** A window run, from `--engine web` or from the picker,
+gets the grants of a shell run without flags: the document's directory
+read-only as `/`, no processes and no network. `--allow-process` is for
+the console engine only; with `--engine web` it is a usage error. The
+page loads only from `gooey`'s own URL (`gooey://localhost/`, on Windows
+`http://gooey.localhost/`), and `gooey` serves it with a content policy
+that blocks every network request.
+
+**`gooey register`** makes `gooey` the handler for `.gooey` files, for
+the current user, with no root or admin. A second `register` changes
+nothing. `gooey unregister` undoes `register` as each system's item
+below says, and is not an error when nothing is registered.
+
+- **Linux:** `register` writes `~/.local/share/mime/packages/gooey.xml`
+  (type `application/x-gooey`, glob `*.gooey`) and
+  `~/.local/share/applications/gooey.desktop` (`Exec=<gooey> --picker
+  %f`), under `$XDG_DATA_HOME` when it is set. Then it runs
+  `update-mime-database`, `update-desktop-database` and `xdg-mime
+  default gooey.desktop application/x-gooey`. A missing tool is reported
+  and skipped. `unregister` removes the two files by name, without a
+  check that `register` wrote them, and runs the first two tools again.
+  It leaves the `application/x-gooey=gooey.desktop` line that `xdg-mime
+  default` wrote in `mimeapps.list`; once the desktop entry is gone, that
+  line names nothing.
+- **Windows:** under `HKEY_CURRENT_USER\Software\Classes`, `.gooey`
+  names `Gooey.Document`, whose `shell\open\command` is
+  `"<gooey.exe>" --picker "%1"`. `unregister` deletes the
+  `Gooey.Document` tree. It clears the value of `.gooey` only when that
+  value is still `Gooey.Document`, and deletes `.gooey` only when nothing
+  else is in it.
+- **macOS:** `register` writes the app bundle `~/Applications/Gooey.app`
+  (a copy of `gooey`, and an `Info.plist` that declares the `.gooey`
+  document type), signs it ad hoc with `codesign`, registers it with
+  LaunchServices and makes it the default handler. `unregister`
+  unregisters the bundle and removes it. The bundle is not notarized.
+
+Surface 5 of the Web engine spec has each system's details, the
+registry values and the plist keys included. A console-only `gooey`
+(built with `--no-default-features`) refuses `register`: a registered
+document opens with `--picker`, which needs the window.
+
+**Exit codes of a window run:**
+
+- 0 when the window is closed after a normal run, or when the App quits
+  (the App's own non-zero code cannot reach `gooey`, as above). A pick of
+  Console ends the picker's process with 0; the console run's code shows
+  in its terminal.
+- 1 when the document fails to load or the player fails, and for Cancel
+  or a closed picker. The error shows in the window, and the exit comes
+  when the window is closed.
+- 2 for a usage error: no desktop, `--engine web --allow-process`,
+  `--picker` with no file outside macOS, or no document within five
+  seconds on macOS.
+
+A double-clicked document has no stderr that anyone reads, so its errors
+show in the window. On Windows, an error from before the window shows in
+a message box.
 
 ## WASM packs
 
