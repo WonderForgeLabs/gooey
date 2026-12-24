@@ -1202,9 +1202,13 @@ jobs:
           docker run --detach --rm --name packs-registry --publish 127.0.0.1:5000:5000 registry:3.0.0
           trap 'docker stop packs-registry >/dev/null' EXIT
           curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:5000/v2/
-          # Twice: a pack that is there already is no error.
-          hosts/packs/publish.sh 127.0.0.1:5000/wonderforgelabs/gooey-packs
-          hosts/packs/publish.sh 127.0.0.1:5000/wonderforgelabs/gooey-packs
+          # Twice: the second one must leave every manifest as it was.
+          for n in 1 2; do
+            hosts/packs/publish.sh 127.0.0.1:5000/wonderforgelabs/gooey-packs | tee "$RUNNER_TEMP/published-$n"
+            grep '^Digest: ' "$RUNNER_TEMP/published-$n" > "$RUNNER_TEMP/manifests-$n"
+          done
+          diff "$RUNNER_TEMP/manifests-1" "$RUNNER_TEMP/manifests-2" ||
+            { echo "::error::publishing the same packs again changed their manifests"; exit 1; }
           hosts/packs/check-published.sh 127.0.0.1:5000/wonderforgelabs/gooey-packs
 
   # Publishes the packs that `rust` built and tested, from main only, to one
