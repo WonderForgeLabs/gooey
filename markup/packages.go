@@ -1,0 +1,236 @@
+package markup
+
+import (
+	"fmt"
+	"io/fs"
+	"regexp"
+	"sort"
+	"strings"
+)
+
+// PackageDecl is one <Package> entry of a page's <Gooey.Packages>
+// (docs/specs/2026-12-21-gooey-packs-wasm.md §6.1), as written.
+type PackageDecl struct {
+	// ID is the xmlns value that names the package.
+	ID string
+	// Mode is "native" or "wasm"; "native" when the entry omits it.
+	Mode string
+	// Source and Digest are a wasm entry's file and its sha256; empty
+	// for a native entry.
+	Source, Digest string
+}
+
+// Packages reads the <Gooey.Packages> block of src: one PackageDecl per
+// <Package>, in document order, applying every rule of the spec's §6.1
+// that needs no registry. It builds nothing and needs no Context, the
+// same shape as Declarations. A document with no block gives nil.
+func Packages(src []byte) ([]PackageDecl, error) {
+	doc, err := parseDocument(src)
+	if err != nil {
+		return nil, err
+	}
+	return readPackages(doc.pkgs, doc.ns)
+}
+
+// errPackagesInControl is the refusal of a block in a control or include
+// file (usercontrol.go): the block belongs to the page alone.
+const errPackagesInControl = "markup: <Gooey.Packages> belongs to the page; a control or include may not declare packages"
+
+// packageAttrs are the attributes a <Package> accepts.
+var packageAttrs = map[string]bool{"Id": true, "Mode": true, "Source": true, "Digest": true}
+
+// laterModes are the modes the spec names for a later milestone; each
+// gets its own message, so an author learns the mode is planned.
+var laterModes = map[string]bool{"http": true, "serve": true, "temporal": true}
+
+// reservedPrefixes are the Id prefixes of this host's native packages: a
+// wasm Id may not contain one (the spec's Ruling 2, static half; see
+// reserved).
+var reservedPrefixes = []string{"gooey.dev/handlers/", "wonderforge.io/gooey/"}
+
+var (
+	sourceScheme = regexp.MustCompile(`^[a-z][a-z0-9+.-]*:`)
+	sha256Digest = regexp.MustCompile(`^sha256:[0-9a-f]{64}$`)
+)
+
+// readPackages applies the rules of spec §6.1 that need no registry to
+// the root's Packages slot. The zero Element, a page with no block, gives
+// nil. ns is the document's xmlns table, which every Id must appear in.
+//
+// The checks run in the spec's §6.2 row order (Ruling 7): when the block
+// or one entry has several faults, the error is the first in that order.
+// The entries are read in document order.
+func readPackages(slot Element, ns map[string]string) ([]PackageDecl, error) {
+	if slot.Name == "" {
+		return nil, nil
+	}
+	if err := checkPackagesBlock(slot); err != nil {
+		return nil, err
+	}
+	named := map[string]bool{}
+	for _, uri := range ns {
+		named[uri] = true
+	}
+	var out []PackageDecl
+	seen := map[string]bool{}
+	for _, c := range slot.Children {
+		d, err := readPackage(c, seen, named)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, d)
+	}
+	return out, nil
+}
+
+// checkPackagesBlock applies the block's own rules, the first rows of
+// §6.2: no attributes, <Package> children only, no text. A control file
+// runs them too (usercontrol.go), because they come before the row that
+// refuses the block in a control.
+func checkPackagesBlock(slot Element) error {
+	if names := sortedKeys(slot.Attrs); len(names) > 0 {
+		return fmt.Errorf("markup: <Gooey.Packages> takes no attributes in this version, got %s; list each package in a <Package> element", names[0])
+	}
+	for _, c := range slot.Children {
+		if c.Name != "Package" {
+			return fmt.Errorf("markup: <Gooey.Packages> holds <Package> elements only, got <%s>", c.Name)
+		}
+	}
+	// The text is reported trimmed: the whitespace around it is what the
+	// block allows, so it is not part of the fault.
+	if text := strings.TrimSpace(slot.Text); text != "" {
+		return fmt.Errorf("markup: <Gooey.Packages> holds <Package> elements only, got text %q", text)
+	}
+	return nil
+}
+
+// readPackage reads one <Package> element, in §6.2's row order. seen is
+// the Ids of the entries before it, and named the URIs the document's
+// xmlns: declarations give.
+func readPackage(e Element, seen, named map[string]bool) (PackageDecl, error) {
+	id := e.Attrs["Id"]
+	if id == "" {
+		return PackageDecl{}, fmt.Errorf("markup: <Package> needs an Id")
+	}
+	if seen[id] {
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> is declared twice", id)
+	}
+	seen[id] = true
+	if !named[id] {
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> is declared, but no xmlns: in this document names it", id)
+	}
+	mode, ok := e.Attrs["Mode"]
+	if !ok {
+		mode = "native"
+	}
+	switch {
+	case mode == "native", mode == "wasm":
+	case laterModes[mode]:
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=%q>: mode %s is not supported yet; this version runs native and wasm packages", id, mode, mode)
+	default:
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=%q>: the modes are native and wasm", id, mode)
+	}
+	for _, name := range sortedKeys(e.Attrs) {
+		if !packageAttrs[name] {
+			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> does not accept the attribute %s", id, name)
+		}
+	}
+	if len(e.Children) > 0 {
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> takes no child elements in this version, got <%s>", id, e.Children[0].Name)
+	}
+	if props := sortedKeys(e.Props); len(props) > 0 {
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> takes no child elements in this version, got <%s>", id, e.Props[props[0]].Name)
+	}
+	if strings.TrimSpace(e.Text) != "" {
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> takes no text", id)
+	}
+	for _, name := range sortedKeys(e.Attrs) {
+		if strings.Contains(e.Attrs[name], "{{") {
+			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> %s is read once, at load, and must be a literal", id, name)
+		}
+	}
+	source, hasSource := e.Attrs["Source"]
+	digest, hasDigest := e.Attrs["Digest"]
+	if mode == "native" {
+		if hasSource || hasDigest {
+			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=\"native\"> takes no Source or Digest: a native package is the host's own", id)
+		}
+		return PackageDecl{ID: id, Mode: mode}, nil
+	}
+	if !hasSource || !hasDigest {
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=\"wasm\"> needs Source and Digest", id)
+	}
+	if reserved(id) {
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=\"wasm\">: %q is a native package of this host; a WASM package needs an Id of its own", id, id)
+	}
+	if sourceScheme.MatchString(source) {
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q>: Source %q: only a file beside the document is supported in this version", id, source)
+	}
+	if !fs.ValidPath(source) || source == "." {
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q>: Source %q must be a path relative to the document's directory, with no \"..\"", id, source)
+	}
+	if !sha256Digest.MatchString(digest) {
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q>: Digest %q must be sha256: and 64 lowercase hex digits", id, digest)
+	}
+	return PackageDecl{ID: id, Mode: mode, Source: source, Digest: digest}, nil
+}
+
+// reserved reports whether id, with its case folded, contains a reserved
+// prefix anywhere (Rulings 8 and 9). A scheme, a user part or a mirror
+// path in front of a trusted pack's Id still reads as that pack, so
+// Gooey.dev/handlers/str, https://u@gooey.dev/handlers/str and
+// acme:mirror/gooey.dev/handlers/str are refused like
+// gooey.dev/handlers/str.
+func reserved(id string) bool {
+	id = strings.ToLower(id)
+	for _, p := range reservedPrefixes {
+		if strings.Contains(id, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// checkPagePackages is the page's half of spec §6.1, which Build and
+// Load run before the page builds: the rules readPackages applies, then
+// each native entry against both provider registries, and each wasm
+// entry against Context.LoadedPackages, which must hold its Id with the
+// same Source and Digest (the spec's Ruling 6). A provider for an Id in
+// Context.LoadedPackages is a WASM package's, not a native one, so a
+// native entry with that Id is refused.
+func (d *document) checkPagePackages(ctx *Context) error {
+	decls, err := readPackages(d.pkgs, d.ns)
+	if err != nil {
+		return err
+	}
+	for _, p := range decls {
+		if p.Mode == "native" {
+			_, values := lookupValueProvider(p.ID)
+			_, handlers := lookupProvider(p.ID)
+			_, wasm := ctx.LoadedPackages[p.ID]
+			if wasm || (!values && !handlers) {
+				return fmt.Errorf("markup: <Package Id=%q Mode=\"native\">: this host has no native package %q", p.ID, p.ID)
+			}
+			continue
+		}
+		first, ok := ctx.LoadedPackages[p.ID]
+		if !ok {
+			return fmt.Errorf("markup: <Package Id=%q Mode=\"wasm\">: this host does not load WASM packages", p.ID)
+		}
+		if first.Source != p.Source || first.Digest != p.Digest {
+			return fmt.Errorf("markup: <Package Id=%q Mode=\"wasm\">: the packages changed since gooey started (Source or Digest differs); restart gooey to load them", p.ID)
+		}
+	}
+	return nil
+}
+
+// sortedKeys returns m's keys in order, so the first error among several
+// does not depend on map iteration.
+func sortedKeys[V any](m map[string]V) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}

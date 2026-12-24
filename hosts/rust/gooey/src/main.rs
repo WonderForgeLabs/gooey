@@ -8,7 +8,7 @@ use std::process::ExitCode;
 
 use args::{Cmd, USAGE, Usage};
 use gooey_host::terminal::{self, RawTerminal};
-use gooey_host::{MemoryOutputPipe, PlayerOptions, run_player};
+use gooey_host::{MemoryOutputPipe, PackPolicy, PlayerOptions, run_player};
 
 /// The player component, built by `hosts/player/build.sh`.
 static PLAYER: &[u8] = include_bytes!(env!("GOOEY_PLAYER_WASM"));
@@ -74,6 +74,7 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
                 env,
                 dir,
                 processes,
+                packs: PackPolicy::default(),
                 stdin,
                 stdout: None,
                 stderr: Some(Box::new(err.clone())),
@@ -107,6 +108,7 @@ fn check_options(dir: std::path::PathBuf, guest: String) -> PlayerOptions {
         env: Vec::new(),
         dir,
         processes: None,
+        packs: PackPolicy::default(),
         stdin: None,
         stdout: None,
         stderr: None,
