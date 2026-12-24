@@ -13,7 +13,7 @@ use std::io::{IsTerminal, Write};
 use std::path::Path;
 use std::process::ExitCode;
 
-use args::{Cmd, Engine, USAGE, Usage};
+use args::{Cmd, Engine, Render, USAGE, Usage};
 use gooey_host::escape;
 use gooey_host::remote;
 use gooey_host::terminal::{self, RawTerminal};
@@ -86,9 +86,10 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
         Cmd::Run {
             file,
             engine: Engine::Web,
+            render,
             offline,
             ..
-        } => web(&file, offline),
+        } => web(&file, render, offline),
         Cmd::Picker { file } => picker(file.as_deref()),
         Cmd::Register => registration(true),
         Cmd::Unregister => registration(false),
@@ -98,6 +99,7 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
             allow_process,
             engine: Engine::Console,
             offline,
+            ..
         } => console(&file, allow_process, offline),
     }
 }
@@ -253,14 +255,14 @@ fn absolute(file: &Path) -> Result<std::path::PathBuf, Usage> {
 
 /// `--engine web`: the document in a window.
 #[cfg(feature = "gui")]
-fn web(file: &Path, offline: bool) -> Result<u8, Usage> {
+fn web(file: &Path, render: Option<Render>, offline: bool) -> Result<u8, Usage> {
     let gui_args = gooey_web::Gui {
         page: PAGE,
         file: Some(absolute(file)?),
         picker: None,
         preset: None,
     };
-    gui(gui_args, offline)
+    gui(gui_args, render, offline)
 }
 
 /// `--picker`: always through the event loop, so its errors show in the
@@ -275,7 +277,7 @@ fn picker(file: Option<&Path>) -> Result<u8, Usage> {
     let file = file.map(absolute).transpose()?;
     let remembered = engine::config_dir().as_deref().and_then(engine::load);
     // Explorer's command line carries no --offline: GOOEY_OFFLINE does.
-    gui(picker_gui(file, remembered), false)
+    gui(picker_gui(file, remembered), None, false)
 }
 
 /// The event loop's arguments for `--picker`.
@@ -301,7 +303,7 @@ fn picker_gui(file: Option<std::path::PathBuf>, remembered: Option<Engine>) -> g
 /// document in view mode. Then it ends the process through
 /// [`end_after_run`], with the usage error (exit 2) shown first.
 #[cfg(feature = "gui")]
-fn gui(gui: gooey_web::Gui, offline: bool) -> ! {
+fn gui(gui: gooey_web::Gui, render: Option<Render>, offline: bool) -> ! {
     use gooey_web::{Engine as Picked, Pick};
     use std::sync::Arc;
 
@@ -338,8 +340,11 @@ fn gui(gui: gooey_web::Gui, offline: bool) -> ! {
     let play = move |file: &Path, view: Arc<dyn gooey_host::View>| -> wasmtime::Result<i32> {
         let (dir, guest) = args::document(file).map_err(|u| wasmtime::Error::msg(u.0))?;
         let (stderr, tail) = terminal::stderr_with_tail(16 * 1024);
+        let mut args = vec!["gooey".into(), "--view".into()];
+        args.extend(render.map(|r| format!("--render={}", r.name())));
+        args.push(guest);
         let opts = PlayerOptions {
-            args: vec!["gooey".into(), "--view".into(), guest],
+            args,
             env: view_env(),
             dir,
             processes: None,
@@ -410,7 +415,7 @@ fn gui_exit(result: wasmtime::Result<i32>) -> Result<u8, Usage> {
 }
 
 #[cfg(not(feature = "gui"))]
-fn web(_file: &Path, _offline: bool) -> Result<u8, Usage> {
+fn web(_file: &Path, _render: Option<Render>, _offline: bool) -> Result<u8, Usage> {
     Err(no_gui("--engine web"))
 }
 
