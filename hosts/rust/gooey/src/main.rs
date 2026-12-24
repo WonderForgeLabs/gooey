@@ -502,6 +502,7 @@ fn pack_policy(offline: bool, get: impl Fn(&str) -> Option<String>) -> PackPolic
         remote: true,
         offline: offline || env_offline,
         insecure_registries: remote::insecure_from_env(get("GOOEY_INSECURE_REGISTRIES").as_deref()),
+        compiled_dir: remote::default_compiled_dir(),
         ..PackPolicy::default()
     }
 }

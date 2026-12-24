@@ -817,6 +817,9 @@ pub struct PackPolicy {
     pub insecure_registries: Vec<String>, // default empty
     /// The pack cache's root; `None` asks `remote::default_cache_dir()`.
     pub cache_dir: Option<PathBuf>, // default None
+    /// Where compiled packs are kept between runs; `None` compiles them in
+    /// each run. `gooey` passes `remote::default_compiled_dir()`.
+    pub compiled_dir: Option<PathBuf>, // default None
 }
 impl Default for PackLimits { /* the defaults above */ }
 impl Default for PackPolicy { /* the defaults above, limits: default */ }
@@ -914,7 +917,14 @@ In order, each step's failure being the §6.2 host row:
    `component_bytes`. The bytes hashed are the bytes compiled.
 7. Take its sha256 and compare it with `digest`.
 8. Compile it with the pack engine. One compile per digest per run: a
-   second package with the same digest reuses the `Component`.
+   second package with the same digest reuses the `Component`. With
+   `policy.compiled_dir` set, wasmtime's own cache keeps the compiled code
+   there between runs, keyed by the component's bytes, wasmtime's version
+   and the engine's settings (#799). The steps above still run at every
+   load: the bytes are read and their digest checked first. wasmtime runs
+   what it finds there, so the directory is the user's own, as the pack
+   cache is, and no pack can write to it (`fs` is read-only). A directory
+   that cannot be used means a compile, not an error.
 9. `check_imports` over `component_type().imports()`: a name matches when
    it is `TYPES_IMPORT` exactly, or a `RUNTIME_IMPORTS` entry followed by
    `@0.2.` and digits. A `gooey:pack/…` import at a version other than

@@ -22,7 +22,7 @@ use wasmtime::component::{
     Component, ComponentExportIndex, ComponentType, HasData, HasSelf, Instance, InstancePre, Lift,
     Linker, Resource, ResourceTable, TypedFunc, WasmList, WasmStr,
 };
-use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap};
+use wasmtime::{Cache, CacheConfig, Config, Engine, ResourceLimiter, Store, Trap};
 use wasmtime_wasi::cli::{WasiCli, WasiCliView as _};
 use wasmtime_wasi::clocks::{WasiClocks, WasiClocksCtxView, WasiClocksView as _};
 use wasmtime_wasi::filesystem::{WasiFilesystem, WasiFilesystemView as _};
@@ -181,6 +181,10 @@ pub struct PackPolicy {
     /// The pack cache's root; `None` asks
     /// [`crate::remote::default_cache_dir`].
     pub cache_dir: Option<PathBuf>,
+    /// Where the packs' compiled code is kept between runs
+    /// ([`crate::remote::default_compiled_dir`]); `None` compiles them in
+    /// each run. Whoever can write there chooses the code this host runs.
+    pub compiled_dir: Option<PathBuf>,
     /// Told of every crossing into a pack; `None` tells no one.
     pub trace: Option<PackTrace>,
 }
@@ -255,6 +259,7 @@ impl Default for PackPolicy {
             insecure_registries: Vec::new(),
             public_registries: vec![PublicRegistry::github()],
             cache_dir: None,
+            compiled_dir: None,
             trace: None,
         }
     }
@@ -386,7 +391,7 @@ impl Drop for PackHost {
 impl PackHost {
     /// `root` is the host directory that is the player's `/`.
     pub fn new(root: PathBuf, policy: PackPolicy) -> wasmtime::Result<PackHost> {
-        let engine = pack_engine()?;
+        let engine = pack_engine(policy.compiled_dir.as_deref().and_then(compiled_cache))?;
         let linker = pack_linker(&engine)?;
         let gate = Gate::new(
             policy.grants.clone(),
@@ -1103,10 +1108,21 @@ fn same_file(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
     true
 }
 
+/// wasmtime's cache of compiled code in `dir`, which it makes, keys by the
+/// component's bytes, its own version and [`pack_engine`]'s settings, and
+/// keeps to a size. `None` when `dir` cannot be used: a pack is then
+/// compiled as it is without a cache.
+fn compiled_cache(dir: &Path) -> Option<Cache> {
+    let mut config = CacheConfig::new();
+    config.with_directory(dir);
+    Cache::new(config).ok()
+}
+
 /// The pack engine (spec §7.4). The player's engine is separate.
-fn pack_engine() -> wasmtime::Result<Engine> {
+fn pack_engine(compiled: Option<Cache>) -> wasmtime::Result<Engine> {
     let mut config = Config::new();
     config
+        .cache(compiled)
         .consume_fuel(true)
         .epoch_interruption(true)
         .wasm_backtrace_max_frames(None)
@@ -2323,6 +2339,33 @@ mod tests {
         host.load("fx".into(), "fixture.wasm".into(), sha256(&bytes))
             .unwrap_or_else(|e| panic!("loading the fixture: {e:?}"));
         Some((scratch, host))
+    }
+
+    #[test]
+    fn a_component_is_compiled_once_for_every_run() {
+        let scratch = Scratch::new("compiled");
+        let dir = scratch.0.join("compiled");
+        let wasm = wat::parse_str("(component (core module (func)))").unwrap();
+        for hits in [0, 1] {
+            let cache = compiled_cache(&dir).unwrap();
+            let engine = pack_engine(Some(cache.clone())).unwrap();
+            Component::new(&engine, &wasm).unwrap();
+            assert_eq!(cache.cache_hits(), hits);
+        }
+    }
+
+    #[test]
+    fn a_compiled_dir_that_cannot_be_made_stops_no_load() {
+        let scratch = Scratch::new("no-compiled");
+        let file = scratch.0.join("a-file");
+        std::fs::write(&file, "").unwrap();
+        let policy = PackPolicy {
+            compiled_dir: Some(file.join("compiled")),
+            ..PackPolicy::default()
+        };
+        let host = PackHost::new(scratch.0.clone(), policy).unwrap();
+        let wasm = wat::parse_str("(component (core module (func)))").unwrap();
+        Component::new(&host.engine, &wasm).unwrap();
     }
 
     #[test]
