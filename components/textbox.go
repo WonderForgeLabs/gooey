@@ -1773,9 +1773,8 @@ func (t *TextBox) indexAt(x int) int {
 	// goroutine, and motion arrives in bursts. Measured on the version
 	// this replaces — a full `string(runes)` copy plus two []int with an
 	// entry per cluster, per call: 202µs at 1,000 runes, 1.95ms at
-	// 10,000, 27.3ms at 100,000, 51.6ms at 200,000. That is the same
-	// O(len) shape that scrollFor does not have, relocated
-	// to the input path.
+	// 10,000, 27.3ms at 100,000, 51.6ms at 200,000. That is the
+	// O(len) shape scrollFor avoids, reached instead on the input path.
 	//
 	// Render establishes that the answer only ever needs the clusters
 	// between the window and the click, so the walk is bounded by the
