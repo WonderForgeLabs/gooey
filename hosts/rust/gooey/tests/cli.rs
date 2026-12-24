@@ -2,12 +2,16 @@
 
 use std::process::{Command, Output, Stdio};
 
-/// gooey with a home and a cache of this run's own, so that no test finds
-/// packs an earlier run compiled, or leaves any in the real ones. Windows
-/// does not take its cache directory from the environment.
+/// gooey with a home and a cache of the tests' own, empty when they begin, so
+/// that no test finds packs an earlier run compiled, or leaves any in the real
+/// ones. Windows does not take its cache directory from the environment.
 fn command() -> Command {
-    let home = std::path::Path::new(env!("CARGO_TARGET_TMPDIR"))
-        .join(format!("gooey-cli-{}", std::process::id()));
+    static EMPTIED: std::sync::Once = std::sync::Once::new();
+    let home = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("gooey-cli-home");
+    EMPTIED.call_once(|| {
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+    });
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_gooey"));
     cmd.env("HOME", &home)
         .env("XDG_CACHE_HOME", home.join("cache"));
