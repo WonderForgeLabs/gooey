@@ -266,10 +266,13 @@ func probeElement(t *testing.T, def *ElementDef, attr, value string) string {
 }
 
 // probeElementBare is probeElement with the probePrereqs seeding turned
-// off, and it exists for ONE caller: the counterfactual half of
-// TestEveryPrereqRowIsReached. Nothing else should use it — a probe that
-// skips the prerequisites is the broken probe the table was added to
-// fix.
+// off, for the two tests that need to see what the seeding hides. The
+// counterfactual half of TestEveryPrereqRowIsReached asks whether a row
+// changes the probe. TestEveryBuiltinBuildsFromItsOwnRequiredAttributes
+// asks whether the spec's Required set is enough by itself, and a
+// prerequisite would answer for it. A sweep must not use it: there, a
+// probe without the prerequisites is the broken probe the table was
+// added to fix.
 func probeElementBare(t *testing.T, def *ElementDef, attr, value string) string {
 	t.Helper()
 	return probeElementSeeded(t, def, attr, value, false)

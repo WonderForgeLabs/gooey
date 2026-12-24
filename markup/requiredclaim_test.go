@@ -82,8 +82,11 @@ func TestEveryBuiltinBuildsFromItsOwnRequiredAttributes(t *testing.T) {
 		t.Fatal("no builtin declares a Required attribute, so half of this test checked nothing")
 	}
 	for name := range undeclarable {
-		if elementDefs[name] == nil {
+		switch def := elementDefs[name]; {
+		case def == nil:
 			t.Errorf("undeclarable names <%s>, which is not a builtin", name)
+		case !def.Known:
+			t.Errorf("undeclarable names <%s>, whose spec is not Known, so nothing above checks the entry", name)
 		}
 	}
 }
