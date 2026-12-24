@@ -62,15 +62,10 @@ import (
 // constructing a host is something no scan can do — and stops being the
 // thing that decides scope. Raised in review of #456.
 //
-// THREE ARMS, AND THE THIRD IS THE OTHER POLARITY. The first two look
-// for the RETIRED claim: a denial of the lift, and an instruction to
-// declare the host last. A later round of review found a wrong sentence
-// that walked through both, because the claim this change introduces is
-// the inverse — position is free, declare it anywhere — and a matcher
-// built for one polarity has full coverage of the sentences it was
-// written for and none of the ones the fix writes. The third arm is
-// that inverse, scoped by arrangeOrderedHosts to the hosts whose LAYOUT
-// position still decides something.
+// TWO ARMS, one for each spelling RETIRED by #437 and #439: a denial of
+// the lift, and an instruction to declare the host last. A third one
+// flagged "declare it anywhere" for a host that placed its children in its
+// own Arrange. No host does since #514, so the claim is true.
 func TestNoDocSaysASelfMarkedHostStaysInDocumentOrder(t *testing.T) {
 	hosts := selfMarkedHosts(t)
 	if len(hosts) == 0 {
@@ -129,105 +124,10 @@ func TestNoDocSaysASelfMarkedHostStaysInDocumentOrder(t *testing.T) {
 		// Retired likewise (#437/#439): specimens, not claims.
 		`last element|at the end of the root|bottom of the root)`)
 
-	// THE OPPOSITE POLARITY, which is the gap review of #456 found by
-	// walking a wrong sentence straight through the two matchers above.
-	//
-	// Both of those look for the RETIRED claim — a denial of the lift, or
-	// an instruction to declare the host last. The claim this whole
-	// change INTRODUCES is the inverse: position is free, declare it
-	// anywhere, the marker decides. Six sites now say it, and for
-	// AdornmentLayer saying only that is wrong: the marker moved its
-	// PAINT out of the document, and the layer still re-anchors during
-	// its own Arrange, so a layer declared before the content it adorns
-	// drops a custom adornment that neither persists nor follows the
-	// pointer. A guard with one polarity has full coverage of the
-	// sentences it was built for and none of the ones the fix writes.
-	//
-	// What is required is not a particular wording but the DISTINCTION:
-	// a paragraph claiming positional freedom for a host that still
-	// reads anchors during layout has to say that layout, arranging or
-	// anchoring is the part that is not free. Any of those words counts,
-	// because the arm is a prompt to a writer, not a style rule.
-	freedomRe := regexp.MustCompile(`(?i)\b(?:anywhere|wherever it is declared|` +
-		`position (?:no longer|does not|doesn't) (?:decide|matter)|` +
-		`decides nothing|position is free|order (?:no longer|does not) matter)\b`)
-	distinctionRe := regexp.MustCompile(`(?i)\b(?:arrange[sd]?|arranging|` +
-		`anchor(?:s|ed|ing)?|layout|document order|paints?|painting|` +
-		`hit-test(?:s|ed|ing)?)\b`)
-	arrangeOrdered := arrangeOrderedHosts(t, hosts)
-	t.Logf("hosts whose layout position still decides: %v", arrangeOrdered)
-	var freeNearRe *regexp.Regexp
-	if len(arrangeOrdered) > 0 {
-		name := "`?" + `\b(?:` + strings.Join(arrangeOrdered, "|") + `)\b` + "`?"
-		free := freedomRe.String()
-		freeNearRe = regexp.MustCompile(
-			`(?:` + name + `.{0,80}?` + free + `)|(?:` + free + `.{0,80}?` + name + `)`)
-	}
-	// unqualifiedFreedom is the predicate the freedom arm asks, and it
-	// TAKES THE PATH for the reason flagged does: the exemption is part
-	// of the question, and a predicate that cannot express it leaves
-	// the exemption at the call site where no fixture can reach it.
-	// This arm kept a blanket docs/specs/ prefix for a round after the
-	// other two moved to the date, so the file held exemptSpec's
-	// argument and its counterexample at once. Raised in review of
-	// #541.
-	unqualifiedFreedom := func(path, text string) bool {
-		if exemptSpec(path) {
-			return false
-		}
-		if freeNearRe == nil {
-			return false
-		}
-		for _, b := range proseBlocks(text) {
-			// THE EXCUSE IS SCOPED TO THE SENTENCE THAT MAKES THE CLAIM,
-			// not to the block containing it, and the two are not close
-			// to the same thing. proseBlocks splits on a blank line, so
-			// a block is a whole Go doc comment plus its declaration, or
-			// a whole markdown bullet list, or a whole table — units in
-			// which one incidental "paint" anywhere silences every claim
-			// in the rest.
-			//
-			// This was block-scoped for one round and could not see the
-			// defect in its own commit: adorn.go's godoc said the layer
-			// goes ANYWHERE, and was excused by "The layer PAINTS
-			// nothing and declares no background" two sentences later,
-			// about a different subject. Disabling the excuse entirely
-			// flagged six sites, of which that one was the real
-			// contradiction and five were the block-level noise the
-			// excuse is legitimately there to absorb. Found in review of
-			// #456, which is also where the godoc was corrected.
-			//
-			// Scoped to the sentence, the five keep their excuse because
-			// each qualifies in its own words — "decides nothing about
-			// paint", "free for paint", a table row saying "lifts out of
-			// document order" — which is the property that makes the
-			// narrowing safe rather than merely stricter.
-			//
-			// THE CLAIM AND THE HOST MUST BE THE SAME SENTENCE, and
-			// within the same 80 characters the positional arm uses,
-			// in either order — "Position is free … for AdornmentLayer"
-			// reads as naturally as the reverse. Without proximity the
-			// arm flags a paragraph for an "anywhere" belonging to some
-			// other subject: measured at seven hits over this tree, of
-			// which four were a press dismissing a popup, a caveat
-			// ABOUT the freedom, and two sentences whose subject was
-			// ToastHost. Noise is how a guard gets deleted.
-			for _, sen := range splitSentences(b) {
-				if distinctionRe.MatchString(sen) {
-					continue
-				}
-				if freeNearRe.MatchString(sen) {
-					return true
-				}
-			}
-		}
-		return false
-	}
-
 	// flagged is the FIXTURES' form of the question, and calling it the
 	// one place the walk and the fixtures both ask was wrong twice
 	// over: the walk below does not call it and cannot, because each of
-	// its three arms has its own failure message naming which rule the
+	// its two arms has its own failure message naming which rule the
 	// sentence broke, and one bool cannot carry that. Saying "in one
 	// place" while the walk re-implemented the arms inline described
 	// the arrangement it warned against. Raised in review of #541.
@@ -263,7 +163,7 @@ func TestNoDocSaysASelfMarkedHostStaysInDocumentOrder(t *testing.T) {
 		return false
 	}
 
-	var examined, freed int
+	var examined int
 	// ONE CORPUS, NOT A THIRD WALK. This built its own walk with the
 	// dot-prune, the vendor prune and a floor — and without the tracked
 	// filter its two siblings were given, so one untracked scratch file
@@ -280,25 +180,6 @@ func TestNoDocSaysASelfMarkedHostStaysInDocumentOrder(t *testing.T) {
 		body, rerr := os.ReadFile(path)
 		if rerr != nil {
 			t.Fatalf("reading %s: %v", path, rerr)
-		}
-		// The docs/specs/ exemption for THIS arm is inside
-		// unqualifiedFreedom, which is where the argument for it is
-		// written. It used to be an `if !strings.HasPrefix(path,
-		// "../docs/specs/")` here, and when the predicate took it over
-		// the guard was replaced by a bare block rather than deleted —
-		// leaving a paragraph about an exemption above a loop that made
-		// none. Raised in review of #541, twice.
-		for _, b := range proseBlocks(string(body)) {
-			if !unqualifiedFreedom(path, b) {
-				continue
-			}
-			freed++
-			t.Errorf("%s tells a reader that %v may go anywhere, and stops "+
-				"there:\n\t%s\nThe marker took its PAINT position out of the "+
-				"document; the layer still re-anchors during its own Arrange, so "+
-				"a layer declared before the content it adorns drops a custom "+
-				"adornment that neither persists nor follows the pointer. Say "+
-				"which order is free and which is not.", path, arrangeOrdered, b)
 		}
 		for _, s := range proseUnits(string(body)) {
 			if !nameRe.MatchString(s) {
@@ -486,104 +367,6 @@ func TestNoDocSaysASelfMarkedHostStaysInDocumentOrder(t *testing.T) {
 					"The negation in this sentence belongs to another subject. A "+
 					"guard that fires on prose like this is noise, and noise is "+
 					"how a guard gets deleted.", tc.text)
-			}
-		})
-	}
-
-	// AND THE INVERSE ARM, both polarities, for the same reason the two
-	// tables above exist: the tree walk finding nothing is not evidence
-	// that the matcher works. `freed` is logged rather than floored —
-	// the arm's whole purpose is that the tree contains no such sentence,
-	// so a floor over the tree would be a floor that can only fail.
-	t.Logf("%d unqualified freedom claims in the tree", freed)
-	for _, tc := range []struct {
-		name string
-		text string
-		want bool
-	}{
-		{"the sentence this arm was written for",
-			"Place the `AdornmentLayer` anywhere in the tree, spanning the page. " +
-				"The marker decides the stacking.", true},
-		{"the same claim, qualified",
-			"Place the `AdornmentLayer` anywhere in the tree, spanning the page — " +
-				"for paint. It still re-anchors during its own Arrange, so declare " +
-				"it after the content it adorns.", false},
-		{"a claim in the NEXT sentence is not this host's, even up close",
-			"Declare the `AdornmentLayer` after the content it adorns. A press " +
-				"anywhere outside dismisses the popup.", false},
-		{"the host named far from the claim is not its subject",
-			"An `AdornmentLayer` spans the whole page and is found by walking " +
-				"the live tree from the root at show time, later siblings first, " +
-				"which is a heuristic and not a requirement — and a press " +
-				"anywhere outside an open popup dismisses it.", false},
-		{"a host whose layout position really is free",
-			"Place the `ToastHost` anywhere in the tree; position no longer " +
-				"decides the stacking.", false},
-		{"the qualification in a LATER paragraph is not this one's",
-			"## Overlays\n\nPut the AdornmentLayer anywhere.\n\nIt re-anchors " +
-				"during Arrange.", true},
-		// THE EXCUSE'S SCOPE, which is a different question from whether
-		// it exists — and the one the guard got wrong for a round.
-		//
-		// Both fixtures are ONE block: no blank line, so proseBlocks
-		// returns a single unit and a block-scoped excuse cannot tell
-		// them apart. They differ only in WHICH sentence carries the
-		// distinction word. The first is adorn.go's shape verbatim —
-		// the claim, then a sentence about what the layer PAINTS, whose
-		// subject is the layer's own background and not the ordering —
-		// and a block-scoped excuse silenced it. The second puts the
-		// qualification in the claim's own sentence, which is the thing
-		// a reader actually meets.
-		//
-		// The spec's existing mutation row tests whether the excuse
-		// FIRES. Nothing tested where it reaches, and that is where the
-		// one real site in the tree walked through. Found in review of
-		// #456.
-		{"a distinction word in a NEIGHBOURING sentence does not excuse the claim",
-			"The `AdornmentLayer` hosts adornments above the whole page: the app " +
-				"declares it anywhere spanning the page. The layer paints nothing " +
-				"and declares no background, so a page that never shows an " +
-				"adornment pays nothing for hosting it.", true},
-		{"the same block with the distinction in the claim's own sentence",
-			"The `AdornmentLayer` hosts adornments above the whole page: the app " +
-				"declares it anywhere spanning the page, for paint. The layer " +
-				"paints nothing and declares no background, so a page that never " +
-				"shows an adornment pays nothing for hosting it.", false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if hit := unqualifiedFreedom(zzFixturePath, tc.text); hit != tc.want {
-				t.Errorf("unqualifiedFreedom=%v, want %v, for:\n\t%q",
-					hit, tc.want, tc.text)
-			}
-		})
-	}
-
-	// AND THE DATE, on this arm too. The sentence is the first row
-	// above, which fires; only the path differs, so a blanket
-	// docs/specs/ prefix here passes the pre-marker row and FAILS the
-	// post-marker one — which is the counterexample exemptSpec's own
-	// doc describes: a record written after the marker landed, telling
-	// a reader an AdornmentLayer may go anywhere, is wrong on its own
-	// date and was exempted anyway. Raised in review of #541.
-	const freeClaim = "The `AdornmentLayer` hosts adornments above the whole " +
-		"page: the app declares it anywhere spanning the page. The layer " +
-		"paints nothing and declares no background, so a page that never " +
-		"shows an adornment pays nothing for hosting it."
-	for _, tc := range []struct {
-		name string
-		path string
-		want bool
-	}{
-		{"a record dated before the marker describes the hosts of its own date",
-			"../docs/specs/2026-08-10-zzfixture.md", false},
-		{"a record dated after it is wrong on its own date",
-			"../docs/specs/2026-09-30-zzfixture.md", true},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			if hit := unqualifiedFreedom(tc.path, freeClaim); hit != tc.want {
-				t.Errorf("unqualifiedFreedom(%q, …)=%v, want %v — the freedom arm "+
-					"takes the DATED exemption, like the other two",
-					tc.path, hit, tc.want)
 			}
 		})
 	}
@@ -1060,78 +843,3 @@ func receiversDeclaring(t *testing.T, re *regexp.Regexp, root string) []string {
 }
 
 func isExportedName(s string) bool { return s != "" && s[0] >= 'A' && s[0] <= 'Z' }
-
-// proseBlocks is proseUnits stopping one step earlier: whitespace
-// flattened, blank-line paragraphs kept whole instead of cut into
-// sentences.
-//
-// The freedom arm needs the paragraph and the sentence arms need the
-// sentence, and that is not an inconsistency. A positional INSTRUCTION
-// is wrong on its own — a lifted host paints above from wherever it is
-// declared, so "declare it last" misleads whatever follows it.
-// A freedom claim is wrong only if nothing NEARBY qualifies it, and the
-// qualification is almost always the next sentence, so judging it one
-// sentence at a time would flag every correct paragraph in the repo.
-func proseBlocks(body string) []string {
-	var out []string
-	for _, block := range strings.Split(body, "\n\n") {
-		if flat := strings.Join(strings.Fields(block), " "); flat != "" {
-			out = append(out, flat)
-		}
-	}
-	return out
-}
-
-// arrangeOrderedHosts is the subset of hosts whose LAYOUT position still
-// decides something after the marker has taken their paint position out
-// of the document: the ones that re-anchor against another component's
-// arranged bounds during their own Arrange.
-//
-// DERIVED FROM THE METHOD BODY, not from a list, and that is the whole
-// point — it is the property that makes the freedom claim incomplete for
-// AdornmentLayer and complete for ToastHost. If the layer ever stops
-// reading Anchor() during Arrange (an anchor cache filled at re-sync
-// would do it), the caveat stops being required in prose on the same
-// commit, and this returns nothing, and the arm below goes quiet by
-// itself rather than by somebody remembering.
-//
-// A grep over source text rather than a type assertion because there is
-// no interface to assert: "re-anchors during layout" is a property of a
-// method body. Raised in review of #456.
-func arrangeOrderedHosts(t *testing.T, hosts []string) []string {
-	t.Helper()
-	var out []string
-	for _, name := range hosts {
-		open := regexp.MustCompile(`(?m)^func \(\w+ \*?` + name + `\) Arrange\(`)
-		entries, err := os.ReadDir(".")
-		if err != nil {
-			t.Fatalf("reading the package: %v", err)
-		}
-		for _, e := range entries {
-			if e.IsDir() || !strings.HasSuffix(e.Name(), ".go") ||
-				strings.HasSuffix(e.Name(), "_test.go") {
-				continue
-			}
-			body, rerr := os.ReadFile(e.Name())
-			if rerr != nil {
-				t.Fatalf("reading %s: %v", e.Name(), rerr)
-			}
-			loc := open.FindIndex(body)
-			if loc == nil {
-				continue
-			}
-			// To the closing brace in column zero, which is where a
-			// gofmt'd method ends.
-			rest := string(body[loc[0]:])
-			if end := strings.Index(rest, "\n}\n"); end >= 0 {
-				rest = rest[:end]
-			}
-			if strings.Contains(rest, "Anchor()") {
-				out = append(out, name)
-			}
-			break
-		}
-	}
-	slices.Sort(out)
-	return out
-}

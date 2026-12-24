@@ -174,14 +174,21 @@ Zero. The Esc is lost and `[`, `2`, `z` are swallowed together as one unmapped
 four-byte CSI. Outside the window the same sequence correctly yields Esc, `[`,
 `2`, `z`.
 
-Closing it means the decoder distinguishing "this CSI began as a marker prefix
-I was holding" from "this CSI arrived whole", which is **state**, and `input`
-is deliberately a stateless function over bytes — the same constraint recorded
-on `decodePaste` about its quadratic re-scan. That is a change to the decoder's
-shape rather than to this grace, so it is
-[#447](https://github.com/WonderForgeLabs/gooey/issues/447) rather than a rider
-here. Raised in review of PR #445, which is also where the "no record says so"
-version of this section was correctly called out.
+**The second timeout is closed now**
+([#447](https://github.com/WonderForgeLabs/gooey/issues/447)). `input` stays a
+stateless function over bytes. The state is one bool in `term`'s `decodeLoop`,
+which already knows that a timeout passed while the prefix was held. When the
+bytes that arrive next complete the prefix into a CSI, the loop asks for the Esc
+key, and the rest decodes as itself. That includes a CSI that `input` maps:
+`ESC [ 2 A` decodes as Up, but no terminal sends Up that way. A sequence that ends in
+`~` is left alone: a paste marker and every key a terminal sends with this
+prefix end that way.
+
+**The first timeout stays as it was, on purpose.** `EscTimeout/2`, the
+measurement above, is inside it. There `ESC [ 2 z` is one CSI for the same
+reason that `ESC [ 3 z` is: a cursor report such as `ESC [ 24;80R`, split across
+two reads, is the same shape, and spelling that out would press Esc in the app
+and type the rest into it.
 
 ## The second bug in the same loop
 

@@ -17,8 +17,7 @@ func nearPage(top int) (*ToastHost, *Button, *Canvas, *gooey.Composer) {
 }
 
 // nearPageOrdered is nearPage with the host declared before the target
-// when hostFirst is set. Layout walks children in document order, so
-// that host arranges before the target does (see Near).
+// when hostFirst is set, so that host arranges before the target does.
 func nearPageOrdered(top int, hostFirst bool) (*ToastHost, *Button, *Canvas, *gooey.Composer) {
 	host := &ToastHost{}
 	target := &Button{Content: Str("Copy")} // "[ Copy ]", 8 wide
@@ -196,40 +195,33 @@ func TestAToastClippedInTheCornerIsPlacedWhenItsTargetComesBack(t *testing.T) {
 	}
 }
 
-// A host declared BEFORE its target arranges first, so it reads the
-// target's bounds from the frame before: the toast follows a move one
-// frame late, and a frame that nothing else asks for never comes. This
-// pins that documented limit (Near's godoc, #514 for the shared fix); a
-// change that removes the lag must change this test with it.
-func TestAHostDeclaredBeforeItsTargetFollowsAMoveOneFrameLate(t *testing.T) {
+// A host declared BEFORE its target follows a move on the frame of the
+// move. It used to be one frame late, and nothing asked for the frame that
+// would correct it (#514).
+func TestAHostDeclaredBeforeItsTargetFollowsAMoveAtOnce(t *testing.T) {
 	host, target, _, c := nearPageOrdered(2, true)
 	toast := host.ShowFor("copied", -1, Near(target))
 	c.Frame()
 	if got, tb := toast.Bounds(), target.Bounds(); got.Y != tb.Y+tb.H {
-		t.Fatalf("precondition: with the target still the toast is at %+v, want below %+v", got, tb)
+		t.Fatalf("with the target still the toast is at %+v, want below %+v", got, tb)
 	}
-	old := toast.Bounds()
 	gooey.LayoutOf(target).Left, gooey.LayoutOf(target).Top = 10, 4
 	c.InvalidateStructure()
 	c.Frame()
-	if got := toast.Bounds(); got != old {
-		t.Fatalf("on the move's frame the toast is at %+v; a host-first toast reads last frame's target and must still be at %+v", got, old)
-	}
-	c.Frame()
 	if got, tb := toast.Bounds(), target.Bounds(); got.X != tb.X || got.Y != tb.Y+tb.H {
-		t.Fatalf("one frame later the toast is at %+v, want below the moved target %+v", got, tb)
+		t.Fatalf("on the move's frame the toast is at %+v, want below the moved target %+v", got, tb)
 	}
 }
 
 // Layout runs every frame, so a pinned toast that stays up must not
-// allocate in Arrange: the host keeps its scratch between frames.
+// allocate in layout: the host keeps its scratch between frames.
 func TestArrangingAPinnedToastAllocatesNothing(t *testing.T) {
 	host, target, _, c := nearPage(2)
 	host.ShowFor("copied", -1, Near(target))
 	host.ShowFor("hi", -1)
 	c.Frame()
-	if n := testing.AllocsPerRun(100, func() { host.Arrange(host.Bounds()) }); n != 0 {
-		t.Fatalf("Arrange with a pinned toast up allocated %v times per run, want 0", n)
+	if n := testing.AllocsPerRun(100, func() { host.Arrange(host.Bounds()); host.ArrangeLate() }); n != 0 {
+		t.Fatalf("laying out a pinned toast up allocated %v times per run, want 0", n)
 	}
 }
 
