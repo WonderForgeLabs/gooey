@@ -10,10 +10,10 @@ module github.com/WonderForgeLabs/gooey/apps/kanban
 go 1.27.5
 
 require (
-	github.com/WonderForgeLabs/gooey v0.0.0-20260913132232-e5cdb56ececd
-	github.com/WonderForgeLabs/gooey/grpc v0.0.0-20260913132232-e5cdb56ececd
-	github.com/WonderForgeLabs/gooey/imagefmt/svg v0.0.0-20260913132232-e5cdb56ececd
-	github.com/WonderForgeLabs/gooey/mcp v0.0.0-20260913132232-e5cdb56ececd
+	github.com/WonderForgeLabs/gooey v0.0.0-20261224075343-772f95178a1b
+	github.com/WonderForgeLabs/gooey/grpc v0.0.0-20261224075343-772f95178a1b
+	github.com/WonderForgeLabs/gooey/imagefmt/svg v0.0.0-20261224075343-772f95178a1b
+	github.com/WonderForgeLabs/gooey/mcp v0.0.0-20261224075343-772f95178a1b
 )
 
 require (

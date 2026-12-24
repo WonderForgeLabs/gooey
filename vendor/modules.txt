@@ -89,21 +89,21 @@ github.com/Microsoft/go-winio/internal/fs
 github.com/Microsoft/go-winio/internal/socket
 github.com/Microsoft/go-winio/internal/stringbuffer
 github.com/Microsoft/go-winio/pkg/guid
-# github.com/WonderForgeLabs/gooey v0.0.0-20260913132232-e5cdb56ececd => .
+# github.com/WonderForgeLabs/gooey v0.0.0-20261224075343-772f95178a1b => .
 ## explicit; go 1.27.5
-# github.com/WonderForgeLabs/gooey/grpc v0.0.0-20260913132232-e5cdb56ececd => ./grpc
+# github.com/WonderForgeLabs/gooey/grpc v0.0.0-20261224075343-772f95178a1b => ./grpc
 ## explicit; go 1.27.5
-# github.com/WonderForgeLabs/gooey/handlers/exec v0.0.0-20260913132232-e5cdb56ececd => ./handlers/exec
+# github.com/WonderForgeLabs/gooey/handlers/exec v0.0.0-20261224075343-772f95178a1b => ./handlers/exec
 ## explicit; go 1.27.5
-# github.com/WonderForgeLabs/gooey/handlers/temporal v0.0.0-20260913132232-e5cdb56ececd => ./handlers/temporal
+# github.com/WonderForgeLabs/gooey/handlers/temporal v0.0.0-20261224075343-772f95178a1b => ./handlers/temporal
 ## explicit; go 1.27.5
-# github.com/WonderForgeLabs/gooey/imagefmt/svg v0.0.0-20260913132232-e5cdb56ececd => ./imagefmt/svg
+# github.com/WonderForgeLabs/gooey/imagefmt/svg v0.0.0-20261224075343-772f95178a1b => ./imagefmt/svg
 ## explicit; go 1.27.5
-# github.com/WonderForgeLabs/gooey/mcp v0.0.0-20260913132232-e5cdb56ececd => ./mcp
+# github.com/WonderForgeLabs/gooey/mcp v0.0.0-20261224075343-772f95178a1b => ./mcp
 ## explicit; go 1.27.5
-# github.com/WonderForgeLabs/gooey/packs/temporal-visibility v0.0.0-20260913132232-e5cdb56ececd => ./packs/temporal-visibility
+# github.com/WonderForgeLabs/gooey/packs/temporal-visibility v0.0.0-20261224075343-772f95178a1b => ./packs/temporal-visibility
 ## explicit; go 1.27.5
-# github.com/WonderForgeLabs/gooey/paint v0.0.0-20260913132232-e5cdb56ececd => ./paint
+# github.com/WonderForgeLabs/gooey/paint v0.0.0-20261224075343-772f95178a1b => ./paint
 ## explicit; go 1.27.5
 # github.com/antlr4-go/antlr/v4 v4.13.1
 ## explicit; go 1.22

@@ -9,7 +9,7 @@ module github.com/WonderForgeLabs/gooey/hosts/packs
 go 1.27.5
 
 require (
-	github.com/WonderForgeLabs/gooey v0.0.0-20260913132232-e5cdb56ececd
+	github.com/WonderForgeLabs/gooey v0.0.0-20261224075343-772f95178a1b
 	go.bytecodealliance.org/pkg v0.4.1
 )
 
