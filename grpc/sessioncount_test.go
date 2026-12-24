@@ -282,11 +282,12 @@ func TestOnSessionsRunsOutsideTheLock(t *testing.T) {
 // guarantees by construction. So a slow machine can only make this pass,
 // never fail spuriously — a failure here is real.
 func TestOnSessionsNeverDeliversACountOutOfOrder(t *testing.T) {
-	gate := make(chan struct{})
+	gate, entered := make(chan struct{}), make(chan struct{})
 	var mu sync.Mutex
 	var seen []int
 	b := newBroadcaster(nil, newHarness(t).app, func(n int) {
 		if n == 1 {
+			close(entered)
 			<-gate // hold the FIRST delivery inside the callback
 		}
 		mu.Lock()
@@ -304,11 +305,16 @@ func TestOnSessionsNeverDeliversACountOutOfOrder(t *testing.T) {
 	wg.Add(2)
 	go func() { defer wg.Done(); b.add(s1) }()
 
-	// Wait for each add to have MUTATED — observable through the same
-	// mutex the count is taken under — so the second one races the
-	// first's callback rather than its map write.
-	for b.count() != 1 {
-		runtime.Gosched()
+	// The second add starts only when the first delivery is INSIDE the
+	// callback. A count of 1 is not enough: add changes the set and then
+	// notifies, and a goroutine paused between the two lets the second
+	// add deliver its 2 first. That order is correct, because the stale
+	// 1 is then dropped, but it leaves no delivery in flight, and the
+	// check below would report a crossing that never happened.
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("the first count never reached the host, so there is no delivery to cross")
 	}
 	go func() { defer wg.Done(); b.add(s2) }()
 	for b.count() != 2 {
