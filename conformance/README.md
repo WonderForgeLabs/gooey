@@ -3,7 +3,8 @@
 This directory holds the fixtures that any client of `gooey.serve.v1`
 must agree with. The server cases test the server. The client cases are
 data for a client's own tests (React in TypeScript, .NET MAUI in C#):
-they need no Go.
+they need no Go. `clients/web/gooey-react/test/conformance.test.tsx` runs
+them for React.
 
 The Go side is `grpc/conformance_test.go`. It sits in the `grpc` module,
 and these fixtures sit here, because the test needs the module's own

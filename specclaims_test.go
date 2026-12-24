@@ -295,7 +295,7 @@ func testFuncsUnder(t *testing.T, root string) map[string]map[string]bool {
 			// of this repo, so walking into one counts another branch's
 			// tests as this one's — and a name deleted here would look
 			// present because a worktree still has it.
-			if path != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "vendor") {
+			if path != root && (strings.HasPrefix(d.Name(), ".") || notOurs(d.Name())) {
 				return fs.SkipDir
 			}
 			return nil
@@ -409,7 +409,7 @@ func proseFiles(t *testing.T) []string {
 			return err
 		}
 		if d.IsDir() {
-			if proseSkip[filepath.ToSlash(path)] {
+			if proseSkip[filepath.ToSlash(path)] || notOurs(d.Name()) {
 				return fs.SkipDir
 			}
 			return nil
@@ -982,9 +982,9 @@ func TestTheCitationGuardCatchesWhatItIsFor(t *testing.T) {
 				return err
 			}
 			if d.IsDir() {
-				// The two prunes proseSkip makes, plus .git, and NOT
+				// The prunes proseFiles makes, plus .git, and NOT
 				// dot-directories in general — that is the point.
-				if proseSkip[filepath.ToSlash(path)] {
+				if proseSkip[filepath.ToSlash(path)] || notOurs(d.Name()) {
 					return fs.SkipDir
 				}
 				return nil

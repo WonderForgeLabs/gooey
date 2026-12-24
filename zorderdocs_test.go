@@ -656,7 +656,7 @@ func TestAStrippedCitationBannerIsTrue(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			if n := d.Name(); n == "vendor" || n == "node_modules" ||
+			if n := d.Name(); notOurs(n) ||
 				(strings.HasPrefix(n, ".") && n != ".") {
 				return fs.SkipDir
 			}
@@ -1802,7 +1802,7 @@ func walkDocFiles(root string) ([]string, error) {
 			if p == root {
 				return nil
 			}
-			if strings.HasPrefix(d.Name(), ".") || d.Name() == "vendor" {
+			if strings.HasPrefix(d.Name(), ".") || notOurs(d.Name()) {
 				return fs.SkipDir
 			}
 			return nil

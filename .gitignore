@@ -13,6 +13,7 @@ apps/dynamic-activities/.venv/
 # and a `git add -A` will stage every one of their 2707 files.
 examples/*/.venv/
 clients/ts/*/dist/
+clients/web/*/dist/
 clients/python/build/
 clients/python/dist/
 clients/python/*.egg-info/
@@ -82,6 +83,7 @@ hosts/web/dist/
 /colors
 /finder
 /grpc/grpcdemo
+/grpc/webdemo
 /handlers/temporal/temporaldemo
 /handlers/temporal/temporalops
 /handlers/temporal/temporalworker
