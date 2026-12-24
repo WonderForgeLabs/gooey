@@ -1,0 +1,40 @@
+ Open  Find
+
+path data/readme.txt                      [ open ]  [ details ]
+
+╭─ what it says ─────────────────────────────────────────────────────────────────────────────────────────────╮
+│ pick a file above, or type a path and press open                                                           │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+│                                                                                                            │
+╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+
+
+
+find *.gooey                              [ find ]
+
+press find
+
+(●··) watch data/live.txt  ·  turn on watch
+
+alt+o, alt+f: menus · tab: move · ctrl+c quits
+
+
+
+
+
+
+
+
+
+
+
+

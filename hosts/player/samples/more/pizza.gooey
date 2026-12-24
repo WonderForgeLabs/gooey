@@ -1,0 +1,103 @@
+<!-- An order builder. Every line of the ticket is there or not because of a
+     condition on the choices: Visibility="{{and .Extra (eq .Size `2`)}}". -->
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x"
+       xmlns:str="gooey.dev/handlers/str">
+  <Gooey.Resources>
+    <Style Key="title" Fg="#ff8a5b" Bold="true"/>
+    <Style Key="panel" Fg="#a08a7a"/>
+    <Style Key="dim" Fg="#8a7f78"/>
+    <Style Key="cheese" Fg="#ffd45e"/>
+    <Style Key="red" Fg="#ff5c57" Bold="true"/>
+    <Style Key="green" Fg="#6fce6b" Bold="true"/>
+    <Style Key="crust" Fg="#c98d4f"/>
+  </Gooey.Resources>
+
+  <x:Property Name="Size"      Type="int" Default="1"/>
+  <x:Property Name="Crust"     Type="int"/>
+  <x:Property Name="Pepperoni" Type="bool" Default="true"/>
+  <x:Property Name="Mushroom"  Type="bool"/>
+  <x:Property Name="Basil"     Type="bool" Default="true"/>
+  <x:Property Name="Chili"     Type="bool"/>
+  <x:Property Name="Pineapple" Type="bool"/>
+  <x:Property Name="How"       Type="int"/>
+  <x:Property Name="Street"    Type="string"/>
+  <x:Property Name="For"       Type="string" Default="me"/>
+
+  <VStack Margin="2,1" Gap="1">
+    <Text Style="title">Build a pizza</Text>
+    <HStack Gap="3">
+      <VStack Gap="1" Width="46">
+        <Border Title="size and crust" Style="panel">
+          <VStack Margin="1,0" Gap="1">
+            <Segmented Options="Small | Medium | Large" Selected="{{.Size}}"/>
+            <Segmented Options="Thin | Pan | Stuffed" Selected="{{.Crust}}"/>
+          </VStack>
+        </Border>
+        <Border Title="on top" Style="panel">
+          <VStack Margin="1,0">
+            <Checkbox Checked="{{.Pepperoni}}" Label="pepperoni"/>
+            <Checkbox Checked="{{.Mushroom}}" Label="mushrooms"/>
+            <Checkbox Checked="{{.Basil}}" Label="basil"/>
+            <Checkbox Checked="{{.Chili}}" Label="chili"/>
+            <Checkbox Checked="{{.Pineapple}}" Label="pineapple"/>
+          </VStack>
+        </Border>
+        <Border Title="getting it" Style="panel">
+          <VStack Margin="1,0" Gap="1">
+            <Segmented Options="Pick up | Deliver" Selected="{{.How}}"/>
+            <TextBox Prompt="for    " Text="{{.For}}"/>
+            <TextBox Prompt="street " Text="{{.Street}}" Visibility="{{eq .How `1`}}"/>
+          </VStack>
+        </Border>
+      </VStack>
+
+      <VStack Gap="1" Width="40">
+        <Canvas Height="9" Width="26">
+          <Text Style="crust" Canvas.Left="0" Canvas.Top="0">       .-~~~~~~~~-.</Text>
+          <Text Style="crust" Canvas.Left="0" Canvas.Top="1">    .~            ~.</Text>
+          <Text Style="crust" Canvas.Left="0" Canvas.Top="2">  /                \</Text>
+          <Text Style="crust" Canvas.Left="0" Canvas.Top="3"> |                  |</Text>
+          <Text Style="crust" Canvas.Left="0" Canvas.Top="4"> |                  |</Text>
+          <Text Style="crust" Canvas.Left="0" Canvas.Top="5"> |                  |</Text>
+          <Text Style="crust" Canvas.Left="0" Canvas.Top="6">  \                /</Text>
+          <Text Style="crust" Canvas.Left="0" Canvas.Top="7">    `~.        .~'</Text>
+          <Text Style="crust" Canvas.Left="0" Canvas.Top="8">       `-~~~~-'</Text>
+          <Text Style="cheese" Canvas.Left="6" Canvas.Top="2">~  ~   ~  ~</Text>
+          <Text Style="cheese" Canvas.Left="4" Canvas.Top="4">~   ~   ~   ~</Text>
+          <Text Style="cheese" Canvas.Left="6" Canvas.Top="6">~   ~   ~</Text>
+          <Text Style="red" Canvas.Left="7" Canvas.Top="3" Visibility="{{.Pepperoni}}">O    O</Text>
+          <Text Style="red" Canvas.Left="5" Canvas.Top="5" Visibility="{{.Pepperoni}}">O    O   O</Text>
+          <Text Style="panel" Canvas.Left="9" Canvas.Top="4" Visibility="{{.Mushroom}}">T    T</Text>
+          <Text Style="green" Canvas.Left="10" Canvas.Top="2" Visibility="{{.Basil}}">&amp;</Text>
+          <Text Style="green" Canvas.Left="8" Canvas.Top="6" Visibility="{{.Basil}}">&amp;     &amp;</Text>
+          <Text Style="red" Canvas.Left="14" Canvas.Top="4" Visibility="{{.Chili}}">J</Text>
+          <Text Style="red" Canvas.Left="12" Canvas.Top="3" Visibility="{{.Chili}}">J</Text>
+          <Text Style="cheese" Canvas.Left="10" Canvas.Top="5" Visibility="{{.Pineapple}}">#  #</Text>
+        </Canvas>
+
+        <Border Title="ticket" Style="panel">
+          <VStack Margin="1,0">
+            <Text Bold="true">for {{str:Upper .For}}</Text>
+            <Text Visibility="{{eq .Size `0`}}">1 small, 6 slices</Text>
+            <Text Visibility="{{eq .Size `1`}}">1 medium, 8 slices</Text>
+            <Text Visibility="{{eq .Size `2`}}">1 large, 12 slices</Text>
+            <Text Visibility="{{eq .Crust `1`}}">  pan crust</Text>
+            <Text Visibility="{{eq .Crust `2`}}">  stuffed crust</Text>
+            <Text Visibility="{{.Pepperoni}}">  + pepperoni</Text>
+            <Text Visibility="{{.Mushroom}}">  + mushrooms</Text>
+            <Text Visibility="{{.Basil}}">  + basil</Text>
+            <Text Visibility="{{.Chili}}">  + chili</Text>
+            <Text Visibility="{{.Pineapple}}">  + pineapple</Text>
+            <Text Style="dim" Visibility="{{and (not .Pepperoni) (not .Mushroom) (not .Basil) (not .Chili) (not .Pineapple)}}">  just cheese</Text>
+            <Text Style="dim" Visibility="{{eq .How `0`}}">ready at the counter</Text>
+            <Text Style="dim" Visibility="{{and (eq .How `1`) (ne .Street ``)}}">to {{.Street}}</Text>
+            <Text Style="red" Visibility="{{and (eq .How `1`) (eq .Street ``)}}">which street?</Text>
+            <Text Style="red" Visibility="{{and .Chili .Pineapple (eq .Crust `2`)}}">the kitchen would like a word</Text>
+          </VStack>
+        </Border>
+      </VStack>
+    </HStack>
+    <Text Style="dim">tab: move · space: tick · ←/→: choose · ctrl+c quits</Text>
+  </VStack>
+</Gooey>
