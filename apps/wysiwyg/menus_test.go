@@ -254,6 +254,22 @@ func TestTheCheckBoxIsDrawn(t *testing.T) {
 		t.Errorf("the \"Next Pane\" row carries %q in front of its label, want %q "+
 			"— a command item has no state to check: %q", got, want, row)
 	}
+	// EVERY row starts with the four-column box, or it is a separator.
+	labels := 0
+	for _, row := range dropdown {
+		if strings.Trim(row, "─ ") == "" {
+			continue
+		}
+		labels++
+		box := render.ClipCols(row, 4)
+		label := strings.TrimPrefix(row, box)
+		if (box != "[x] " && box != "[ ] " && box != "    ") || strings.HasPrefix(label, " ") {
+			t.Errorf("the row %q does not start with a four-column box and then its label", row)
+		}
+	}
+	if labels < 3 {
+		t.Errorf("only %d of %d rows have a label, so the check above saw almost nothing", labels, len(dropdown))
+	}
 }
 
 // TestTheCheckBoxFollowsTheSelection is the other half, and what it adds
@@ -592,20 +608,9 @@ func fatalFrom(t *testing.T, fn func(fataler)) (msg string) {
 // THE LABEL WITHIN FOUR COLUMNS OF THE ROW is `total < 4`, and it is the
 // one branch reachable from the REAL menus rather than only
 // synthetically: the live rows sit EXACTLY ON THE BOUNDARY, so any
-// one-column narrowing of the box column fires it. Measured, every
-// interior row of the View dropdown:
-//
-//	"[x] Design                    "
-//	"[ ] Code               ctrl+\ "
-//	"[x] Built in           ctrl+b "
-//	"    Next Pane  ctrl+alt+right "
-//
-// — shown verbatim, not %q-escaped. Prefix "[x] " or four spaces,
-// total == 4 in every case. There is no
-// indent in front of the box: the clip is d.X+1 through d.W-2, so an
-// interior row STARTS with the box. This said the guard "fires if the
-// dropdown ever loses its two-column indent", which sends whoever hits
-// the Fatal looking for a regression in something that was never there.
+// one-column narrowing of the box column fires it. The clip is d.X+1
+// through d.W-2, so an interior row STARTS with the box;
+// TestTheCheckBoxIsDrawn checks that on every row.
 // Sitting on the boundary is the stronger argument for pinning the
 // message anyway, which is what the rest of this paragraph is about.
 // Raised in review of #502.
