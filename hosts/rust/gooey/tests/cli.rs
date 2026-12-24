@@ -220,8 +220,7 @@ impl OnPty {
         screen.len() >= from && screen[from..].windows(s.len()).any(|w| w == s)
     }
 
-    /// Waits up to two minutes (the debug player compiles slowly) for `s`
-    /// to appear at or after byte `from`.
+    /// Waits up to two minutes for `s` to appear at or after byte `from`.
     fn wait_for(&self, from: usize, s: &[u8]) -> bool {
         use std::time::{Duration, Instant};
         let end = Instant::now() + Duration::from_secs(120);

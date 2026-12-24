@@ -66,6 +66,7 @@ docker run --rm \
     cargo test --workspace --locked
     /work/.github/scripts/gooey-desktop-tests.sh
     cargo build --release --locked -p gooey
+    time target/release/gooey --check ../player/samples/hello.gooey
     # Dynamic by design: the Web engine links WebKitGTK and GTK, so every
     # library the binary names must be in the image, and WebKitGTK must be
     # one of them (a gooey built without the window would not name it).
