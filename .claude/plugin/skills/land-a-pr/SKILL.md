@@ -42,8 +42,12 @@ is the second net.
 - **Stack related PRs.** Standing instruction: base a dependent PR on the PR it
   depends on, never on `main`, and put "Stacked on #N" in the body. Emergency
   solo fixes are the only exception.
-- Never commit, amend, push or merge unless you were asked to. Never force-push
-  `main`.
+- Never commit, amend, push or merge by hand unless you were asked to. Never
+  force-push `main`. For a PR that you were asked to open, two steps are standing
+  instructions and need no new ask (CLAUDE.md, "Pull requests"): push fixes for
+  red checks and review feedback, and turn on auto-merge when the review has
+  passed for the head commit. Do not turn it on for a PR whose base is not
+  `main`; see "Stacks" below for how a stack lands.
 
 ## The gate, as it actually behaves
 
