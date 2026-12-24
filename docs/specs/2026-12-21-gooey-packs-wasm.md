@@ -718,6 +718,7 @@ wraps each as §5 says):
 | The limiter refuses an instance, memory or table while it starts | `invalid("<source> needs more than <limit> <instances, memories or tables> to start")` |
 | Traps or runs out of fuel or time while starting or in `describe` (other than the two limiter rows above) | `trapped("<message>")`, as §4 |
 | `describe` breaks a §3 rule | `invalid("<source>: describe: <rule>")`, `<rule>` one of: `lists no function`; `lists <n> functions; a pack may list at most <limit>`; `a name is <n> bytes; a name may be at most <limit>`; `<name> is not a markup function name`; `<name> is listed twice`; `<name> has no position`; `a string is not UTF-8` (a name, or a string `describe` handed a host import); `lists more than <fuel> bytes; a pack may list at most <limit> functions, and a name may be at most <limit> bytes` (§7.4) |
+| `signatures` breaks a rule | `invalid("<source>: signatures: <rule>")`, `<rule>` one of: `entry <n> names no function it describes`; `<name> is listed twice`; `<name> has <n> parameters; a function may have at most 32`; `a string is not UTF-8`, as for `describe`; `lists more than <fuel> bytes; a pack may list at most <limit> functions, and a name may be at most <limit> bytes, and a function may have at most 32 parameters` (§7.4) |
 | An `Id` already loaded | `invalid("package \"<id>\" is already loaded")` |
 
 In the `gooey://` rows (docs/specs/2026-12-22-gooey-pack-registry.md),
@@ -977,8 +978,8 @@ wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
   lift runs out of it is `result-too-large`, with the message of a result
   over `result_bytes` but `more than <fuel>` in place of its length, which
   the lift never reached; a describe list past it, with its names, is the
-  `invalid` row "lists more than <fuel> bytes", and so is a signatures list,
-  whose row also names the 32 parameters a function may have. A pack argument to a host import that
+  `invalid` row "lists more than <fuel> bytes", and so is a signatures list. A
+  pack argument to a host import that
   runs out of it is reported the same way; `call_time` bounds a pack that
   repeats it (Ruling 13). Only `utf8` strings are loaded
   (§6.2). The load
