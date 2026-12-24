@@ -141,6 +141,7 @@ fn open(name: &str) -> Result<u8, String> {
         env,
         dir: folder.0.clone(),
         processes: None,
+        console_size: Some(Box::new(|| terminal::size().ok())),
         packs: PackPolicy::default(),
         view: None,
         stdin: None,

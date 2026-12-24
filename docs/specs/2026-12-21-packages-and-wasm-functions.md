@@ -155,7 +155,7 @@ The terminal is Gooey's original renderer, and it is a full Gooey host, not a th
 
 ## 10. Order of work
 
-1. Spike (#634): the Rust host, the bridge. Done: `gooey-host` runs the demos (PR #647). Left: resize through a terminal import, and one pack component called from the core.
+1. Spike (#634): the Rust host, the bridge. Done: `gooey-host` runs the demos (PR #647), packs are called from the core (PR #668), and a console page follows a resize (`gooey:host/terminal`).
 2. The document shape and resolution of `<Gooey.Packages>`, with discovery and fallback (the first acceptance criterion; a new story).
 3. The resolver on adopted parts (#640), and a Gooey server serving packages (#641).
 4. The interceptor's routing primitive (#637).

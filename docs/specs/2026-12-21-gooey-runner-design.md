@@ -238,8 +238,10 @@ which this world does not use. So every exchange while the app runs is an
   `gooey.view.v0` JSON (Web engine spec, Surface 2).
 - `gooey:host/packs` (#668): `load`, `check` and `call` for the document's
   packs.
-- Later: `gooey:host/terminal` (size, resize), files, network, secrets,
-  each granted by the runner.
+- `gooey:host/terminal`: `size`, the console's size now, or none for a
+  run with no console. The player asks ten times a second and lays the
+  page out again when the answer changed.
+- Later: files, network, secrets, each granted by the runner.
 
 There is no `gooey:serve/session` export (call, replacing this spec's
 first draft, which had one with `open`, `get` and `act`: the host could

@@ -44,6 +44,7 @@ fn draw(player: &[u8], folder: &Folder, name: &str) -> Result<Shot, String> {
         env: Vec::new(),
         dir: folder.0.clone(),
         processes: None,
+        console_size: None,
         packs: PackPolicy {
             trace: Some(PackTrace::new(move |e| {
                 if e.op == "call" {

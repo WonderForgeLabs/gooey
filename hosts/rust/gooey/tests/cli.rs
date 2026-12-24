@@ -300,6 +300,36 @@ fn colorterm_truecolor_reaches_the_player() {
     assert!(drawn, "no 24-bit background:\n{:?}", run.dump());
 }
 
+/// A resize of the terminal reaches the page while it runs: WASI sends the
+/// player no notice, so it asks the host (`gooey:host/terminal`), and lays
+/// the page out again at the new size.
+#[cfg(unix)]
+#[test]
+fn a_resize_lays_the_page_out_again() {
+    use std::os::fd::AsRawFd;
+
+    let mut run = OnPty::spawn("tests/color.gooey", &[]);
+    // The page's border fills the window, so its last row is the window's.
+    let started = run.wait_for(0, b"\x1b[24;");
+    let below = run.shown(0, b"\x1b[30;");
+    let mark = run.len();
+    let size = libc::winsize {
+        ws_row: 30,
+        ws_col: 100,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // SAFETY: slave is an open terminal and size a valid winsize.
+    let set = unsafe { libc::ioctl(run.slave.as_raw_fd(), libc::TIOCSWINSZ, &raw const size) };
+    let grown = run.wait_for(mark, b"\x1b[30;");
+    let _ = run.child.kill();
+    let _ = run.child.wait();
+    assert!(started, "the document never drew:\n{:?}", run.dump());
+    assert!(!below, "row 30 was drawn in a 24-row terminal");
+    assert_eq!(set, 0, "TIOCSWINSZ: {}", std::io::Error::last_os_error());
+    assert!(grown, "row 30 was never drawn:\n{:?}", run.dump());
+}
+
 /// A scratch directory for one test, removed when it drops.
 struct Scratch(std::path::PathBuf);
 

@@ -2,7 +2,12 @@
 
 package gooey
 
-import "os"
+import (
+	"os"
+	"time"
+
+	"github.com/WonderForgeLabs/gooey/term"
+)
 
 // WASI preview 1 delivers no signals: the host owns the terminal, and in
 // raw mode ctrl+c reaches the app as a key. So the app subscribes to
@@ -24,10 +29,62 @@ import "os"
 // app is idle. hosts/rust/gooey-host/tests/player.rs
 // a_click_that_reads_a_file_shows_the_file runs that read.
 
-type signalHandle struct{}
+type signalHandle struct{ done chan struct{} }
 
-func (a *App) startSignals() {}
+// resizePoll is how often a running app asks the host for the terminal's
+// size: often enough that a resize looks immediate, and one host call
+// each time.
+const resizePoll = 100 * time.Millisecond
 
-func (a *App) stopSignals() {}
+// startSignals starts the one part of the console signal story WASI can
+// have, SIGWINCH's: with a size source (term.SetSizeSource), the app asks
+// for the size every resizePoll and re-targets the composition when the
+// answer changed. The timer sleeps between asks, so unlike a signal
+// subscription it lets the scheduler idle.
+func (a *App) startSignals() {
+	ask := term.SizeSource()
+	if ask == nil {
+		return
+	}
+	done := make(chan struct{})
+	a.sig = signalHandle{done: done}
+	go func() {
+		tick := time.NewTicker(resizePoll)
+		defer tick.Stop()
+		var cols, rows int
+		for {
+			select {
+			case <-done:
+				return
+			case <-tick.C:
+				if c, r, ok := ask(); ok && (c != cols || r != rows) {
+					cols, rows = c, r
+					a.disp.Post(a.checkSize)
+				}
+			}
+		}
+	}()
+}
+
+func (a *App) stopSignals() {
+	if a.sig.done == nil {
+		return
+	}
+	close(a.sig.done)
+	a.sig = signalHandle{}
+}
+
+// checkSize re-targets the composition when the terminal's size is no
+// longer the app's (resized does nothing when it still is). While a child
+// process has the terminal the app has no screen, and taking the terminal
+// back asks for the size again.
+func (a *App) checkSize() {
+	if a.suspended || a.screen == nil {
+		return
+	}
+	if cols, rows, ok := a.screen.SizeOK(); ok {
+		a.resized(cols, rows)
+	}
+}
 
 func signalNumber(os.Signal) int { return 2 }

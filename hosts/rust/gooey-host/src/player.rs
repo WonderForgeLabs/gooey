@@ -1,7 +1,7 @@
 //! Runs the player component (`hosts/player`): Gooey's core built by
 //! componentize-go, exporting `wasi:cli/run` and importing
-//! `gooey:host/packs`, `gooey:host/process` and `gooey:host/view` (the world `player` in
-//! `hosts/wit`).
+//! `gooey:host/packs`, `gooey:host/process`, `gooey:host/terminal` and
+//! `gooey:host/view` (the world `player` in `hosts/wit`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -15,6 +15,7 @@ use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use crate::packs::{PackHost, PackPolicy};
 use crate::process::{Handoff, ProcessHost};
 use crate::view::{View, ViewHost};
+use gooey::host::terminal::Dimensions;
 
 wasmtime::component::bindgen!({ path: "../../wit", world: "player" });
 
@@ -41,6 +42,11 @@ pub struct PlayerOptions {
     pub dir: PathBuf,
     /// `Some` grants `gooey:host/process` ([`ProcessHost::processes`]).
     pub processes: Option<Arc<dyn Handoff>>,
+    /// How to ask for the console's (columns, rows) now, which is what
+    /// makes the app follow a resize ([`crate::terminal::size`] for a run in this
+    /// process's terminal). `None`: `gooey:host/terminal` has no size, and
+    /// the app keeps `COLUMNS` and `LINES` from `env`.
+    pub console_size: Option<ConsoleSize>,
     /// What `gooey:host/packs` grants the document's WASM packages.
     pub packs: PackPolicy,
     /// `Some` attaches a view of the app to `gooey:host/view`
@@ -54,12 +60,26 @@ pub struct PlayerOptions {
     pub stderr: Option<Box<dyn StdoutStream + Sync>>,
 }
 
+/// Answers the console's (columns, rows), or `None` when it cannot.
+pub type ConsoleSize = Box<dyn FnMut() -> Option<(u16, u16)> + Send>;
+
+/// The state `gooey:host/terminal` needs.
+struct TerminalHost(Option<ConsoleSize>);
+
+impl gooey::host::terminal::Host for TerminalHost {
+    fn size(&mut self) -> Option<Dimensions> {
+        let (cols, rows) = self.0.as_mut()?()?;
+        Some(Dimensions { cols, rows })
+    }
+}
+
 /// The store's data: WASI's state and the `gooey:host` imports'.
 struct PlayerState {
     ctx: WasiCtx,
     table: ResourceTable,
     packs: PackHost,
     process: ProcessHost,
+    terminal: TerminalHost,
     view: ViewHost,
 }
 
@@ -106,6 +126,9 @@ fn run_here(component: &[u8], opts: PlayerOptions) -> Result<i32> {
     gooey::host::process::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| {
         &mut s.process
     })?;
+    gooey::host::terminal::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| {
+        &mut s.terminal
+    })?;
     gooey::host::view::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| {
         &mut s.view
     })?;
@@ -136,6 +159,7 @@ fn run_here(component: &[u8], opts: PlayerOptions) -> Result<i32> {
             root: opts.dir,
             processes: opts.processes,
         },
+        terminal: TerminalHost(opts.console_size),
         view: ViewHost { view: opts.view },
     };
     let mut store = Store::new(&engine, state);
