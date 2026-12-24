@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const [exe, pages, conio, evidence, flag] = process.argv.slice(2);
+if (![undefined, "--old", "--desktop"].includes(flag) || process.argv.length > 7) throw new Error(`parity.mjs: ${process.argv.slice(6).join(" ")}?`);
 const old = flag === "--old", desktop = flag === "--desktop";
 const INSET = desktop ? 8 : 0; // free pixels on each side of that look
 const COLS = 124, ROWS = 42;
@@ -456,7 +457,7 @@ async function copies() {
   } catch (e) { check("ctrl+c copies", false, `      ${e.stack}`); } finally { web.kill(); }
 }
 
-say(`node ${process.version}, ${exe}`);
+say(`node ${process.version}, ${exe}, ${old ? "the element tree" : desktop ? "the desktop look" : "cells"}`);
 const names = (process.env.PARITY_PAGES ?? "").split(",").filter(Boolean);
 for (const [name, plan] of Object.entries(PLANS)) if (!names.length || names.includes(name)) {
   await page(name, plan);

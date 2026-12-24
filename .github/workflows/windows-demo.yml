@@ -342,7 +342,7 @@ jobs:
           New-ItemProperty -Force $policy -Name 'gooey.exe' -Value '--remote-debugging-port=9333' | Out-Null
           $kit = "$env:RUNNER_TEMP\gooey"
           $server = Start-Process "$kit\gooey-registry.exe" -ArgumentList '-addr', '127.0.0.1:5000', "`"$kit\modules`"" -PassThru -WindowStyle Hidden
-          $exe = "$kit\gooey.exe"; $old = if ($env:LOOK) { @("--$env:LOOK") } else { @() }
+          $exe = "$kit\gooey.exe"; [string[]]$old = @(if ($env:LOOK) { "--$env:LOOK" })
           if ($env:PART -eq '5') {
             # The same checks on the exe before this work, whose window was
             # wrong: they must find that, or they check nothing.
