@@ -3,6 +3,7 @@ package markup
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -2844,6 +2845,90 @@ func TestAShadowingHostDefStillRefusesNameWhereItsReaderTakesOver(t *testing.T) 
 	if len(ctx.Named) != 2 {
 		t.Errorf("ctx.Named holds %d names, want 2 — Name reached the map for "+
 			"neither <VStack> nor <Text>", len(ctx.Named))
+	}
+}
+
+// TestTheDesignerOffersNoUniversalRowWhereTheLoaderHonoursOne pins the gap
+// Grant.AttrsFor's comment states for a host def that is Pseudo and has a
+// real Build: the loader applies every universal attribute to what Build
+// returns, and the grid offers none of them (#551). The Name test below is
+// the same gap for the identity row.
+func TestTheDesignerOffersNoUniversalRowWhereTheLoaderHonoursOne(t *testing.T) {
+	// applied is what the attribute can change on the built component: its
+	// Layout, and what is attached to it.
+	applied := func(attr string) string {
+		t.Helper()
+		ctx := hostDeckCtx()
+		if _, err := Build([]byte(`<Gooey><Deck><Panel Label="a" Name="p"`+attr+
+			`><Text>x</Text></Panel></Deck></Gooey>`), ctx); err != nil {
+			t.Fatalf("the loader refuses%s on a host ParsedBy def with a real "+
+				"Build, which closes this gap from the other side — correct "+
+				"Grant.AttrsFor's comment with it: %v", attr, err)
+		}
+		p := ctx.Named["p"]
+		return fmt.Sprintf("%+v, %d attached", *gooey.LayoutOf(p),
+			len(p.(gooey.Attacher).Attachments()))
+	}
+	ctx := hostDeckCtx()
+	deck, _ := ctx.spec("Deck")
+	panel, _ := ctx.spec("Panel")
+	offered := map[string]bool{}
+	for _, a := range deck.Grants.AttrsFor(panel) {
+		offered[a.Name] = true
+	}
+	if !offered["Label"] {
+		t.Fatal("the grid does not offer <Panel>'s own Label, so its silence " +
+			"about the universal rows says nothing")
+	}
+
+	plain, checked := applied(""), 0
+	for _, a := range universalAttrs {
+		if a.Name == "Name" {
+			continue // the test below
+		}
+		checked++
+		// Not the default, which would change nothing.
+		value := ""
+		for _, v := range append(slices.Clone(a.Enum), "2", "3") {
+			if v != a.Default {
+				value = v
+				break
+			}
+		}
+		if applied(fmt.Sprintf(" %s=%q", a.Name, value)) == plain {
+			t.Errorf("<Panel %s=%q> loads and changes nothing, so "+
+				"the loader drops it in silence", a.Name, value)
+		}
+		if offered[a.Name] {
+			t.Errorf("the grid now offers %s, which the loader honours. That "+
+				"closes this gap: delete this test and correct Grant.AttrsFor's "+
+				"comment", a.Name)
+		}
+	}
+	if checked == 0 {
+		t.Fatal("universalAttrs holds only Name, so nothing was checked")
+	}
+
+	// AND THE PARENT'S ATTACHED PROPERTIES, the other half that the comment
+	// states. <Deck> grants none, so this one grants Deck.Row.
+	granting := hostDeckCtx()
+	granting.Elements["Deck"].Grants = Grant{Attached: []AttrSpec{
+		{Name: "Deck.Row", Kind: KindInt, Binds: BindsLiteral}}}
+	if _, err := Build([]byte(`<Gooey><Deck><Panel Label="a" Deck.Row="2">`+
+		`<Text>x</Text></Panel></Deck></Gooey>`), granting); err != nil {
+		t.Errorf("the loader refuses Deck.Row on <Panel>, which closes this half "+
+			"of the gap: correct Grant.AttrsFor's comment: %v", err)
+	}
+	deck, _ = granting.spec("Deck")
+	if len(deck.Grants.AttachedAttrs()) != 1 {
+		t.Fatal("the fixture's <Deck> does not grant Deck.Row, so the check " +
+			"below says nothing")
+	}
+	for _, a := range deck.Grants.AttrsFor(panel) {
+		if a.Name == "Deck.Row" {
+			t.Error("the grid now offers Deck.Row, which the loader accepts. That " +
+				"closes this half of the gap: correct Grant.AttrsFor's comment")
+		}
 	}
 }
 

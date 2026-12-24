@@ -597,7 +597,7 @@ func TestSetValueFiresChangedCommandsWithItsNode(t *testing.T) {
 // what markup cannot build from plain values.
 func sessionOver(t *testing.T, root gooey.Component) *Session {
 	t.Helper()
-	s := &Session{id: "s", disp: gooey.NewDispatcher(), async: gooey.NewDispatcher(), quit: make(chan struct{}), stopped: make(chan struct{}), pending: map[string]pendingRequest{}}
+	s := newSession("s", Config{})
 	go s.loop()
 	t.Cleanup(s.Close)
 	if err := s.run(func() { s.root = root; s.tree, s.targets = treeAndTargets(root, nil) }); err != nil {
@@ -683,6 +683,45 @@ func TestAPanicClosesOnlyItsSession(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A panic tells the session to stop and then answers the act, so the
+// next act can arrive before the goroutine is gone. The tests hold the
+// session in that state: quit is closed, and stopped is not.
+func TestASessionToldToStopRunsNothingMore(t *testing.T) {
+	stopping := func() *Session {
+		s := newSession("s", Config{})
+		s.stop()
+		return s
+	}
+
+	t.Run("run", func(t *testing.T) {
+		s := stopping()
+		// run would wait for a goroutine that this session does not have.
+		time.AfterFunc(5*time.Second, func() { close(s.stopped) })
+		start := time.Now()
+		if err := s.run(func() { t.Error("ran on a closed session") }); !errors.Is(err, ErrClosed) {
+			t.Errorf("run gave %v, want ErrClosed", err)
+		}
+		if d := time.Since(start); d > 4*time.Second {
+			t.Errorf("run waited %v for the goroutine", d)
+		}
+	})
+
+	// The loop's select picks between quit and queued work at random, so
+	// one pass proves nothing.
+	t.Run("loop", func(t *testing.T) {
+		ran := 0
+		for range 100 {
+			s := stopping()
+			s.disp.Post(func() { ran++ })
+			s.async.Post(func() { ran++ })
+			s.loop()
+		}
+		if ran != 0 {
+			t.Errorf("a closed session ran %d pieces of queued work", ran)
+		}
+	})
 }
 
 func TestClientFaultRefusalsAreErrRefused(t *testing.T) {

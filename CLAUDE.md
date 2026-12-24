@@ -9,6 +9,24 @@ walkthrough; `docs/specs/` holds the decision records, `docs/learn/` the
 tutorials and how-tos. This file carries only what those do not: the
 rules whose violation is *silent*, and the commands that catch it.
 
+## Pull requests
+
+- Open each PR ready for review. Open a draft only when there is a reason to hold it back, and give
+  the reason in the body on a line that starts with `Draft reason:`. To wait for CI or for the
+  review is not a reason.
+- Turn on auto-merge so the PR merges with no manual step: `gh pr merge <n> --auto --squash`. GitHub
+  does not require the Claude review on this repo, so turn it on only when the review has passed: its
+  `[pr-review-summary]` comment gives a verdict on the current commit, and no finding is open. A green
+  `pr-review` check alone is not a pass; the run can post nothing and still exit 0. Do not turn it on
+  for a stacked PR whose base is not `main`; the `land-a-pr` skill says how a stack lands.
+- GitHub keeps auto-merge on after a push, so a fix pushed then can merge before its review. Turn it
+  off before you push (`gh pr merge <n> --disable-auto`), and on again when the review has passed for
+  the new commit.
+- Shepherd each PR you open until it merges (skill `project-ops:shepherding-prs`): fix red checks
+  and all review feedback.
+- A PR that the owner holds, in words or with a `do-not-merge` or `do not merge` label, stays
+  on hold.
+
 ## One workspace, one vendor directory
 
 `go.work` lists **every** module in the tree and `vendor/` at the repo root
