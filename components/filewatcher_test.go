@@ -625,8 +625,8 @@ func TestDrainUntilPostsReportsOnlyPostsWhoseClosuresRan(t *testing.T) {
 // it. An order that needs the instant forced cannot be pinned by a
 // fixture that waits for it.
 //
-// With the increment moved first, every other fixture that counts posts
-// stays green and this test goes red, which is the whole of its argument.
+// With the increment moved first, the fixtures that wait for a real watcher
+// cannot be relied on to go red, and this test does.
 //
 // THE SAMPLE IS TAKEN AT ENQUEUE TIME, from inside the func Post
 // delegates to, which is the one instant between the two statements. The
@@ -956,10 +956,13 @@ func TestFileWatcherDoesNotFireOverAnUnchangedFile(t *testing.T) {
 		t.Fatalf("a watcher fired %d times over %d poll posts of an unchanged file",
 			hits, posts)
 	}
-	if n := looks.n.Load(); n < posts-1 {
+	// Two of slack: the scan after the last post can still be running, and
+	// one more is what a post that is counted early could cost, which is
+	// TestCountingPostEnqueuesBeforeItCounts' business.
+	if n := looks.n.Load(); n < posts-2 {
 		t.Errorf("%d posts came with %d scans, want at least %d: an idle poll "+
 			"posts more than once, so counting posts overstates how often the "+
-			"watcher looked", posts, n, posts-1)
+			"watcher looked", posts, n, posts-2)
 	}
 }
 
@@ -1005,6 +1008,9 @@ func TestComposerStartsAndStopsAnAttachedFileWatcher(t *testing.T) {
 	}
 
 	comp.Start(d)
+	if looks.n.Load() == 0 {
+		t.Fatal("Start did not look at the file at once, so the check above proves nothing")
+	}
 	write(t, dir, "a.txt", "two", t2)
 	waitFor(t, "a hit after Start", func() bool {
 		d.Drain()
