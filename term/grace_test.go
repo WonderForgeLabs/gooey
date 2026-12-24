@@ -28,6 +28,8 @@ func TestAKeyTypedInsideThePasteMarkerGraceIsDelivered(t *testing.T) {
 		{"after two digits", inGrace, []string{"\x1b[20", "z"}, []string{"esc", "[", "2", "0", "z"}},
 		{"a digit, then a letter", inGrace, []string{"\x1b[2", "1", "z"},
 			[]string{"esc", "[", "2", "1", "z"}},
+		{"a letter that makes an arrow key", inGrace, []string{"\x1b[2", "A"}, []string{"esc", "[", "2", "A"}},
+		{"a letter that makes shift+tab", inGrace, []string{"\x1b[2", "Z"}, []string{"esc", "[", "2", "Z"}},
 		{"enter", inGrace, []string{"\x1b[2", "\r"}, []string{"esc", "[", "2", "enter"}},
 		{"an arrow key", inGrace, []string{"\x1b[2", "\x1b[A"}, []string{"esc", "[", "2", "up"}},
 		{"a wide character", inGrace, []string{"\x1b[2", "世"}, []string{"esc", "[", "2", "世"}},

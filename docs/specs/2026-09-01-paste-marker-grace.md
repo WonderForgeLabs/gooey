@@ -178,8 +178,9 @@ four-byte CSI. Outside the window the same sequence correctly yields Esc, `[`,
 ([#447](https://github.com/WonderForgeLabs/gooey/issues/447)). `input` stays a
 stateless function over bytes. The state is one bool in `term`'s `decodeLoop`,
 which already knows that a timeout passed while the prefix was held. When the
-bytes that arrive next join the prefix into a CSI that means nothing, the loop
-asks for the Esc key, and the rest decodes as itself. A sequence that ends in
+bytes that arrive next complete the prefix into a CSI, the loop asks for the Esc
+key, and the rest decodes as itself. That includes a CSI that `input` maps:
+`ESC [ 2 A` decodes as Up, but no terminal sends Up that way. A sequence that ends in
 `~` is left alone: a paste marker and every key a terminal sends with this
 prefix end that way.
 

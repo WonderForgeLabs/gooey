@@ -200,9 +200,10 @@ func decodeLoop(chunks <-chan []byte, out chan<- input.Event) {
 				// input.DecodeFinal.
 				return
 			}
-			if held && !ok && pend[n-1] != '~' {
-				// The bytes joined into a sequence that means nothing, so
-				// they were keys. Any other CSI split by a timeout
+			if held && pend[n-1] != '~' {
+				// They were keys, also when the bytes joined into a
+				// sequence that input maps: ESC [ 2 A decodes as Up, but a
+				// terminal sends Up as ESC [ A or ESC [ 1 ; 2 A. Any other CSI split by a timeout
 				// already resolves to the Esc key; this is that rule, one
 				// timeout late. The rest of pend decodes as itself.
 				//
