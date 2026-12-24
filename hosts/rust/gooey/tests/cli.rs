@@ -352,7 +352,7 @@ fn check_reads_what_a_page_wants_and_asks_nobody() {
         ("fs:nowhere", "asks for \"fs:nowhere\": "),
         (
             "sudo",
-            "want env:NAME, fs:DIR, net:https://HOST or exec:NAME=PROGRAM",
+            "want env:NAME, fs:DIR, net:https://HOST, exec:NAME=PROGRAM or pack:PACKAGE",
         ),
         ("fs:docs", "start gooey with --allow acme/p=fs:DIR"),
     ] {
