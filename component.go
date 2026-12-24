@@ -646,7 +646,7 @@ func Compose(root Component, caps term.Caps, enc graphics.Encoder) *Frame {
 		Caps:     caps,
 	}
 	layoutTree(root, caps.Cols, caps.Rows)
-	renderTree(root, f, 0)
+	renderTree(root, f)
 	f.fault = TakeLayoutFault()
 	return f
 }
@@ -661,9 +661,9 @@ func Compose(root Component, caps term.Caps, enc graphics.Encoder) *Frame {
 // reason Composer keeps c.nodes (structure) apart from c.paint (order).
 // A tree with no Overlay in it collects one slice, buckets nothing, and
 // paints in exactly the order it always did.
-func renderTree(w Component, f *Frame, depth int) {
+func renderTree(w Component, f *Frame) {
 	var ordinary, lifted []paintItem
-	collectPaint(w, depth, nil, false, 0, render.Style{}, &ordinary, &lifted)
+	collectPaint(w, map[Component]bool{}, false, 0, render.Style{}, &ordinary, &lifted)
 	// THE SAME BUCKET PASS THE RETAINED PATH USES, not a sort. Equal
 	// ranks keep document order because they are appended in encounter
 	// order — a consequence of the construction rather than a claim about
@@ -755,15 +755,13 @@ type paintItem struct {
 // changes nothing on the retained path, which never had it.
 // TestBothPaintPathsAgreeOnAVisibleHiddenOrCollapsedRoot pins all six
 // cells.
-func collectPaint(w Component, depth int, up *onPath, parentOverlay bool, parentRank int, parentClear render.Style, ordinary, lifted *[]paintItem) {
-	if depth > MaxLayoutDepth {
-		noteLayoutFaultAt("Render", w, depth)
-		return
-	}
-	if up.has(w) {
+func collectPaint(w Component, met map[Component]bool, parentOverlay bool, parentRank int, parentClear render.Style, ordinary, lifted *[]paintItem) {
+	// One paint item per component, as Composer.build makes one node (#506).
+	if met[w] {
 		noteIdentityFault("Render", w)
 		return
 	}
+	met[w] = true
 	overlay, rank := overlayOf(w, parentOverlay, parentRank)
 	// EVERY component becomes an item, hidden ones included, because
 	// Composer gives every component a paint node and gates only the
@@ -792,9 +790,8 @@ func collectPaint(w Component, depth int, up *onPath, parentOverlay bool, parent
 		}
 	}
 	if c, ok := w.(Container); ok {
-		here := onPath{w, up}
 		for _, ch := range c.ChildComponents() {
-			collectPaint(ch, depth+1, &here, overlay, rank, childClear, ordinary, lifted)
+			collectPaint(ch, met, overlay, rank, childClear, ordinary, lifted)
 		}
 	}
 }

@@ -212,11 +212,11 @@ const MaxLayoutDepth = 512
 //	Focusable — firstFocusable, per click.
 //	Render    — renderTree, the one-shot Compose path.
 //
-// A cycle is detected by IDENTITY and reports Depth 0: Compose and Focus keep
-// a map keyed by component, and Measure, Arrange, Focusable and Render refuse
-// a component that is its own ancestor. Those four also count depth against
-// MaxLayoutDepth, for a tree that is too deep without a repeat. HitTest counts
-// depth only, and gives up the whole walk at the cap.
+// A cycle is detected by IDENTITY and reports Depth 0. Compose, Focus,
+// Focusable and Render refuse a component that the walk has already met.
+// Measure and Arrange refuse one that is its own ancestor; they also count
+// depth against MaxLayoutDepth, for a tree that is too deep without a repeat.
+// HitTest counts depth only, and gives up the whole walk at the cap.
 type LayoutFault struct {
 	Phase string    // which walk stopped; see above
 	At    Component // the component the walk refused to descend into
@@ -235,19 +235,24 @@ func (f *LayoutFault) Error() string {
 // running, outermost first, and layoutFault holds the first fault since it
 // was last taken.
 //
-// THE PATH AND NOT ONLY ITS LENGTH. A cap on the length ends each line of
-// descent, but a container that is its own child twice has two lines per
-// level, so 2^MaxLayoutDepth of them (#506). A component that is on the path
-// already is its own descendant, which is what a cycle is, and refusing it
-// there ends every line at the first repeat.
+// THREE BOUNDS, because each one alone leaves a hang (#506). The length is
+// capped at MaxLayoutDepth, which ends each line of descent; a container that
+// is its own child twice has 2^MaxLayoutDepth of them. A component that is on
+// the path already is its own descendant, a cycle, and is refused there; K
+// containers that all hold each other still have about e*(K-1)! paths with no
+// repeat. So from the first fault until the outermost call returns,
+// layoutAfterFault keeps each finished step and answers a repeat from it.
+// Not before a fault: a container may measure a child twice, with different
+// room, and has to get the second answer.
 //
 // Package-level and unlocked, like every property in the framework, and
 // for the same reason: layout runs on the UI goroutine and nowhere else
 // (see App.Run). The normal path allocates nothing, and the scan is as long
 // as the tree is deep, which is 7 for the deepest one in this repo.
 var (
-	layoutPath  []layoutStep
-	layoutFault *LayoutFault
+	layoutPath       []layoutStep
+	layoutAfterFault map[layoutStep]Size // nil until a fault
+	layoutFault      *LayoutFault
 )
 
 // layoutStep is one call. The phase is part of it, because a container can
@@ -257,41 +262,41 @@ type layoutStep struct {
 	arrange bool
 }
 
-// enterLayout puts a call on the path, or refuses it. The caller defers
-// leaveLayout only when it answers true.
-func enterLayout(phase string, w Component) bool {
+// enterLayout puts a call on the path, or refuses it with the size to answer.
+// The caller defers leaveLayout only when ok is true.
+func enterLayout(phase string, w Component) (answer Size, ok bool) {
 	step := layoutStep{w, phase == "Arrange"}
-	if slices.Contains(layoutPath, step) {
-		noteIdentityFault(phase, w)
-		return false
-	}
-	if len(layoutPath) >= MaxLayoutDepth {
-		noteLayoutFaultAt(phase, w, len(layoutPath)+1)
-		return false
-	}
-	layoutPath = append(layoutPath, step)
-	return true
-}
-
-func leaveLayout() {
-	layoutPath[len(layoutPath)-1] = layoutStep{}
-	layoutPath = layoutPath[:len(layoutPath)-1]
-}
-
-// onPath is the same check for the walks that recurse in one function: a
-// list of the ancestors, linked through the callers' stack frames.
-type onPath struct {
-	w  Component
-	up *onPath
-}
-
-func (p *onPath) has(w Component) bool {
-	for ; p != nil; p = p.up {
-		if p.w == w {
-			return true
+	if layoutAfterFault != nil { // a lookup in a nil map is not free
+		if answer, done := layoutAfterFault[step]; done {
+			return answer, false
 		}
 	}
-	return false
+	if slices.Contains(layoutPath, step) {
+		noteIdentityFault(phase, w)
+	} else if len(layoutPath) >= MaxLayoutDepth {
+		noteLayoutFaultAt(phase, w, len(layoutPath)+1)
+	} else {
+		layoutPath = append(layoutPath, step)
+		return Size{}, true
+	}
+	if layoutAfterFault == nil {
+		layoutAfterFault = make(map[layoutStep]Size)
+	}
+	return Size{}, false
+}
+
+// leaveLayout takes the innermost call off the path. size is what it
+// answered, for a Measure.
+func leaveLayout(size *Size) {
+	last := len(layoutPath) - 1
+	if layoutAfterFault != nil {
+		layoutAfterFault[layoutPath[last]] = *size
+	}
+	layoutPath[last] = layoutStep{}
+	layoutPath = layoutPath[:last]
+	if last == 0 {
+		layoutAfterFault = nil
+	}
 }
 
 // TakeLayoutFault returns the fault recorded since the last call and
@@ -304,8 +309,7 @@ func TakeLayoutFault() *LayoutFault {
 }
 
 // noteIdentityFault is the identity-detected half: a walk met a component
-// that it had already met, in its map or on its path. Depth is 0, see
-// LayoutFault.
+// that it had already met. Depth is 0, see LayoutFault.
 //
 // Both keep the FIRST fault of a pass. A later one is no more informative,
 // and a runaway then allocates one record, not one per level.
@@ -336,7 +340,7 @@ type LateArranger interface {
 }
 
 // lateArrange is the pass in progress's queue. Package-level like
-// layoutDepth, and for the same reason.
+// layoutPath, and for the same reason.
 var lateArrange []LateArranger
 
 // DeferArrange asks for w.ArrangeLate at the end of the layout pass in
@@ -371,7 +375,7 @@ func layoutTree(root Component, cols, rows int) {
 //
 // It refuses a component that is already being measured further up, which is
 // a cycle, and a depth past MaxLayoutDepth. It then records a LayoutFault and
-// returns a zero size.
+// returns a zero size. See layoutPath.
 //
 // leaveLayout is DEFERRED rather than written at each return, and that
 // is a priced decision, not a reflex. A deferred call runs during panic
@@ -386,11 +390,11 @@ func layoutTree(root Component, cols, rows int) {
 // The price, measured by BenchmarkMeasureChildDepth7: about 13ns per call, 0
 // allocations. Keeping the path costs 7ns of that over a bare counter. On a
 // 200-component tree it is under 3 microseconds per frame.
-func MeasureChild(w Component, avail Size) Size {
-	if !enterLayout("Measure", w) {
-		return Size{}
+func MeasureChild(w Component, avail Size) (size Size) {
+	if answer, ok := enterLayout("Measure", w); !ok {
+		return answer
 	}
-	defer leaveLayout()
+	defer leaveLayout(&size)
 	l := LayoutOf(w)
 	if l == nil {
 		return w.Measure(avail)
@@ -442,10 +446,10 @@ func MeasureChild(w Component, avail Size) Size {
 // arranges a child it never measured, which components.go documents as
 // reachable) dies the same way.
 func ArrangeChild(w Component, slot Rect) {
-	if !enterLayout("Arrange", w) {
+	if _, ok := enterLayout("Arrange", w); !ok {
 		return
 	}
-	defer leaveLayout()
+	defer leaveLayout(&Size{})
 	l := LayoutOf(w)
 	if l == nil {
 		w.Arrange(slot)

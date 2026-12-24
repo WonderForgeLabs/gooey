@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -228,7 +229,7 @@ func TestEveryTreeWalkRefusesACycle(t *testing.T) {
 			r.Measure(Size{8, 2})
 			r.Arrange(Rect{0, 0, 8, 2})
 			TakeLayoutFault()
-			renderTree(r, &Frame{Cells: render.NewBuffer(8, 2)}, 0)
+			renderTree(r, &Frame{Cells: render.NewBuffer(8, 2)})
 		}},
 		{"HitTest", "HitTest", func(r *depthbox) {
 			r.Base.Arrange(Rect{0, 0, 8, 2})
@@ -240,7 +241,7 @@ func TestEveryTreeWalkRefusesACycle(t *testing.T) {
 		// because the route to it needs a focus manager already built
 		// over the cyclic tree, and building one records a Focus fault
 		// that would mask this one.
-		{"Focusable", "Focusable", func(r *depthbox) { firstFocusable(r, 0, nil) }},
+		{"Focusable", "Focusable", func(r *depthbox) { firstFocusable(r, map[Component]bool{}) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			TakeLayoutFault()
@@ -322,9 +323,9 @@ func TestABranchingCycleEndsAtItsFirstRepeat(t *testing.T) {
 			r.Arrange(Rect{0, 0, 8, 2})
 			return l.Bounds() == Rect{0, 0, 8, 2}
 		}},
-		{"Focusable", func(r *forkLayout, l *focusLeaf) bool { return firstFocusable(r, 0, nil) == Component(l) }},
+		{"Focusable", func(r *forkLayout, l *focusLeaf) bool { return firstFocusable(r, map[Component]bool{}) == Component(l) }},
 		{"Render", func(r *forkLayout, l *focusLeaf) bool {
-			renderTree(r, &Frame{Cells: render.NewBuffer(8, 2)}, 0)
+			renderTree(r, &Frame{Cells: render.NewBuffer(8, 2)})
 			return l.rendered
 		}},
 	} {
@@ -342,6 +343,65 @@ func TestABranchingCycleEndsAtItsFirstRepeat(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestContainersThatAllHoldEachOtherStayCheap: a check of the path alone
+// bounds each path and not their number, which for K containers that all hold
+// each other is about e*(K-1)!, a hundred million at K=12. forkLayout panics
+// after 1000 visits of one container.
+func TestContainersThatAllHoldEachOtherStayCheap(t *testing.T) {
+	all := make([]Component, 12)
+	for i := range all {
+		all[i] = &forkLayout{}
+	}
+	leaf := &focusLeaf{}
+	for _, c := range all {
+		c.(*forkLayout).kids = append(slices.Clone(all), leaf)
+	}
+	root := all[0].(*forkLayout)
+	root.Measure(Size{8, 2})
+	root.Arrange(Rect{0, 0, 8, 2})
+	if leaf.Bounds() != (Rect{0, 0, 8, 2}) || firstFocusable(root, map[Component]bool{}) != Component(leaf) {
+		t.Errorf("the leaf that they all hold was not reached: bounds %+v", leaf.Bounds())
+	}
+	renderTree(root, &Frame{Cells: render.NewBuffer(8, 2)})
+	if !leaf.rendered {
+		t.Error("the leaf that they all hold was not painted")
+	}
+	TakeLayoutFault()
+}
+
+// TestAMeasureRepeatedAfterAFaultKeepsItsAnswer: a container can measure a
+// child twice in one pass, and a fault elsewhere must not turn the second
+// answer into zero.
+func TestAMeasureRepeatedAfterAFaultKeepsItsAnswer(t *testing.T) {
+	TakeLayoutFault()
+	twice := &measuresTwice{kid: chain(0)}
+	outer := &forkLayout{}
+	outer.kids = []Component{selfCycle(), twice}
+	MeasureChild(outer, Size{80, 24})
+	if TakeLayoutFault() == nil {
+		t.Fatal("no fault, so this test checks nothing")
+	}
+	if twice.second != (Size{1, 1}) {
+		t.Errorf("the second measure answered %v, want {1 1}", twice.second)
+	}
+	if layoutAfterFault != nil {
+		t.Error("the answers of a finished pass are still held")
+	}
+}
+
+type measuresTwice struct {
+	Base
+	kid    Component
+	second Size
+}
+
+func (m *measuresTwice) Render(*Frame) {}
+func (m *measuresTwice) Measure(a Size) Size {
+	MeasureChild(m.kid, a)
+	m.second = MeasureChild(m.kid, a)
+	return m.second
 }
 
 // focusLeaf records which walks reached it.
@@ -377,14 +437,12 @@ func TestMeasuringDuringArrangeIsNotACycle(t *testing.T) {
 	}
 }
 
-// TestTheDepthCapStillStopsATreeWithNoRepeat: identity cannot see one.
+// TestTheDepthCapStillStopsATreeWithNoRepeat: the path check cannot see one.
 func TestTheDepthCapStillStopsATreeWithNoRepeat(t *testing.T) {
 	deep := chain(MaxLayoutDepth + 5)
 	for phase, run := range map[string]func(){
-		"Measure":   func() { deep.Measure(Size{8, 2}) },
-		"Arrange":   func() { deep.Arrange(Rect{0, 0, 8, 2}) },
-		"Focusable": func() { firstFocusable(deep, 0, nil) },
-		"Render":    func() { renderTree(deep, &Frame{Cells: render.NewBuffer(8, 2)}, 0) },
+		"Measure": func() { deep.Measure(Size{8, 2}) },
+		"Arrange": func() { deep.Arrange(Rect{0, 0, 8, 2}) },
 	} {
 		TakeLayoutFault()
 		run()

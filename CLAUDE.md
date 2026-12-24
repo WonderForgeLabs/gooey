@@ -450,7 +450,7 @@ change repaints exactly the components that read it.
 `ArrangeChild`.** The interface is `Container { ChildComponents() []Component }`
 (`component.go:39`) — the framework walks children, never the container.
 Parents never call `child.Measure`/`child.Arrange`; `MeasureChild`
-(`layout.go:389`) and `ArrangeChild` (`layout.go:444`) apply the
+(`layout.go:393`) and `ArrangeChild` (`layout.go:448`) apply the
 margin/size/align/visibility sandwich, and skipping them silently drops all
 four. A component calling `Base.Arrange(b)` on *itself* is fine and common.
 A cycle no longer kills the process, and the fix is bigger than the issue
@@ -461,24 +461,23 @@ exists and dies on the **heap**, with no fatal error and no trace. Seven
 walks over `ChildComponents()` recurse in this package, and what each one
 bounds is not the same thing:
 
-- **Compose and Focus bound by IDENTITY.** They already key a map by
-  component, so a cycle terminates however it is shaped.
-- **Measure, Arrange, Focusable and Render bound by IDENTITY ON THE
-  PATH.** They refuse a component that is its own ancestor, and the rest
-  of the tree is still laid out. They only counted depth until
-  [#506](https://github.com/WonderForgeLabs/gooey/issues/506), and a cap
-  bounds the length of a path, not the number of them: on a container that
-  is its own child twice, `Measure` did not return in 5s, with the fault
-  already recorded. A single-child cycle is a line and cannot show that,
-  so a new walk needs a fixture that BRANCHES (`forkCycle`).
+- **Compose, Focus, Focusable and Render bound by IDENTITY.** They refuse
+  a component that the walk has already met, so a cycle terminates however
+  it is shaped.
+- **Measure and Arrange need THREE bounds**, because a container may
+  measure a child twice and has to get the second answer. They cap depth,
+  they refuse a component that is its own ancestor, and after the first
+  fault they answer a repeat from the first call (`layoutAfterFault`).
+  Each of the first two alone hangs with the fault already recorded: a cap
+  leaves 2^512 paths through a container that is its own child twice, and
+  the ancestor check leaves about e·(K-1)! through K containers that all
+  hold each other ([#506](https://github.com/WonderForgeLabs/gooey/issues/506)).
+  A single-child cycle is a line and shows neither, so a new walk needs
+  both fixtures (`forkCycle`, `TestContainersThatAllHoldEachOtherStayCheap`).
 - **HitTest bounds TOTAL WORK.** Depth against `MaxLayoutDepth` (512,
   which is 73x the deepest tree this repo has ever laid out) *and* a
   whole-walk abort, which it needed once the ranked overlay layer took
   away its early return on a hit.
-
-The four in the middle keep the depth cap too, for a tree that is too deep
-with no repeat in it. That one is not a cycle, and if it branches at every
-level they still visit all of it.
 
 A control that includes itself is a **load** error naming the loop.
 Nothing panics: `Composer.LayoutFault()` / `App.LayoutFault()` record the
@@ -677,7 +676,7 @@ past `HandleKey` still compiles and still passes most tests, and only
 `TestAttachmentKeysPrecedeHost` notices. After the bubble the mnemonics get
 the leftovers, in tree order; only then do tab/shift+tab and an unclaimed
 arrow fall through to focus navigation (`FocusDir`, `input.go:969`).
-`DispatchMouse` (`mouse.go:604`) bubbles the same way from the
+`DispatchMouse` (`mouse.go:603`) bubbles the same way from the
 captor-or-hit component. KeyBindings are scoped by their host component, so
 one only fires while the focused chain passes through it. Focus and hover
 are ordinary source properties (`FocusState`, `input.go:155`; `HoverState`,

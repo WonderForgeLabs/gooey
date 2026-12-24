@@ -498,15 +498,16 @@ kill, and the first to die was `Composer.build`, which runs *before*
 layout exists and wedges the heap rather than the stack — so capping
 here alone would have turned the original crash into a hang.
 
-Six of the seven detect a cycle by identity. Compose and Focus already
-key a map by component; Measure, Arrange, Focusable and Render compare
-with their own ancestors. Those four only counted depth until
-[#506](https://github.com/WonderForgeLabs/gooey/issues/506), and a cap
-bounds the length of a path, not the number of them: on a container that
-is its own child twice they did not return. `HitTest` counts depth and
-gives up the whole walk at the cap. The depth cap of the other four is for
-a tree that is too deep without a repeat. If such a tree also branches at
-each level, they still visit all of it.
+Six of the seven detect a cycle by identity. Compose, Focus, Focusable
+and Render refuse a component that the walk has already met. `Measure`
+and `Arrange` cannot, because a container may measure a child twice; they
+refuse one that is its own ancestor. That bounds each path and not the
+number of paths, so after the first fault they also answer a repeated call
+from the first one, until the outermost call returns. Until
+[#506](https://github.com/WonderForgeLabs/gooey/issues/506) four of these
+only counted depth, and on a container that is its own child twice they
+did not return. `HitTest` counts depth and gives up the whole walk at the
+cap.
 
 A control that includes itself is usually caught earlier still, as a load
 error naming the loop — but not through a row seam.

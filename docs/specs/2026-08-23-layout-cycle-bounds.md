@@ -3,13 +3,16 @@
 **Status:** amended 2026-12-24. The "depth, everywhere else" strategy
 below bounds the length of a path, not the number of them, so on a cycle
 that BRANCHES a walk that carries only a depth counter does not return.
-`hitTest` gained a whole-walk abort in #458. `MeasureChild`,
-`ArrangeChild`, `firstFocusable` and `renderTree` now also compare a
-component with its own ancestors and refuse a repeat
-([#506](https://github.com/WonderForgeLabs/gooey/issues/506)), which is the
-identity strategy without a map. That keeps the promise that the rest of
-the tree is laid out, which a whole-walk abort would not. The rest of the
-record stands. Read "Two strategies, chosen per walk" with that beside it.
+`hitTest` gained a whole-walk abort in #458. The other four are fixed by
+[#506](https://github.com/WonderForgeLabs/gooey/issues/506).
+`firstFocusable` and `renderTree` now use the identity strategy.
+`MeasureChild` and `ArrangeChild` cannot, because a container may measure
+a child twice. They refuse a component that is its own ancestor, and
+after the first fault they answer a repeated call from the first one, so
+the work after a fault is linear in the components and not in the paths.
+They do not abort, because a `LayoutFault` promises that the rest of the
+tree is laid out. The rest of the record stands. Read "Two strategies,
+chosen per walk" with that beside it.
 
 Decided 2026-08-23 while fixing
 [#216](https://github.com/WonderForgeLabs/gooey/issues/216), which asked

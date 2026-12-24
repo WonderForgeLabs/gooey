@@ -363,9 +363,8 @@ func (h *hitCandidate) beatenBy(overlay bool, rank, order int) bool {
 // THE DEPTH CAP ABORTS THE WHOLE WALK, not just the branch it fired on,
 // and that is the difference between a bound and a decoration.
 //
-// The other walks refuse a component that they have already met: Compose and
-// Focus in a map, Measure, Arrange, Focusable and Render on their own path
-// (#506). This one counts depth only, and it gave up the early return on a
+// The other walks refuse a component by identity (see LayoutFault, #506).
+// This one counts depth only, and it gave up the early return on a
 // hit (an earlier sibling can out-rank a later one, so every subtree whose
 // bounds contain the point has to be visited). On a container that is its
 // own child TWICE, each level then visits both children:
@@ -922,21 +921,21 @@ func (m *FocusManager) focusTargetFor(w Component) Component {
 			return n
 		}
 	}
-	return firstFocusable(w, 0, nil)
+	return firstFocusable(w, map[Component]bool{})
 }
 
-func firstFocusable(w Component, depth int, up *onPath) Component {
-	if depth > MaxLayoutDepth {
-		noteLayoutFaultAt("Focusable", w, depth)
-		return nil
-	}
+// firstFocusable searches w's subtree in document order. met is what the
+// search has been through: a component met twice is a cycle or one instance
+// in two places, and there is nothing new to find in it (#506).
+func firstFocusable(w Component, met map[Component]bool) Component {
 	if w == nil {
 		return nil
 	}
-	if up.has(w) {
+	if met[w] {
 		noteIdentityFault("Focusable", w)
 		return nil
 	}
+	met[w] = true
 	if l := LayoutOf(w); l != nil && l.Visibility == Collapsed {
 		return nil
 	}
@@ -944,9 +943,8 @@ func firstFocusable(w Component, depth int, up *onPath) Component {
 		return w
 	}
 	if c, ok := w.(Container); ok {
-		here := onPath{w, up}
 		for _, ch := range c.ChildComponents() {
-			if hit := firstFocusable(ch, depth+1, &here); hit != nil {
+			if hit := firstFocusable(ch, met); hit != nil {
 				return hit
 			}
 		}
