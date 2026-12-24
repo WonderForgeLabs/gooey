@@ -16,11 +16,11 @@ $tmp = Join-Path $env:RUNNER_TEMP 'parity'
 $pages = New-Item -ItemType Directory -Force "$tmp\pages"
 $samples = "$repo\hosts\player\samples"
 
-Copy-Item "$samples\hello.gooey", "$samples\pictures\*.gooey" $pages
+Copy-Item "$samples\hello.gooey", "$samples\notes.txt", "$samples\pictures\*.gooey" $pages
 Copy-Item -Recurse "$samples\more\*" $pages
 Copy-Item "$Pictures\*.png" $pages
-# The pages with packs, their digests filled in. tampered opens nowhere, and
-# download needs a server; the Rust tests hold both to that.
+# The pages with packs, their digests filled in, less the two that parity.mjs
+# names as unopened; the Rust tests hold both of those to what they should do.
 Copy-Item "$Packs\*.wasm", "$Packs\*.gooey" $pages -Exclude 'tampered.gooey', 'download.gooey'
 
 $conio = "$tmp\conio.exe"

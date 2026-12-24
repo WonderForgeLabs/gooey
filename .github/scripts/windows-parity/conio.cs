@@ -6,7 +6,7 @@
 //   conio read PID                      prints COLS ROWS CELLW CELLH, then the rows
 //   conio send PID HEX                  types UTF-16 units, 4 hex digits each
 //   conio shot PID FILE                 a PNG of the console's cells
-//   conio pixels FILE CELLW CELLH COLS ROWS   the color at each cell's corner
+//   conio pixels FILE CELLW CELLH COLS ROWS   the color at each cell's middle
 using System;
 using System.Collections.Generic;
 using System.Drawing;

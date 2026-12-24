@@ -14,7 +14,7 @@
 // scrolled is lost.
 import { execFileSync, spawn } from "node:child_process";
 import { appendFileSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const [exe, pages, conio, evidence, flag] = process.argv.slice(2);
@@ -111,7 +111,12 @@ const PLANS = {
     S(click("Sell all"), { has: [/Sold 5 AAPLx for \$\d/, "your AAPLx: none yet"] }),
     S(click("New game"), { has: ["cash $10,000.00", "no sales yet"] }),
   ],
-  hello: [S({}, { has: ["hello"] }), S(click("rush")), S(click("Large")), S(click("read notes.txt"), { lacks: ["press the button"] }), S(click("name: w")), S(keys("end")), S(type("!"), { has: ["WORLD!"] })],
+  hello: [S({}, { has: ["hello"] }), S(click("rush")), S(click("Large")), S(click("read notes.txt"), { has: ["These notes come from notes.txt"], lacks: ["press the button"] }), S(click("name: w")), S(keys("end")), S(type("!"), { has: ["WORLD!"] })],
+};
+// The sample pages that are not opened here, and why.
+const UNOPENED = {
+  tampered: "opens nowhere: its pack is not the one it names",
+  download: "needs a server for its pack",
 };
 // What a page is allowed when it is opened.
 const ALLOW = { stocks: ["--allow", "gooey.dev/packs/net=net:https://api.coingecko.com"] };
@@ -468,9 +473,12 @@ async function copies() {
 }
 
 say(`node ${process.version}, ${exe}, ${switching ? "switching between the looks" : "cells"}`);
-// A page with no plan would be checked by nothing.
-const unplanned = readdirSync(pages).filter((f) => f.endsWith(".gooey") && !PLANS[f.slice(0, -6)]);
-check("every page has a plan", !unplanned.length, `      no plan: ${unplanned.join(" ")}`);
+// Every page under hosts/player/samples, wherever it sits, and not only the
+// ones run.ps1 copied: a page with no plan would be checked by nothing.
+const samples = join(import.meta.dirname, "../../../hosts/player/samples");
+const found = readdirSync(samples, { recursive: true }).filter((f) => f.endsWith(".gooey")).map((f) => basename(f, ".gooey"));
+const unplanned = found.filter((n) => !PLANS[n] && !UNOPENED[n]);
+check("every sample page has a plan", found.length > 0 && !unplanned.length, `      ${found.length} pages, no plan: ${unplanned.join(" ")}`);
 for (const [name, plan] of Object.entries(PLANS)) {
   await page(name, plan);
   if (!opened) { say("no window can be read: the rest is not run"); process.exit(1); }
