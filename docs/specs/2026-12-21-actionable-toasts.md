@@ -247,17 +247,11 @@ a second placement rule beside the corner one in `ToastHost.Arrange`.
   alive.
 - **`Near(nil)` is the corner**, so a caller with an optional target
   needs no branch.
-- **The host must be declared after the targets it pins to.** It reads
-  a target's bounds during its own `Arrange`, and layout walks children
-  in document order, so a host declared first reads the previous frame's
-  bounds. The toast then follows a move one frame late, and a target
-  added in the same frame as the show leaves the toast in the corner for
-  one frame. Nothing schedules the correcting frame. The review of #643
-  found this. It is the `AdornmentLayer` problem (#514), and a fix for
-  both (a pass after layout, in the composer) belongs there rather than
-  in the host. Until then the rule is documented and
-  `components.TestAHostDeclaredBeforeItsTargetFollowsAMoveOneFrameLate`
-  pins the lag, so a change that removes it has to change that test.
+- **The host can be declared before or after its targets.** It places
+  its toasts in `ArrangeLate`, when the whole tree has bounds. At first it
+  did so in its own `Arrange`, and a host declared first followed a move
+  one frame late, with nothing to schedule that frame; the review of #643
+  found it, and #514 fixed it for the host and the `AdornmentLayer`.
 - **A pinned toast is never clipped.** `PlacePopup` keeps it inside the
   host, so only the corner stack can overflow (see Placement
   vocabulary). A toast the corner clipped while its target was hidden is
@@ -291,7 +285,7 @@ a second placement rule beside the corner one in `ToastHost.Arrange`.
 | A pinned toast flips above rather than cover the corner stack or a toast pinned to another target; with both sides taken it stays below | `components.TestAPinnedToastFlipsAboveRatherThanCoverTheCornerStack`, `components.TestToastsPinnedToNeighbouringTargetsDoNotOverlap`, `components.TestAPinnedToastWithBothSidesTakenStaysBelow` |
 | Showing a pinned toast repaints only the toast; a target move, hide or show repaints the target and the toast; idle frames repaint nothing | `components.TestANearToastSitsBelowItsTarget`, `components.TestANearToastFollowsItsTarget`, `components.TestANearToastFallsBackToTheCornerWhileItsTargetIsHidden` (damage counts) |
 | Arranging a pinned toast allocates nothing | `components.TestArrangingAPinnedToastAllocatesNothing` |
-| A host declared before its target follows a move one frame late | `components.TestAHostDeclaredBeforeItsTargetFollowsAMoveOneFrameLate` |
+| A host declared before its target follows a move on the same frame | `components.TestAHostDeclaredBeforeItsTargetFollowsAMoveAtOnce` |
 | A toast clipped in the corner is pinned again when its target comes back | `components.TestAToastClippedInTheCornerIsPlacedWhenItsTargetComesBack` |
 | Markup attributes reach the host; malformed markup is refused | `markup.TestToastHostAttributesReachTheHost`, `markup.TestToastHostRefusesMalformedMarkup` |
 
