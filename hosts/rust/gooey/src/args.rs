@@ -325,6 +325,7 @@ mod tests {
             file: "a.gooey".into(),
             allow_process: false,
             engine: Engine::Web,
+            offline: false,
         });
         assert_eq!(p(&["--engine", "web", "a.gooey"]), web);
         assert_eq!(p(&["a.gooey", "--engine", "web"]), web);
@@ -338,6 +339,7 @@ mod tests {
                 file: "a.gooey".into(),
                 allow_process: true,
                 engine: Engine::Console,
+                offline: false,
             })
         );
     }
@@ -519,6 +521,7 @@ mod tests {
             Ok(Cmd::Run {
                 file: "a.gooey".into(),
                 allow_process: false,
+                engine: Engine::Console,
                 offline: true
             })
         );
