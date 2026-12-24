@@ -161,8 +161,9 @@ jobs:
             bash "${t}"
           done
 
-      # The same for .github/scripts: rust-toolchain-pin.yml runs only the
-      # script's --check, weekly, so its own suite runs here. (The review
+      # The same for .github/scripts: rust-toolchain-pin.yml and
+      # build-outside.yml run their scripts weekly, so the scripts' own suites
+      # run here. (The review
       # mirror's assert-review-rendered_test.sh is run by
       # reviewmirror_test.go, and this glob does not match it.)
       - name: Run workflow script shell tests
@@ -170,7 +171,7 @@ jobs:
           shopt -s nullglob
           tests=(.github/scripts/*.test.sh)
           # EXACT, as above: bump when a script gains or loses a suite.
-          expected=1
+          expected=2
           if [ ${#tests[@]} -ne "$expected" ]; then
             echo "::error::Expected ${expected} workflow script shell test suite(s), found ${#tests[@]}: ${tests[*]:-none}. A suite was added, renamed or removed without updating this guard."
             exit 1

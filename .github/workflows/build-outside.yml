@@ -1,0 +1,29 @@
+# Builds each module the way somebody outside this repo gets it. A failure is
+# the reminder to move the requires: .github/scripts/bump-own-requires.sh, in a
+# reviewed PR. The script says why no pull request check can do this.
+name: build outside the repo
+
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    # Hosted, as every job that needs the Go that go.work names.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          lfs: true
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: false
+      - name: Build every module from outside
+        run: .github/scripts/build-outside.sh HEAD
