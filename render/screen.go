@@ -139,7 +139,7 @@ func (s *Screen) Resize(w, h int) {
 	s.Buf = NewBuffer(w, h)
 	s.x, s.y = 0, 0
 	s.top, s.bot = 0, h-1
-	s.wrapNext = false
+	s.wrapNext, s.joins = false, false
 }
 
 // Text is the visible screen as lines, trailing blanks trimmed.

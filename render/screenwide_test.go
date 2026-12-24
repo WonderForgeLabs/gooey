@@ -31,7 +31,7 @@ func TestAReplayedFlushGivesBackTheBuffer(t *testing.T) {
 	if err := Flush(&sb, b, TrueColor); err != nil {
 		t.Fatal(err)
 	}
-	// One byte per write: a pty cuts a stream anywhere.
+	// One rune per write, and then one byte: a pty cuts a stream anywhere.
 	s := screenWith(t, 12, 4, strings.Split(sb.String(), "")...)
 	bytewise := NewScreen(12, 4)
 	for i := range sb.Len() {
@@ -80,6 +80,17 @@ func TestTheCursorMovesByColumns(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestAResizeEndsTheCluster(t *testing.T) {
+	s := screenWith(t, 10, 2, "abc")
+	s.Resize(10, 2)
+	if _, err := s.Write([]byte("\u0301x")); err != nil {
+		t.Fatal(err)
+	}
+	if got := screenRow(s, 0); got != "x" {
+		t.Errorf("the row is %q, want %q: the mark joined a glyph that is gone", got, "x")
 	}
 }
 
