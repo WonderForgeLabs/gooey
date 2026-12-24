@@ -443,14 +443,56 @@ fn an_allowed_directory_is_read_on_a_click() {
     );
 
     let allow = format!("acme/p=fs:{}", docs.display());
-    let mut run = OnPty::spawn_with(&["--allow", &allow, &page], &[]);
+    // The frame after the click redraws only what changed.
+    clicked(&page, &allow, "read by the pack.");
+}
+
+/// What a click on `page`'s one button puts after "it says ", with
+/// `allow` granted. `wanted` is waited for.
+#[cfg(unix)]
+fn clicked(page: &str, allow: &str, wanted: &str) {
+    let mut run = OnPty::spawn_with(&["--allow", allow, page], &[]);
     let up = run.wait_for(0, b"it says nothing yet.");
     std::io::Write::write_all(&mut run.keys, b" ").unwrap();
-    // The frame after redraws only what changed.
-    let shown = run.wait_for(0, b"read by the pack.");
+    let shown = run.wait_for(0, wanted.as_bytes());
     let _ = run.child.kill();
     let _ = run.child.wait();
     assert!(up && shown, "{:?}", run.dump());
+}
+
+#[cfg(unix)]
+#[test]
+fn an_allowed_command_runs_on_a_click() {
+    let Some((_dir, page)) = pack_page(
+        "exec-run",
+        "exec",
+        "<Button Content=\"run\" Click=\"{{p:Run `count` | into .Note}}\"/><Text>it says {{.Note}}.</Text>",
+    ) else {
+        return;
+    };
+    clicked(&page, "acme/p=exec:count=expr 40 + 2", "42");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_allowed_address_is_fetched_on_a_click() {
+    use std::io::{Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", server.local_addr().unwrap());
+    let body = format!(
+        "<Button Content=\"get\" Click=\"{{{{p:Get `{at}/n` | into .Note}}}}\"/><Text>it says {{{{.Note}}}}.</Text>"
+    );
+    let Some((_dir, page)) = pack_page("net-run", "net", &body) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            let _ = stream.read(&mut [0; 4096]);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nQUxZvJk");
+        }
+    });
+    clicked(&page, &format!("acme/p=net:{at}"), "QUxZvJk.");
 }
 
 /// A scratch directory for one test, removed when it drops.
