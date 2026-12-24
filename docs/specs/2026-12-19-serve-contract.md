@@ -155,13 +155,26 @@ which is `INTERNAL` with no detail on the wire.
 `WithOnChange` sets a hook that the server calls after each act that
 moves a session's revision. It gets the act's context, the surface id,
 the session's values after the act (`serve.Session.Values`, the same
-keys and types the surface was opened with) and the new revision. A host
-stores the values there, so that its next `Open` of the surface builds
-from them. The hook runs on the goroutine of the `Act` call, after the
-act, with none of the server's locks held, so it may block and may call
-the server. Acts that race on one session may call it out of revision
-order, so a host keeps the values of the highest revision. An act that
-changes nothing, a refused act and a stale act do not call it.
+keys and types the surface was opened with) and the new revision. An act
+that changes nothing, a refused act and a stale act do not call it.
+
+A host stores the values and the revision together, and `resolve` returns
+both, the revision as `Surface.Revision`. A session counts on from that
+revision, so a host that does not return it starts the next session at a
+lower one.
+
+Calls for one session come in revision order, one at a time, so each call
+replaces what is stored. A host does not compare revisions to choose what
+to keep. Two live sessions on one surface count separately from the same
+start, so the higher revision is the session that acted more, not the
+newer edit. Each reports all of its values, so the last call wins and the
+other session's edits are lost. That is a stated limit.
+
+The hook runs on the goroutine of the `Act` call, after the act. It may
+block, and the session's next act then waits for it. It may call `Get`. An
+`Act` on the same session from the hook deadlocks. The act's context ends
+when the client goes away, so a host writes to its store with
+`context.WithoutCancel`, or a client that disconnects can lose the write.
 
 ### Authorization
 
@@ -324,6 +337,7 @@ generated trees are checked for drift, as for `control.v1`.
 `TestServeServerRefusesAnOpenAtTheServerLimit`,
 `TestServeServerOpenAfterCloseIsUnavailable`,
 `TestServeServerOnChangeGetsTheValuesOfEachRevision`,
+`TestServeServerOnChangeCallsComeInRevisionOrder`,
 `TestNewServeServerRefusesNonPositiveLimits` and
 `TestServeNodeToProto`.
 

@@ -310,8 +310,8 @@ func TestServeServerRoundTrip(t *testing.T) {
 }
 
 // WithOnChange hears of each act that moved the revision, with the
-// session's values after it and the new revision, and with none of the
-// server's locks held: the hook can call the server back. An act that
+// session's values after it and the new revision, and the hook can call
+// Get. An act that
 // changes nothing, and a refused act, call it not at all.
 func TestServeServerOnChangeGetsTheValuesOfEachRevision(t *testing.T) {
 	type change struct {
@@ -355,6 +355,51 @@ func TestServeServerOnChangeGetsTheValuesOfEachRevision(t *testing.T) {
 	}
 	if len(changes) != 1 {
 		t.Errorf("the hook ran for an act that moved no revision: %+v", changes[1:])
+	}
+}
+
+// Two acts race on one session, and the first one's hook is slow. The
+// second hook call must wait for it, or a host that stores each call ends
+// with the older values. A Get must still answer meanwhile, because the
+// hook may call it (#615).
+func TestServeServerOnChangeCallsComeInRevisionOrder(t *testing.T) {
+	entered, release := make(chan int64, 2), make(chan struct{})
+	h := newServeHarness(t, nil, nil, WithOnChange(func(_ context.Context, _ string, _ map[string]any, revision int64) {
+		entered <- revision
+		<-release
+	}))
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	o := h.open(t)
+	who := nodeID(t, o.snap.Node, "who")
+	acted := make(chan error, 2)
+	set := func(v string) {
+		_, err := o.act(h, setValueAct(o.snap.Revision, who, v))
+		acted <- err
+	}
+
+	go set("ann")
+	first := <-entered
+	go set("bob")
+	select {
+	case second := <-entered:
+		t.Fatalf("the hook ran for revision %d while its call for revision %d had not returned", second, first)
+	case <-time.After(200 * time.Millisecond):
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if _, err := h.client.Get(ctx, &servev1.GetRequest{SessionId: o.id}); err != nil {
+		t.Fatalf("a Get while a hook runs and an act waits: %v", err)
+	}
+
+	unblock()
+	if second := <-entered; second != first+1 {
+		t.Errorf("the hook ran for revision %d after %d, want %d", second, first, first+1)
+	}
+	for range 2 {
+		if err := <-acted; err != nil {
+			t.Error(err)
+		}
 	}
 }
 
