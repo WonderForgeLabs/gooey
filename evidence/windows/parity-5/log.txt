@@ -1,4 +1,4 @@
-node v24.24.0, D:\a\_temp\before\gooey.exe
+node v24.24.0, D:\a\_temp\before\gooey.exe, the element tree
 FAIL  quest: opens: the window shows what the console shows
       web shows "says the cat, disappointed"
       web shows "Your pockets are empty"
@@ -100,7 +100,7 @@ FAIL  quest: type "!": the window shows what the console shows
 PASS  quest: ctrl+c ends it in the console
 FAIL  quest: ctrl+c ends it in the window
       still open
-      quest: 140 s
+      quest: 139 s
 FAIL  pizza: opens: the window shows what the console shows
       web shows "1 small"
       web shows "1 large"
@@ -145,7 +145,7 @@ FAIL  pizza: type "5 Elm Row": the window shows what the console shows
 PASS  pizza: ctrl+c ends it in the console
 FAIL  pizza: ctrl+c ends it in the window
       still open
-      pizza: 104 s
+      pizza: 105 s
 FAIL  files: opens: the window shows what the console shows
       web does not show "Open"
       web does not show "Find"

@@ -1,4 +1,4 @@
-node v24.24.0, D:\a\_temp\gooey\gooey.exe
+node v24.24.0, D:\a\_temp\gooey\gooey.exe, cells
 PASS  signup: opens: the window shows what the console shows
 PASS  signup: opens: the ground is the same color in all 4580 blank cells
 PASS  signup: click "name": the window shows what the console shows
@@ -16,7 +16,7 @@ PASS  signup: click "Studio": the window shows what the console shows
 PASS  signup: click "Studio": the ground is the same color in all 4606 blank cells
 PASS  signup: ctrl+c ends it in the console
 PASS  signup: ctrl+c ends it in the window
-      signup: 16 s
+      signup: 18 s
 PASS  diner: opens: the window shows what the console shows
 PASS  diner: opens: the ground is the same color in all 4784 blank cells
 PASS  diner: click "milkshake": the window shows what the console shows

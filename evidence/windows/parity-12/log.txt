@@ -1,39 +1,51 @@
-node v24.24.0, D:\a\_temp\gooey\gooey.exe
+node v24.24.0, D:\a\_temp\gooey\gooey.exe, the desktop look
 PASS  files: opens: the window shows what the console shows
-PASS  files: opens: the ground is the same color in all 4761 blank cells
+      drawn: 2 field, 3 face, 1 frame, 10 t, 1 pill
 PASS  files: click "Open": the window shows what the console shows
+      drawn: 3 face, 1 field, 1 pill, 12 t
 PASS  files: click "Haiku": the window shows what the console shows
+      drawn: 2 field, 3 face, 1 frame, 12 t, 1 pill
 PASS  files: keys alt+f: the window shows what the console shows
+      drawn: 3 face, 1 field, 1 pill, 14 t
 PASS  files: keys down enter: the window shows what the console shows
+      drawn: 2 field, 3 face, 1 frame, 12 t, 1 pill
 PASS  files: keys ctrl+u: the window shows what the console shows
+      drawn: 2 field, 3 face, 1 frame, 20 t, 1 pill
 PASS  files: click "details": the window shows what the console shows
-PASS  files: click "details": the ground is the same color in all 4277 blank cells
+      drawn: 2 field, 3 face, 1 frame, 21 t, 1 pill
 PASS  files: ctrl+c ends it in the console
 PASS  files: ctrl+c ends it in the window
-      files: 19 s
+      files: 13 s
 PASS  colors: opens: the window shows what the console shows
-PASS  colors: opens: the ground is the same color in all 4434 blank cells
+      drawn: 1 field, 3 frame, 32 t, 1 pill
 PASS  colors: keys tab right right right: the window shows what the console shows
 PASS  colors: keys tab down left: the window shows what the console shows
 PASS  colors: click "show the colour codes": the window shows what the console shows
-PASS  colors: click "show the colour codes": the ground is the same color in all 4455 blank cells
+      drawn: 1 field, 3 frame, 29 t, 1 pill
 PASS  colors: ctrl+c ends it in the console
 PASS  colors: ctrl+c ends it in the window
-      colors: 14 s
-PASS  pictures: opens: the window shows what the console shows
-PASS  pictures: opens: the ground is the same color in all 3709 blank cells
-PASS  pictures: click "show the moon": the window shows what the console shows
-PASS  pictures: click "show the moon": the window shows what the console shows
-PASS  pictures: click "show the moon": the ground is the same color in all 3709 blank cells
+      colors: 10 s
+FAIL  pictures: opens: the window shows what the console shows
+      not on the page: line three panes hides
+      drawn: 2 frame, 17 t, 1 pill
+FAIL  pictures: click "show the moon": the window shows what the console shows
+      not on the page: line three panes hides
+      drawn: 2 frame, 17 t, 1 pill
+FAIL  pictures: click "show the moon": the window shows what the console shows
+      not on the page: line three panes hides
+      drawn: 2 frame, 17 t, 1 pill
 PASS  pictures: ctrl+c ends it in the console
 PASS  pictures: ctrl+c ends it in the window
-      pictures: 14 s
+      pictures: 37 s
 PASS  budget: opens: the window shows what the console shows
-PASS  budget: opens: the ground is the same color in all 4675 blank cells
+      drawn: 2 frame, 18 t, 5 field
 PASS  budget: click "food  $": the window shows what the console shows
 PASS  budget: keys end backspace: the window shows what the console shows
-PASS  budget: keys end backspace: the ground is the same color in all 4674 blank cells
+      drawn: 2 frame, 18 t, 5 field
 PASS  budget: ctrl+c ends it in the console
 PASS  budget: ctrl+c ends it in the window
-      budget: 18 s
-every check passed (33)
+      budget: 13 s
+3 of 25 checks failed:
+  pictures: opens: the window shows what the console shows
+  pictures: click "show the moon": the window shows what the console shows
+  pictures: click "show the moon": the window shows what the console shows

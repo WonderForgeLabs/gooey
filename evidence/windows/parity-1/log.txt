@@ -1,4 +1,4 @@
-node v24.24.0, D:\a\_temp\gooey\gooey.exe
+node v24.24.0, D:\a\_temp\gooey\gooey.exe, cells
 PASS  quest: opens: the window shows what the console shows
 PASS  quest: opens: the ground is the same color in all 4719 blank cells
 PASS  quest: click "push the gate": the window shows what the console shows
@@ -29,5 +29,5 @@ PASS  pizza: type "5 Elm Row": the window shows what the console shows
 PASS  pizza: type "5 Elm Row": the ground is the same color in all 4480 blank cells
 PASS  pizza: ctrl+c ends it in the console
 PASS  pizza: ctrl+c ends it in the window
-      pizza: 15 s
+      pizza: 14 s
 every check passed (29)

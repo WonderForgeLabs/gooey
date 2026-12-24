@@ -1,4 +1,4 @@
-node v24.24.0, D:\a\_temp\gooey\gooey.exe
+node v24.24.0, D:\a\_temp\gooey\gooey.exe, cells
 PASS  web: opens: the window shows what the console shows
   ╭─ bitcoin, from CoinGecko ──────────────────────────────────────────────────────────────╮
 PASS  web: opens: the ground is the same color in all 4569 blank cells
@@ -6,12 +6,12 @@ PASS  web: click "fetch": the window shows what the console shows
 PASS  web: click "prices": the window shows what the console shows
 PASS  web: click "elsewhere": the window shows what the console shows
   ╭─ bitcoin, from CoinGecko ──────────────────────────────────────────────────────────────╮
-  │ {"bitcoin":{"usd":47094}}                                                              │
+  │ {"bitcoin":{"usd":47115}}                                                              │
   │ ERROR: Get "https://example.com/": this page does not say that it uses example.com; ad │
 PASS  web: click "elsewhere": the ground is the same color in all 4423 blank cells
 PASS  web: ctrl+c ends it in the console
 PASS  web: ctrl+c ends it in the window
-      web: 20 s
+      web: 17 s
 PASS  stocks: opens: the window shows what the console shows
 PASS  stocks: opens: the ground is the same color in all 1982 blank cells
 PASS  stocks: click "Practice": the window shows what the console shows

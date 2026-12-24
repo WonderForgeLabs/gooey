@@ -1,5 +1,5 @@
-﻿gooey.exe sha256 3344837d581c88cd09cca2d3f741c62248256f94234a768fb58f30d10ba40e6c
-gooey-registry.exe sha256 340fac8cf7584117c5c26172c68d558f020716002cff41353add06cfb6b0c093
+﻿gooey.exe sha256 ca1394cbbd89054df47abcbbb4fd9e341f3e2e946123702fc26a691868132bff
+gooey-registry.exe sha256 550decf7a8e0c9f3722615c774b31689576efd393bfc852c90fe4b6d3edddbde
 --- no server, nothing downloaded yet
   gooey --check D:\a\_temp\gooey\budget.gooey -> exit 1: gooey: package "gooey.dev/packs/math" (gooey://127.0.0.1:5000/packs/math): gooey://127.0.0.1:5000/packs/math: cannot reach 127.0.0.1:5000: error sending request: client error (Connect): tcp connect error: No connection could be made because the target machine actively refused it. (os error 10061)
 PASS  with no server a page says what it cannot reach
@@ -28,9 +28,9 @@ PASS  gooey pull prints the line a page needs
 PASS  budget.gooey shows its modules' answers in a window
   diner in a window: diner.gooey | diner.gooey - Web content | Open all night | the order | table 6 | 2 | milkshake 6.50 | pancake stack 11.00 | eggs and hash 12.75 | slice of pie 5.25 | 18 | the bill | TABLE 6 | coffee x 2   $6.50 | pancake stack  $11.00 | slice of pie    $5.25 | ---------------------- | food      $22.75 | with tip  $26.84 | each pays $13.42 | tab: move · space: tick · ctrl+c quits
 PASS  diner.gooey shows its modules' answers in a window
-  trip in a window: trip.gooey | trip.gooey - Web content | Off to Lisbon | plan | Lisbon | 2027-03-12 | 2027-03-19 | 640 | 910 | 420 | what that means | out   Friday, March 12, 2027 | home  Friday, March 19, 2027 | nights away: 7 | flights ███████▋················ | hotel   ██████████▉············· | eating  █████··················· | all in $1,970.00 · book by 2027-01-11 | tab: next field · dates are yyyy-mm-dd · ctrl+c quits
+  trip in a window: gooey | gooey - Web content | trip.gooey | Off to Lisbon | plan | Lisbon | 2027-03-12 | 2027-03-19 | 640 | 910 | 420 | what that means | out   Friday, March 12, 2027 | home  Friday, March 19, 2027 | nights away: 7 | flights ███████▋················ | hotel   ██████████▉············· | eating  █████··················· | all in $1,970.00 · book by 2027-01-11 | tab: next field · dates are yyyy-mm-dd · ctrl+c quits
 PASS  trip.gooey shows its modules' answers in a window
-  secret in a window: secret.gooey | secret.gooey - Web content | Secret decoder ring | Meet me at noon | 3 | shifted | Phhw ph dw qrrq | backwards | noon ta em teeM | morse | -- . . - / -- . / .- - / -. --- --- -. | to decode, paste the shifted text and turn by the same number with a minus · ctrl+c quits
+  secret in a window: gooey | gooey - Web content | secret.gooey | Secret decoder ring | Meet me at noon | 3 | shifted | Phhw ph dw qrrq | backwards | noon ta em teeM | morse | -- . . - / -- . / .- - / -. --- --- -. | to decode, paste the shifted text and turn by the same number with a minus · ctrl+c quits
 PASS  secret.gooey shows its modules' answers in a window
 PASS  budget.gooey runs in a console
 PASS  diner.gooey runs in a console
