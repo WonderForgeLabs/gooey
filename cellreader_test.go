@@ -10,8 +10,9 @@ import (
 	"testing"
 )
 
-// runeReadMarker in a comment inside the loop, or on the line above it, says
-// that the loop reads runes on purpose.
+// runeReadMarker starts a comment line that says that a loop reads runes on
+// purpose. It belongs to one loop: the one that starts on the next line, or
+// else the innermost one around it.
 const runeReadMarker = "rune read on purpose:"
 
 // TestNoLoopBuildsTextFromCellRunes: a loop that builds a string from
@@ -47,10 +48,37 @@ func TestNoLoopBuildsTextFromCellRunes(t *testing.T) {
 // how many more the marker excuses. A cell is what At returns, an element of
 // a Cells slice, or a local that holds either.
 func runeReaders(fset *gotoken.FileSet, f *ast.File) (lines []int, marked int) {
-	var excused []int
+	var loops []ast.Node
+	ast.Inspect(f, func(n ast.Node) bool {
+		switch n.(type) {
+		case *ast.ForStmt, *ast.RangeStmt:
+			loops = append(loops, n)
+		}
+		return true
+	})
+	// Inspect goes from the outside in, so the last match is the innermost.
+	innermost := func(at gotoken.Pos) (l ast.Node) {
+		for _, n := range loops {
+			if n.Pos() <= at && at < n.End() {
+				l = n
+			}
+		}
+		return l
+	}
+	excused := map[ast.Node]bool{}
 	for _, g := range f.Comments {
-		if strings.Contains(g.Text(), runeReadMarker) {
-			excused = append(excused, fset.Position(g.End()).Line)
+		for _, c := range g.List {
+			if !strings.HasPrefix(strings.TrimSpace(strings.TrimLeft(c.Text, "/*")), runeReadMarker) {
+				continue
+			}
+			l := innermost(c.Pos())
+			for _, n := range loops {
+				if fset.Position(n.Pos()).Line == fset.Position(g.End()).Line+1 {
+					l = n
+					break
+				}
+			}
+			excused[l] = true
 		}
 	}
 	seen := map[gotoken.Pos]bool{}
@@ -68,17 +96,14 @@ func runeReaders(fset *gotoken.FileSet, f *ast.File) (lines []int, marked int) {
 		default:
 			return true
 		}
-		from, to := fset.Position(n.Pos()).Line, fset.Position(n.End()).Line
 		report := func(at gotoken.Pos) {
 			if seen[at] {
 				return
 			}
 			seen[at] = true
-			for _, line := range excused {
-				if line >= from-1 && line <= to {
-					marked++
-					return
-				}
+			if excused[innermost(at)] {
+				marked++
+				return
 			}
 			lines = append(lines, fset.Position(at).Line)
 		}
@@ -206,6 +231,11 @@ func TestTheCellReaderMatcherSeesEverySpelling(t *testing.T) {
 		{"nested loops report once", `for y := range 9 { for x := range 9 { sb.WriteRune(b.At(x, y).Rune) } }`, 1},
 		{"formatted", `for x := range 9 { fmt.Fprintf(&sb, "%c", b.At(x, y).Rune) }`, 1},
 		{"marked", "// rune read on purpose: a test\nfor x := range 9 { sb.WriteRune(b.At(x, y).Rune) }", 0},
+		{"marked inside", "for x := range 9 {\n// rune read on purpose: a test\nsb.WriteRune(b.At(x, y).Rune)\n}", 0},
+		{"one of two marked", "for range cs {\n// rune read on purpose: a test\nfor x := range 9 { sb.WriteRune(b.At(x, y).Rune) }\nfor x := range 9 { sb.WriteRune(b.At(x, y).Rune) }\n}", 1},
+		{"the outer loop beside a marked one", "for x := range 9 {\nsb.WriteRune(b.At(x, y).Rune)\n// rune read on purpose: a test\nfor x := range 9 { sb.WriteRune(b.At(x, y).Rune) }\n}", 1},
+		{"the marker of an outer loop", "// rune read on purpose: a test\nfor range cs {\nfor x := range 9 { sb.WriteRune(b.At(x, y).Rune) }\n}", 1},
+		{"the marker in a sentence", "// no rune read on purpose: here\nfor x := range 9 { sb.WriteRune(b.At(x, y).Rune) }", 1},
 		{"the cell's text", `for x := range 9 { sb.WriteString(b.At(x, y).Text()) }`, 0},
 		{"a probe", `for x := range 9 { if b.At(x, y).Rune == 'x' { n++ } }`, 0},
 		{"a key", `for _, ev := range evs { sb.WriteRune(ev.Rune) }`, 0},
