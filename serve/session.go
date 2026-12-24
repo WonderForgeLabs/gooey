@@ -156,6 +156,15 @@ type commandCall struct {
 	args []string
 }
 
+// newSession is a session with no surface and no goroutine yet.
+func newSession(id string, cfg Config) *Session {
+	return &Session{
+		id: id, cfg: cfg, disp: gooey.NewDispatcher(), async: gooey.NewDispatcher(),
+		quit: make(chan struct{}), stopped: make(chan struct{}),
+		pending: map[string]pendingRequest{},
+	}
+}
+
 // Open builds s for the client that sent h and starts its session.
 //
 // It refuses a client whose role set is older than RoleSetVersion, a
@@ -172,11 +181,8 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 	if err := checkNamespaces(s.Markup, h); err != nil {
 		return nil, err
 	}
-	ss := &Session{
-		id: s.ID, cfg: cfg, disp: gooey.NewDispatcher(), async: gooey.NewDispatcher(),
-		quit: make(chan struct{}), stopped: make(chan struct{}),
-		rev: s.Revision, pending: map[string]pendingRequest{},
-	}
+	ss := newSession(s.ID, cfg)
+	ss.rev = s.Revision
 	go ss.loop()
 	var err error
 	rerr := ss.run(func() {
@@ -374,8 +380,10 @@ func (s *Session) Values() map[string]any {
 	return out
 }
 
-// Close stops the session's goroutine. Work it has not started is
-// dropped. Safe to call more than once and from any goroutine.
+// Close stops the session's goroutine and waits for it. Work still
+// queued when the goroutine next looks is dropped; a batch of work it has
+// already taken off the queue runs to its end. Safe to call more than
+// once and from any goroutine but the session's own.
 func (s *Session) Close() {
 	s.stop()
 	<-s.stopped
@@ -392,10 +400,25 @@ func (s *Session) loop() {
 		case <-s.quit:
 			return
 		case <-s.disp.Wake():
-			s.drain()
 		case <-s.async.Wake():
-			s.drain()
 		}
+		// With both ready, select picks either one, so a closed session
+		// can get here with work still queued. Close drops that work.
+		if s.closed() {
+			return
+		}
+		s.drain()
+	}
+}
+
+// closed reports whether the session was told to stop, by Close or by a
+// panic. The goroutine may still be on its way out.
+func (s *Session) closed() bool {
+	select {
+	case <-s.quit:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -422,10 +445,8 @@ func (s *Session) deliver() int {
 func (s *Session) run(fn func()) error {
 	s.callMu.Lock()
 	defer s.callMu.Unlock()
-	select {
-	case <-s.stopped:
+	if s.closed() {
 		return ErrClosed
-	default:
 	}
 	done := make(chan error, 1)
 	s.disp.Post(func() {
