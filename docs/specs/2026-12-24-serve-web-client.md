@@ -120,9 +120,9 @@ suite asks, and names the role.
 
 - Images: the library takes a function that turns a reference into an
   address. The page of `web.Handler` has none, and shows an image's name.
-- A session reads the host's store at `Open`, so a value the host changes
-  later reaches an open page only when a person acts on it or reloads
-  ([#613](https://github.com/WonderForgeLabs/gooey/issues/613)).
+- A value the host changes by itself (`ServeServer.SetValues`,
+  [contract](2026-12-19-serve-contract.md)) shows at the page's next
+  question, so up to two seconds later.
 - Each open page is a session, and a surface holds
   `DefaultMaxSessionsPerSurface` of them. Past that, the oldest is dropped
   and opens again, no more often than every five seconds. A page many

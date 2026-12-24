@@ -1,5 +1,5 @@
 // webdemo serves two gooey pages to an ordinary browser: a status board
-// and an order form. The pages are markup, their values and commands live
+// that changes by itself, and an order form. The pages are markup, their values and commands live
 // in this process, and the browser draws the controls itself.
 //
 //	cd grpc && go run ./cmd/webdemo -addr 127.0.0.1:7790
@@ -16,8 +16,10 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"math"
 	"net"
 	"net/http"
+	"time"
 
 	gooeygrpc "github.com/WonderForgeLabs/gooey/grpc"
 	"github.com/WonderForgeLabs/gooey/grpc/web"
@@ -29,12 +31,17 @@ var pages embed.FS
 
 func main() {
 	addr := flag.String("addr", "127.0.0.1:7790", "bind address. There is NO LOGIN: a non-loopback address lets anyone in")
+	every := flag.Duration("every", 3*time.Second, "how often the board's readings change")
 	flag.Parse()
 
-	surfaces := map[string]map[string]any{"board": board(), "order": order()}
 	resolve := func(_ context.Context, id string) (serve.Surface, serve.Config, error) {
-		values, ok := surfaces[id]
-		if !ok {
+		var values map[string]any
+		switch id {
+		case "board":
+			values = board(time.Now())
+		case "order":
+			values = order()
+		default:
 			return serve.Surface{}, serve.Config{}, gooeygrpc.ErrSurfaceNotFound
 		}
 		markup, err := pages.ReadFile(id + ".gooey")
@@ -44,6 +51,16 @@ func main() {
 	anyone := func(context.Context, string) error { return nil }
 	srv := gooeygrpc.NewServeServer(resolve, anyone)
 	defer srv.Close()
+
+	// The host's own loop: it reads what it watches, and gives every open
+	// board the new values. Nobody has to touch the page.
+	go func() {
+		for now := range time.Tick(*every) {
+			if err := srv.SetValues("board", board(now)); err != nil {
+				log.Print(err)
+			}
+		}
+	}()
 
 	mux := http.NewServeMux()
 	mux.Handle("/board/", http.StripPrefix("/board", web.Handler(srv, web.Page{Surface: "board", Title: "Status board"})))
@@ -62,11 +79,20 @@ func command(surface, name string, args []string) error {
 	return nil
 }
 
-func board() map[string]any {
+// board is a reading at now. Its numbers are made up: they move with the
+// clock.
+func board(now time.Time) map[string]any {
+	wave := func(period float64) float64 {
+		return math.Sin(2 * math.Pi * float64(now.UnixMilli()) / 1000 / period)
+	}
+	summary, ready, note := "Everything is running", "1/1", ""
+	if now.Second()%30 < 15 {
+		summary, ready, note = "1 thing needs a look", "0/1", "restarting, 14 times"
+	}
 	return map[string]any{
-		"Summary": "1 thing needs a look",
-		"CPU":     34,
-		"Memory":  71,
+		"Summary": summary,
+		"CPU":     45 + int(30*wave(47)),
+		"Memory":  70 + int(6*wave(113)),
 		"Disks": []map[string]any{
 			{"ID": "fast", "Name": "fast", "Used": 42, "Detail": "390 of 928 GiB, healthy"},
 			{"ID": "archive", "Name": "archive", "Used": 88, "Detail": "12.8 of 14.5 TiB, healthy"},
@@ -74,9 +100,9 @@ func board() map[string]any {
 		"Services": []map[string]any{
 			{"ID": "web", "Name": "storefront/web", "Ready": "3/3", "Note": ""},
 			{"ID": "db", "Name": "storefront/database", "Ready": "1/1", "Note": ""},
-			{"ID": "mail", "Name": "storefront/mail", "Ready": "0/1", "Note": "restarting, 14 times"},
+			{"ID": "mail", "Name": "storefront/mail", "Ready": ready, "Note": note},
 		},
-		"Read": "Read at 09:41:07",
+		"Read": "Read at " + now.Format("15:04:05.0"),
 	}
 }
 

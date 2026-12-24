@@ -183,6 +183,33 @@ A handler's result that arrives between acts can move the revision at a
 something reports that result's values with its own. Until then the store
 holds the older values and revision. That is a stated limit.
 
+### Values the host changes
+
+`ServeServer.SetValues(surfaceID, values)` gives every live session of a
+surface new values, such as the readings of a status page (added
+2026-12-24, [#613](https://github.com/WonderForgeLabs/gooey/issues/613)).
+Each session takes them in one step, through `serve.Session.SetValues`,
+and keeps the step as a diff, so a client's next `Get` answers with it. No
+message or call of the contract changed.
+
+- `values` holds the ones that change. What a person typed into the others
+  stays. A name or a type that the surface was not opened with is refused
+  whole, for that session.
+- It runs no command and does not call `WithOnChange`: the host knows what
+  it set. The next act's call reports all values, these included.
+- It does not count as use of a session, so a session nobody asks for
+  still ends at its TTL.
+- A host changes its store first and calls `SetValues` after. `resolve` may
+  read the store just before the change, and the session go live just after
+  the call, so an `Open` under way collects the values set meanwhile and
+  takes them before its first snapshot.
+- `OnCommand` may call it. That is the ordinary case, a button that changes
+  the page, and it runs while the act holds its session. So the history has
+  a lock of its own, no host code runs under that lock, and a step is
+  recorded in revision order although the command's comes before the act's.
+  The act answers with its own diff only; the command's follows at the next
+  `Get`.
+
 ### Authorization
 
 `authorize` is required: `NewServeServer` panics on a nil one, so a server
@@ -235,10 +262,9 @@ The limits then cannot reach across people.
 
 The reference server also has these limits:
 
-- It reads the host's store only at `Open`. A change the host makes to a
-  stored surface reaches a client only through a new `Open`: nothing
-  pushes it into a live session, and a live session keeps the tree it
-  built.
+- It reads the host's store only at `Open`. Values the host changes later
+  reach live sessions through `SetValues` (below). A change of the markup
+  reaches a client only through a new `Open`.
 - Capability requests live in the session's memory. A request is lost
   when its session is evicted or the server restarts, and a session that
   a host rebuilds from stored values holds none.
@@ -284,16 +310,12 @@ outcome: its role set version and its list of capabilities.
 
 ## For hosts: realtime carries ids only
 
-The contract has no push stream, and the reference server
-(`grpc.NewServeServer`) cannot put a host's change into a live session:
-it builds a session only at `Open`. With it, a host that wants a client
-to hear of a change, for example through a WebSocket, a server-sent
-event or a mobile push, sends only the surface id. The client then calls
-`Open` again and draws the new snapshot.
-
-A host's own server may also update its live sessions. Then a push may
-carry the surface id and the new revision, and the client calls `Get`
-with `since_revision`. Either way a push channel carries ids only. One
+The contract has no push stream. A client learns of a change when it
+calls `Get`, and `clients/web/gooey-react` calls it every two seconds. A
+host that wants a client to hear sooner, or while it is not running, for
+example through a WebSocket, a server-sent event or a mobile push, sends
+only the surface id. The client then calls `Get` with `since_revision`, or
+`Open` when it holds no session. A push channel carries ids only. One
 that carried content would be a second path for the tree, outside the
 host's access checks and unable to say stale. It is also the one that a
 notification service sees. The content crosses only the `Serve` RPCs.
@@ -347,5 +369,22 @@ generated trees are checked for drift, as for `control.v1`.
 `TestServeServerOnChangeCallsComeInRevisionOrder`,
 `TestNewServeServerRefusesNonPositiveLimits` and
 `TestServeNodeToProto`.
+
+`grpc/servevalues_test.go`:
+`TestServeServerSetValuesReachesEveryOpenSessionAsADiff`,
+`TestServeServerSetValuesReportsWhatASessionRefuses`,
+`TestServeServerACommandMaySetValues`,
+`TestServeHistoryKeepsRevisionOrder`,
+`TestServeServerSetValuesDuringAnOpenIsNotLost`,
+`TestServeServerAFailedOpenIsForgotten`,
+`TestServeServerSetValuesDoesNotKeepASessionAlive` and
+`TestServeServerSetValuesWhileClientsAct`.
+
+`serve/values_test.go`: `TestSetValuesIsOneStepThatMovesTheTree`,
+`TestSetValuesLeavesTheOthersAlone`,
+`TestSetValuesToTheSameValuesKeepsTheRevision`,
+`TestSetValuesSetsAllOrNothing`, `TestSetValuesCopiesTheRows`,
+`TestSetValuesFromACommandAndFromManyGoroutines` and
+`TestSetValuesOnAClosedSession`.
 
 `serve/session_test.go`: `TestClientFaultRefusalsAreErrRefused`.
