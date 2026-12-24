@@ -454,8 +454,7 @@ func TestAnAbsentBufferIsAnsweredThreeDifferentWays(t *testing.T) {
 //
 // The RowText arm is the one that carries weight: it is the pin for the
 // padding contract that makes components' absence assertions honest, and
-// under the old name a failure sent the reader to nil handling. Raised
-// in review of #520.
+// under the old name a failure sent the reader to nil handling.
 func TestAnOutOfRangeRowOfALiveBufferIsPaddedNotEmpty(t *testing.T) {
 	b := NewBuffer(4, 1)
 	b.SetString(0, 0, "ab", Style{})
@@ -475,27 +474,11 @@ func TestAnOutOfRangeRowOfALiveBufferIsPaddedNotEmpty(t *testing.T) {
 	// — hands it blanks rather than an error, and an absence assertion
 	// over blanks cannot fail.
 	//
-	// THE FIRST CITATION HERE WAS A COUNTER-EXAMPLE. It named
-	// components/menuicon_test.go, where every RowText off a bounds
-	// rect is immediately guarded by a PRESENCE assertion that fatals
-	// on blanks — TestAnIconItemPlacesItsImageWhenPixelsExist,
+	// components/menuicon_test.go is not an example of that: every RowText
+	// off a bounds rect there is guarded at once by a PRESENCE assertion
+	// that fatals on blanks, as in TestAnIconItemPlacesItsImageWhenPixelsExist,
 	// TestAWideIconRuneDoesNotOverrunItsGutter and
-	// TestAZeroWidthIconRuneDoesNotStealACell, each checked in review
-	// of #520. That file catches the padding rather than hiding it, so
-	// a reader who followed the citation — which is the whole reason
-	// this file writes citations — found the rule refuted by its own
-	// example.
-	//
-	// NAMES, NOT LINE NUMBERS, and here that is not a preference. These
-	// point OUT of render into components, which render cannot import,
-	// so no compiler, test or guard in this tree can see them go stale —
-	// one inserted line in menuicon_test.go would have falsified three
-	// of them in silence. A test name is greppable; :410 is not. Raised
-	// in review of #520, which is also where the citations above were
-	// first written as line numbers. A nil buffer is empty and an out-of-range row of a
-	// REAL one is padded; those are different answers to "there is
-	// nothing here", so both are chosen here rather than one of them
-	// being read off the delegation.
+	// TestAZeroWidthIconRuneDoesNotStealACell.
 	if got, want := RowText(b, 9), "    "; got != want {
 		t.Errorf("RowText on row 9 of a one-row buffer = %q, want %q — blanks of "+
 			"the buffer's width, not empty. A reader that drifted off the surface "+

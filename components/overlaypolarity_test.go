@@ -302,7 +302,7 @@ func TestNoDocSaysASelfMarkedHostStaysInDocumentOrder(t *testing.T) {
 	for _, tc := range []struct{ name, path, text string }{
 		// A RECORD DATED AFTER THE MARKER IS NOT EXEMPT, which is the
 		// half of exemptSpec that has to fire rather than decline. The
-		// sentence is the one two rows down, so the only difference
+		// sentence is the one in "README's feature table", so the only difference
 		// between this arm and its partner in the must-not table is the
 		// DATE in the filename. Raised in review of #541.
 		{"a decision record written after the marker landed",

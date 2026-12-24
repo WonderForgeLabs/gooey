@@ -1316,10 +1316,11 @@ func (t *TextBox) HandleKey(ev input.KeyEvent) bool {
 // nothing visible.
 //
 // THE COST, STATED: a stray combining mark can no longer be deleted by
-// arrowing between it and its base. It is still deletable — select it,
-// or delete the whole cluster and retype the base — and the trade is
-// the right way round, because reaching the split position by accident
-// is what a user does and reaching it on purpose is not.
+// arrowing between it and its base. One backspace at the cluster's right
+// edge deletes it and nothing else, because backspace and delete still
+// work on runes, on purpose. The trade is the right way round, because
+// reaching the split position by accident is what a user does and
+// reaching it on purpose is not.
 //
 // Home and End are already boundaries. Word motion goes through
 // wordLeft/wordRight, and this said they "move between runs of non-word
@@ -1835,21 +1836,13 @@ func (t *TextBox) indexAt(x int) int {
 	//	 50,000   11.2µs    8.05ms      8.4µs
 	//	200,000   11.3µs    32.6ms      8.3µs
 	//
+	// This walk runs once per MOUSE MOTION REPORT while a drag is live, on
+	// the UI goroutine, so 32.6ms is a third of a second of input latency
+	// over ten reports.
+	//
 	// This is the FOURTH walk of this shape on this path and the last
 	// one left uncapped; spanForCols' cap and windowFloor's reach are
 	// the other two bounds, and clusterStartAt's lookback the third.
-	//
-	// NAMED, NOT NUMBERED. This cited spanForCols:586 and
-	// windowFloor:935 until review of #521 round 8, and both were
-	// already off in the commit that wrote them — :586 was a line of
-	// that comment's own prose and :935 a row of a measurement table.
-	// Nothing in this tree resolves a line number written in a comment
-	// (TestEveryCitedTestNameResolves covers test NAMES cited in
-	// CLAUDE.md, which is a different claim), so they drift in silence;
-	// a symbol cannot. It
-	// runs once per MOUSE MOTION REPORT while a drag is live, on the UI
-	// goroutine, so 32.6ms here is a third of a second of input latency
-	// over ten reports.
 	//
 	// THE CAP IS TWO STATEMENTS, AND HERE THE `min` REALLY IS THE
 	// SILENT ONE — which is no longer true of spanForCols' copy of this

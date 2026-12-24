@@ -213,7 +213,8 @@ func TestColorPickerReadoutIsTierSpecific(t *testing.T) {
 			_, _, f := pickerAt(tc.depth, render.RGB(255, 170, 60))
 			// render.RowText, NOT rowText(f, 0, 4, 30): the readout is
 			// a whole row and the 30 was pickerAt's own Caps.Cols.
-			// The bar read at :175 is a genuine span and stays one.
+			// The bar read in TestColorPicker16UsesAFillMeter is a
+			// genuine span and stays one.
 			row := render.RowText(f.Cells, 4)
 			if !strings.Contains(row, tc.want) {
 				t.Errorf("readout %q does not contain %q", row, tc.want)
