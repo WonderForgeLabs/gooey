@@ -73,7 +73,9 @@ allows the site of `URL` instead of `api.github.com`.
 reads the screen: what is allowed works, what is not is refused, and typing
 goes on while the slow command runs. The web servers it uses are its own
 (`site_for_demo.py`); the one that was not allowed counts its requests, and
-must have none.
+must have none. `the_reach_demo_works_in_a_window`
+(`hosts/rust/gooey-host/tests/player.rs`) clicks the same buttons on the tree
+the window draws, without opening a window.
 
 ## What `prove.py` checks
 
