@@ -446,7 +446,8 @@ fn an_allowed_directory_is_read_on_a_click() {
     let mut run = OnPty::spawn_with(&["--allow", &allow, &page], &[]);
     let up = run.wait_for(0, b"it says nothing yet.");
     std::io::Write::write_all(&mut run.keys, b" ").unwrap();
-    let shown = run.wait_for(0, b"it says read by the pack.");
+    // The frame after redraws only what changed.
+    let shown = run.wait_for(0, b"read by the pack.");
     let _ = run.child.kill();
     let _ = run.child.wait();
     assert!(up && shown, "{:?}", run.dump());
