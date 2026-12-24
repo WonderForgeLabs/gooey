@@ -632,7 +632,9 @@ impl Remote {
         self.run(time, async {
             let session = Session::new(policy, url, &reference, false)
                 .map_err(|e| LoadError::Invalid(format!("{source}: cannot start a fetch: {e}")))?;
-            session.fetch_blob(policy, source, digest, cache).await
+            session
+                .fetch_blob(policy, source, digest, cache, UNREACHED)
+                .await
         })
         .unwrap_or_else(|| {
             Err(LoadError::Invalid(format!(
@@ -677,7 +679,7 @@ impl Remote {
                 .map_err(|e| format!("{arg}: cannot start a fetch: {e}"))?;
             let digest = session.pack_layer(arg, &at).await?;
             session
-                .fetch_blob(policy, arg, &digest, &cache)
+                .fetch_blob(policy, arg, &digest, &cache, "")
                 .await
                 .map_err(|e| pull_text(arg, e))?;
             Ok(Pulled {
@@ -831,6 +833,11 @@ fn find<'a, T: StdError + 'static>(e: &'a (dyn StdError + 'static)) -> Option<&'
     }
     None
 }
+
+/// Ends a page's error when its package's server does not answer: what to
+/// do. A `gooey pull` reads no page, so its error leaves this out.
+const UNREACHED: &str = ". Check that its server is running, or put the package's file beside \
+                         the page and name that file in Source";
 
 /// The load error of a transport fault; `what` is the digest or tag
 /// requested.
@@ -1064,6 +1071,7 @@ impl Session {
         source: &str,
         digest: &str,
         cache: &Path,
+        unreached: &str,
     ) -> Result<PathBuf, LoadError> {
         let limit = policy.limits.component_bytes;
         // A digest as `&str`, never a manifest's descriptor, so no `urls`
@@ -1072,7 +1080,7 @@ impl Session {
             .client
             .pull_blob_stream(&self.reference, digest)
             .await
-            .map_err(|e| self.blob_error(&e, source, digest))?;
+            .map_err(|e| self.blob_error(&e, source, digest, unreached))?;
         if let Some(n) = stream.content_length.filter(|&n| n > limit) {
             return Err(LoadError::Invalid(format!(
                 "{source} is {n} bytes; a pack may be at most {limit}"
@@ -1131,10 +1139,21 @@ impl Session {
         Ok(entry)
     }
 
-    fn blob_error(&self, e: &OciDistributionError, source: &str, digest: &str) -> LoadError {
-        match find::<Fault>(e) {
-            Some(fault) => fault_error(fault, source, &self.origin, digest),
-            None => fault_error(&Fault::Reach(chain(e)), source, &self.origin, digest),
+    /// The load error of a blob request; `unreached` ends one whose server
+    /// does not answer.
+    fn blob_error(
+        &self,
+        e: &OciDistributionError,
+        source: &str,
+        digest: &str,
+        unreached: &str,
+    ) -> LoadError {
+        let fault = find::<Fault>(e)
+            .cloned()
+            .unwrap_or_else(|| Fault::Reach(chain(e)));
+        match (&fault, fault_error(&fault, source, &self.origin, digest)) {
+            (Fault::Reach(_), LoadError::Invalid(m)) => LoadError::Invalid(m + unreached),
+            (_, error) => error,
         }
     }
 
