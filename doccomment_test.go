@@ -1685,6 +1685,17 @@ func (p *pane) inset() int { return 1 }
 `,
 		},
 		{
+			name:         "padding fields share a name",
+			wantExamined: 1,
+			src: `type subscription struct {
+	// _ pads to eight bytes.
+	_ [7]uint8
+	// _ pads to sixteen.
+	_ [4]uint8
+}
+`,
+		},
+		{
 			name:         "a union declares no name",
 			wantExamined: 0,
 			src: `type number interface {
@@ -2013,9 +2024,13 @@ func stolenComments(fset *gotoken.FileSet, f *ast.File, pkg string) []string {
 			if fd.Doc == nil || len(own) == 0 {
 				continue
 			}
-			// No check that first is an entry's own name: Go refuses a
-			// second entry with that name, so nothing below can have it.
+			// The own-name check is for `_`, the one name that a struct can
+			// declare twice: a comment on one padding field is not about
+			// the next one.
 			first := opensBy(fd.Doc)
+			if slices.Contains(own, first) {
+				continue
+			}
 			for j, below := range fields[i+1:] {
 				if !slices.Contains(fieldNames(below), first) {
 					continue
