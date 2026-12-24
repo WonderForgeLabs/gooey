@@ -854,10 +854,12 @@ impl Default for PackPolicy { /* the defaults above, limits: default */ }
 
 /// The WASI interfaces a pack may import, without their versions.
 pub const RUNTIME_IMPORTS: &[&str];
+/// What a pack may import as well outside strict mode: they reach nothing.
+pub const HARMLESS_IMPORTS: &[&str];
 /// The type-only interface every pack imports.
 pub const TYPES_IMPORT: &str = "gooey:pack/types@0.1.0";
 /// What an import list needs, or why it fails §7.2 step 9.
-pub struct Needs<'a> { pub capabilities: Vec<Capability>, pub packs: Vec<&'a str /* the interface */> }
+pub struct Needs<'a> { pub capabilities: Vec<Capability>, pub packs: Vec<&'a str /* the interface */>, pub absent: Vec<&'a str> }
 pub enum ImportProblem<'a> { OtherContract(&'a str /* the version */), Forbidden(&'a str /* the name */) }
 pub fn check_imports<'a>(imports: impl IntoIterator<Item = &'a str>, strict: bool) -> Result<Needs<'a>, ImportProblem<'a>>;
 
@@ -961,7 +963,9 @@ In order, each step's failure being the §6.2 host row:
    it is `TYPES_IMPORT` exactly, or a `RUNTIME_IMPORTS` entry followed by
    `@0.2.` and digits. An interface of a namespace other than `gooey` and
    `wasi` is for another package to offer, but not in strict mode
-   (docs/specs/2026-12-24-gooey-pack-grants.md §6). A `gooey:pack/…` import
+   (docs/specs/2026-12-24-gooey-pack-grants.md §6). Not in strict mode
+   either, `HARMLESS_IMPORTS` pass, and so does any other `wasi` interface,
+   with nothing behind it (§7.3). A `gooey:pack/…` import
    at a version other than
    `0.1.0` is `OtherContract`; anything else (any other
    `gooey:pack/…@0.1.0` interface included) is `Forbidden`, the first in
@@ -995,6 +999,15 @@ wasi:clocks/monotonic-clock, wasi:clocks/wall-clock,
 wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
 ```
 
+- **Asked for and not given** (#791; not in strict mode). A language's runtime
+  imports all it could ever use: Python and .NET ask for `wasi:sockets`,
+  whatever the pack does. A `wasi` interface that is not a capability's and not
+  in the list above is linked to functions that end the call, `it called
+  <interface>#<function>, which this host gives no pack`. None of the host's
+  own code stands behind them, so there is nothing to grant. An interface of
+  types alone, in any namespace, asks for nothing. `HARMLESS_IMPORTS`,
+  `wasi:random/insecure` and `insecure-seed`, are linked to the host's: they
+  give random numbers, as `wasi:random/random` does.
 - **The clock never waits**, but in an event call (§7.5). The host links its own
   `wasi:clocks/monotonic-clock`: `now` and `resolution` are WASI's, and
   `subscribe-duration` and `subscribe-instant` return a pollable that is

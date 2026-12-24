@@ -121,13 +121,15 @@ principle. This is what has been built and run:
 | Language | State |
 |---|---|
 | **Go**, with componentize-go | Every pack in the repo, all covered by CI. `hosts/packs/packrt` is the shared part, and `math`, `chart`, `dates` and `cipher` are examples to copy |
-| **Rust**, for `wasm32-wasip2` | Tried by hand on 2026-12-24. A pack with one function loaded and drew. One with five was refused by a bug in the host ([#790](https://github.com/WonderForgeLabs/gooey/issues/790)), and one that uses a `HashMap` is refused for an import ([#791](https://github.com/WonderForgeLabs/gooey/issues/791)) |
-| **JavaScript**, with componentize-js | Tried by hand on 2026-12-24. Refused by the same bug as Rust; it works as a part joined into a pack |
-| **Python**, with componentize-py | Tried by hand on 2026-12-24. Refused: its runtime imports sockets ([#791](https://github.com/WonderForgeLabs/gooey/issues/791)) |
-| C, C#, others | Not tried |
+| **Rust**, for `wasm32-wasip2` | Tried by hand on 2026-12-24: a pack of five functions loads and answers |
+| **TypeScript and JavaScript**, with componentize-js | Tried by hand on 2026-12-24, on its QuickJS engine (1.5 MB) and on StarlingMonkey (11.4 MB): both load and answer |
+| **Python**, with componentize-py | Tried by hand on 2026-12-24: loads and answers. 17.3 MB, and 4 to 9 s to compile when it is not kept yet |
+| **C#**, with .NET 10's experimental WASI workload | Tried by hand on 2026-12-24: loads and answers. 2.7 MB, and 50 of the 64 MiB of memory a pack may have |
+| C, others | Not tried |
 
-So today Go is the language to write a pack in. Example packs in Rust and
-JavaScript, with CI behind them, are
+Python and C# do not load in strict mode, because of what their runtimes
+import. Only the Go packs have CI behind them. Example packs in Rust and
+JavaScript with CI are
 [#635](https://github.com/WonderForgeLabs/gooey/issues/635), and .NET,
 TypeScript and Python are
 [#787](https://github.com/WonderForgeLabs/gooey/issues/787).
@@ -138,7 +140,9 @@ What a pack must be, whatever the language:
 2. It imports nothing but `gooey:pack/types`, the WASI interfaces a language
    runtime needs (`packs::RUNTIME_IMPORTS`, which reach nothing), the
    four capabilities below, and interfaces that other packs of the page
-   export. Any other import is a load error that names it.
+   export. A runtime may ask for more of WASI, such as sockets: the pack
+   loads, and a call into it fails. Any other import is a load error that
+   names it. In strict mode, so are more of WASI and other packs' interfaces.
 3. It keeps nothing between calls. The host may start a new instance at any
    call, and gives each event call an instance of its own.
 4. It fits the limits on fuel, time, memory and result size

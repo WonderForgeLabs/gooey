@@ -12,7 +12,9 @@
 use std::sync::Arc;
 use std::time::Instant;
 
-use wasmtime::component::types::{ComponentFunc, ComponentInstance, ComponentItem};
+use wasmtime::component::types::{
+    Component as Type, ComponentFunc, ComponentInstance, ComponentItem,
+};
 use wasmtime::component::{
     Component, ComponentExportIndex, Instance, InstancePre, Linker, LinkerInstance, Val,
 };
@@ -148,6 +150,16 @@ impl PackHost {
                 .map_err(|rule| LoadError::Invalid(format!("{source} uses {interface}: {rule}")))?;
         }
         Ok(linked)
+    }
+}
+
+/// Whether the import `name` of `ty` is more than types.
+pub(super) fn has_functions(engine: &Engine, ty: &Type, name: &str) -> bool {
+    match ty.get_import(engine, name).map(|x| x.ty) {
+        Some(ComponentItem::ComponentInstance(i)) => i
+            .exports(engine)
+            .any(|(_, x)| !matches!(x.ty, ComponentItem::Type(_))),
+        _ => true,
     }
 }
 

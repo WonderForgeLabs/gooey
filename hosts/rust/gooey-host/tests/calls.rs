@@ -22,8 +22,10 @@ struct Pack {
     run: Option<String>,
     /// `run`'s WIT type and core type.
     number: (&'static str, &'static str),
-    /// More imports.
+    /// More imports, and what its core module does with them.
     imports: &'static str,
+    core_imports: &'static str,
+    core_with: &'static str,
 }
 
 fn pack(name: &'static str, uses: &[&'static str]) -> Pack {
@@ -33,6 +35,8 @@ fn pack(name: &'static str, uses: &[&'static str]) -> Pack {
         run: None,
         number: ("s64", "i64"),
         imports: "",
+        core_imports: "",
+        core_with: "",
     }
 }
 
@@ -58,7 +62,8 @@ impl Pack {
             with.push(format!(r#"(export "{used}" (func ${used}-run))"#));
             sum = format!("(i64.add {sum} (call ${used} (i64.const 0)))");
         }
-        let (funcs, with) = (funcs.concat(), with.concat());
+        let funcs = funcs.concat() + self.core_imports;
+        let with = with.concat() + self.core_with;
         let run = self.run.as_ref().unwrap_or(&sum);
         let (narrow, widen) = match core {
             "i32" => ("(i32.wrap_i64", "(i64.extend_i32_s"),
@@ -634,6 +639,53 @@ fn a_trace_is_told_of_a_call_between_packs() {
     let call =
         r#"pack "acme:b" "acme:b/api@0.1.0#run" [S64(0)] from "acme:a" -> Ok([S64(1)]) fuel="#;
     assert!(lines.iter().any(|l| l.starts_with(call)), "{lines:#?}");
+}
+
+/// A language's runtime imports what most of its packs never use. Such a pack
+/// loads, and one that does use it fails with the function's name.
+#[test]
+fn a_wasi_interface_with_nothing_behind_it_is_only_an_error_when_used() {
+    let asks = |name, run: &str| {
+        let mut pack = pack(name, &[]).run(run);
+        // As a runtime does, one interface takes a resource from another.
+        pack.imports = r#"
+          (import "wasi:sockets/network@0.2.0" (instance $network
+            (export "network" (type (sub resource)))))
+          (alias export $network "network" (type $net))
+          (import "wasi:sockets/instance-network@0.2.0" (instance $sockets
+            (export "network" (type $n (eq $net)))
+            (export "instance-network" (func (result (own $n))))))
+          (core func $b-run (canon lower (func $sockets "instance-network")))
+          (import "wasi:random/insecure-seed@0.2.0" (instance
+            (export "insecure-seed" (func (result (tuple u64 u64))))))
+          (import "runtime:init/types" (instance (type $byte u8) (export "t" (type (eq $byte)))))"#;
+        pack
+    };
+    let mut page = page(PackPolicy::default()).with(&[asks("a", "(i64.const 7)")]);
+    gives(page.call("a"), 7);
+    gives(page.event("a"), 7);
+
+    let strict = PackPolicy {
+        strict: true,
+        ..PackPolicy::default()
+    };
+    match self::page(strict).load(&asks("a", "(i64.const 7)")) {
+        Err(LoadError::ForbiddenImport(name)) => assert_eq!(name, "wasi:sockets/network@0.2.0"),
+        other => panic!("want forbidden-import, got {other:?}"),
+    }
+
+    let mut uses = asks("b", "(i64.extend_i32_u (call $net))");
+    uses.core_imports = r#"(import "uses" "net" (func $net (result i32)))"#;
+    uses.core_with = r#"(export "net" (func $b-run))"#;
+    let mut page = self::page(PackPolicy::default()).with(&[uses]);
+    match page.call("b") {
+        Err(CallFailure::Trapped(m)) => assert_eq!(
+            m,
+            "it called wasi:sockets/instance-network@0.2.0#instance-network, which this host \
+             gives no pack"
+        ),
+        other => panic!("want trapped, got {other:?}"),
+    }
 }
 
 /// One page through the real player, which `Strict="true"` and the person's

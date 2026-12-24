@@ -9,6 +9,7 @@
 //! deadline and a store limiter. The hostcall fuel bounds what is copied out
 //! of its memory.
 
+mod absent;
 mod calls;
 
 use std::collections::{HashMap, HashSet};
@@ -301,6 +302,10 @@ pub const RUNTIME_IMPORTS: &[&str] = &[
     "wasi:random/random",
 ];
 
+/// What strict mode refuses beside those, and a pack may import otherwise:
+/// they reach nothing. Rust's `HashMap` and Python seed their hashes with it.
+pub const HARMLESS_IMPORTS: &[&str] = &["wasi:random/insecure", "wasi:random/insecure-seed"];
+
 /// The type-only interface every pack imports.
 pub const TYPES_IMPORT: &str = "gooey:pack/types@0.1.0";
 
@@ -321,14 +326,18 @@ pub struct Needs<'a> {
     pub capabilities: Vec<Capability>,
     /// The interfaces another package has to offer.
     pub packs: Vec<&'a str>,
+    /// The `wasi` interfaces this host does not give a pack. A call into one
+    /// ends the pack's call.
+    pub absent: Vec<&'a str>,
 }
 
 /// Reads a component's imports, in import order, against what a pack may
 /// import (spec §7.2 step 9), and returns what they need. A name passes when
 /// it is [`TYPES_IMPORT`] exactly, a [`RUNTIME_IMPORTS`] entry followed by
 /// `@0.2.` and digits, a capability's interface ([`Capability::of_import`]),
-/// or, when not `strict`, an interface of neither `gooey` nor `wasi`, which
-/// is for another package to offer. The first that does not is the error: a
+/// or, when not `strict`, one of [`HARMLESS_IMPORTS`], another `wasi`
+/// interface, which has nothing behind it, or an interface of neither
+/// `gooey` nor `wasi`, which is for another package to offer. The first that does not is the error: a
 /// `gooey:pack/…` import at another version is
 /// [`ImportProblem::OtherContract`], anything else
 /// [`ImportProblem::Forbidden`].
@@ -345,6 +354,13 @@ pub fn check_imports<'a>(
             if !needs.capabilities.contains(&capability) {
                 needs.capabilities.push(capability);
             }
+            continue;
+        }
+        if !strict && matches_import(HARMLESS_IMPORTS, name) {
+            continue;
+        }
+        if !strict && name.starts_with("wasi:") {
+            needs.absent.push(name);
             continue;
         }
         if !strict && is_another_packs(name) {
@@ -373,7 +389,12 @@ fn is_another_packs(name: &str) -> bool {
 }
 
 fn is_runtime_import(name: &str) -> bool {
-    RUNTIME_IMPORTS.iter().any(|r| {
+    matches_import(RUNTIME_IMPORTS, name)
+}
+
+/// Whether `name` is one of `list` at a 0.2 version.
+fn matches_import(list: &[&str], name: &str) -> bool {
+    list.iter().any(|r| {
         name.strip_prefix(r)
             .and_then(|v| v.strip_prefix("@0.2."))
             .is_some_and(|patch| !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit()))
@@ -753,7 +774,8 @@ impl PackHost {
         let loose = check_imports(imports(), true).is_err();
         let Needs {
             capabilities: needs,
-            packs: uses,
+            packs: mut uses,
+            absent,
         } = match check_imports(imports(), self.policy.strict) {
             Ok(needs) => needs,
             Err(ImportProblem::OtherContract(v)) => {
@@ -799,9 +821,16 @@ impl PackHost {
                 ))
             })?;
         }
-        let linked = match uses[..] {
-            [] => None,
-            _ => Some(self.link_packs(&source, &asker.package, &component, &uses)?),
+        // An interface of types alone asks for nothing.
+        uses.retain(|name| calls::has_functions(&self.engine, &ty, name));
+        let linked = match (&uses[..], &absent[..]) {
+            ([], []) => None,
+            _ => {
+                let mut linked = self.link_packs(&source, &asker.package, &component, &uses)?;
+                absent::link(&self.engine, &ty, &absent, &mut linked.linker)
+                    .map_err(|e| LoadError::Invalid(format!("{source} cannot be linked: {e:#}")))?;
+                Some(linked)
+            }
         };
         let (linker, depth, calls) = match &linked {
             Some(linked) => (&linked.linker, linked.depth, linked.calls.clone()),
@@ -1249,6 +1278,8 @@ fn pack_linker(engine: &Engine) -> wasmtime::Result<Linker<PackState>> {
     sync::filesystem::types::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
     filesystem::preopens::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
     random::random::add_to_linker::<T, WasiRandom>(l, |s| s.ctx.random())?;
+    random::insecure::add_to_linker::<T, WasiRandom>(l, |s| s.ctx.random())?;
+    random::insecure_seed::add_to_linker::<T, WasiRandom>(l, |s| s.ctx.random())?;
     // Capabilities: linked here for every pack, and reached only by one
     // that `load` let past its grants.
     environment::add_to_linker::<T, HasSelf<T>>(l, |s| s)?;
@@ -2457,7 +2488,7 @@ mod tests {
                     "wasi:sockets/tcp@0.2.12",
                     "gooey:host/process@0.1.0",
                 ],
-                false
+                true
             ),
             Err(ImportProblem::Forbidden("wasi:sockets/tcp@0.2.12"))
         );
@@ -2468,12 +2499,12 @@ mod tests {
         assert_eq!(
             check_imports(
                 std::iter::once(TYPES_IMPORT).chain(granted.iter().map(String::as_str)),
-                false
+                true
             ),
             Ok(Needs::default())
         );
         assert_eq!(
-            check_imports(["gooey:pack/types@0.2.0"], false),
+            check_imports(["gooey:pack/types@0.2.0"], true),
             Err(ImportProblem::OtherContract("0.2.0"))
         );
         for name in [
@@ -2484,10 +2515,40 @@ mod tests {
             "wasi:cli/stdout@0.2.x",
         ] {
             assert_eq!(
-                check_imports([name], false),
+                check_imports([name], true),
                 Err(ImportProblem::Forbidden(name))
             );
         }
+    }
+
+    /// Outside strict mode a language's runtime may ask for what it will not
+    /// be given.
+    #[test]
+    fn check_imports_names_what_has_nothing_behind_it() {
+        let imports = [
+            "wasi:sockets/tcp@0.2.12",
+            "wasi:random/insecure-seed@0.2.12",
+            "wasi:cli/stdout@0.3.0",
+        ];
+        assert_eq!(
+            check_imports(imports, false),
+            Ok(Needs {
+                absent: vec![imports[0], imports[2]],
+                ..Needs::default()
+            })
+        );
+        for name in imports {
+            assert_eq!(
+                check_imports([name], true),
+                Err(ImportProblem::Forbidden(name))
+            );
+        }
+        // HTTP is a capability, whoever asks.
+        let http = "wasi:http/outgoing-handler@0.2.12";
+        assert_eq!(
+            check_imports([http], false).unwrap().capabilities,
+            [Capability::Net]
+        );
     }
 
     #[test]
@@ -2497,8 +2558,8 @@ mod tests {
         assert_eq!(
             check_imports(imports, false),
             Ok(Needs {
-                capabilities: vec![],
-                packs
+                packs,
+                ..Needs::default()
             })
         );
         // Strict mode, where no pack offers another anything.
@@ -2529,7 +2590,7 @@ mod tests {
             ),
             Ok(Needs {
                 capabilities: vec![Capability::Env],
-                packs: vec![]
+                ..Needs::default()
             })
         );
         // The player's own imports are not a pack's to have.
