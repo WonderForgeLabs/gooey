@@ -1210,7 +1210,8 @@ fn a_signature_past_the_hostcall_fuel_is_invalid() {
         s.load("raw"),
         Err(LoadError::Invalid(
             "p.wasm: signatures: lists more than 4194304 bytes; a pack may list at most 256 \
-             functions, and a name may be at most 64 bytes"
+             functions, and a name may be at most 64 bytes, and a function may have at most 32 \
+             parameters"
                 .into(),
         )),
     );

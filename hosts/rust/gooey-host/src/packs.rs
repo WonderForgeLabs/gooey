@@ -1852,7 +1852,12 @@ impl Live {
         limits: &PackLimits,
     ) -> wasmtime::Result<Result<Vec<Signature>, String>> {
         let (signatures,) = match export.call(&mut self.store, ()) {
-            Err(e) if is_hostcall_fuel(&e) => return Ok(Err(lists_too_much(limits))),
+            Err(e) if is_hostcall_fuel(&e) => {
+                return Ok(Err(format!(
+                    "{}, and a function may have at most {PARAMETERS} parameters",
+                    lists_too_much(limits)
+                )));
+            }
             Err(e) if is_not_utf8(&e) => return Ok(Err(NOT_UTF8.into())),
             r => r?,
         };

@@ -977,7 +977,8 @@ wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
   lift runs out of it is `result-too-large`, with the message of a result
   over `result_bytes` but `more than <fuel>` in place of its length, which
   the lift never reached; a describe list past it, with its names, is the
-  `invalid` row "lists more than <fuel> bytes". A pack argument to a host import that
+  `invalid` row "lists more than <fuel> bytes", and so is a signatures list,
+  whose row also names the 32 parameters a function may have. A pack argument to a host import that
   runs out of it is reported the same way; `call_time` bounds a pack that
   repeats it (Ruling 13). Only `utf8` strings are loaded
   (§6.2). The load
