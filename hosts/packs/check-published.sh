@@ -58,7 +58,7 @@ cat >"$work/page.gooey" <<EOF
 EOF
 XDG_CACHE_HOME="$work/page" "$GOOEY_BIN" --check "$work/page.gooey" ||
   fail "a page that names $source did not load"
-held=$(find "$work/page" -type f | wc -l)
+held=$(find "$work/page/gooey/packs" -type f | wc -l)
 [ "$held" -eq 2 ] || fail "the page left $held files in its cache, want its 2 packs"
 
 for page in "$dir"/*.gooey; do

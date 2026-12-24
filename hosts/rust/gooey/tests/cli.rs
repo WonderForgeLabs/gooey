@@ -2,8 +2,24 @@
 
 use std::process::{Command, Output, Stdio};
 
+/// gooey with a home and a cache of the tests' own, empty when they begin, so
+/// that no test finds packs an earlier run compiled, or leaves any in the real
+/// ones. Windows does not take its cache directory from the environment.
+fn command() -> Command {
+    static EMPTIED: std::sync::Once = std::sync::Once::new();
+    let home = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("gooey-cli-home");
+    EMPTIED.call_once(|| {
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+    });
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_gooey"));
+    cmd.env("HOME", &home)
+        .env("XDG_CACHE_HOME", home.join("cache"));
+    cmd
+}
+
 fn gooey(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_gooey"))
+    command()
         .args(args)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .stdin(Stdio::null())
@@ -202,7 +218,7 @@ impl OnPty {
         });
 
         let tty = || Stdio::from(slave.try_clone().unwrap());
-        let child = Command::new(env!("CARGO_BIN_EXE_gooey"))
+        let child = command()
             .args(args)
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .env("TERM", "xterm-256color")
@@ -593,6 +609,7 @@ fn gooey_at(home: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsS
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .stdin(Stdio::null())
         .env("HOME", home)
+        .env("XDG_CACHE_HOME", home.join("cache"))
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_DATA_HOME", home.join("data"))
         .env("APPDATA", home.join("config"));
@@ -709,7 +726,7 @@ fn allow_process_is_for_the_console_engine_only() {
 #[test]
 fn a_non_utf8_argument_is_a_usage_error() {
     use std::os::unix::ffi::OsStrExt;
-    let out = Command::new(env!("CARGO_BIN_EXE_gooey"))
+    let out = command()
         .arg("--check")
         .arg(std::ffi::OsStr::from_bytes(b"doc\xff.gooey"))
         .stdin(Stdio::null())
