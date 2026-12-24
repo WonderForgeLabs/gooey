@@ -133,7 +133,7 @@ func TestColorPickerPixelBarsSurviveANeighbourRepaint(t *testing.T) {
 func TestColorPickerPixelBarsUnderSixel(t *testing.T) {
 	c, _, _ := pixelPicker(graphics.Sixel{})
 	out := flush(t, c)
-	if n := strings.Count(out, "\x1bP0;0;0q"); n != 3 {
+	if n := strings.Count(out, "\x1bP0;1;0q"); n != 3 {
 		t.Fatalf("sixel emitted %d images, want 3:\n%q", n, out)
 	}
 	if strings.Contains(out, "\x1b_G") {
@@ -151,7 +151,7 @@ func TestColorPickerPixelChannelMoveRetransmitsUnderSixel(t *testing.T) {
 
 	p.HandleKey(input.Named(input.KeyDown))
 	out := flush(t, c)
-	if n := strings.Count(out, "\x1bP0;0;0q"); n != 2 {
+	if n := strings.Count(out, "\x1bP0;1;0q"); n != 2 {
 		t.Fatalf("a channel move re-sent %d bars under sixel, want 2:\n%q", n, out)
 	}
 }

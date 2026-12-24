@@ -64,7 +64,7 @@ func TestPinnedSixelEmitsRealPixels(t *testing.T) {
 	start(t, app)
 	tty.waitForFrame(t)
 
-	if !tty.waitForBytes(t, "\x1bP0;0;0q") {
+	if !tty.waitForBytes(t, "\x1bP0;1;0q") {
 		t.Fatal("no sixel DCS reached the terminal")
 	}
 	// The raster header carries the pixel size, which is where a missing

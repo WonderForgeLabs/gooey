@@ -357,6 +357,7 @@ func (s *Screen) Detect() (Caps, error) {
 	if !probeTerminal {
 		caps.Color = DetectColorDepth()
 		caps.CellW, caps.CellH = DefaultCellW, DefaultCellH
+		hostGraphics(&caps)
 		return caps, nil
 	}
 

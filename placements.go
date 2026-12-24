@@ -1,6 +1,9 @@
 package gooey
 
 import (
+	"image"
+	"sort"
+
 	"github.com/WonderForgeLabs/gooey/graphics"
 	"github.com/WonderForgeLabs/gooey/render"
 	"github.com/WonderForgeLabs/gooey/term"
@@ -57,6 +60,20 @@ type placeOp struct {
 	kind placeKind
 	id   int
 	p    graphics.Placement // the new rectangle (the old one for placeRemove)
+	z    int                // its place in paint order; removals have none
+}
+
+// keptPlacement is a slot that did not change, and its place in paint order.
+type keptPlacement struct {
+	shownPlacement
+	z int
+}
+
+// seeThrough reports whether some pixel of img lets what is under it show,
+// or might: an image that cannot say is taken to have one.
+func seeThrough(img image.Image) bool {
+	o, ok := img.(interface{ Opaque() bool })
+	return !ok || !o.Opaque()
 }
 
 // placementOps diffs every node's recorded placements against what the
@@ -67,7 +84,7 @@ type placeOp struct {
 //
 // Removals and moves under a protocol without placement identity damage
 // the cells they vacate, so this must run BEFORE the cell flush encodes.
-func (c *Composer) placementOps() (ops []placeOp, kept []shownPlacement) {
+func (c *Composer) placementOps() (ops []placeOp, kept []keptPlacement) {
 	if c.frame.Graphics == nil {
 		return nil, nil // halfblock: pixel content became cells, and cells diff themselves
 	}
@@ -100,28 +117,32 @@ func (c *Composer) placementOps() (ops []placeOp, kept []shownPlacement) {
 	// c.paint is a permutation of c.nodes — orderPaint partitions every
 	// node into it — so this visits each node exactly once, as before.
 	// Found in review of #437.
+	z := 0
 	for _, n := range c.paint {
 		was := n.shown
 		now := make([]shownPlacement, 0, len(n.places))
 		for i, p := range n.places {
+			z++
 			if i >= len(was) {
 				c.nextPlaceID++
 				now = append(now, shownPlacement{id: c.nextPlaceID, p: p})
-				ops = append(ops, placeOp{kind: placeAdd, id: c.nextPlaceID, p: p})
+				ops = append(ops, placeOp{kind: placeAdd, id: c.nextPlaceID, p: p, z: z})
 				continue
 			}
 			old := was[i]
 			switch {
 			case old.p.SameImage(p) && old.p.SameSpot(p):
-				kept = append(kept, old)
+				kept = append(kept, keptPlacement{old, z})
 			case old.p.SameImage(p):
-				ops = append(ops, placeOp{kind: placeMove, id: old.id, p: p})
+				ops = append(ops, placeOp{kind: placeMove, id: old.id, p: p, z: z})
 				if !byID {
 					c.flusher.Damage(cellRect(old.p))
 				}
 			default:
-				ops = append(ops, placeOp{kind: placeReplace, id: old.id, p: p})
-				if !byID && !old.p.SameSpot(p) {
+				ops = append(ops, placeOp{kind: placeReplace, id: old.id, p: p, z: z})
+				// The old pixels show through the new image's see-through
+				// ones until cells are written over them.
+				if !byID && (!old.p.SameSpot(p) || seeThrough(p.Img)) {
 					c.flusher.Damage(cellRect(old.p))
 				}
 			}
@@ -146,7 +167,7 @@ func (c *Composer) placementOps() (ops []placeOp, kept []shownPlacement) {
 // process had it — so nothing survives, images included. And for a
 // protocol whose pixels live in the cell grid, any span the flush wrote
 // erased the part of an image underneath it.
-func (c *Composer) refresh(ops []placeOp, kept []shownPlacement) []placeOp {
+func (c *Composer) refresh(ops []placeOp, kept []keptPlacement) []placeOp {
 	if len(kept) == 0 {
 		return ops
 	}
@@ -159,8 +180,11 @@ func (c *Composer) refresh(ops []placeOp, kept []shownPlacement) []placeOp {
 		if !full && !touches(c.flusher.Touched(), cellRect(s.p)) {
 			continue
 		}
-		ops = append(ops, placeOp{kind: placeRefresh, id: s.id, p: s.p})
+		ops = append(ops, placeOp{kind: placeRefresh, id: s.id, p: s.p, z: s.z})
 	}
+	// What is emitted last is on top, so a refreshed image goes back where
+	// it was among the others and not over them.
+	sort.SliceStable(ops, func(i, j int) bool { return ops[i].z < ops[j].z })
 	return ops
 }
 
