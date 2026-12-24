@@ -7,8 +7,8 @@
 # GOOEY_PACKS_DIR is as in publish.sh. For each pack, `gooey pull` by the
 # tag of its bytes must give the digest in digests.txt. Then a page that names str and
 # sets there must load, and so must each sample page that build.sh put
-# beside the packs, with its packs' files replaced by the registry; each
-# page starts with an empty cache.
+# beside the packs, with its packs' sources replaced by the registry; each
+# page starts with an empty cache. tampered.gooey must be refused.
 #
 # Exits 0 when all of it holds, 3 when the registry gives guests no access
 # (a package on ghcr.io starts private: an owner makes it public once, in
@@ -63,12 +63,25 @@ held=$(find "$work/page" -type f | wc -l)
 
 for page in "$dir"/*.gooey; do
   name=${page##*/}
-  # No sample pages, and the one whose digest is wrong on purpose.
-  case $name in '*.gooey' | tampered.gooey) continue ;; esac
-  sed "s|Source=\"[a-z]*\.wasm\"|Source=\"$source\"|" "$page" >"$work/$name"
-  grep -qF "Source=\"$source\"" "$work/$name" || continue
-  XDG_CACHE_HOME="$work/of-$name" "$GOOEY_BIN" --check "$work/$name" ||
-    fail "$name, with its packs from $source, did not load"
-  printf 'loaded %s\n' "$name"
+  [ -e "$page" ] || fail "$dir has no sample page (build.sh writes them)"
+  # A file beside the page, or a server's address (download.gooey).
+  sed -e "s|Source=\"[a-z]*\.wasm\"|Source=\"$source\"|" \
+    -e "s|Source=\"gooey://[^\"]*\"|Source=\"$source\"|" "$page" >"$work/$name"
+  grep -qF "Source=\"$source\"" "$work/$name" || fail "$name names no pack"
+  status=0
+  XDG_CACHE_HOME="$work/of-$name" "$GOOEY_BIN" --check "$work/$name" 2>"$work/err" || status=$?
+  case $name in
+    # The page whose digest is wrong on purpose.
+    tampered.gooey)
+      { [ "$status" -ne 0 ] && grep -q 'has digest' "$work/err"; } ||
+        fail "$name loaded, or failed for another reason than its digest: $(cat "$work/err")"
+      printf 'refused %s\n' "$name"
+      ;;
+    *)
+      [ "$status" -eq 0 ] ||
+        fail "$name, with its packs from $source, did not load: $(cat "$work/err")"
+      printf 'loaded %s\n' "$name"
+      ;;
+  esac
 done
 echo "check-published.sh: ok"
