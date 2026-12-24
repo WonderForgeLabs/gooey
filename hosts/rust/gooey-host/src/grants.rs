@@ -25,16 +25,20 @@ pub enum Capability {
     /// Reading environment variables (`gooey:host/environment`). A
     /// resource is a variable's name.
     Env,
+    /// Reading the files under one directory (`gooey:host/files`). The
+    /// resource is the directory, as the grant writes it.
+    Fs,
 }
 
 impl Capability {
     /// Every capability, in the order messages list them.
-    pub const ALL: &[Capability] = &[Capability::Env];
+    pub const ALL: &[Capability] = &[Capability::Env, Capability::Fs];
 
     /// Its name in a grant and in the policy's input.
     pub fn name(self) -> &'static str {
         match self {
             Capability::Env => "env",
+            Capability::Fs => "fs",
         }
     }
 
@@ -42,6 +46,7 @@ impl Capability {
     pub fn of_import(interface: &str) -> Option<Capability> {
         match interface {
             "gooey:host/environment@0.1.0" => Some(Capability::Env),
+            "gooey:host/files@0.1.0" => Some(Capability::Fs),
             _ => None,
         }
     }
@@ -51,6 +56,7 @@ impl Capability {
     pub(crate) fn does(self) -> &'static str {
         match self {
             Capability::Env => "reads environment variables",
+            Capability::Fs => "reads files",
         }
     }
 
@@ -58,6 +64,7 @@ impl Capability {
     pub(crate) fn spelled(self) -> &'static str {
         match self {
             Capability::Env => "env:NAME",
+            Capability::Fs => "fs:DIR",
         }
     }
 }
@@ -74,32 +81,38 @@ pub struct Grant {
 }
 
 impl Grant {
-    /// Reads `ID=CAPABILITY:RESOURCE[,RESOURCE…]`. The error says what is
+    /// Reads `ID=env:NAME[,NAME…]` or `ID=fs:DIR`. The error says what is
     /// wrong with it.
     pub fn parse(s: &str) -> std::result::Result<Grant, String> {
-        // The last `=`: an Id may be a URL that holds one.
-        let Some((package, what)) = s.rsplit_once('=').filter(|(id, _)| !id.is_empty()) else {
-            return Err(
-                "want PACKAGE=CAPABILITY:RESOURCE, as in gooey.dev/packs/env=env:HOME".into(),
-            );
-        };
-        let (name, scope) = what.split_once(':').unwrap_or((what, ""));
-        let Some(capability) = Capability::ALL.iter().copied().find(|c| c.name() == name) else {
-            let names: Vec<_> = Capability::ALL.iter().map(|c| c.name()).collect();
+        // The Id ends at the first `=` a capability follows: an Id may be
+        // a URL that holds an `=`, and so may a directory.
+        let split = s.match_indices('=').find_map(|(at, _)| {
+            let what = &s[at + 1..];
+            let (name, scope) = what.split_once(':').unwrap_or((what, ""));
+            let capability = Capability::ALL.iter().find(|c| c.name() == name)?;
+            Some((&s[..at], *capability, scope))
+        });
+        let Some((package, capability, scope)) = split.filter(|(id, _, _)| !id.is_empty()) else {
+            let forms: Vec<_> = Capability::ALL.iter().map(|c| c.spelled()).collect();
             return Err(format!(
-                "there is no capability {name:?}; there is {}",
-                names.join(", ")
+                "want PACKAGE=WHAT, as in gooey.dev/packs/env=env:HOME, where WHAT is one of {}",
+                forms.join(", ")
             ));
         };
-        let scope: Vec<String> = scope.split(',').map(str::to_owned).collect();
+        let scope: Vec<String> = match capability {
+            Capability::Env => scope.split(',').map(str::to_owned).collect(),
+            Capability::Fs => vec![scope.into()],
+        };
         if scope.iter().any(String::is_empty) {
-            // No whole-environment grant: it is where secrets are kept,
-            // beside HOME and TERM (handlers/env/README.md).
             return Err(match capability {
+                // No whole-environment grant: it is where secrets are
+                // kept, beside HOME and TERM (handlers/env/README.md).
                 Capability::Env => {
-                    "env needs the names of the variables to allow, as in env:HOME,USER".into()
+                    "env needs the names of the variables to allow, as in env:HOME,USER"
                 }
-            });
+                Capability::Fs => "fs needs the directory to allow, as in fs:docs",
+            }
+            .into());
         }
         Ok(Grant {
             package: package.into(),
@@ -392,14 +405,23 @@ mod tests {
             Grant::parse("https://x/p?v=1=env:A").unwrap().package,
             "https://x/p?v=1"
         );
+        // A directory may hold a comma, a colon or an `=`.
+        let dir = Grant::parse(r"p=fs:C:\a=b,c").unwrap();
+        assert_eq!(
+            (dir.package.as_str(), dir.scope),
+            ("p", vec![r"C:\a=b,c".into()])
+        );
         for (bad, why) in [
             ("env:HOME", "want PACKAGE="),
             ("=env:HOME", "want PACKAGE="),
-            ("p=", "no capability \"\""),
-            ("p=disk:x", "no capability \"disk\""),
+            ("p=", "want PACKAGE="),
+            ("p=disk:x", "one of env:NAME, fs:DIR"),
+            ("p=environment:x", "want PACKAGE="),
             ("p=env", "env needs the names"),
             ("p=env:", "env needs the names"),
             ("p=env:A,,B", "env needs the names"),
+            ("p=fs", "fs needs the directory"),
+            ("p=fs:", "fs needs the directory"),
         ] {
             let e = Grant::parse(bad).unwrap_err();
             assert!(e.contains(why), "{bad}: {e}");

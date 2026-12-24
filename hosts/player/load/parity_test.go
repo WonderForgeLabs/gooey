@@ -1,6 +1,7 @@
 package load_test
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"slices"
@@ -69,6 +70,12 @@ func (f *fakeHost) Load(id, source, digest string) ([]packs.Function, error) {
 }
 
 func (f *fakeHost) Check(id, fn string, args []packs.Shape) error { return nil }
+
+func (f *fakeHost) Start(id, fn string, args []packs.Value) (uint64, error) {
+	return 0, errors.New("unexpected event call")
+}
+
+func (f *fakeHost) Finished() []packs.Finished { return nil }
 
 func (f *fakeHost) Call(id, fn string, args []packs.Value) (packs.Value, error) {
 	if f.result != "" {

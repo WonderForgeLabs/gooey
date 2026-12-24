@@ -2,8 +2,8 @@
 
 // Command fixture is the host's test pack (prefix fx in the tests): one
 // function per way a pack can behave or misbehave
-// (docs/specs/2026-12-21-gooey-packs-wasm.md §10). Shout is an event
-// function; every other is a value function.
+// (docs/specs/2026-12-21-gooey-packs-wasm.md §10). Shout, Nap and Peek are
+// event functions; every other is a value function.
 //
 // The registration is in init, not main: a pack has no wasi:cli/run
 // export, so the host never calls main. The blank import links the
@@ -64,6 +64,18 @@ func call(fn string, args []string) (packrt.Value, error) {
 			return text(""), nil
 		}
 		return text(strings.ToUpper(args[0])), nil
+	case "Nap":
+		// Waits as long as its argument says, then answers with the rest.
+		d, err := time.ParseDuration(args[0])
+		if err != nil {
+			return packrt.Value{}, err
+		}
+		time.Sleep(d)
+		return text(strings.Join(args[1:], ",")), nil
+	case "Peek":
+		// A file read with no import that asks for files.
+		b, err := os.ReadFile(args[0])
+		return text(string(b)), err
 	case "Loop":
 		for {
 		}
@@ -106,7 +118,9 @@ func init() {
 	for _, n := range value {
 		fns = append(fns, packrt.Function{Name: n, Value: true})
 	}
-	fns = append(fns, packrt.Function{Name: "Shout", Event: true})
+	for _, n := range []string{"Shout", "Nap", "Peek"} {
+		fns = append(fns, packrt.Function{Name: n, Event: true})
+	}
 	packrt.Register(packrt.Impl{Functions: fns, Check: check, Call: call})
 }
 

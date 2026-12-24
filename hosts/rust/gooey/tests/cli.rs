@@ -145,6 +145,8 @@ struct OnPty {
     child: std::process::Child,
     screen: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
     slave: std::os::fd::OwnedFd,
+    /// What is written here is typed.
+    keys: std::fs::File,
 }
 
 #[cfg(unix)]
@@ -184,6 +186,7 @@ impl OnPty {
             unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
 
         let screen = Arc::new(Mutex::new(Vec::new()));
+        let keys = std::fs::File::from(master.try_clone().unwrap());
         let mut reader = std::fs::File::from(master);
         let sink = screen.clone();
         // Never joined: the read ends only when every copy of the pty's other
@@ -213,6 +216,7 @@ impl OnPty {
             child,
             screen,
             slave,
+            keys,
         }
     }
 
@@ -338,10 +342,10 @@ fn a_resize_lays_the_page_out_again() {
     assert_eq!(rows, 30, "rows drawn after the resize:\n{:?}", run.dump());
 }
 
-/// A directory with the env pack and a page that reads `var` through it.
-/// `None` (with a note) when `GOOEY_PACKS_DIR` is unset; with `CI` set,
-/// that fails instead.
-fn env_page(name: &str, var: &str) -> Option<(Scratch, String)> {
+/// A directory with the pack `pack` and a page holding `body`, which
+/// reaches it by the prefix `p`: its Id is `acme/p`. `None` (with a note)
+/// when `GOOEY_PACKS_DIR` is unset; with `CI` set, that fails instead.
+fn pack_page(name: &str, pack: &str, body: &str) -> Option<(Scratch, String)> {
     use sha2::Digest;
     let Some(packs) = std::env::var_os("GOOEY_PACKS_DIR") else {
         assert!(std::env::var_os("CI").is_none(), "GOOEY_PACKS_DIR is unset");
@@ -349,18 +353,19 @@ fn env_page(name: &str, var: &str) -> Option<(Scratch, String)> {
         return None;
     };
     let dir = Scratch::new(name);
-    let pack = std::fs::read(std::path::Path::new(&packs).join("env.wasm")).unwrap();
-    std::fs::write(dir.0.join("env.wasm"), &pack).unwrap();
-    let digest: String = sha2::Sha256::digest(&pack)
+    let bytes = std::fs::read(std::path::Path::new(&packs).join(format!("{pack}.wasm"))).unwrap();
+    std::fs::write(dir.0.join("p.wasm"), &bytes).unwrap();
+    let digest: String = sha2::Sha256::digest(&bytes)
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect();
     let page = format!(
-        r#"<Gooey xmlns:env="acme/env">
+        r#"<Gooey xmlns:x="wonderforge.io/gooey/x" xmlns:p="acme/p">
   <Gooey.Packages>
-    <Package Id="acme/env" Mode="wasm" Source="env.wasm" Digest="sha256:{digest}"/>
+    <Package Id="acme/p" Mode="wasm" Source="p.wasm" Digest="sha256:{digest}"/>
   </Gooey.Packages>
-  <Text>it says {{{{env:Get `{var}`}}}}.</Text>
+  <x:Property Name="Note" Type="string" Default="nothing yet"/>
+  <VStack>{body}</VStack>
 </Gooey>"#
     );
     let file = dir.0.join("page.gooey");
@@ -373,7 +378,7 @@ fn env_page(name: &str, var: &str) -> Option<(Scratch, String)> {
 /// variable by variable, and a refusal says how.
 #[test]
 fn a_page_reads_only_the_variables_it_was_allowed() {
-    let Some((_dir, page)) = env_page("env-check", "PATH") else {
+    let Some((_dir, page)) = pack_page("env-check", "env", "<Text>{{p:Get `PATH`}}</Text>") else {
         return;
     };
     let check = |args: &[&str]| {
@@ -384,31 +389,68 @@ fn a_page_reads_only_the_variables_it_was_allowed() {
     let (code, err) = check(&[]);
     assert_eq!(code, Some(1), "{err}");
     assert!(
-        err.contains("start gooey with --allow acme/env=env:NAME"),
+        err.contains("start gooey with --allow acme/p=env:NAME"),
         "{err}"
     );
-    let (code, err) = check(&["--allow", "acme/env=env:HOME"]);
+    let (code, err) = check(&["--allow", "acme/p=env:HOME"]);
     assert_eq!(code, Some(1), "{err}");
     assert!(
         err.contains("\"PATH\" is not a variable this package is allowed to read; allowed: HOME"),
         "{err}"
     );
-    let (code, err) = check(&["--allow", "acme/env=env:HOME,PATH"]);
+    let (code, err) = check(&["--allow", "acme/p=env:HOME,PATH"]);
     assert_eq!(code, Some(0), "{err}");
 }
 
 #[cfg(unix)]
 #[test]
 fn an_allowed_variable_shows_on_the_page() {
-    let Some((_dir, page)) = env_page("env-run", "GOOEY_TEST_SAYS") else {
+    let Some((_dir, page)) = pack_page(
+        "env-run",
+        "env",
+        "<Text>it says {{p:Get `GOOEY_TEST_SAYS`}}.</Text>",
+    ) else {
         return;
     };
-    let args = ["--allow", "acme/env=env:GOOEY_TEST_SAYS", &page];
+    let args = ["--allow", "acme/p=env:GOOEY_TEST_SAYS", &page];
     let mut run = OnPty::spawn_with(&args, &[("GOOEY_TEST_SAYS", "hello from outside")]);
     let shown = run.wait_for(0, b"it says hello from outside.");
     let _ = run.child.kill();
     let _ = run.child.wait();
     assert!(shown, "{:?}", run.dump());
+}
+
+/// The fs pack on a page reads the directory `--allow` names, which need
+/// not be the page's.
+#[cfg(unix)]
+#[test]
+fn an_allowed_directory_is_read_on_a_click() {
+    let Some((dir, page)) = pack_page(
+        "fs-run",
+        "fs",
+        "<Button Content=\"open\" Click=\"{{p:Read `note.txt` | into .Note}}\"/><Text>it says {{.Note}}.</Text>",
+    ) else {
+        return;
+    };
+    let docs = dir.0.join("elsewhere");
+    std::fs::create_dir(&docs).unwrap();
+    std::fs::write(docs.join("note.txt"), "read by the pack").unwrap();
+    let out = gooey(&["--check", &page]);
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("reads files, which this package is not allowed to do"),
+        "{err}"
+    );
+
+    let allow = format!("acme/p=fs:{}", docs.display());
+    let mut run = OnPty::spawn_with(&["--allow", &allow, &page], &[]);
+    let up = run.wait_for(0, b"it says nothing yet.");
+    std::io::Write::write_all(&mut run.keys, b" ").unwrap();
+    let shown = run.wait_for(0, b"it says read by the pack.");
+    let _ = run.child.kill();
+    let _ = run.child.wait();
+    assert!(up && shown, "{:?}", run.dump());
 }
 
 /// A scratch directory for one test, removed when it drops.

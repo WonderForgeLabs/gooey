@@ -1,11 +1,13 @@
 package packs_test
 
 import (
-	"errors"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
@@ -38,6 +40,35 @@ type fakeHost struct {
 	loads  []loadCall
 	checks []checkCall
 	calls  []callCall
+
+	// start answers Start when set; else calls are numbered from 1. The
+	// test ends one with finish.
+	start   func(id, fn string, args []packs.Value) (uint64, error)
+	started []callCall
+	mu      sync.Mutex
+	ended   []packs.Finished
+}
+
+func (f *fakeHost) Start(id, fn string, args []packs.Value) (uint64, error) {
+	f.started = append(f.started, callCall{id, fn, args})
+	if f.start != nil {
+		return f.start(id, fn, args)
+	}
+	return uint64(len(f.started)), nil
+}
+
+func (f *fakeHost) finish(e ...packs.Finished) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ended = append(f.ended, e...)
+}
+
+func (f *fakeHost) Finished() []packs.Finished {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	e := f.ended
+	f.ended = nil
+	return e
 }
 
 var fxFunctions = []packs.Function{
@@ -392,25 +423,81 @@ func TestANonTextResultRendersAsAnError(t *testing.T) {
 	}
 }
 
-func TestAnEventFunctionDeliversItsResult(t *testing.T) {
-	h := &fakeHost{call: func(_, fn string, args []packs.Value) (packs.Value, error) {
-		if fn != "Shout" || len(args) != 1 {
-			return packs.Value{}, errors.New("unexpected call")
+// eventually drains b until want is what out holds.
+func (b *built) eventually(t *testing.T, out *prop.Property[string], want string) {
+	t.Helper()
+	for range 500 {
+		b.disp.Drain()
+		if out.Get() == want {
+			return
 		}
-		return packs.Value{Kind: packs.KindText, Text: strings.ToUpper(args[0].Text)}, nil
-	}}
-	mustRegister(t, h)
-	out := prop.NewSource("")
-	b := mustBuild(t, `<Button Name="go" Content="go" Click="{{fx:Shout .A | into .Out}}"/>`,
-		map[string]any{"A": prop.NewSource("hey"), "Out": out})
-	btn, err := markup.Find[*components.Button](b.ctx, "go")
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("the target holds %q, want %q", out.Get(), want)
+}
+
+func clicker(t *testing.T, b *built, name string) func() {
+	t.Helper()
+	btn, err := markup.Find[*components.Button](b.ctx, name)
 	if err != nil {
 		t.Fatal(err)
 	}
-	btn.Click.Run()
+	return btn.Click.Run
+}
+
+func said(s string) packs.Value { return packs.Value{Kind: packs.KindText, Text: s} }
+
+// An event starts the call and returns, and each result comes to its own
+// target when its call ends, in whatever order they end.
+func TestAnEventFunctionDeliversItsResultWhenItEnds(t *testing.T) {
+	h := &fakeHost{}
+	mustRegister(t, h)
+	in, one, two := prop.NewSource("hey\xff"), prop.NewSource("-"), prop.NewSource("-")
+	b := mustBuild(t, `<HStack><Button Name="one" Content="1" Click="{{fx:Shout .A | into .One}}"/>`+
+		`<Button Name="two" Content="2" Click="{{fx:Shout `+"`b`"+` | into .Two}}"/></HStack>`,
+		map[string]any{"A": in, "One": one, "Two": two})
+	clicker(t, b, "one")()
+	in.Set("changed after the click")
+	clicker(t, b, "two")()
+
+	want := []callCall{{"acme:a", "Shout", []packs.Value{said("hey\uFFFD")}}, {"acme:a", "Shout", []packs.Value{said("b")}}}
+	if !reflect.DeepEqual(h.started, want) || len(h.calls) != 0 {
+		t.Fatalf("started %+v, called %+v; want %+v started", h.started, h.calls, want)
+	}
 	b.disp.Drain()
-	if got := out.Get(); got != "HEY" {
-		t.Fatalf("Out = %q, want %q", got, "HEY")
+	if one.Get() != "-" || two.Get() != "-" {
+		t.Fatalf("targets hold %q and %q before a call ended", one.Get(), two.Get())
+	}
+	h.finish(packs.Finished{Call: 2, Value: said("B")})
+	b.eventually(t, two, "B")
+	if one.Get() != "-" {
+		t.Fatalf("the first target holds %q; its call has not ended", one.Get())
+	}
+	h.finish(packs.Finished{Call: 1, Err: &packs.Failure{Kind: packs.FailTimedOut}})
+	b.eventually(t, one, "ERROR: fx:Shout: the pack ran past its time limit")
+
+	// The player stops asking when no call runs, and starts again.
+	clicker(t, b, "two")()
+	h.finish(packs.Finished{Call: 3, Value: packs.Value{Kind: packs.KindInt}})
+	b.eventually(t, two, "ERROR: fx:Shout: the pack returned int; markup takes text")
+}
+
+func TestAnEventCallThatDoesNotStartIsAnError(t *testing.T) {
+	h := &fakeHost{start: func(string, string, []packs.Value) (uint64, error) {
+		return 0, &packs.Failure{Kind: packs.FailBusy, Message: "too many"}
+	}}
+	mustRegister(t, h)
+	out := prop.NewSource("-")
+	b := mustBuild(t, `<Button Name="go" Content="go" Click="{{fx:Shout | into .Out}}"/>`, map[string]any{"Out": out})
+	clicker(t, b, "go")()
+	b.eventually(t, out, "ERROR: fx:Shout: too many")
+}
+
+func TestAnEventSiteNeedsATarget(t *testing.T) {
+	mustRegister(t, &fakeHost{})
+	_, err := build(t, `<Button Content="go" Click="{{fx:Shout}}"/>`, nil)
+	if err == nil || !strings.Contains(err.Error(), "Shout needs a result target") {
+		t.Fatalf("err = %v", err)
 	}
 }
 

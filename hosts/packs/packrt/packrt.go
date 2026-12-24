@@ -87,9 +87,20 @@ type Impl struct {
 // FromPure is p as an Impl: every name a value function, and Call
 // returning Eval's text.
 func FromPure(p pure.Pack) Impl {
+	return fromPure(p, Function{Value: true})
+}
+
+// EventsFromPure is FromPure with every name an event function: for a
+// pack whose functions wait, for a file or a server.
+func EventsFromPure(p pure.Pack) Impl {
+	return fromPure(p, Function{Event: true})
+}
+
+func fromPure(p pure.Pack, at Function) Impl {
 	fns := make([]Function, len(p.Names))
 	for i, n := range p.Names {
-		fns[i] = Function{Name: n, Value: true}
+		at.Name = n
+		fns[i] = at
 	}
 	return Impl{
 		Functions: fns,
