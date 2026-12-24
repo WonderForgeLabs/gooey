@@ -36,7 +36,11 @@ fn pass(name: &str, matching: &str) {
     );
     let Some(wasm) = wasm else { return };
     let opts = Options {
-        args: vec![format!("{name}.test"), "-test.v".into(), format!("-test.run={matching}")],
+        args: vec![
+            format!("{name}.test"),
+            "-test.v".into(),
+            format!("-test.run={matching}"),
+        ],
         ..Options::default()
     };
     let code = run(&wasm, opts);

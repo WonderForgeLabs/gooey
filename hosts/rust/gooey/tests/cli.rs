@@ -309,9 +309,10 @@ fn a_resize_lays_the_page_out_again() {
     use std::os::fd::AsRawFd;
 
     let mut run = OnPty::spawn("tests/color.gooey", &[]);
-    // The page's border fills the window, so its last row is the window's.
-    let started = run.wait_for(0, b"\x1b[24;");
-    let below = run.shown(0, b"\x1b[30;");
+    // The page's border fills the window, so its last row is as wide as
+    // the window, and is its last row.
+    let last = |cols: usize| format!("╰{}╯", "─".repeat(cols - 2)).into_bytes();
+    let started = run.wait_for(0, &last(80));
     let mark = run.len();
     let size = libc::winsize {
         ws_row: 30,
@@ -321,13 +322,15 @@ fn a_resize_lays_the_page_out_again() {
     };
     // SAFETY: slave is an open terminal and size a valid winsize.
     let set = unsafe { libc::ioctl(run.slave.as_raw_fd(), libc::TIOCSWINSZ, &raw const size) };
-    let grown = run.wait_for(mark, b"\x1b[30;");
+    let grown = run.wait_for(mark, &last(100));
+    let screen = run.screen.lock().unwrap()[mark..].to_vec();
+    let rows = 1 + screen.windows(2).filter(|w| w == b"\r\n").count();
     let _ = run.child.kill();
     let _ = run.child.wait();
     assert!(started, "the document never drew:\n{:?}", run.dump());
-    assert!(!below, "row 30 was drawn in a 24-row terminal");
     assert_eq!(set, 0, "TIOCSWINSZ: {}", std::io::Error::last_os_error());
-    assert!(grown, "row 30 was never drawn:\n{:?}", run.dump());
+    assert!(grown, "100 columns were never drawn:\n{:?}", run.dump());
+    assert_eq!(rows, 30, "rows drawn after the resize:\n{:?}", run.dump());
 }
 
 /// A scratch directory for one test, removed when it drops.
