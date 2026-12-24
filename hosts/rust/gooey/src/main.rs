@@ -10,12 +10,12 @@ mod launch;
 mod register;
 
 use std::io::{IsTerminal, Write};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use args::{Cmd, Engine, Render, USAGE, Usage};
 use gooey_host::escape;
-use gooey_host::packs::PackTrace;
+use gooey_host::packs::{CompiledPacks, PackTrace};
 use gooey_host::remote;
 use gooey_host::terminal::{self, RawTerminal};
 use gooey_host::{Grant, MemoryOutputPipe, PackPolicy, PlayerOptions, run_precompiled_player};
@@ -502,9 +502,24 @@ fn pack_policy(offline: bool, get: impl Fn(&str) -> Option<String>) -> PackPolic
         remote: true,
         offline: offline || env_offline,
         insecure_registries: remote::insecure_from_env(get("GOOEY_INSECURE_REGISTRIES").as_deref()),
-        compiled_dir: remote::default_compiled_dir(),
         ..PackPolicy::default()
     }
+}
+
+/// The packs' compiled code in `dir`. Without it every run compiles its
+/// packs again, which is slow and not wrong, so a directory that cannot be
+/// used is a note on stderr.
+fn compiled_packs(dir: Option<PathBuf>) -> Option<CompiledPacks> {
+    let dir = dir?;
+    CompiledPacks::open(&dir)
+        .inspect_err(|e| {
+            eprintln!(
+                "gooey: packs are compiled again in each run: {} cannot keep them: {}",
+                escape::path(&dir),
+                escape::controls(format!("{e:#}"))
+            );
+        })
+        .ok()
 }
 
 /// `policy` for `file`. `--allow` was written for the document on the
@@ -525,6 +540,7 @@ fn policy_for(policy: &PackPolicy, granted_to: Option<&Path>, file: &Path) -> Pa
 fn page_policy(offline: bool, grants: Vec<Grant>) -> Result<PackPolicy, Usage> {
     let policy = PackPolicy {
         grants,
+        compiled: compiled_packs(remote::default_compiled_dir()),
         ..pack_policy(offline, |k| std::env::var(k).ok())
     };
     match std::env::var_os(TRACE_PACKS) {
