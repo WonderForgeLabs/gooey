@@ -441,20 +441,15 @@ func TestAnAbsentBufferIsAnsweredThreeDifferentWays(t *testing.T) {
 }
 
 // TestAnOutOfRangeRowOfALiveBufferIsPaddedNotEmpty is the other half of
-// the disagreement above, split out because it is not about an absent
-// buffer and was failing under a name that says it is.
+// the disagreement above, on its own because it is not about an absent
+// buffer, and the test's name is the first line that CI prints.
 //
 // A nil buffer is empty and an out-of-range row of a REAL one is padded;
 // those are different answers to "there is nothing here", so both are
-// chosen rather than one being read off the delegation. This PR split
-// TestANonPositiveWidthIsTheEmptyStringNotBlanks out of the padding test
-// for exactly this reason and wrote the reason down — most of the ways
-// it can go red are about NOT padding, and the first line CI prints is
-// the test's name. These two arms were left behind by that split.
+// chosen rather than one being read off the delegation.
 //
 // The RowText arm is the one that carries weight: it is the pin for the
-// padding contract that makes components' absence assertions honest, and
-// under the old name a failure sent the reader to nil handling.
+// padding contract that makes components' absence assertions honest.
 func TestAnOutOfRangeRowOfALiveBufferIsPaddedNotEmpty(t *testing.T) {
 	b := NewBuffer(4, 1)
 	b.SetString(0, 0, "ab", Style{})

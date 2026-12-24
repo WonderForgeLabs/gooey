@@ -379,7 +379,7 @@ func (t *TextBox) Render(f *gooey.Frame) {
 	//
 	// The second is the one that matters: avail == 1 is reachable at an
 	// ordinary field width through a two-column prompt, not only at a
-	// one-column field. The per-rune loop this PR replaced wrote a
+	// one-column field. A per-rune loop wrote a
 	// reversed cell here — mangled, but visible — so the narrow
 	// condition made it a regression, and it falsifies
 	// docs/markup-reference.md's "scrolls horizontally to keep the caret
@@ -1309,10 +1309,9 @@ func (t *TextBox) HandleKey(ev input.KeyEvent) bool {
 //	typing 'Z' at caret 1   -> "eŹx"    (the accent moved onto the typed rune)
 //	backspace at caret 1    -> "́x"      (an orphan mark leads the value)
 //
-// This PR made it worse before it made it better: widening the caret
-// arm from caret == i to caret >= i && caret < i+n removed the one cue
-// there was, so a reachable destructive position became identical to a
-// safe one. A ZWJ family is the loud version — four of five presses do
+// Render's caret arm covers the whole cluster (caret >= i && caret < i+n),
+// so nothing on screen would tell such a position from a safe one. A ZWJ
+// family is the loud version — four of five presses do
 // nothing visible.
 //
 // THE COST, STATED: a stray combining mark can no longer be deleted by
@@ -1775,7 +1774,7 @@ func (t *TextBox) indexAt(x int) int {
 	// this replaces — a full `string(runes)` copy plus two []int with an
 	// entry per cluster, per call: 202µs at 1,000 runes, 1.95ms at
 	// 10,000, 27.3ms at 100,000, 51.6ms at 200,000. That is the same
-	// O(len) shape this branch already took OUT of scrollFor, relocated
+	// O(len) shape that scrollFor does not have, relocated
 	// to the input path.
 	//
 	// Render establishes that the answer only ever needs the clusters
