@@ -18,43 +18,45 @@
   <x:Property Name="Live"    Type="string" Default="turn on watch"/>
   <x:Property Name="Watch"   Type="bool"/>
 
-  <VStack Margin="2,1" Gap="1">
-    <MenuBar Style="title">
-      <Menu Title="_Open">
-        <MenuItem Text="_Read me" Command="{{fs:Read `data/readme.txt` | into .Content}}"/>
-        <MenuItem Text="_Haiku" Command="{{fs:Read `data/haiku.txt` | into .Content}}"/>
-        <MenuItem Separator="true"/>
-        <MenuItem Text="This page's _source" Gesture="ctrl+u" Command="{{fs:Read `files.gooey` | into .Content}}"/>
-      </Menu>
-      <Menu Title="_Find">
-        <MenuItem Text="All _pages" Command="{{fs:Glob `*.gooey` | into .Found}}"/>
-        <MenuItem Text="All _text files" Command="{{fs:Glob `data/*.txt` | into .Found}}"/>
-      </Menu>
-    </MenuBar>
+  <VStack>
+    <VStack Margin="2,1" Gap="1">
+      <MenuBar Style="title">
+        <Menu Title="_Open">
+          <MenuItem Text="_Read me" Command="{{fs:Read `data/readme.txt` | into .Content}}"/>
+          <MenuItem Text="_Haiku" Command="{{fs:Read `data/haiku.txt` | into .Content}}"/>
+          <MenuItem Separator="true"/>
+          <MenuItem Text="This page's _source" Gesture="ctrl+u" Command="{{fs:Read `files.gooey` | into .Content}}"/>
+        </Menu>
+        <Menu Title="_Find">
+          <MenuItem Text="All _pages" Command="{{fs:Glob `*.gooey` | into .Found}}"/>
+          <MenuItem Text="All _text files" Command="{{fs:Glob `data/*.txt` | into .Found}}"/>
+        </Menu>
+      </MenuBar>
 
-    <HStack Gap="2">
-      <TextBox Prompt="path " Text="{{.Path}}" Width="40"/>
-      <Button Content="open" Click="{{fs:Read .Path | into .Content}}"/>
-      <Button Content="details" Click="{{fs:Stat .Path | into .Info}}"/>
-    </HStack>
-    <Border Title="what it says" Style="panel" Height="14">
-      <Text Margin="1,0">{{.Content}}</Text>
-    </Border>
-    <Text Style="dim">{{.Info}}</Text>
+      <HStack Gap="2">
+        <TextBox Prompt="path " Text="{{.Path}}" Width="40"/>
+        <Button Content="open" Click="{{fs:Read .Path | into .Content}}"/>
+        <Button Content="details" Click="{{fs:Stat .Path | into .Info}}"/>
+      </HStack>
+      <Border Title="what it says" Style="panel" Height="14">
+        <Text Margin="1,0">{{.Content}}</Text>
+      </Border>
+      <Text Style="dim">{{.Info}}</Text>
 
-    <HStack Gap="2">
-      <TextBox Prompt="find " Text="{{.Pattern}}" Width="40"/>
-      <Button Content="find" Click="{{fs:Glob .Pattern | into .Found}}"/>
-    </HStack>
-    <Text>{{.Found}}</Text>
+      <HStack Gap="2">
+        <TextBox Prompt="find " Text="{{.Pattern}}" Width="40"/>
+        <Button Content="find" Click="{{fs:Glob .Pattern | into .Found}}"/>
+      </HStack>
+      <Text>{{.Found}}</Text>
 
-    <HStack Gap="2">
-      <Toggle Checked="{{.Watch}}" Label="watch data/live.txt"/>
-      <Spinner Frames="dot" Enabled="{{.Watch}}"/>
-      <Text Style="title">{{.Live}}</Text>
-    </HStack>
-    <Text Style="dim">alt+o, alt+f: menus · tab: move · ctrl+c quits</Text>
-    <Timer Interval="1s" Tick="{{fs:Read `data/live.txt` | into .Live}}" Enabled="{{.Watch}}"/>
-    <KeyBinding Gesture="ctrl+u" Command="{{fs:Read `files.gooey` | into .Content}}"/>
+      <HStack Gap="2">
+        <Toggle Checked="{{.Watch}}" Label="watch data/live.txt"/>
+        <Spinner Frames="dot" Enabled="{{.Watch}}"/>
+        <Text Style="title">{{.Live}}</Text>
+      </HStack>
+      <Text Style="dim">alt+o, alt+f: menus · tab: move · ctrl+c quits</Text>
+      <Timer Interval="1s" Tick="{{fs:Read `data/live.txt` | into .Live}}" Enabled="{{.Watch}}"/>
+      <KeyBinding Gesture="ctrl+u" Command="{{fs:Read `files.gooey` | into .Content}}"/>
+    </VStack>
   </VStack>
 </Gooey>

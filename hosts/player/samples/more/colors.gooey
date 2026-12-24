@@ -1,5 +1,5 @@
 <!-- Three colour pickers driving one page. Each block's Background is bound to
-     the same property its picker writes, so only that block repaints. -->
+     the same property its picker writes. -->
 <Gooey xmlns="wonderforge.io/gooey/2026"
        xmlns:x="wonderforge.io/gooey/x">
   <Gooey.Resources>
@@ -15,35 +15,37 @@
   <x:Property Name="Caption"  Type="string" Default="Dusk at the pier"/>
   <x:Property Name="Show"  Type="bool" Default="true"/>
 
-  <VStack Margin="2,0" Gap="1">
-    <Text Style="title">Paint a poster</Text>
-    <HStack Gap="3">
-      <VStack>
-        <TextBox Prompt="title " Text="{{.Caption}}" Width="40"/>
-        <Border Title="sky {{.Sky}}" Style="panel"><ColorPicker Value="{{.Sky}}"/></Border>
-        <Border Title="sun {{.Sun}}" Style="panel"><ColorPicker Value="{{.Sun}}"/></Border>
-        <Border Title="sea {{.Sea}}" Style="panel"><ColorPicker Value="{{.Sea}}"/></Border>
-      </VStack>
-      <VStack>
-        <VStack Background="{{.Sky}}" Width="44" Height="12">
-          <Text> </Text>
-          <Text Style="paper" HAlign="Center">{{.Caption}}</Text>
-          <Text> </Text>
-          <Text> </Text>
-          <VStack Background="{{.Sun}}" Width="10" Height="1" HAlign="Center"/>
-          <VStack Background="{{.Sun}}" Width="16" Height="1" HAlign="Center"/>
-          <VStack Background="{{.Sun}}" Width="20" Height="3" HAlign="Center"/>
+  <VStack>
+    <VStack Margin="2,0" Gap="1">
+      <Text Style="title">Paint a poster</Text>
+      <HStack Gap="3">
+        <VStack>
+          <TextBox Prompt="title " Text="{{.Caption}}" Width="40"/>
+          <Border Title="sky {{.Sky}}" Style="panel"><ColorPicker Value="{{.Sky}}"/></Border>
+          <Border Title="sun {{.Sun}}" Style="panel"><ColorPicker Value="{{.Sun}}"/></Border>
+          <Border Title="sea {{.Sea}}" Style="panel"><ColorPicker Value="{{.Sea}}"/></Border>
         </VStack>
-        <VStack Background="{{.Sea}}" Width="44" Height="6">
+        <VStack>
+          <VStack Background="{{.Sky}}" Width="44" Height="12">
+            <Text> </Text>
+            <Text Style="paper" HAlign="Center">{{.Caption}}</Text>
+            <Text> </Text>
+            <Text> </Text>
+            <VStack Background="{{.Sun}}" Width="10" Height="1" HAlign="Center"/>
+            <VStack Background="{{.Sun}}" Width="16" Height="1" HAlign="Center"/>
+            <VStack Background="{{.Sun}}" Width="20" Height="3" HAlign="Center"/>
+          </VStack>
+          <VStack Background="{{.Sea}}" Width="44" Height="6">
+            <Text> </Text>
+            <Text Style="paper">    ~    ~      ~   ~~      ~</Text>
+            <Text Style="paper">  ~     ~~   ~        ~   ~     ~</Text>
+          </VStack>
           <Text> </Text>
-          <Text Style="paper">    ~    ~      ~   ~~      ~</Text>
-          <Text Style="paper">  ~     ~~   ~        ~   ~     ~</Text>
+          <Toggle Checked="{{.Show}}" Label="show the colour codes"/>
+          <Text Style="dim" Visibility="{{.Show}}">{{.Sky}}  {{.Sun}}  {{.Sea}}</Text>
         </VStack>
-        <Text> </Text>
-        <Toggle Checked="{{.Show}}" Label="show the colour codes"/>
-        <Text Style="dim" Visibility="{{.Show}}">{{.Sky}}  {{.Sun}}  {{.Sea}}</Text>
-      </VStack>
-    </HStack>
-    <Text Style="dim">tab: next picker · ↑/↓: channel · ←/→: change · ctrl+c quits</Text>
+      </HStack>
+      <Text Style="dim">tab: next picker · ↑/↓: channel · ←/→: change · ctrl+c quits</Text>
+    </VStack>
   </VStack>
 </Gooey>

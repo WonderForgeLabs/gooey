@@ -22,63 +22,65 @@
   <x:Property Name="News"     Type="bool"/>
   <x:Property Name="Terms"    Type="bool"/>
 
-  <VStack Margin="2,1" Gap="1">
-    <Text Style="title">Sign up for the workshop</Text>
+  <VStack>
+    <VStack Margin="2,1" Gap="1">
+      <Text Style="title">Sign up for the workshop</Text>
 
-    <HStack Gap="3">
-      <Border Title="your details" Style="panel" Width="56">
-        <VStack Margin="1,0">
-          <TextBox Prompt="name     " Text="{{.Who}}">
-            <TextBox.Behaviors><Validate Required="true" MinLen="3" MaxLen="24"/></TextBox.Behaviors>
-          </TextBox>
-          <Text Style="err">{{.WhoErr}}</Text>
-          <TextBox Prompt="email    " Text="{{.Email}}">
-            <TextBox.Behaviors><Validate Required="true" EmailAddress="true" Message="that needs to be an email address"/></TextBox.Behaviors>
-          </TextBox>
-          <Text Style="err">{{.EmailErr}}</Text>
-          <TextBox Prompt="phone    " Text="{{.Phone}}">
-            <TextBox.Behaviors><Validate Phone="true"/></TextBox.Behaviors>
-          </TextBox>
-          <Text Style="err">{{.PhoneErr}}</Text>
-          <TextBox Prompt="website  " Text="{{.Site}}">
-            <TextBox.Behaviors><Validate Url="true"/></TextBox.Behaviors>
-          </TextBox>
-          <Text Style="err">{{.SiteErr}}</Text>
-          <TextBox Prompt="seats    " Text="{{.Seats}}">
-            <TextBox.Behaviors><Validate Required="true" Integer="true" MinValue="1" MaxValue="12"/></TextBox.Behaviors>
-          </TextBox>
-          <Text Style="err">{{.SeatsErr}}</Text>
-          <TextBox Prompt="nickname " Text="{{.Code}}">
-            <TextBox.Behaviors><Validate Required="true" Pattern="^[a-z][a-z0-9-]{2,11}$" Message="3 to 12 of a-z, 0-9 and -"/></TextBox.Behaviors>
-          </TextBox>
-          <Text Style="err">{{.CodeErr}}</Text>
-          <TextBox Prompt="again    " Text="{{.Again}}">
-            <TextBox.Behaviors><Validate Required="true" Compare=".Code" Message="the two nicknames differ"/></TextBox.Behaviors>
-          </TextBox>
-          <Text Style="err">{{.AgainErr}}</Text>
-        </VStack>
-      </Border>
-
-      <VStack Gap="1" Width="44">
-        <Border Title="plan" Style="panel">
-          <VStack Margin="1,0" Gap="1">
-            <Segmented Options="Solo | Team | Studio" Selected="{{.Plan}}"/>
-            <Toggle Checked="{{.News}}" Label="send me the newsletter"/>
-            <Checkbox Checked="{{.Terms}}" Label="I read the house rules"/>
-          </VStack>
-        </Border>
-        <Border Title="your badge" Style="panel">
+      <HStack Gap="3">
+        <Border Title="your details" Style="panel" Width="56">
           <VStack Margin="1,0">
-            <Text Style="title">{{str:Upper .Who}}</Text>
-            <Text>@{{str:Default .Code `nickname`}}</Text>
-            <Text Style="dim">{{str:Default .Email `no email yet`}}</Text>
-            <Text Style="dim">{{str:Default .Site `no website`}}</Text>
+            <TextBox Prompt="name     " Text="{{.Who}}">
+              <TextBox.Behaviors><Validate Required="true" MinLen="3" MaxLen="24"/></TextBox.Behaviors>
+            </TextBox>
+            <Text Style="err">{{.WhoErr}}</Text>
+            <TextBox Prompt="email    " Text="{{.Email}}">
+              <TextBox.Behaviors><Validate Required="true" EmailAddress="true" Message="that needs to be an email address"/></TextBox.Behaviors>
+            </TextBox>
+            <Text Style="err">{{.EmailErr}}</Text>
+            <TextBox Prompt="phone    " Text="{{.Phone}}">
+              <TextBox.Behaviors><Validate Phone="true"/></TextBox.Behaviors>
+            </TextBox>
+            <Text Style="err">{{.PhoneErr}}</Text>
+            <TextBox Prompt="website  " Text="{{.Site}}">
+              <TextBox.Behaviors><Validate Url="true"/></TextBox.Behaviors>
+            </TextBox>
+            <Text Style="err">{{.SiteErr}}</Text>
+            <TextBox Prompt="seats    " Text="{{.Seats}}">
+              <TextBox.Behaviors><Validate Required="true" Integer="true" MinValue="1" MaxValue="12"/></TextBox.Behaviors>
+            </TextBox>
+            <Text Style="err">{{.SeatsErr}}</Text>
+            <TextBox Prompt="nickname " Text="{{.Code}}">
+              <TextBox.Behaviors><Validate Required="true" Pattern="^[a-z][a-z0-9-]{2,11}$" Message="3 to 12 of a-z, 0-9 and -"/></TextBox.Behaviors>
+            </TextBox>
+            <Text Style="err">{{.CodeErr}}</Text>
+            <TextBox Prompt="again    " Text="{{.Again}}">
+              <TextBox.Behaviors><Validate Required="true" Compare=".Code" Message="the two nicknames differ"/></TextBox.Behaviors>
+            </TextBox>
+            <Text Style="err">{{.AgainErr}}</Text>
           </VStack>
         </Border>
-        <Text Style="ok" Visibility="{{and .Terms (eq .WhoErr ``) (eq .EmailErr ``) (eq .PhoneErr ``) (eq .SiteErr ``) (eq .SeatsErr ``) (eq .CodeErr ``) (eq .AgainErr ``)}}">✓ Everything checks out, {{.Seats}} seats.</Text>
-        <Text Style="dim" Visibility="{{or (not .Terms) (ne .WhoErr ``) (ne .EmailErr ``) (ne .PhoneErr ``) (ne .SiteErr ``) (ne .SeatsErr ``) (ne .CodeErr ``) (ne .AgainErr ``)}}">Not ready yet. Fix red, tick the rules.</Text>
-      </VStack>
-    </HStack>
-    <Text Style="dim">tab: next field · nothing is sent anywhere · ctrl+c quits</Text>
+
+        <VStack Gap="1" Width="44">
+          <Border Title="plan" Style="panel">
+            <VStack Margin="1,0" Gap="1">
+              <Segmented Options="Solo | Team | Studio" Selected="{{.Plan}}"/>
+              <Toggle Checked="{{.News}}" Label="send me the newsletter"/>
+              <Checkbox Checked="{{.Terms}}" Label="I read the house rules"/>
+            </VStack>
+          </Border>
+          <Border Title="your badge" Style="panel">
+            <VStack Margin="1,0">
+              <Text Style="title">{{str:Upper .Who}}</Text>
+              <Text>@{{str:Default .Code `nickname`}}</Text>
+              <Text Style="dim">{{str:Default .Email `no email yet`}}</Text>
+              <Text Style="dim">{{str:Default .Site `no website`}}</Text>
+            </VStack>
+          </Border>
+          <Text Style="ok" Visibility="{{and .Terms (eq .WhoErr ``) (eq .EmailErr ``) (eq .PhoneErr ``) (eq .SiteErr ``) (eq .SeatsErr ``) (eq .CodeErr ``) (eq .AgainErr ``)}}">✓ Everything checks out, {{.Seats}} seats.</Text>
+          <Text Style="dim" Visibility="{{or (not .Terms) (ne .WhoErr ``) (ne .EmailErr ``) (ne .PhoneErr ``) (ne .SiteErr ``) (ne .SeatsErr ``) (ne .CodeErr ``) (ne .AgainErr ``)}}">Not ready yet. Fix red, tick the rules.</Text>
+        </VStack>
+      </HStack>
+      <Text Style="dim">tab: next field · nothing is sent anywhere · ctrl+c quits</Text>
+    </VStack>
   </VStack>
 </Gooey>

@@ -1,32 +1,32 @@
- Open  Find
 
-path data/readme.txt                      [ open ]  [ details ]
+   Open  Find
 
-╭─ what it says ─────────────────────────────────────────────────────────────────────────────────────────────╮
-│ pick a file above, or type a path and press open                                                           │
-│                                                                                                            │
-│                                                                                                            │
-│                                                                                                            │
-│                                                                                                            │
-│                                                                                                            │
-│                                                                                                            │
-│                                                                                                            │
-│                                                                                                            │
-│                                                                                                            │
-│                                                                                                            │
-│                                                                                                            │
-╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  path data/readme.txt                      [ open ]  [ details ]
+
+  ╭─ what it says ─────────────────────────────────────────────────────────────────────────────────────────╮
+  │ pick a file above, or type a path and press open                                                       │
+  │                                                                                                        │
+  │                                                                                                        │
+  │                                                                                                        │
+  │                                                                                                        │
+  │                                                                                                        │
+  │                                                                                                        │
+  │                                                                                                        │
+  │                                                                                                        │
+  │                                                                                                        │
+  │                                                                                                        │
+  │                                                                                                        │
+  ╰────────────────────────────────────────────────────────────────────────────────────────────────────────╯
 
 
 
-find *.gooey                              [ find ]
+  find *.gooey                              [ find ]
 
-press find
+  press find
 
-(●··) watch data/live.txt  ·  turn on watch
+  (●··) watch data/live.txt  ·  turn on watch
 
-alt+o, alt+f: menus · tab: move · ctrl+c quits
-
+  alt+o, alt+f: menus · tab: move · ctrl+c quits
 
 
 

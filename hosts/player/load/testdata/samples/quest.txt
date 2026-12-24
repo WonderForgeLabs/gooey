@@ -1,17 +1,17 @@
-The Clockmaker's Garden
 
-your name Robin              [ ] pack a lamp   [ ] pack a dried fish
+  The Clockmaker's Garden
 
-╭─ the gate ─────────────────────────────────────────────────────────────────────────────────────────────────╮
-│ Robin stands at an iron gate. Behind it, something ticks.                                                  │
-│                                                                                                            │
-│  wait │ push the gate │ climb the wall                                                                     │
-╰────────────────────────────────────────────────────────────────────────────────────────────────────────────╯
+  your name Robin              [ ] pack a lamp   [ ] pack a dried fish
 
-The ticking does not wait with you.
+  ╭─ the gate ───────────────────────────────────────────────────────────────────────────────╮
+  │ Robin stands at an iron gate. Behind it, something ticks.                                │
+  │                                                                                          │
+  │  wait │ push the gate │ climb the wall                                                   │
+  ╰──────────────────────────────────────────────────────────────────────────────────────────╯
 
-tab: move · ←/→: choose · space: pack · four endings are bad, two are good · ctrl+c quits
+  The ticking does not wait with you.
 
+  tab: move · ←/→: choose · space: pack · four endings are bad, two are good · ctrl+c quits
 
 
 
