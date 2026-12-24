@@ -1,7 +1,11 @@
-// parity.mjs EXE PAGES CONIO EVIDENCE [--old]: opens every page in a console
+// parity.mjs EXE PAGES CONIO EVIDENCE [--old|--desktop]: opens every page in a console
 // and in the Web window, does the same things to both, and compares what they
 // show after each step: every cell of every row, the color behind every blank,
 // and what each step names must show and must not. Then ctrl+c must end both.
+//
+// Both are drawn as cells whatever the page says. With --desktop the window
+// has the desktop look: its cells must be the console's all the same, and every
+// word in them must be on the page, in a control or a line of text.
 //
 // --old is for a gooey whose window draws the element tree: it compares the
 // words the two show, not the cells.
@@ -11,7 +15,8 @@ import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
 const [exe, pages, conio, evidence, flag] = process.argv.slice(2);
-const old = flag === "--old";
+const old = flag === "--old", desktop = flag === "--desktop";
+const INSET = desktop ? 8 : 0; // free pixels on each side of that look
 const COLS = 124, ROWS = 42;
 mkdirSync(evidence, { recursive: true });
 const log = join(evidence, "log.txt");
@@ -159,7 +164,7 @@ class Web {
   port = 9333;
   constructor(page) {
     this.err = "";
-    this.child = spawn(exe, ["--engine", "web", page], {
+    this.child = spawn(exe, ["--engine", "web", ...(old ? [] : ["--render", desktop ? "desktop" : "cells"]), page], {
       stdio: ["ignore", "ignore", "pipe"] });
     this.child.stderr.on("data", (d) => { this.err += d; });
     this.ended = new Promise((r) => this.child.on("exit", (code) => { this.code = code; r(code); }));
@@ -205,7 +210,7 @@ class Web {
   async fit(cols, rows) {
     if (old) return;
     const [cw, ch] = await this.cell();
-    await this.cdp("Emulation.setDeviceMetricsOverride", { width: Math.ceil(cols * cw + 1), height: rows * ch + 1, deviceScaleFactor: 1, mobile: false });
+    await this.cdp("Emulation.setDeviceMetricsOverride", { width: Math.ceil(cols * cw + 1) + 2 * INSET, height: rows * ch + 1, deviceScaleFactor: 1, mobile: false });
   }
   cell() { return this.eval(`(() => { const s = document.querySelector("#screen"), r = document.querySelectorAll(".row"); return s && r.length ? [s.dataset.cw, s.dataset.ch].map(Number) : [0, 0]; })()`); }
   async read() {
@@ -236,7 +241,17 @@ class Web {
         const n = e.nextElementSibling, end = e.getBoundingClientRect().right;
         if (end % 1 || n && Math.abs(n.getBoundingClientRect().left - end) > 0 && Math.abs(n.getBoundingClientRect().left - end) < cw / 2) gaps++;
       }
-      return { cols, rows: lines.length, cw, ch, lines, pictures, unseen, gaps };
+      // What can be read of the desktop look: its own text, and the cells it leaves.
+      const desk = [...document.querySelectorAll("#desk > *")];
+      const seen = [...document.querySelectorAll(".row > *")].filter((e) => e.style.color !== "transparent").concat(desk).map((e) => e.textContent.replace(/\\s/g, "")).join("\\n");
+      const drawn = {};
+      for (const e of desk) { const c = e.className.split(" ")[0]; drawn[c] = (drawn[c] ?? 0) + 1; }
+      // Text over the edge of its control, or of the window.
+      const cut = [...document.querySelectorAll("#desk .fit")].filter((e) => {
+        const r = e.getBoundingClientRect(), p = e.parentElement.getBoundingClientRect(), text = e.parentElement.classList.contains("t");
+        return r.right > innerWidth + 1 || r.left < 0 || !text && (r.right > p.right + 1 || r.left < p.left - 1);
+      }).map((e) => e.textContent);
+      return { cols, rows: lines.length, cw, ch, lines, pictures, unseen, gaps, seen, drawn, cut };
     })()`);
   }
   async key(name, code, mods = 0, text) {
@@ -268,7 +283,7 @@ class Web {
       return true;
     }
     const [cw, ch] = await this.cell();
-    await this.mouse((x + 0.5) * cw, (y + 0.5) * ch);
+    await this.mouse((x + 0.5) * cw + INSET, (y + 0.5) * ch);
     return true;
   }
   async shot(file) {
@@ -331,6 +346,11 @@ async function settle(con, web, step) {
     }
     if (step.pictures !== undefined && !old && w.pictures.filter((p) => p.ok).length !== step.pictures) wants.push(`      the window shows ${w.pictures.filter((p) => p.ok).length} pictures, not ${step.pictures}`);
     if (w.unseen?.length) wants.push(`      text in the color behind it: ${w.unseen.slice(0, 5).map((t) => JSON.stringify(t)).join(" ")}`);
+    if (desktop && w.seen !== undefined) {
+      const lost = [...new Set(w.lines.join("\n").match(/[\p{L}\p{N}]{2,}/gu) ?? [])].filter((t) => !w.seen.includes(t));
+      if (lost.length) wants.push(`      not on the page: ${lost.join(" ")}`);
+      if (w.cut.length) wants.push(`      over the edge: ${w.cut.map((t) => JSON.stringify(t)).join(" ")}`);
+    }
     if (w.gaps) wants.push(`      ${w.gaps} spans leave a gap beside them`);
     if (w.pictures.some((p) => p.cross)) wants.push("      a picture is the red cross of a call that failed");
     if (!diff.length && !wants.length || Date.now() > end) return { c, w, diff, wants };
@@ -392,10 +412,11 @@ async function page(name, plan) {
       check(`${name}: ${what}: the window shows what the console shows`, ok, [...r.wants, ...r.diff.slice(0, 6)].join("\n"));
       if (n === 0 || n === plan.length - 1 || !ok || name === "quest" || name === "files" || name.startsWith("stocks")) {
         const pic = `${name}-${n}`;
-        con.shot(join(evidence, `${pic}-console.png`));
-        await web.shot(join(evidence, `${pic}-web.png`));
+        if (!desktop) con.shot(join(evidence, `${pic}-console.png`));
+        await web.shot(join(evidence, `${pic}-${desktop ? "desktop" : "web"}.png`));
         if (name === "web") say(flat(r.c).split("\n").filter((l) => /ERROR|bitcoin/.test(l)).map((l) => "  " + l).join("\n"));
-        if (!old && (n === 0 || n === plan.length - 1)) {
+        if (desktop) say(`      drawn: ${Object.entries(r.w.drawn).map(([k, v]) => `${v} ${k}`).join(", ")}`);
+        if (!old && !desktop && (n === 0 || n === plan.length - 1)) {
           const k = colors(pic, r.c, r.w);
           check(`${name}: ${what}: the ground is the same color in all ${k.seen} blank cells`, k.seen > 200 && k.off.length === 0, `      ${k.off.length} differ: ${k.off.slice(0, 6).join("; ")}`);
         }
@@ -441,6 +462,6 @@ for (const [name, plan] of Object.entries(PLANS)) if (!names.length || names.inc
   await page(name, plan);
   if (!opened) { say("no window can be read: the rest is not run"); process.exit(1); }
 }
-if (!names.length || names.includes("signup")) await copies();
+if (!desktop && (!names.length || names.includes("signup"))) await copies();
 say(failed.length ? `${failed.length} of ${passed + failed.length} checks failed:\n  ${failed.join("\n  ")}` : `every check passed (${passed})`);
 process.exit(failed.length ? 1 : 0);

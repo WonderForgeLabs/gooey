@@ -10,7 +10,7 @@
      window as images, and any other terminal as half blocks. The page needs
      110 columns by 30 rows, which a new Web window and a new Windows
      Terminal both have, and its chart grows with a larger one. -->
-<Gooey xmlns="wonderforge.io/gooey/2026"
+<Gooey xmlns="wonderforge.io/gooey/2026" Render="desktop"
        xmlns:x="wonderforge.io/gooey/x"
        xmlns:net="gooey.dev/handlers/net"
        xmlns:stocks="gooey.dev/packs/stocks">
