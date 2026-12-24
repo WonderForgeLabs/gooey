@@ -66,7 +66,7 @@ func TestTheModuleSamplesRender(t *testing.T) {
 				name := strings.TrimPrefix(d.ID, "gooey.dev/packs/")
 				want := name + ".wasm" // beside the page, so it opens with no server
 				if filepath.Base(page) == "download.gooey" {
-					want = "gooey://127.0.0.1:5000/packs/" + name
+					want = "gooey://ghcr.io/wonderforgelabs/gooey-packs"
 				}
 				if d.Source != want {
 					t.Errorf("%s comes from %s, want %s", d.ID, d.Source, want)

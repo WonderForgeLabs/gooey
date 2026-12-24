@@ -359,15 +359,15 @@ fn the_sample_pages_render_through_wasm() {
     let cipher = digest_of(&std::fs::read(built.join("cipher.wasm")).unwrap());
     assert!(run.stderr.contains(&cipher), "stderr: {}", run.stderr);
 
-    // download's pack comes from a server on port 5000; the test's has a
-    // port of its own.
+    // download's pack comes from GitHub's registry; the test has a server
+    // of its own.
     let dates = std::fs::read(built.join("dates.wasm")).unwrap();
     let server = TestRegistry::start(vec![(
-        blob_path("packs/dates", &digest_of(&dates)),
+        blob_path("wonderforgelabs/gooey-packs", &digest_of(&dates)),
         Reply::ok(dates),
     )]);
     let page = std::fs::read_to_string(built.join("download.gooey")).unwrap();
-    let (from, to) = ("127.0.0.1:5000", format!("127.0.0.1:{}", server.port()));
+    let (from, to) = ("ghcr.io", format!("127.0.0.1:{}", server.port()));
     assert_eq!(page.matches(from).count(), 1, "download names one server");
     let (dir, cache) = (TempDir::new(), TempDir::new());
     dir.write("download.gooey", page.replace(from, &to).as_bytes());
