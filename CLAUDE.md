@@ -414,13 +414,14 @@ the Verify section gives about counts in prose.) Examples are **vetted, not test
 (`apps/wysiwyg` has a dozen) run only in the loop above. The root
 module's tests still do not run under `-race` in CI.
 
-`ci.yml`, `vendor-freshness.yml` and `vendor-autofix.yml` run on
-GitHub-hosted runners, which are free for a public repo. Concurrent jobs are
-capped per account, at a number that depends on the plan, which is why the
-packing still matters: a leg per module would let one push take the whole
-allowance. The Claude review, `@claude` and
-issue bots stay on the org's self-hosted pools, so those can queue while
-the tests are green. The secondary
+`ci.yml`, `vendor-freshness.yml`, `vendor-autofix.yml` and the Claude review
+(`claude-code-review.yml`) run on GitHub-hosted runners, which are free for a
+public repo. Concurrent jobs are capped per account, at a number that depends
+on the plan, which is why the packing still matters: a leg per module would
+let one push take the whole allowance, and the review waits in the same line.
+`@claude` (`claude.yml`), `issue-intake.yml` and `issue-reopen-audit.yml` stay
+on the org's self-hosted pools, so those can queue while the tests are green.
+The secondary
 guard is narrower than it reads, too: `TestCLAUDEMDNamesNoDeletedModule`
 checks only `namespace/name` references whose namespace is in
 `moduleNamespaces` — a literal list unioned with every namespace discovery
