@@ -629,14 +629,13 @@ What the walk gave up is the early exit on a hit — an earlier sibling
 can out-rank a later one, so every subtree whose bounds contain the
 point is visited. It still prunes on bounds at every node, and still
 allocates nothing **of its own** — but it allocates whatever
-`ChildComponents` does, and `ToastHost` and `AdornmentLayer` each build
-a fresh slice per call, so a live toast costs one allocation per
-**uncaptured** motion event
-([#513](https://github.com/WonderForgeLabs/gooey/issues/513)). That
-qualifier is the correction: while the pointer is captured the walk
-does not run for a move at all, so a drag past a live toast allocates
-nothing, and the sentence without it is false of exactly the path the
-capture skip was added for.
+`ChildComponents` does, on every **uncaptured** motion event, so a
+container keeps the slice it returns and drops it on a change.
+`ToastHost` and `AdornmentLayer` built a fresh one per call until
+[#513](https://github.com/WonderForgeLabs/gooey/issues/513); `Border` and
+other single-child containers still do
+([#725](https://github.com/WonderForgeLabs/gooey/issues/725)). While the
+pointer is captured the walk does not run for a move at all.
 `Popup` never depended on any of it: it holds pointer capture while
 open, which routes presses before the walk runs — that is Popup's
 mechanism, not the marker's.
