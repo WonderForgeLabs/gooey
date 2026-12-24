@@ -1,0 +1,106 @@
+package packs
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/markup"
+	"github.com/WonderForgeLabs/gooey/prop"
+)
+
+// provider is the markup provider of one loaded package
+// (docs/specs/2026-12-21-gooey-packs-wasm.md §6.2): each call site runs
+// the host's check at load, a value site becomes a computed over every
+// argument, and an event site a command that calls when the event fires.
+type provider struct {
+	h   Host
+	id  string
+	fns map[string]Position
+}
+
+// registerProviders registers id's value provider and its handler
+// provider, whatever positions its functions list (Ruling 10), so a site
+// in either position reaches the pack's own rules: a function listed
+// only for the other position gets the player's message, and an unlisted
+// one goes to the host's check.
+func registerProviders(h Host, id string, fns []Function) {
+	p := &provider{h: h, id: id, fns: make(map[string]Position, len(fns))}
+	for _, f := range fns {
+		p.fns[f.Name] = f.Positions
+	}
+	markup.RegisterValues(id, p)
+	markup.RegisterHandlers(id, p)
+	registered[id] = true
+}
+
+// NewValue is a value site. A function the pack does not list goes to
+// the host's check, so the pack's own unknown-function message is the
+// error.
+func (p *provider) NewValue(c *markup.Call) (*prop.Property[string], error) {
+	if pos, ok := p.fns[c.Fn]; ok && pos&ValuePosition == 0 {
+		return nil, fmt.Errorf(`{{%s:%s …}} is in a value position, but %s is an event function of package "%s": invoke it from an event attribute`,
+			c.Prefix, c.Fn, c.Fn, p.id)
+	}
+	if err := p.check(c); err != nil {
+		return nil, err
+	}
+	// Every argument is read before the call, inside the computed, so
+	// each one is a dependency whatever the pack does with it.
+	return prop.NewComputed(func() string { return p.call(c) }), nil
+}
+
+// NewCommand is an event site. The command runs on the UI goroutine, as
+// every event does, and delivers the result to the site's target.
+func (p *provider) NewCommand(c *markup.Call) (gooey.Command, error) {
+	if pos, ok := p.fns[c.Fn]; ok && pos&EventPosition == 0 {
+		return nil, fmt.Errorf(`%s is a value function of package "%s": write {{%s:%s …}} where a binding goes`,
+			c.Fn, p.id, c.Prefix, c.Fn)
+	}
+	if err := p.check(c); err != nil {
+		return nil, err
+	}
+	return gooey.Command(func() { c.Target.Deliver(p.call(c)) }), nil
+}
+
+// check runs the host's check with each argument's shape and returns
+// the spec's §4 load-time message for a failure.
+func (p *provider) check(c *markup.Call) error {
+	shapes := make([]Shape, len(c.Args))
+	for i, a := range c.Args {
+		if a.IsLiteral() {
+			shapes[i] = Shape{Literal: true, Text: a.String()}
+		} else {
+			shapes[i] = Shape{Text: a.Path}
+		}
+	}
+	err := p.h.Check(p.id, c.Fn, shapes)
+	if err == nil {
+		return nil
+	}
+	if f, ok := errors.AsType[*Failure](err); ok {
+		switch f.Kind {
+		case FailTrapped, FailOutOfFuel, FailOutOfMemory, FailTimedOut:
+			return errors.New(EscapeControls(fmt.Sprintf(`package "%s": %s`, p.id, f.Error())))
+		}
+	}
+	return errors.New(EscapeControls(err.Error()))
+}
+
+// call reads every argument as text, valid UTF-8, calls the host, and
+// returns the text result or the spec's §4 error text.
+func (p *provider) call(c *markup.Call) string {
+	args := make([]Value, len(c.Args))
+	for i, a := range c.Args {
+		args[i] = Value{Kind: KindText, Text: strings.ToValidUTF8(a.String(), "\uFFFD")}
+	}
+	v, err := p.h.Call(p.id, c.Fn, args)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("ERROR: %s:%s: %s", c.Prefix, c.Fn, err)
+	case v.Kind != KindText:
+		return fmt.Sprintf("ERROR: %s:%s: the pack returned %s; markup takes text", c.Prefix, c.Fn, v.Kind)
+	}
+	return v.Text
+}

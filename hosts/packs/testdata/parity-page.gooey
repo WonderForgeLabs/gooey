@@ -1,0 +1,25 @@
+<!-- The parity page (docs/specs/2026-12-21-gooey-packs-wasm.md §9). As
+     written it uses the native str and sets, and parity-page.txt is its
+     80x8 screen (load.TestTheParityPageRendersNatively). The Rust test
+     the_parity_page_renders_the_same_through_wasm points the two prefixes
+     at gooey.dev/packs/str and gooey.dev/packs/sets, puts their wasm
+     entries where the packages comment is, and wants the same screen. -->
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x"
+       xmlns:str="gooey.dev/handlers/str"
+       xmlns:sets="gooey.dev/handlers/sets">
+  <!-- packages -->
+  <x:Property Name="Who"   Type="string" Default="wörld"/>
+  <x:Property Name="Mode"  Type="bool"   Default="true"/>
+  <x:Property Name="Allow" Type="string" Default="Hover Nav"/>
+
+  <VStack>
+    <Text>upper: {{str:Upper .Who}}</Text>
+    <Text>pad: [{{str:Pad .Who `8`}}]</Text>
+    <Text>truncate: {{str:Truncate .Who `4`}}</Text>
+    <Text>default: {{str:Default .Who `nobody`}}</Text>
+    <Text>concat: {{sets:Concat .Allow `Text`}}</Text>
+    <Text>when: {{sets:When .Mode `Pointer` `Hover`}}</Text>
+    <Text>has: {{sets:Has .Allow `Nav`}}</Text>
+  </VStack>
+</Gooey>
