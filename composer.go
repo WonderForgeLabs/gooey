@@ -149,6 +149,9 @@ type Composer struct {
 	// rows exist.
 	structDirty bool
 
+	layingOut bool // Frame is before its re-sync, which takes structDirty
+	forcing   bool // force is running
+
 	startable []Startable          // discovered during the walk, started by Start
 	disp      *Dispatcher          // remembered by Start, so a re-sync can start new arrivals
 	stops     map[Startable]func() // one per started element, run by Close
@@ -782,11 +785,7 @@ func (c *Composer) build(w Component, prev map[Component]*paintNode, parent *pai
 		n.stamp = c.frameSeq
 		return c.painted
 	})
-	n.node.OnInvalidate(func() {
-		if c.invalid != nil {
-			c.invalid()
-		}
-	})
+	n.node.OnInvalidate(c.request)
 	c.nodes = append(c.nodes, n)
 	c.nodeOf[w] = n
 	c.armVisibility(n)
@@ -825,11 +824,7 @@ func (c *Composer) armVisibility(n *paintNode) {
 		}
 		return 0
 	})
-	n.visObs.OnInvalidate(func() {
-		if c.invalid != nil {
-			c.invalid()
-		}
-	})
+	n.visObs.OnInvalidate(c.request)
 	n.visObs.Get() // arm: record the dependency and sync the field
 }
 
@@ -890,11 +885,7 @@ func (c *Composer) armFrozen(n *paintNode) {
 		return
 	}
 	n.frozenObs = prop.NewComputed(func() Allow { return frozenAllow(n.w) })
-	n.frozenObs.OnInvalidate(func() {
-		if c.invalid != nil {
-			c.invalid()
-		}
-	})
+	n.frozenObs.OnInvalidate(c.request)
 	n.allow = n.frozenObs.Get() // arm: record the dependency and seed the sweep
 }
 
@@ -1019,11 +1010,7 @@ func (c *Composer) armPointer(n *paintNode) {
 		}
 		return 0
 	})
-	n.ptrObs.OnInvalidate(func() {
-		if c.invalid != nil {
-			c.invalid()
-		}
-	})
+	n.ptrObs.OnInvalidate(c.request)
 	n.ptrObs.Get() // arm: record the dependencies
 }
 
@@ -1036,9 +1023,25 @@ func (c *Composer) structureChanged() {
 		return
 	}
 	c.structDirty = true
-	if c.invalid != nil {
+	if !c.layingOut { // else this Frame re-syncs, right after layout
+		c.request()
+	}
+}
+
+// request asks the scheduler for a frame. A request made during Frame is
+// for ANOTHER one, so Frame's own forced repaints, which it draws itself,
+// must not make any: see force.
+func (c *Composer) request() {
+	if c.invalid != nil && !c.forcing {
 		c.invalid()
 	}
+}
+
+// force makes n repaint in the Frame that is running.
+func (c *Composer) force(n *paintNode) {
+	c.forcing = true
+	n.rev.Set(n.rev.Get() + 1)
+	c.forcing = false
 }
 
 // InvalidateStructure tells the composition that the tree's SHAPE changed
@@ -1101,6 +1104,7 @@ func (c *Composer) LayoutFault() *LayoutFault { return c.fault }
 // components painted.
 func (c *Composer) Frame() (*Frame, int) {
 	c.painted = 0
+	c.layingOut = true
 	// Bound visibility first: re-evaluate each dirty observer (syncing
 	// the Layout field and re-recording its subscription) so the layout
 	// pass and the sweeps below see the bound value. These Gets happen
@@ -1168,6 +1172,7 @@ func (c *Composer) Frame() (*Frame, int) {
 	// sweep (which then gives new nodes their first remembered bounds) and
 	// before painting (so a row realized this frame is painted this
 	// frame, not next).
+	c.layingOut = false
 	if c.structDirty {
 		c.structDirty = false
 		c.walkNodes()
@@ -1186,7 +1191,7 @@ func (c *Composer) Frame() (*Frame, int) {
 				// the content it covered used to show through.
 				fillRect(c.frame.Cells, n.bounds, c.clearStyle(n))
 				n.bounds = nb
-				n.rev.Set(n.rev.Get() + 1) // bounds moved → must repaint
+				c.force(n) // bounds moved → must repaint
 				c.restoreUnder(old)
 			}
 		}
@@ -1218,7 +1223,7 @@ func (c *Composer) Frame() (*Frame, int) {
 				n.places = clearToCap(n.places)
 				c.restoreUnder(old)
 			} else {
-				n.rev.Set(n.rev.Get() + 1)
+				c.force(n)
 			}
 		}
 	}
@@ -1266,7 +1271,7 @@ func (c *Composer) Frame() (*Frame, int) {
 					if !paintable(p.w) {
 						continue
 					}
-					n.rev.Set(n.rev.Get() + 1)
+					c.force(n)
 					break
 				}
 			}
@@ -1419,7 +1424,7 @@ func (c *Composer) restoreUnder(r Rect) {
 			continue
 		}
 		if intersects(r, n.bounds) {
-			n.rev.Set(n.rev.Get() + 1)
+			c.force(n)
 		}
 	}
 }
