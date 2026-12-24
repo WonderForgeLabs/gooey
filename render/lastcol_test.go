@@ -98,6 +98,7 @@ func TestEveryWriterHonoursTheClipNotJustTheBuffer(t *testing.T) {
 	row := func(b *Buffer) string {
 		out := []rune{}
 		for x := 0; x < w; x++ {
+			// rune read on purpose: it shows the continuation marker.
 			r := b.Cells[x].Rune
 			if r == Continuation {
 				r = '#'

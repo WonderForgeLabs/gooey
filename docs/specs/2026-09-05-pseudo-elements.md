@@ -461,6 +461,15 @@ more useful was a nil dereference inside a load. `noBuild` answers with
 the sentence the gate promises, phrased from the catalog — the reader,
 and the placement that follows from it.
 
+**The stand-down became a hold.** The gate first returned nothing for a
+misplaced element and trusted its `Build` to report the placement. Nothing
+obliges a host's `Build` to do that, so `<VStack><Built Label="a"
+Bogus="x"/></VStack>` loaded clean and dropped `Bogus` — #461 again, through
+the gate that was added to close it. `checkAttrs` now computes the attribute
+fault and wraps it in `deferredFault`. `build` reports the error of
+`buildComponent` if there is one, and the held fault if there is none. So
+where this page says that the check stands down, it now holds its fault.
+
 ## What is checked
 
 Every clause below was verified by reverting it alone and watching the named

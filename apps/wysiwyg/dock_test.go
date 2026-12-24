@@ -90,9 +90,8 @@ func pane(t *testing.T, ed *editor, id string) *dockPane {
 // Cell.Text() can express neither test — it answers "" for a
 // Continuation and a string for everything else, so the sentinel
 // comparison and the < 0x20 range check both disappear, and with them
-// the guard. Naming it as the walk the grep misses reads as pending
-// #516 work; it is the one site in this package whose .Rune is
-// LOAD-BEARING. Raised in review of #502.
+// the guard. It is the one site in this package whose .Rune is
+// LOAD-BEARING.
 //
 // THE ALTERNATION HAS TO BE A GROUP, which is why the pattern is an
 // ERE and not either shorter spelling. `Cells\.At\(` misses
@@ -177,6 +176,7 @@ func TestRowTextReturnsTheWholeSpan(t *testing.T) {
 	// one has to get the trailing blanks right by hand and says so
 	// nowhere. Raised in review of #502.
 	var runeRead strings.Builder
+	// rune read on purpose: the wrong answer to compare with.
 	for x := 0; x < 8; x++ {
 		runeRead.WriteRune(f.Cells.At(x, 0).Rune)
 	}
@@ -239,12 +239,12 @@ func TestHideIsNotCollapse(t *testing.T) {
 // that a hidden CONTAINER forces, and it is the reason hiding a pane is
 // two property writes rather than one.
 //
-// composer.go gives a hidden container the `covered` treatment: it fills
-// its own bounds and the z-ordered pass repaints its subtree ABOVE it. So
-// hiding the pane alone would erase the header and leave every child
-// painting on top — the pane would "vanish" with its contents still on
-// screen. The content is Collapsed as well, which takes it out of layout
-// and out of paint while leaving the component itself in the tree.
+// Hidden is one node's property: the sweep erases a hidden container's
+// old rect, but its Visible children still paint. So hiding the pane
+// alone would erase the header and leave every child painting where it
+// was — the pane would "vanish" with its contents still on screen. The
+// content is Collapsed as well, which takes it out of layout and out of
+// paint while leaving the component itself in the tree.
 func TestHidingAPaneBlanksItsContentAndKeepsItsSubtree(t *testing.T) {
 	ed, c := dockFixture(t)
 	props := pane(t, ed, "properties")
@@ -339,11 +339,12 @@ func statefulKids(root gooey.Component) []gooey.Component {
 // TestHidingAPaneCostsFarLessThanTheTree is the damage pin, and it is the
 // assertion the task asked for by name.
 //
-// The number is not a guess and it is not free: a HIDDEN CONTAINER is
-// marked `covered` by the Composer, which forces its subtree to repaint
-// ABOVE it in the same frame. Here the subtree is Collapsed, so there is
-// nothing to force — which is exactly why the count stays small, and
-// exactly what would change if the pair were split back into one write.
+// The number is not a guess and it is not free: on the frame a pane
+// turns Hidden, the Composer's visibility sweep repaints every Visible
+// node that intersects the pane's old rect (restoreUnder). Here the
+// subtree is Collapsed, so none of it is in that rect — which is exactly
+// why the count stays small, and exactly what would change if the pair
+// were split back into one write.
 func TestHidingAPaneCostsFarLessThanTheTree(t *testing.T) {
 	ed, c := dockFixture(t)
 	props := pane(t, ed, "properties")

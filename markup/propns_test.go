@@ -53,11 +53,7 @@ func propnsLoad(t *testing.T, body string, vals map[string]any) (gooey.Component
 }
 
 func propnsRow(b *render.Buffer, y int) string {
-	var sb strings.Builder
-	for x := 0; x < b.W; x++ {
-		sb.WriteRune(b.At(x, y).Rune)
-	}
-	return strings.TrimRight(sb.String(), " ")
+	return strings.TrimRight(render.RowText(b, y), " ")
 }
 
 // One row renders the same handle twice: once through a binding, once

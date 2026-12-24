@@ -612,7 +612,7 @@ var walkedTree = sync.OnceValues(func() (walkResult, error) {
 			// "One workspace" section is the record for. Written down
 			// because the asymmetry is invisible from either file alone.
 			// Raised in review of #503.
-			if name := d.Name(); strings.HasPrefix(name, ".") || name == "vendor" {
+			if name := d.Name(); strings.HasPrefix(name, ".") || notOurs(name) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -1999,7 +1999,7 @@ func docsExamined(f *ast.File) int {
 //	// The paragraph about it.
 //
 // where the name is a line of its own, and opensBy answered
-// "TestSomethingLongAndSpaceless.\nThe" for it — a string no
+// that name with ".\nThe" after it — a string no
 // declaration can match, so every arm below fell through and the theft
 // went unreported. It was live in markup/menuicon_test.go when this was
 // measured. strings.Fields splits on any whitespace, which is the rule

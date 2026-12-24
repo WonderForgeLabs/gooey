@@ -14,7 +14,7 @@ go 1.27.5
 
 require (
 	github.com/WonderForgeLabs/gooey v0.0.0-20260913132232-e5cdb56ececd
-	github.com/itchyny/gojq v0.12.20
+	github.com/itchyny/gojq v0.12.21
 )
 
 require (

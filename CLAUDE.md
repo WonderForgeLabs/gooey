@@ -9,6 +9,24 @@ walkthrough; `docs/specs/` holds the decision records, `docs/learn/` the
 tutorials and how-tos. This file carries only what those do not: the
 rules whose violation is *silent*, and the commands that catch it.
 
+## Pull requests
+
+- Open each PR ready for review. Open a draft only when there is a reason to hold it back, and give
+  the reason in the body on a line that starts with `Draft reason:`. To wait for CI or for the
+  review is not a reason.
+- Turn on auto-merge so the PR merges with no manual step: `gh pr merge <n> --auto --squash`. GitHub
+  does not require the Claude review on this repo, so turn it on only when the review has passed: its
+  `[pr-review-summary]` comment gives a verdict on the current commit, and no finding is open. A green
+  `pr-review` check alone is not a pass; the run can post nothing and still exit 0. Do not turn it on
+  for a stacked PR whose base is not `main`; the `land-a-pr` skill says how a stack lands.
+- GitHub keeps auto-merge on after a push, so a fix pushed then can merge before its review. Turn it
+  off before you push (`gh pr merge <n> --disable-auto`), and on again when the review has passed for
+  the new commit.
+- Shepherd each PR you open until it merges (skill `project-ops:shepherding-prs`): fix red checks
+  and all review feedback.
+- A PR that the owner holds, in words or with a `do-not-merge` or `do not merge` label, stays
+  on hold.
+
 ## One workspace, one vendor directory
 
 `go.work` lists **every** module in the tree and `vendor/` at the repo root
@@ -80,7 +98,11 @@ discovery below still finds exactly the tree's own modules and needs no
 `.github/workflows/vendor-freshness.yml` runs `go work vendor` on every PR
 touching a `go.mod`, `go.sum`, `go.work`, `go.work.sum` or `vendor/`, and on
 every push to main, and fails if running it changed anything — which is the
-invariant itself rather than a proxy for it. Until it existed the rule was
+invariant itself rather than a proxy for it. The same job runs `go mod tidy
+-diff` in every module with the workspace off, on Go changes too: the
+workspace hides a missing require or a stale `go` line from every build in
+here, and it breaks everybody outside
+([#526](https://github.com/WonderForgeLabs/gooey/issues/526)). Until the job existed the rule was
 convention, and Dependabot broke it three times in one morning
 ([#449](https://github.com/WonderForgeLabs/gooey/issues/449)–[#451](https://github.com/WonderForgeLabs/gooey/issues/451)):
 it edits a require and never vendors, so `go` refused with `inconsistent
@@ -169,6 +191,98 @@ reaches them while the clone stays shallow) and `git fetch origin main`
 if the ref is missing. This lived only inside a failure message and a
 `ci.yml` comment until review of #497 pointed out that "a red suite is
 yours" then costs a contributor the attention that rule exists to buy.
+
+The Rust host (`hosts/rust`, [ADR-001](docs/ADR/001-wasm-core-and-rust-host.md))
+is a Cargo workspace, not a Go module, so neither `./...` nor the discovery
+below reaches it. `gooey` and the host's tests embed the Go player
+component (`hosts/player`), so build that first: `GOOEY_PLAYER_WASM` names
+the file, and the `gooey` crate does not build without it. The host's pack
+tests (`gooey-host/tests/packs.rs`, `parity.rs`) load the WASM packs
+`hosts/packs/build.sh` builds from the directory `GOOEY_PACKS_DIR` names
+(`hosts/README.md`, "WASM packs"). Each `build.sh` script needs
+componentize-go on `PATH` and Go 1.27.1 or later, which the whole
+workspace needs (ADR-001, Consequences). Verify it on its own, as
+`ci.yml`'s `rust` job does, from the repo root:
+
+```sh
+(cd hosts/player && OUT=$PWD/target ./build.sh)
+git diff --exit-code hosts/player/wit   # build.sh regenerates the committed bindings
+(cd hosts/packs && OUT=$PWD/target ./build.sh)
+git diff --exit-code hosts/packs/wit    # and so does this one
+export GOOEY_PLAYER_WASM=$PWD/hosts/player/target/player.wasm
+export GOOEY_PACKS_DIR=$PWD/hosts/packs/target
+(export GOOS=wasip1 GOARCH=wasm && go build -o "$(mktemp -d)/" ./... &&
+  go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/) \
+    $(go list ./hosts/packs/... | grep -v -e /wit/imports/ -e /wit/exports/wit_exports))
+  go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/))
+(cd hosts/web && pnpm test)   # builds dist/page.html, then the page's tests
+export GOOEY_WEB_PAGE=$PWD/hosts/web/dist/page.html
+cd hosts/rust
+cargo fmt --all --check
+cargo clippy --workspace --exclude gooey-web --all-targets --no-default-features --locked -- -D warnings
+CI=true cargo test --workspace --exclude gooey-web --no-default-features --locked
+```
+
+The pack registry's end-to-end check runs real `oras` against
+`gooey-registry` and the `gooey` binary, which no test above does. Put
+`oras` on `PATH` (`ci.yml`'s `rust` job installs it, and pins the
+version and its sha256), build `gooey`, and run it from the repo root with
+`GOOEY_PACKS_DIR` still set; it prints `cross-check: ok`
+(`hosts/README.md`, "Pack registry"):
+
+```sh
+(cd hosts/rust && cargo build --locked --no-default-features -p gooey)
+GOOEY_BIN=$PWD/hosts/rust/target/debug/gooey hosts/registry/cross-check.sh
+```
+
+That block builds `gooey` with its `gui` feature off (a console-only
+`gooey`), so it needs no WebKitGTK on the machine. The `gui` feature,
+on by default, is the Web engine (`gooey-web`: the window and the
+picker). With it on, `gooey` also embeds the page, so `GOOEY_WEB_PAGE`
+must be the absolute path of `hosts/web/dist/page.html`, and on Linux
+the build needs WebKitGTK's development files. `hosts/web/build.sh`
+writes that file and needs Node 24 and pnpm. CI's `gooey-linux` job
+checks the whole workspace with `gui` on in a container, and the same
+two scripts run it here (Docker, from the repo root, with the three
+variables above set):
+
+```sh
+.github/scripts/gooey-linux-image.sh gooey-linux:local
+.github/scripts/gooey-linux-gui.sh gooey-linux:local
+```
+
+`gooey-linux-gui.sh` runs fmt, clippy and `cargo test --workspace` with
+`gui` on, then the desktop tests (`gooey-web/tests/window.rs`, which open
+real windows) through `.github/scripts/gooey-desktop-tests.sh`: each in
+its own process under `xvfb-run` and `dbus-run-session`, with a 60
+second limit, in a container started with `--shm-size=1g`, because
+WebKitGTK needs more shared memory than Docker's 64 MB default. A desktop
+test passes only when it exits 0 and prints its `GOOEY-DESKTOP-PASS`
+line. `the_real_page_picks_types_and_pastes` loads the page that
+`GOOEY_WEB_PAGE` names and presses keys at it through XTEST. Then the script builds the Linux desktop `gooey` and checks with
+`ldd` that it links `libwebkit2gtk-4.1`.
+
+The wasip1-only Go code is invisible to the native `go vet` and `go test`
+above. The `GOOS=wasip1` subshell compiles and vets it (vet skips the
+generated imports and the packs' generated `wit/exports/wit_exports`,
+whose `unsafe.Pointer` use trips its `unsafeptr` check), and
+`gooey-host/tests/go_wasip1.rs` runs the `host` package's wasip1 tests
+under `gooey-host`'s Preview 1 host. `CI=true` makes a test
+that builds Go fail, not skip, when `go` is missing, and a test that needs
+`GOOEY_PACKS_DIR` fail, not skip, when it is unset.
+
+The browser client of `gooey.serve.v1` (`clients/web/gooey-react`, React)
+is TypeScript, so no Go command reaches it, and the page built from it is
+committed in `grpc/web/page`. A change to one without the other is silent
+until CI's `contract` job, which runs this:
+
+```sh
+(cd clients/web/gooey-react && npm ci && npm test && npm run build)
+git diff --exit-code grpc/web/page   # the committed page is what builds
+```
+
+`npm run test:browser` there opens that page in Chrome; its `README.md`
+says how.
 
 `./...` stops at the module boundary, and every nested module it skips has
 to be run on its own. **Discover them — never enumerate them.** A written
@@ -297,10 +411,13 @@ the Verify section gives about counts in prose.) Examples are **vetted, not test
 (`apps/wysiwyg` has a dozen) run only in the loop above. The root
 module's tests still do not run under `-race` in CI.
 
-CI schedules on the org's self-hosted vSphere pools, not hosted runners —
-which is why the packing matters. Those pools are shared with production
-workloads and do not autoscale, so a leg per module meant 25 pods per
-push. `.github/workflows/ci.yml` carries the per-job tier reasoning. The secondary
+`ci.yml`, `vendor-freshness.yml` and `vendor-autofix.yml` run on
+GitHub-hosted runners, which are free for a public repo. Concurrent jobs are
+capped per account, at a number that depends on the plan, which is why the
+packing still matters: a leg per module would let one push take the whole
+allowance. The Claude review, `@claude` and
+issue bots stay on the org's self-hosted pools, so those can queue while
+the tests are green. The secondary
 guard is narrower than it reads, too: `TestCLAUDEMDNamesNoDeletedModule`
 checks only `namespace/name` references whose namespace is in
 `moduleNamespaces` — a literal list unioned with every namespace discovery
@@ -331,14 +448,14 @@ not a shortcut.
 Inside an evaluating node — a paint node's `Render`, a validator, a style
 computed — `Get` subscribes. Anywhere else — `Measure`/`Arrange`, an event
 handler, a Composer sweep — the identical call is a plain read. Layout runs
-deliberately outside any evaluation context (`composer.go:1093`, in
+deliberately outside any evaluation context (`composer.go:1105`, in
 `Composer.Frame`), which is why `MeasureChild` can sync `Layout.Visibility`
 from a bound source without creating a dependency; the Composer arms a
-separate observer for that (`Composer.armVisibility`, `composer.go:805`).
+separate observer for that (`Composer.armVisibility`, `composer.go:813`).
 
 **Every component's `Render` is its own paint node.** `Composer.build`
-(`composer.go:677`) wraps each `Render` in a `prop.NewComputed`
-(`composer.go:708`), so reading a property while painting *is* the damage
+(`composer.go:686`) wraps each `Render` in a `prop.NewComputed`
+(`composer.go:717`), so reading a property while painting *is* the damage
 declaration — there is no `AffectsRender` and no `InvalidateVisual`. A
 change repaints exactly the components that read it.
 
@@ -346,7 +463,7 @@ change repaints exactly the components that read it.
 `ArrangeChild`.** The interface is `Container { ChildComponents() []Component }`
 (`component.go:39`) — the framework walks children, never the container.
 Parents never call `child.Measure`/`child.Arrange`; `MeasureChild`
-(`layout.go:301`) and `ArrangeChild` (`layout.go:358`) apply the
+(`layout.go:430`) and `ArrangeChild` (`layout.go:485`) apply the
 margin/size/align/visibility sandwich, and skipping them silently drops all
 four. A component calling `Base.Arrange(b)` on *itself* is fine and common.
 A cycle no longer kills the process, and the fix is bigger than the issue
@@ -355,31 +472,29 @@ asked for a depth cap on `MeasureChild`; capping that alone would have left
 the very crash it was filed for, because `Composer.build` runs BEFORE layout
 exists and dies on the **heap**, with no fatal error and no trace. Seven
 walks over `ChildComponents()` recurse in this package, and what each one
-bounds is not the same thing — the sentence here used to say "all seven
-are bounded now" and that reading flattered five of them:
+bounds is not the same thing:
 
-- **Compose and Focus bound by IDENTITY.** They already key a map by
-  component, so a cycle terminates however it is shaped.
+- **Compose, Focus, Focusable and Render bound by IDENTITY.** They refuse
+  a component that the walk has already met, so a cycle terminates however
+  it is shaped.
+- **Measure and Arrange need THREE bounds**, because a container may
+  measure a child twice and has to get the second answer. They cap depth,
+  they refuse a component that is its own ancestor, and after the first
+  fault they answer a repeat from the first call (`layoutAfterFault`).
+  Each of the first two alone hangs with the fault already recorded: a cap
+  leaves 2^512 paths through a container that is its own child twice, and
+  the ancestor check leaves about e·(K-1)! through K containers that all
+  hold each other ([#506](https://github.com/WonderForgeLabs/gooey/issues/506)).
+  A single-child cycle is a line and shows neither, so a new walk needs
+  both fixtures (`forkCycle`, `TestContainersThatAllHoldEachOtherStayCheap`).
 - **HitTest bounds TOTAL WORK.** Depth against `MaxLayoutDepth` (512,
   which is 73x the deepest tree this repo has ever laid out) *and* a
   whole-walk abort, which it needed once the ranked overlay layer took
   away its early return on a hit.
-- **Measure, Arrange, Focusable and Render bound DEPTH ONLY**, and a
-  depth cap bounds the length of a path, not the number of them. On a
-  cycle that BRANCHES — a container that is its own child twice — the
-  visit count is exponential in the cap, so the walk terminates in the
-  same sense that 2^512 visits terminate. Measured: `Measure` did not
-  return in 5s. A single-child self-cycle returns instantly, which is
-  why the existing fixtures are green — one kid makes a cycle a line.
-  Tracked as [#506](https://github.com/WonderForgeLabs/gooey/issues/506);
-  the fix belongs in [#375](https://github.com/WonderForgeLabs/gooey/issues/375)'s
-  one walk-the-children primitive rather than in four copies.
 
 A control that includes itself is a **load** error naming the loop.
-Nothing panics, and on the four above that is the trap rather than the
-reassurance: `Composer.LayoutFault()` / `App.LayoutFault()` record the
-breach and the walk keeps going, so the fault says "handled" while the
-process hangs.
+Nothing panics: `Composer.LayoutFault()` / `App.LayoutFault()` record the
+breach.
 
 Four walks OUTSIDE this package are still unbounded — `components/adorn.go`,
 `components/buttonbar.go`, `control/markup.go`, `control/snapshot.go`. They
@@ -391,19 +506,28 @@ were eleven sites of one missing idea — the framework has no single
 record is `docs/specs/2026-08-23-layout-cycle-bounds.md`.
 
 Pre-clearing is the subtle half, and it is no longer a two-case rule
-(`composer.go:711-748`; the design record is the container-backgrounds and
+(`composer.go:720-760`; the design record is the container-backgrounds and
 z-order epic [#26](https://github.com/WonderForgeLabs/gooey/issues/26),
 landed in [PR #88](https://github.com/WonderForgeLabs/gooey/pull/88)):
 
 - leaves pre-clear their bounds — to **the nearest ancestor's background**
   (`clearStyle`), not the terminal default, so a Text in a colored panel
   does not punch a hole;
+- a **hidden component pre-clears and fills nothing**, leaf or container,
+  and stays uncovered, so it writes no cells and forces nothing above it
+  ([#508](https://github.com/WonderForgeLabs/gooey/issues/508) for a
+  leaf, [#591](https://github.com/WonderForgeLabs/gooey/issues/591) for
+  a container). A clear there would erase any EARLIER sibling it
+  overlaps, and forcing cannot reach that sibling. Its old cells leave
+  the screen through `Composer.Frame`'s visibility sweep on the frame it
+  turns `Hidden`: the sweep clears the rect and calls `restoreUnder`,
+  which also repaints a hidden container's still-visible children.
+  `gooey.Compose`'s `paintOne` applies the same rule;
 - a **chrome-only container pre-clears nothing**, because its bounds
   enclose children whose own clean nodes will not repaint;
-- a **hidden** container and a container with a declared `HasBackground`
-  handle *do* fill their bounds, and are marked `covered` — which makes the
-  z-ordered pass force their subtree to repaint above them in the same
-  frame.
+- a container with a declared `HasBackground` handle *does* fill its
+  bounds, and is marked `covered` — which makes the z-ordered pass force
+  its subtree to repaint above it in the same frame.
 
 **Z-order is document order in TWO layers, and "declare it last" was never
 the second one.** `Composer.orderPaint` walks the tree in depth-first
@@ -431,7 +555,7 @@ about layers and never needed to — none of them paints.
 `docs/specs/2026-09-05-overlay-ranks.md`). `gooey.OverlayRanker` is an
 optional companion to the marker — `OverlayRankPopup` 0,
 `OverlayRankToast` 10, `OverlayRankAdornment` 20, spaced so an app can sit
-between two — and `appendByRank` (`composer.go:481`, a package-level
+between two — and `appendByRank` (`composer.go:490`, a package-level
 function, not a method) buckets by it, so equal ranks
 keep document order and nothing else does. An `Overlay` that does not
 implement it is rank 0, and `overlayRank` **clamps**: a negative rank
@@ -479,7 +603,7 @@ the click to the button. Under the retired "declare it last" rule the two
 planes agreed, which is why the divergence arrived with the ranks — the
 freedom is what made it reachable.
 
-`FocusManager.HitTest` (`mouse.go:178`) now returns the component that
+`FocusManager.HitTest` (`mouse.go:216`) now returns the component that
 PAINTS LAST among those whose arranged bounds — AND EVERY ANCESTOR'S
 BOUNDS — contain the cell, comparing candidates on exactly what
 `appendByRank` orders by, and it gets there by asking `overlayOf` — the
@@ -487,11 +611,12 @@ same membership-and-rank rule `orderPaint` and `gooey.Compose` ask.
 
 RENDERS is literal, and that half arrived a round later: a `Hidden`
 component occupies space and renders no content, so it is not hit
-either. Read that as `Render`, not as the cell plane — a hidden LEAF
-still pre-clears its own bounds, which erases a visible sibling
-underneath it
-([#508](https://github.com/WonderForgeLabs/gooey/issues/508)), so
-"paints nothing" is the wrong word and was measurably false.
+either. Read that as `Render`, not as the cell plane — a hidden
+CONTAINER still fills its bounds, so "paints nothing" is retired wording
+for `Hidden` in general. A hidden LEAF pre-cleared its bounds too, and
+so erased a visible sibling underneath it, until
+[#508](https://github.com/WonderForgeLabs/gooey/issues/508) removed that
+clear.
 `hitTest` asks `paintable()` rather than testing `Visibility` a second
 way — the same question the paint path asks, which is what keeps the two
 from drifting — and it skips the NODE, not the subtree, because a hidden
@@ -515,14 +640,13 @@ What the walk gave up is the early exit on a hit — an earlier sibling
 can out-rank a later one, so every subtree whose bounds contain the
 point is visited. It still prunes on bounds at every node, and still
 allocates nothing **of its own** — but it allocates whatever
-`ChildComponents` does, and `ToastHost` and `AdornmentLayer` each build
-a fresh slice per call, so a live toast costs one allocation per
-**uncaptured** motion event
-([#513](https://github.com/WonderForgeLabs/gooey/issues/513)). That
-qualifier is the correction: while the pointer is captured the walk
-does not run for a move at all, so a drag past a live toast allocates
-nothing, and the sentence without it is false of exactly the path the
-capture skip was added for.
+`ChildComponents` does, on every **uncaptured** motion event, so a
+container should keep the slice it returns and drop it on a change.
+`ToastHost` and `AdornmentLayer` built a fresh one per call until
+[#513](https://github.com/WonderForgeLabs/gooey/issues/513), and `Border`
+and the other single-child containers until
+[#725](https://github.com/WonderForgeLabs/gooey/issues/725). While the
+pointer is captured the walk does not run for a move at all.
 `Popup` never depended on any of it: it holds pointer capture while
 open, which routes presses before the walk runs — that is Popup's
 mechanism, not the marker's.
@@ -552,9 +676,9 @@ on click. The `fs.FS` seam is what makes `os.DirFS` + watcher (dev) and
 
 **One ordered `input.Event` stream.** Keys and SGR mouse reports arrive
 interleaved on one wire and stay on one ordered stream — ONE channel,
-`evs` (`term/term.go:61`), fed by a single decoder — because two channels
+`evs` (`term/term.go:69`), fed by a single decoder — because two channels
 could reorder them. `FocusManager.Dispatch`
-(`input.go:787`) routes a key in phases, and it **tunnels before it
+(`input.go:841`) routes a key in phases, and it **tunnels before it
 bubbles**: every `PreviewKeyHandler` from the root *down* to the focused
 component is offered the event first, and the first that takes it ends
 dispatch. Then the bubble, focused → ancestors, **three steps per level**
@@ -564,8 +688,8 @@ middle step's position is load-bearing and silently breakable: swapping it
 past `HandleKey` still compiles and still passes most tests, and only
 `TestAttachmentKeysPrecedeHost` notices. After the bubble the mnemonics get
 the leftovers, in tree order; only then do tab/shift+tab and an unclaimed
-arrow fall through to focus navigation (`FocusDir`, `input.go:915`).
-`DispatchMouse` (`mouse.go:581`) bubbles the same way from the
+arrow fall through to focus navigation (`FocusDir`, `input.go:969`).
+`DispatchMouse` (`mouse.go:603`) bubbles the same way from the
 captor-or-hit component. KeyBindings are scoped by their host component, so
 one only fires while the focused chain passes through it. Focus and hover
 are ordinary source properties (`FocusState`, `input.go:155`; `HoverState`,
@@ -583,7 +707,8 @@ posts a closure (`Dispatcher.Post`, safe anywhere) and the loop runs it
 in the framework will catch a violation.
 
 **No `Screen` teardown may leave a goroutine reading the terminal.**
-`Screen.Restore` (`term/term.go:272`) restores modes, closes the tty, then
+`Screen.Restore` (`term/term.go:283`) restores modes, closes the tty (on
+WASI it stops the read instead: stdin cannot be opened again), then
 **joins** the decoder while draining its channel, bounded by
 `term.DecoderTimeout`, with `Screen.DecoderLeaked` as the tripwire.
 
@@ -789,31 +914,16 @@ buffer is `render.BufferText(b)`, every row newline-terminated, because a
 dump of the screen is as common a thing to want as a row and every caller
 that needed one wrote the loop out instead.
 
-**Never hand-roll any of the three** — and read that as the target
-state, not as a description of the tree. It is not true today:
-[#516](https://github.com/WonderForgeLabs/gooey/issues/516) is the open
-sweep, MANY readers across the tree still build a row or a screen from
-`At(x, y).Rune` and so cannot hold a wide glyph at all, and nothing in
-the root suite reddens when a new one appears. Named by PROPERTY rather
-than by module and symbol, for two reasons: a single example read as
-*the* live exception where the real population is an order of magnitude
-larger, and a module-and-symbol name here would be checked for the
-wrong thing — `TestCLAUDEMDNamesNoDeletedModule` and
-`TestEveryCitedSymbolResolves` can at most prove the module and the
-name still exist, not that the site still hand-rolls the loop. Naming
-one anyway would stay green the day that site is fixed, which is where
-a stale citation starts; the derivation and its examples
-are in item 7 of `docs/specs/2026-08-27-display-width.md`. That is the same silent
-shape this paragraph opens by describing, which is why the rule is
-written with its exception rather than as an absolute: an unqualified
-"never" here would be a hand-maintained claim of exactly the kind the
-Verify section refuses, and a reader would conclude the tree already
-obeys it. The enforcing guard has to key on the LOOP SHAPE — a
-per-column read of `Cell.Rune` accumulated into a string — because a
-symbol grep provably misses both directions: the
-`append(…, At(x, y).Rune)` spelling, and a loop that already calls
-`RowText`. It belongs with #516's last directory; until then this
-sentence expires with the issue. To pin one of these,
+**Never hand-roll any of the three.**
+`TestNoLoopBuildsTextFromCellRunes` enforces it, and it keys on the LOOP
+SHAPE — a read of `Cell.Rune` per column that is added to text — because a
+grep for one spelling missed the others
+([#516](https://github.com/WonderForgeLabs/gooey/issues/516)). It reads
+every Go file in the tree, nested modules included, from the ROOT module's
+suite, so a loop added in a nested module reddens `go test ./...` at the
+repo root while that module's own run stays green. A comment that starts
+with `rune read on purpose:` on the loop is the documented escape, for a
+loop that needs the runes themselves. To pin one of these,
 use two strings of the same COLUMN width and different rune counts
 (`"世界"` against `"abcd"`) and assert they measure alike; an ASCII
 fixture agrees with itself under either rule and passes against the bug.
@@ -840,7 +950,7 @@ needs justifying rather than updating.
 `gooey.Command(...)` or `gooey.NewCommand(...).When(canProp)`. Never test
 one with `!= nil`; use `gooey.CanExecute(a)` (`input.go:49`), which is
 nil-tolerant and also consults `CanExecute()`. A disabled binding keeps
-bubbling rather than being consumed (`input.go:816` — the `CanExecute`
+bubbling rather than being consumed (`input.go:870` — the `CanExecute`
 conjunct simply falls through to the next binding, then the next
 ancestor).
 
@@ -855,8 +965,7 @@ writing their own
 `done`/`stopped` channels. `gooey.Delays` (`startable.go:80`) owns the same
 contract for a group of one-shot delays that stop together — Tooltip and
 ToastHost each hold one as a field (`components/tooltip.go:66`,
-`components/toast.go:55`) for
-per-hover shows and per-toast dismissals, where the count in flight is
+`components/toast.go:179`) for per-hover shows and per-toast dismissals, where the count in flight is
 unbounded and a single ticker doesn't fit. It was written out by hand in
 seven controls until
 [PR #281](https://github.com/WonderForgeLabs/gooey/pull/281) collapsed
@@ -871,7 +980,7 @@ case, joining a subprocess `Wait()` rather than a ticker.
 **Never call `Fd()` on the tty.** `os.File.Fd()` puts the file in blocking
 mode and removes it from Go's netpoller; after that a pending `Read` is an
 uninterruptible syscall that `Close` cannot cancel, and `SetReadDeadline`
-fails with `ErrNoDeadline`. `Screen.control` (`term/term.go:104`) routes
+fails with `ErrNoDeadline`. `Screen.control` (`term/term.go:119`) routes
 every ioctl through `SyscallConn().Control` for exactly this reason. The
 bug record, including the A/B evidence and the ordering subtlety that made
 it look intermittent, is `docs/specs/2026-08-10-tty-read-lifecycle.md`.

@@ -150,8 +150,8 @@ about as easy as it gets, since three of its four requests are empty.
 
 Standalone-activity *invocation* (a client executing these directly, no
 workflow) needs SDK ≥ 1.41 and server ≥ 1.31. The pack pins
-`go.temporal.io/sdk v1.47.0` and takes its proto types from
-`go.temporal.io/api v1.63.5`. All four RPCs are long-standing; the
+`go.temporal.io/sdk v1.51.0` and takes its proto types from
+`go.temporal.io/api v1.64.3`. All four RPCs are long-standing; the
 `Capabilities` message grows fields over time, which reach callers by
 bumping `go.temporal.io/api` with no pack change — proto fidelity's
 whole point.

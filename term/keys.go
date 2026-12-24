@@ -132,7 +132,7 @@ func DecodeEvents(s *Screen, out chan<- input.Event) {
 		defer close(chunks)
 		for {
 			buf := make([]byte, 128)
-			n, err := s.File().Read(buf)
+			n, err := s.readInput(buf)
 			if n > 0 {
 				chunks <- buf[:n]
 			}
@@ -150,8 +150,20 @@ func DecodeEvents(s *Screen, out chan<- input.Event) {
 			}
 		}
 	}()
+	decodeLoop(chunks, out)
+}
 
+// decodeLoop is DecodeEvents without the terminal: it decodes what arrives
+// on chunks until chunks closes. It is separate so that a test can drive it
+// with fake time.
+func decodeLoop(chunks <-chan []byte, out chan<- input.Event) {
 	var pend []byte
+	// held is set while pend starts with half a paste marker that an escape
+	// timeout has already refused to resolve. The bytes that arrive next
+	// are the rest of the marker, or a key that a person typed after Esc,
+	// `[`, `2`. input is stateless and cannot know that the wait happened,
+	// so the loop remembers it (#447).
+	held := false
 	// drain empties pend as far as the decoder will take it, under one of
 	// three deadlines. ONE parameter and not two bools: `idle` and
 	// `final` were independent, which made `drain(false, true)` — "more
@@ -188,6 +200,20 @@ func DecodeEvents(s *Screen, out chan<- input.Event) {
 				// input.DecodeFinal.
 				return
 			}
+			if held && pend[n-1] != '~' {
+				// They were keys, also when the bytes joined into a
+				// sequence that input maps: ESC [ 2 A decodes as Up, but a
+				// terminal sends Up as ESC [ A or ESC [ 1 ; 2 A. Any other CSI split by a timeout
+				// already resolves to the Esc key; this is that rule, one
+				// timeout late. The rest of pend decodes as itself.
+				//
+				// NOT WITH A `~` AT THE END: a paste marker and every key
+				// a terminal sends with this prefix end in one, and one
+				// that input does not map (F12, a stray end marker) is
+				// dropped, not spelled out as text.
+				ev, n, ok = input.DecodeFinal(pend[:1])
+			}
+			held = false
 			pend = pend[n:]
 			if ok {
 				out <- ev
@@ -237,6 +263,7 @@ func DecodeEvents(s *Screen, out chan<- input.Event) {
 				d = drainFinal
 			}
 			drain(d)
+			held = len(pend) > 0
 			if len(pend) != before {
 				stalls = 0
 			}

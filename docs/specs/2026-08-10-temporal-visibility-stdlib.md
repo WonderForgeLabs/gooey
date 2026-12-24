@@ -195,10 +195,11 @@ enters gooey — the map is walked with type-switches like any other
   `temporal:Activity` path) needs SDK ≥ 1.41 and server ≥ 1.31 — the
   standalone-activity feature's floor, recorded in
   `2026-08-10-remote-handlers-design.md`.
-- **The pack itself** pins `go.temporal.io/sdk v1.47.0` (matching
-  `handlers/temporal`) and takes its proto types from
-  `go.temporal.io/api v1.63.4` (now a direct dependency — it was already
-  in the graph as indirect). The visibility RPCs themselves are ancient
+- **The pack itself** pinned `go.temporal.io/sdk v1.47.0` when this was
+  written, the version `handlers/temporal` had, and took its proto types
+  from `go.temporal.io/api v1.63.4` (a direct dependency from then on; it
+  was already in the graph as indirect). #694 raised both in every
+  Temporal module; each module's `go.mod` has the versions now. The visibility RPCs themselves are ancient
   and stable; a worker serving these activities to *workflow* callers
   has no special server floor.
 

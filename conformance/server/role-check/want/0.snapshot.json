@@ -1,0 +1,65 @@
+{
+  "node": {
+    "children": [
+      {
+        "actions": [
+          {
+            "kind": "set",
+            "name": "Checked"
+          }
+        ],
+        "hints": {
+          "switch": {
+            "boolValue": false
+          }
+        },
+        "id": "r/n:agree",
+        "name": "I agree",
+        "role": "check",
+        "states": {},
+        "value": {
+          "boolValue": false
+        }
+      },
+      {
+        "actions": [
+          {
+            "kind": "set",
+            "name": "Checked"
+          }
+        ],
+        "hints": {
+          "switch": {
+            "boolValue": true
+          }
+        },
+        "id": "r/n:wifi",
+        "name": "Wi-Fi",
+        "role": "check",
+        "states": {
+          "checked": true
+        },
+        "value": {
+          "boolValue": true
+        }
+      }
+    ],
+    "hints": {
+      "axis": {
+        "stringValue": "vertical"
+      },
+      "gap": {
+        "intValue": "0"
+      }
+    },
+    "id": "r",
+    "role": "stack",
+    "states": {}
+  },
+  "revision": "1",
+  "surface": {
+    "id": "s1",
+    "kind": "page",
+    "version": "1"
+  }
+}

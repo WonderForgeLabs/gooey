@@ -1,0 +1,18 @@
+{
+  "diff": {
+    "fromRevision": "1",
+    "ops": [
+      {
+        "fields": {
+          "value": {
+            "intValue": "2"
+          }
+        },
+        "id": "r/n:size",
+        "op": "OP_KIND_UPDATE"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "2"
+  }
+}

@@ -1,0 +1,62 @@
+[
+  {
+    "id": "r",
+    "name": "",
+    "role": "stack",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:title",
+    "name": "Print finished",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:body",
+    "name": "The plate is ready to clear.",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:pic",
+    "name": "",
+    "role": "image",
+    "states": {},
+    "value": {
+      "anyJson": "eyJtZWRpYVR5cGUiOiJpbWFnZS9qcGVnIiwibmFtZSI6InBob3RvLmpwZyJ9"
+    }
+  },
+  {
+    "id": "r/n:pct",
+    "name": "",
+    "role": "progress",
+    "states": {},
+    "value": {
+      "intValue": "65"
+    }
+  },
+  {
+    "id": "r/4",
+    "name": "",
+    "role": "stack",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/4/n:clear",
+    "name": "Clear plate",
+    "role": "button",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/4/n:later",
+    "name": "Later",
+    "role": "button",
+    "states": {},
+    "value": null
+  }
+]

@@ -72,6 +72,8 @@ buf.build/go/standard/xslices
 buf.build/go/standard/xstrings
 # cel.dev/expr v0.25.2
 ## explicit; go 1.23.0
+# cel.dev/expr v0.25.3
+## go 1.23.0
 cel.dev/expr
 # connectrpc.com/connect v1.20.0
 ## explicit; go 1.25.0
@@ -516,15 +518,15 @@ github.com/google/uuid
 # github.com/grpc-ecosystem/go-grpc-middleware/v2 v2.3.2
 ## explicit; go 1.23.0
 github.com/grpc-ecosystem/go-grpc-middleware/v2/util/backoffutils
-# github.com/grpc-ecosystem/grpc-gateway/v2 v2.22.0
-## explicit; go 1.21
+# github.com/grpc-ecosystem/grpc-gateway/v2 v2.29.0
+## explicit; go 1.25.0
 github.com/grpc-ecosystem/grpc-gateway/v2/internal/httprule
 github.com/grpc-ecosystem/grpc-gateway/v2/runtime
 github.com/grpc-ecosystem/grpc-gateway/v2/utilities
 # github.com/inconshreveable/mousetrap v1.1.0
 ## explicit; go 1.18
 github.com/inconshreveable/mousetrap
-# github.com/itchyny/gojq v0.12.20
+# github.com/itchyny/gojq v0.12.21
 ## explicit; go 1.24.0
 github.com/itchyny/gojq
 # github.com/itchyny/timefmt-go v0.1.9
@@ -533,8 +535,8 @@ github.com/itchyny/timefmt-go
 # github.com/jdx/go-netrc v1.0.0
 ## explicit; go 1.20
 github.com/jdx/go-netrc
-# github.com/klauspost/compress v1.19.0
-## explicit; go 1.24
+# github.com/klauspost/compress v1.20.2
+## explicit; go 1.25
 github.com/klauspost/compress
 github.com/klauspost/compress/flate
 github.com/klauspost/compress/fse
@@ -542,6 +544,7 @@ github.com/klauspost/compress/huff0
 github.com/klauspost/compress/internal/cpuinfo
 github.com/klauspost/compress/internal/godebug
 github.com/klauspost/compress/internal/le
+github.com/klauspost/compress/internal/regmask
 github.com/klauspost/compress/internal/snapref
 github.com/klauspost/compress/zip
 github.com/klauspost/compress/zstd
@@ -602,9 +605,7 @@ github.com/modelcontextprotocol/go-sdk/oauthex
 # github.com/nexus-rpc/nexus-proto-annotations v0.1.0
 ## explicit; go 1.25.4
 github.com/nexus-rpc/nexus-proto-annotations/go/nexusannotations/v1
-# github.com/nexus-rpc/sdk-go v0.6.0
-## explicit; go 1.23
-# github.com/nexus-rpc/sdk-go v0.7.0
+# github.com/nexus-rpc/sdk-go v0.8.0
 ## explicit; go 1.23
 github.com/nexus-rpc/sdk-go/nexus
 # github.com/opencontainers/go-digest v1.0.0
@@ -746,6 +747,11 @@ github.com/tidwall/btree
 # github.com/yosida95/uritemplate/v3 v3.0.2
 ## explicit; go 1.14
 github.com/yosida95/uritemplate/v3
+# go.bytecodealliance.org/pkg v0.4.1
+## explicit; go 1.27.1
+go.bytecodealliance.org/pkg/wit/async
+go.bytecodealliance.org/pkg/wit/runtime
+go.bytecodealliance.org/pkg/wit/types
 # go.lsp.dev/jsonrpc2 v0.10.0
 ## explicit; go 1.17
 go.lsp.dev/jsonrpc2
@@ -801,11 +807,7 @@ go.opentelemetry.io/otel/trace
 go.opentelemetry.io/otel/trace/embedded
 go.opentelemetry.io/otel/trace/internal/telemetry
 go.opentelemetry.io/otel/trace/noop
-# go.temporal.io/api v1.63.4
-## explicit; go 1.25.4
-# go.temporal.io/api v1.63.5
-## explicit; go 1.25.4
-# go.temporal.io/api v1.64.3
+# go.temporal.io/api v1.64.4
 ## explicit; go 1.25.4
 go.temporal.io/api/activity/v1
 go.temporal.io/api/batch/v1
@@ -843,6 +845,7 @@ go.temporal.io/api/rules/v1
 go.temporal.io/api/schedule/v1
 go.temporal.io/api/sdk/v1
 go.temporal.io/api/serviceerror
+go.temporal.io/api/session/v1
 go.temporal.io/api/taskqueue/v1
 go.temporal.io/api/temporalnexus
 go.temporal.io/api/temporalproto
@@ -852,9 +855,7 @@ go.temporal.io/api/worker/v1
 go.temporal.io/api/workflow/v1
 go.temporal.io/api/workflowservice/v1
 go.temporal.io/api/workflowservicemock/v1
-# go.temporal.io/sdk v1.47.0
-## explicit; go 1.26.0
-# go.temporal.io/sdk v1.51.0
+# go.temporal.io/sdk v1.53.0
 ## explicit; go 1.26.0
 go.temporal.io/sdk/activity
 go.temporal.io/sdk/client
@@ -895,9 +896,9 @@ go.uber.org/zap/zapcore
 ## explicit; go 1.16
 go.yaml.in/yaml/v3
 # golang.org/x/crypto v0.54.0
-## explicit; go 1.25.0
-# golang.org/x/crypto v0.55.0
-## go 1.25.0
+## explicit; go 1.26.0
+# golang.org/x/crypto v0.57.0
+## go 1.26.0
 golang.org/x/crypto/chacha20
 golang.org/x/crypto/chacha20poly1305
 golang.org/x/crypto/internal/alias
@@ -918,17 +919,19 @@ golang.org/x/image/math/f64
 golang.org/x/image/math/fixed
 golang.org/x/image/vector
 # golang.org/x/mod v0.38.0
-## explicit; go 1.25.0
+## explicit; go 1.26.0
+# golang.org/x/mod v0.41.0
+## go 1.26.0
 golang.org/x/mod/internal/lazyregexp
 golang.org/x/mod/modfile
 golang.org/x/mod/module
 golang.org/x/mod/semver
 # golang.org/x/net v0.55.0
-## explicit; go 1.25.0
+## explicit; go 1.26.0
 # golang.org/x/net v0.57.0
-## explicit; go 1.25.0
-# golang.org/x/net v0.58.0
-## explicit; go 1.25.0
+## explicit; go 1.26.0
+# golang.org/x/net v0.60.0
+## explicit; go 1.26.0
 golang.org/x/net/bpf
 golang.org/x/net/html
 golang.org/x/net/html/atom
@@ -946,30 +949,38 @@ golang.org/x/net/ipv4
 golang.org/x/net/ipv6
 golang.org/x/net/trace
 # golang.org/x/oauth2 v0.35.0
-## explicit; go 1.25.0
-# golang.org/x/oauth2 v0.36.0
-## explicit; go 1.25.0
+## explicit; go 1.26.0
+# golang.org/x/oauth2 v0.37.0
+## explicit; go 1.26.0
 golang.org/x/oauth2
 golang.org/x/oauth2/internal
 # golang.org/x/sync v0.20.0
-## explicit; go 1.25.0
+## explicit; go 1.26.0
 # golang.org/x/sync v0.22.0
-## explicit; go 1.25.0
+## explicit; go 1.26.0
+# golang.org/x/sync v0.23.0
+## explicit; go 1.26.0
+# golang.org/x/sync v0.25.0
+## explicit; go 1.26.0
 golang.org/x/sync/errgroup
 golang.org/x/sync/semaphore
 # golang.org/x/sys v0.47.0
-## explicit; go 1.25.0
+## explicit; go 1.26.0
+# golang.org/x/sys v0.48.0
+## explicit; go 1.26.0
 golang.org/x/sys/cpu
 golang.org/x/sys/plan9
 golang.org/x/sys/unix
 golang.org/x/sys/windows
 # golang.org/x/term v0.45.0
-## explicit; go 1.25.0
+## explicit; go 1.26.0
+# golang.org/x/term v0.46.0
+## explicit; go 1.26.0
 golang.org/x/term
 # golang.org/x/text v0.40.0
-## explicit; go 1.25.0
-# golang.org/x/text v0.41.0
-## explicit; go 1.25.0
+## explicit; go 1.26.0
+# golang.org/x/text v0.42.0
+## explicit; go 1.26.0
 golang.org/x/text/encoding
 golang.org/x/text/encoding/charmap
 golang.org/x/text/encoding/htmlindex
@@ -1003,22 +1014,22 @@ golang.org/x/text/unicode/norm
 # golang.org/x/time v0.15.0
 ## explicit; go 1.25.0
 golang.org/x/time/rate
-# google.golang.org/genproto/googleapis/api v0.0.0-20260706201446-f0a921348800
-## explicit; go 1.25.0
 # google.golang.org/genproto/googleapis/api v0.0.0-20260715232425-e75dac1f907d
-## explicit; go 1.25.0
+## explicit; go 1.26.0
+# google.golang.org/genproto/googleapis/api v0.0.0-20260921155816-b14227669459
+## explicit; go 1.26.0
 google.golang.org/genproto/googleapis/api
 google.golang.org/genproto/googleapis/api/annotations
 google.golang.org/genproto/googleapis/api/expr/v1alpha1
 google.golang.org/genproto/googleapis/api/httpbody
-# google.golang.org/genproto/googleapis/rpc v0.0.0-20260706201446-f0a921348800
-## explicit; go 1.25.0
 # google.golang.org/genproto/googleapis/rpc v0.0.0-20260715232425-e75dac1f907d
-## explicit; go 1.25.0
+## explicit; go 1.26.0
+# google.golang.org/genproto/googleapis/rpc v0.0.0-20260921155816-b14227669459
+## explicit; go 1.26.0
 google.golang.org/genproto/googleapis/rpc/errdetails
 google.golang.org/genproto/googleapis/rpc/status
-# google.golang.org/grpc v1.84.0
-## explicit; go 1.25.0
+# google.golang.org/grpc v1.86.0
+## explicit; go 1.26.0
 google.golang.org/grpc
 google.golang.org/grpc/attributes
 google.golang.org/grpc/backoff
@@ -1085,7 +1096,10 @@ google.golang.org/grpc/serviceconfig
 google.golang.org/grpc/stats
 google.golang.org/grpc/status
 google.golang.org/grpc/tap
+google.golang.org/grpc/test/bufconn
 # google.golang.org/protobuf v1.36.11
+## explicit; go 1.23
+# google.golang.org/protobuf v1.36.12
 ## explicit; go 1.23
 google.golang.org/protobuf/encoding/protojson
 google.golang.org/protobuf/encoding/prototext
@@ -1139,6 +1153,36 @@ gopkg.in/yaml.v3
 # mvdan.cc/xurls/v2 v2.6.0
 ## explicit; go 1.22.0
 mvdan.cc/xurls/v2
+# oras.land/oras-go/v2 v2.7.1
+## explicit; go 1.26.0
+oras.land/oras-go/v2
+oras.land/oras-go/v2/content
+oras.land/oras-go/v2/content/memory
+oras.land/oras-go/v2/content/oci
+oras.land/oras-go/v2/errdef
+oras.land/oras-go/v2/internal/cas
+oras.land/oras-go/v2/internal/container/set
+oras.land/oras-go/v2/internal/copyutil
+oras.land/oras-go/v2/internal/descriptor
+oras.land/oras-go/v2/internal/docker
+oras.land/oras-go/v2/internal/fs/tarfs
+oras.land/oras-go/v2/internal/graph
+oras.land/oras-go/v2/internal/httputil
+oras.land/oras-go/v2/internal/interfaces
+oras.land/oras-go/v2/internal/ioutil
+oras.land/oras-go/v2/internal/manifestutil
+oras.land/oras-go/v2/internal/platform
+oras.land/oras-go/v2/internal/registryutil
+oras.land/oras-go/v2/internal/resolver
+oras.land/oras-go/v2/internal/spec
+oras.land/oras-go/v2/internal/status
+oras.land/oras-go/v2/internal/syncutil
+oras.land/oras-go/v2/registry
+oras.land/oras-go/v2/registry/remote
+oras.land/oras-go/v2/registry/remote/auth
+oras.land/oras-go/v2/registry/remote/errcode
+oras.land/oras-go/v2/registry/remote/internal/errutil
+oras.land/oras-go/v2/registry/remote/retry
 # pluginrpc.com/pluginrpc v0.5.0
 ## explicit; go 1.21
 pluginrpc.com/pluginrpc

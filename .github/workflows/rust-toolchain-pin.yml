@@ -1,0 +1,27 @@
+# dtolnay/rust-toolchain has no release tags, so ci.yml pins it by commit and
+# Dependabot may not move that pin. This compares it with the action's master
+# weekly; a failure is the reminder to move it in a reviewed PR. Copied from
+# eh-homelab/ScadBuddy, with this repo's runner pool.
+name: rust-toolchain pin
+
+on:
+  schedule:
+    - cron: "29 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: forge-runners-small-vsphere
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          lfs: true
+      - name: Compare the pin with master
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: .github/scripts/rust-toolchain-pin.sh --check

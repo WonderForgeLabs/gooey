@@ -25,6 +25,7 @@ import (
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/markup"
 	visibility "github.com/WonderForgeLabs/gooey/packs/temporal-visibility"
+	"github.com/WonderForgeLabs/gooey/render"
 	"go.temporal.io/api/common/v1"
 	"go.temporal.io/api/enums/v1"
 	"go.temporal.io/api/workflow/v1"
@@ -273,14 +274,7 @@ func (h *harness) settle(cond func() bool) {
 
 func (h *harness) screen() string {
 	frame, _ := h.comp.Frame()
-	var sb strings.Builder
-	for y := 0; y < rows; y++ {
-		for x := 0; x < cols; x++ {
-			sb.WriteRune(frame.Cells.At(x, y).Rune)
-		}
-		sb.WriteByte('\n')
-	}
-	return sb.String()
+	return render.BufferText(frame.Cells)
 }
 
 func (h *harness) executions() *components.ItemsView {
@@ -312,7 +306,7 @@ func TestEnterRunsTheQueryAndProjectsTheRows(t *testing.T) {
 	start := time.Date(2026, 8, 10, 12, 30, 0, 0, time.UTC)
 	wfs := &fakeWFS{pages: map[string]*workflowservice.ListWorkflowExecutionsResponse{
 		"": {Executions: []*workflow.WorkflowExecutionInfo{
-			execInfo("order-7", "ProcessOrder", start),
+			execInfo("世界-7", "ProcessOrder", start),
 			execInfo("billing-3", "BillCustomer", start.Add(time.Minute)),
 		}},
 	}}
@@ -339,7 +333,8 @@ func TestEnterRunsTheQueryAndProjectsTheRows(t *testing.T) {
 
 	screen := h.screen()
 	for _, want := range []string{
-		"order-7", "ProcessOrder",
+		// The TYPE column starts 29 columns after the ID starts, whatever the ID holds.
+		"世界-7" + strings.Repeat(" ", 23) + "ProcessOrder",
 		"billing-3", "BillCustomer",
 		"Running",
 		"2026-08-10 12:30:00",

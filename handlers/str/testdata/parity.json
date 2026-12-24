@@ -1,0 +1,21 @@
+{"cases": [
+  {"name": "Upper uppercases a non-ASCII letter", "fn": "Upper", "args": [{"bound": "A", "text": "héllo"}], "want": "HÉLLO"},
+  {"name": "Lower lowercases a non-ASCII letter", "fn": "Lower", "args": [{"bound": "A", "text": "ÀB"}], "want": "àb"},
+  {"name": "Trim trims both ends", "fn": "Trim", "args": [{"bound": "A", "text": "  a b  "}], "want": "a b"},
+  {"name": "Replace replaces every match", "fn": "Replace", "args": [{"bound": "A", "text": "a-b-a"}, {"literal": "a"}, {"literal": "x"}], "want": "x-b-x"},
+  {"name": "Join joins an empty bound value", "fn": "Join", "args": [{"literal": "/"}, {"literal": "x"}, {"bound": "A", "text": ""}], "want": "x/"},
+  {"name": "Default replaces an empty value", "fn": "Default", "args": [{"bound": "A", "text": ""}, {"literal": "none"}], "want": "none"},
+  {"name": "Default keeps a set value", "fn": "Default", "args": [{"bound": "A", "text": "set"}, {"literal": "none"}], "want": "set"},
+  {"name": "Pad counts cells, not runes", "fn": "Pad", "args": [{"bound": "A", "text": "日本"}, {"literal": "6"}], "want": "日本  "},
+  {"name": "Pad leaves a longer text whole", "fn": "Pad", "args": [{"bound": "A", "text": "abcdefgh"}, {"literal": "4"}], "want": "abcdefgh"},
+  {"name": "Truncate cuts with an ellipsis", "fn": "Truncate", "args": [{"bound": "A", "text": "hello world"}, {"literal": "6"}], "want": "hello…"},
+  {"name": "Truncate counts cells, not runes", "fn": "Truncate", "args": [{"bound": "A", "text": "日本語"}, {"literal": "4"}], "want": "日…"},
+  {"name": "Truncate to one cell is the ellipsis", "fn": "Truncate", "args": [{"bound": "A", "text": "abc"}, {"literal": "1"}], "want": "…"},
+  {"name": "Pad width must be a literal", "fn": "Pad", "args": [{"bound": "A", "text": "x"}, {"bound": "W", "text": "6"}], "load_error": "Pad width must be a backtick literal, not .W — a width is load-time configuration, resolved when the page loads"},
+  {"name": "Pad width must be an integer", "fn": "Pad", "args": [{"bound": "A", "text": "x"}, {"literal": "x"}], "load_error": "Pad width `x` is not an integer"},
+  {"name": "Truncate width must be at least 1", "fn": "Truncate", "args": [{"bound": "A", "text": "x"}, {"literal": "0"}], "load_error": "Truncate width must be at least 1, got 0"},
+  {"name": "Upper takes one argument", "fn": "Upper", "args": [{"bound": "A", "text": "x"}, {"literal": "y"}], "load_error": "Upper takes 1 argument, got 2"},
+  {"name": "Replace takes three arguments", "fn": "Replace", "args": [{"bound": "A", "text": "x"}], "load_error": "Replace takes 3 arguments (the text, the old substring, the new one), got 1"},
+  {"name": "Join needs a value", "fn": "Join", "args": [{"literal": "/"}], "load_error": "Join takes a separator and at least one value, got 1 argument(s)"},
+  {"name": "An unknown function names the inventory", "fn": "Nope", "args": [], "load_error": "unknown function \"Nope\"; str provides: Upper, Lower, Trim, Replace, Join, Default, Pad, Truncate"}
+]}

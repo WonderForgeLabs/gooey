@@ -99,16 +99,9 @@ func row(b *render.Buffer, y int) string {
 
 // frameText is the frame as a terminal would show it, one row per line.
 //
-// THE FOURTH COPY OF THIS LOOP IS WHAT IT IS NAMED AFTER.
-// `menugeom_test.go` had its own `frameText(f, w, h)` — the same walk,
-// taking the extent as two ints and IGNORING w entirely, so the 40
-// written at its one call site meant nothing and the 12 restated the
-// composer's height. No grep for the cell-reader bug could find it: it
-// already went through render.RowText, and what made it a duplicate was
-// the loop around it. The three it joins were `dump`, `menuRows` and
-// `screen` — the last of which is still a declaration of its own below,
-// because a composer is not a frame; only its loop went to
-// render.BufferText.
+// One reader for each receiver and extent, in this file: a second copy of the
+// loop under another name is what a grep for the cell reader cannot find. A
+// composer is not a frame, so screen below is its own declaration.
 func frameText(f *gooey.Frame) string { return render.BufferText(f.Cells) }
 
 // frameRows is frameText split into rows, WITHOUT the phantom last one.
@@ -197,21 +190,17 @@ func reversedText(t *testing.T, f *gooey.Frame) string {
 // rowMatch is one row that held a needle and the byte offset it held it
 // at.
 //
-// PAIRED, because the two answers are about one match. Three tests grew
-// their own version of this search, and two of them had already taken
-// the row from one pass and the offset from another — correct only while
-// a neighbouring `len == 1` guard happened to make them agree. Loosening
-// such a guard to "at least one" slices one row at an offset measured in
-// another: a wrong column in a failure message at best, an out-of-range
+// PAIRED, because the two answers are about one match. Taking the row from
+// one pass and the offset from another slices one row at an offset measured
+// in another: a wrong column in a failure message at best, an out-of-range
 // slice at worst.
 type rowMatch struct{ row, byteAt int }
 
 // matchRows is every row of rows holding needle, with where.
 //
-// EVERY CANDIDATE, NOT THE FIRST. Two of the three copies stopped at the
-// first hit, so a second matching row — a second item, a status line
-// echoing the label, a scrolled duplicate — was resolved by iteration
-// order and the other became invisible. Every claim these tests make is
+// EVERY CANDIDATE, NOT THE FIRST. Stopping at the first hit resolves a
+// second matching row — a second item, a status line echoing the label, a
+// scrolled duplicate — by iteration order. Every claim these tests make is
 // POSITIONAL, about a specific column of a specific row, so two
 // candidates is a fault to name rather than a choice to make.
 func matchRows(rows []string, needle string) []rowMatch {
@@ -281,9 +270,9 @@ func TestFrameRowsIsTheFrameHeight(t *testing.T) {
 	//
 	// At W == 0 every row is the empty string, so frameText is "\n\n\n\n"
 	// and TrimRight eats all four — the same phantom-element class the
-	// helper exists to remove, reached from the other axis. Measured in
-	// review of #520; W == 0 is not live in components today, which is
-	// the argument this test already makes for H == 0.
+	// helper exists to remove, reached from the other axis. W == 0 is not
+	// live in components today, which is the argument this test already
+	// makes for H == 0.
 	for _, tc := range []struct{ w, h int }{{6, 0}, {6, 1}, {6, 4}, {0, 4}} {
 		w, h := tc.w, tc.h
 		f := &gooey.Frame{Cells: render.NewBuffer(w, h)}

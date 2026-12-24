@@ -242,44 +242,21 @@ superseded does not:
    Removing the width parameters in item 5 left `components`' `dump`,
    `menuRows` and `screen` as byte-identical eight-line loops, each under
    its own comment explaining continuation markers and where the window
-   comes from — and the same loop is written out in **many** more files
-   outside it. How many is deliberately not recorded, and the reason is
-   this item's own history: it said TWO, then ONE, and both were wrong.
-   ONE named `apps/scene`'s `containsRow` as the only copy outside
-   `components/`, and the command below answered with an order of
-   magnitude more, spread across `cmd/`, `handlers/`, `markup/` and
-   `apps/`. `containsRow` is not even in that answer: it is a row SEARCH
-   returning a bool rather than a dump, which makes it the least
-   representative member of the set it was offered as the whole of.
-   Derive it instead — the output is the claim, and no number from it
-   belongs in this paragraph:
+   comes from — and the same loop was written out in many more files
+   outside it, across `cmd/`, `handlers/`, `markup/` and `apps/`.
 
-   ```sh
-   # a row-major walk BUILDING A STRING FROM Rune, one line per row
-   grep -rln --include='*_test.go' --exclude-dir=vendor 'At([^)]*)\.Rune' . |
-     xargs grep -ln 'WriteRune\|WriteString' | xargs grep -ln "'\\\\n'\|\"\\\\n\""
-   ```
-
-   Two of what that finds are byte-identical to the helpers collapsed
-   here AND take the extent as written-down ints, which is item 5's
-   decay mode in the same declaration: `markup/usercontrol_test.go`'s
-   `renderToString(t, w, cols, rows)` and `handlers/exec/exec_test.go`'s
-   `frameString(f, cols, rows)`.
-
-   The earlier correction stands on its own terms and is kept: `apps/wysiwyg`'s
-   `onScreen` already reads through `RowText`, and the other whole-plane
-   walk in that file is not a readback at all — it inspects every cell
-   for a control character and must keep seeing `render.Continuation`,
-   so converting it would destroy what it checks. A count of copies is
-   the kind of claim this document keeps having to correct; the
-   discriminating question is whether a loop is BUILDING A STRING FROM
-   `Rune`, not whether it walks the plane. `BufferText` sits beside
-   `RowText`, and the remaining directories of
-   [#516](https://github.com/WonderForgeLabs/gooey/issues/516) have a name
-   to call rather than a loop to copy. Its trailing newline is on every
-   row *including the last*, so a dump missing its final row is not a
-   prefix of the correct one — which is what keeps a `strings.Contains`
-   assertion over one honest.
+   **The sweep is finished, and a guard holds it.**
+   `TestNoLoopBuildsTextFromCellRunes` looks for the loop and not for a
+   spelling, in every Go file of the tree. On its first run it found what
+   a grep for `WriteRune` had missed: readers that keep the rune in a local
+   first, and readers in production code. The plain screen of the control service,
+   which is what an agent reads, had U+FFFD after every wide glyph. A loop
+   that needs the runes, such as a probe for control characters, says so in
+   a comment that starts with `rune read on purpose:`, or compares the rune
+   and builds no text, which the guard does not report. `BufferText` sits
+   beside `RowText`. Its trailing newline is on every row *including the
+   last*, so a dump missing its final row is not a prefix of the correct
+   one — which is what keeps a `strings.Contains` assertion over one honest.
 
    **One delegation, not one per file — and one FILE, not one per
    consumer.** Making them one-liners left `dump` and `menuRows` as

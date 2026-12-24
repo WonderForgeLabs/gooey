@@ -221,8 +221,8 @@ var silentlyBindable []string
 // That is a defect in its own right rather than a quirk of this test —
 // the wysiwyg palette seeds an inserted element from exactly this data,
 // so <FileWatcher/> dropped from a palette produces markup that will not
-// load, naming an attribute the user was never offered. It is issue
-// #489.
+// load, naming an attribute the user was never offered. It was issue
+// #489, and TestEveryBuiltinBuildsFromItsOwnRequiredAttributes checks it.
 //
 // IT IS EMPTY NOW, and that is a result rather than a deletion. The four
 // entries — FileWatcher, Companion, KeyBinding, MenuBar — all build
@@ -231,9 +231,9 @@ var silentlyBindable []string
 // an entry naming an element the probe now constructs, which is how
 // these were found rather than guessed.
 //
-// The map stays, with its type and its reason-per-entry, because #489 is
-// still open and the NEXT element to fall out of the probe should arrive
-// as an entry here rather than as a silently unchecked element.
+// The map stays, with its type and its reason-per-entry, because the NEXT
+// element to fall out of the probe should arrive as an entry here rather
+// than as a silently unchecked element.
 //
 // NOTHING FIRES ON THE EMPTINESS ITSELF, and the sentence that used to
 // sit here claimed otherwise — "an empty map makes the must-fire arm
@@ -386,7 +386,11 @@ func reachable(t *testing.T, a attrProbe) bool {
 	// fails and a perfectly reachable element reads as off-harness.
 	// Measured: that spelling reported 23 unreachable attributes, of
 	// which 21 were merely required.
-	_, err := Build([]byte("<Gooey>"+bindsHarness(t, a, "", "")+"</Gooey>"), bindsContext())
+	//
+	// And what the element needs that its spec cannot state: <Image> takes
+	// Src or Ref, and requires neither (#606).
+	el := withUndeclarable(a.def, bindsHarness(t, a, "", ""))
+	_, err := Build([]byte("<Gooey>"+el+"</Gooey>"), bindsContext())
 	return err == nil
 }
 

@@ -42,8 +42,12 @@ is the second net.
 - **Stack related PRs.** Standing instruction: base a dependent PR on the PR it
   depends on, never on `main`, and put "Stacked on #N" in the body. Emergency
   solo fixes are the only exception.
-- Never commit, amend, push or merge unless you were asked to. Never force-push
-  `main`.
+- Never commit, amend, push or merge by hand unless you were asked to. Never
+  force-push `main`. For a PR that you were asked to open, two steps are standing
+  instructions and need no new ask (CLAUDE.md, "Pull requests"): push fixes for
+  red checks and review feedback, and turn on auto-merge when the review has
+  passed for the head commit. Do not turn it on for a PR whose base is not
+  `main`; see "Stacks" below for how a stack lands.
 
 ## The gate, as it actually behaves
 
@@ -121,17 +125,16 @@ forge's reusable workflows and inherit `forge-runners-default-vsphere`
 (ADR-048), so when the homelab ARC listener is down they queue forever rather
 than failing — a job pending a long time with no log is that, not your PR.
 
-`ci.yml`'s own jobs are self-hosted too, and that is recent — they were
-`ubuntu-latest` until the pools took them over. So a pending `race (N
-modules)` with no log now has the same ARC-listener diagnosis as the review
-bots, where it used to be impossible.
+The jobs of `ci.yml`, `vendor-freshness.yml` and `vendor-autofix.yml` are
+GitHub-hosted (`ubuntu-latest`), so a pending `race (N modules)` is never the ARC listener.
+Look at GitHub's status page or the account's limit on concurrent hosted jobs.
 
-But the `review-with-tracking` mirror is `ubuntu-latest` ("Trivially cheap
+The `review-with-tracking` mirror is `ubuntu-latest` ("Trivially cheap
 mirror step"), and so are **both** jobs of the `claude-make-follow-up-issues`
 bot recommended above, `remove-label` included. Those are unaffected by the
 homelab entirely, so the "ARC listener is down" diagnosis is simply wrong for
 them. `issue-intake` and `issue-reopen-audit` use the `-small-` and `-agent-`
-pools, and `ci.yml` spreads across `-small-`, `-default-` and `-medium-`.
+pools.
 Derive it rather than remembering it:
 
 ```sh
@@ -156,7 +159,9 @@ findings were deferred.
 
 To file them in bulk, apply the `claude-make-follow-up-issues` label: a bot
 reads every review surface, groups the findings, files one issue per group, and
-removes the label so it can be re-applied.
+removes the label so it can be re-applied. A run that leaves no open
+`pr-feedback` issue linked from its summary comment is red and stamps the PR
+`failed:pr-follow-up-issues`: those findings are not filed.
 
 **Read every comment surface before merging.** Issue-level comments, inline
 review comments, and thread replies are three different API endpoints, and a
@@ -242,8 +247,8 @@ never needed it. Split workflow commits out rather than merging that in.
 gh run watch <run-id>     # not a polling loop
 ```
 
-Back off rather than hammering; the self-hosted pool is shared with the whole
-org.
+Back off rather than hammering; the reviews run on a self-hosted pool shared
+with the whole org.
 
 ## Before you say it is ready
 

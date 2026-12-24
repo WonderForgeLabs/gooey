@@ -214,10 +214,22 @@ func (e *emitter) run(dst []byte, b *Buffer, x0, x1, y int, depth ColorDepth) []
 			continue
 		}
 		if !e.styleSet || c.Style != e.cur {
-			dst = append(dst, sgr(c.Style, depth)...)
+			dst = appendSGR(dst, c.Style, depth)
 			e.cur, e.styleSet = c.Style, true
 		}
-		dst = append(dst, c.Text()...)
+		if c.Cluster == "" && c.Rune >= 0x20 && c.Rune < 0x7f {
+			// The common cell, printable ASCII: no control to look for.
+			// rune read on purpose: the test above allows no continuation.
+			dst = append(dst, byte(c.Rune))
+		} else if t := c.Text(); !hasControl(t) {
+			dst = append(dst, t...)
+		} else {
+			// A control in a cell assigned into Cells directly rather
+			// than through SetCell or SetString (#672; controls.go). It
+			// is drawn as its placeholder, in the columns the buffer
+			// gives the cell, so the cells after it do not move.
+			dst = append(dst, fitCols(drawable(t), cellCols(b, x, y))...)
+		}
 		e.wrote = true
 	}
 	return dst

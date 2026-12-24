@@ -310,9 +310,9 @@ func (a *App) Frames() int { return a.frames }
 // many components actually repainted, not how many exist.
 func (a *App) PaintedLastFrame() int { return a.painted }
 
-// LayoutFault reports a component tree deeper than MaxLayoutDepth, or
-// nil. It is how a running app learns that a subtree was too deep to
-// walk — the case that used to be a stack overflow, which no app could
+// LayoutFault reports a component tree with a cycle, or one that is too
+// deep, or nil. It is how a running app learns that a subtree was not
+// walked — the case that used to be a stack overflow, which no app could
 // report because the process was already gone.
 func (a *App) LayoutFault() *LayoutFault {
 	if a.comp == nil {
@@ -509,7 +509,15 @@ func (a *App) Run(ctx context.Context) error {
 		if a.needsFrame {
 			a.frame()
 		}
+		// A frame that asked for another must not wait here. It must not
+		// skip the select either: input and quit still get their turn when
+		// something asks on every frame.
+		var again <-chan struct{}
+		if a.needsFrame {
+			again = ready
+		}
 		select {
+		case <-again:
 		case <-a.quit:
 		case <-ctx.Done():
 		case <-a.disp.Wake():
@@ -534,6 +542,13 @@ func (a *App) Run(ctx context.Context) error {
 	}
 	return a.exitErr()
 }
+
+// ready is always ready to receive from.
+var ready = func() <-chan struct{} {
+	c := make(chan struct{})
+	close(c)
+	return c
+}()
 
 // gracefulExit runs the app's shutdown hook, bounded, and ends the loop.
 // The terminal is still up while the hook runs, so a farewell it posts
@@ -623,19 +638,19 @@ func (a *App) exitErr() error {
 
 // frame is the whole scheduling contract, and the ordering in it is
 // load-bearing: hooks first (so what they set paints in THIS frame),
-// then compose, then flush, then consume the request. Clearing
-// needsFrame last is what makes an invalidation raised during the frame
-// schedule another one instead of being swallowed.
+// then consume the request, then compose and flush. A request made after
+// that point, while composing or in an AfterFrame hook, is for another
+// frame, and Run draws it without waiting for an event (#723).
 func (a *App) frame() {
 	a.frames++
 	for _, fn := range a.before {
 		fn()
 	}
+	a.needsFrame = false
 	_, a.painted = a.comp.Frame()
 	if a.screen != nil {
 		a.fail(a.comp.Flush(a.screen.File()))
 	}
-	a.needsFrame = false
 	for _, fn := range a.after {
 		fn()
 	}

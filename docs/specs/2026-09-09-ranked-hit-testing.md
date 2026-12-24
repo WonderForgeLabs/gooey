@@ -90,11 +90,13 @@ tree deep enough to abort this walk has failed to lay out.
 **`Hidden` stops winning.** `paintable()` is what every paint path gates
 `Render` on, so a `Hidden` node contributes no content and cannot be the
 thing the user is pointing at. `Collapsed` was already skipped; `Hidden`
-was not. Note what this does *not* fix: `Composer.build` pre-clears every
-leaf's bounds before any paintable test, so a hidden leaf still erases
-the cells it covers and the node that last wrote them is the one this
-walk now skips. That erasure is a defect in the damage model, tracked
-separately — the gate here is right regardless.
+was not. Note what this did *not* fix: `Composer.build` pre-cleared every
+leaf's bounds before any paintable test, so a hidden leaf erased the
+cells it covered and the node that last wrote them was the one this walk
+skips. That erasure was a defect in the damage model, fixed separately
+in [#508](https://github.com/WonderForgeLabs/gooey/issues/508): a hidden
+leaf now pre-clears nothing on either paint path. The gate here is right
+regardless.
 
 ## What it costs
 
@@ -109,6 +111,13 @@ the host sat among its siblings; position decides nothing now, on either
 plane. Tracked as
 [#481](https://github.com/WonderForgeLabs/gooey/issues/481), which
 carries the options.
+
+> **Since 2026-12-21 this cost is gone for toasts.** A `Toast` now
+> declares `gooey.PointerSparse`: its inert area passes the press and the
+> hover to what it covers, and only the components inside it that take
+> the pointer are hit. The record above stays as written, because it is
+> the reason for the change; see
+> [the actionable-toasts spec](2026-12-21-actionable-toasts.md).
 
 **"Swallows the press" is half of it.** `DispatchMouse` walks the tree
 **once** and derives both targets from that one answer — `hit` through
@@ -173,7 +182,7 @@ click-to-select impossible and every freeze test would stay green.
 | An overlay painting outside its parent's bounds is not hit | `TestAnOverlayOutsideItsParentPaintsAndIsNotHit` |
 | A `Hidden` component renders no content and is not hit | `TestAHiddenComponentRendersNoContentAndIsNotHit` |
 | …but a visible child of a hidden parent still is | `TestAVisibleChildOfAHiddenParentIsStillHit` |
-| …and the hidden leaf's own cells are still written | `TestAHiddenLeafStillWritesItsOwnCells` |
+| …and a hidden leaf writes no cells, so the sibling beneath it stays on screen (#508) | `TestAHiddenLeafLeavesTheSiblingBeneathItOnScreen`, and `TestAHiddenLeafDamage` for the counts |
 | `Collapsed` is still skipped | `TestHitTestSkipsCollapsed` |
 | Equal ranks still fall back to position (overlay layer) | `TestEqualRanksFallBackToPosition`, and `TestEqualRanksKeepDocumentOrder` for paint |
 | Position still decides inside the ORDINARY layer | `TestHitTestOverlapPrefersLastPainted` |

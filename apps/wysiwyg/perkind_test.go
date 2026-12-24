@@ -297,6 +297,18 @@ func TestStyleRowsComeFromTheLiveContext(t *testing.T) {
 			t.Errorf("registered style %q is not offered", name)
 		}
 	}
+	ed.docCtx.Styles[gooey.StyleWarn] = render.Style{}
+	for _, name := range gooey.StyleTokens() {
+		n := 0
+		for _, o := range ed.valueSet(markup.AttrSpec{Kind: markup.KindStyle}) {
+			if o == name {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("the style token %q is offered %d times, want once", name, n)
+		}
+	}
 	ed.docCtx.Styles["invented"] = render.Style{}
 	if !contains(ed.valueSet(markup.AttrSpec{Kind: markup.KindStyle}), "invented") {
 		t.Error("a style registered after startup must be offered: " +

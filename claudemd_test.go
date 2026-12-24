@@ -32,6 +32,12 @@ import (
 
 const claudeMD = "CLAUDE.md"
 
+// notOurs reports whether a directory of this name holds other people's
+// files, which a guard over this tree must not read: vendor/, and the
+// node_modules that npm ci leaves in clients/web/gooey-react, untracked, so
+// CI's Go legs never see it.
+func notOurs(name string) bool { return name == "vendor" || name == "node_modules" }
+
 // moduleNamespaces are the directories nested modules live under. A
 // backticked path in the doc whose first segment is one of these is a
 // module reference, which lets TestCLAUDEMDNamesNoDeletedModule tell
@@ -84,7 +90,9 @@ func moduleNamespaces(t *testing.T) map[string]bool {
 // discoverModules walks the tree for nested modules the way the doc's loop
 // must. Dot-directories are skipped: .claude/worktrees/ holds whole
 // checkouts of this repo, so a naive walk finds their modules too — it
-// passes in a clean CI checkout and fails on every developer machine.
+// passes in a clean CI checkout and fails on every developer machine. It
+// does not use notOurs: it is compared with what the doc's `find` prints, and
+// that prunes dot-directories alone.
 func discoverModules(t *testing.T) []string {
 	t.Helper()
 
@@ -233,6 +241,13 @@ func TestCLAUDEMDNamesNoDeletedModule(t *testing.T) {
 		}
 		seen[ref] = true
 
+		// A Cargo workspace is not a Go module, stale or otherwise:
+		// `hosts/` holds the Go player module beside the Rust host, so the
+		// derived namespace reaches `hosts/rust` too, which the doc names
+		// on purpose (its own Verify block).
+		if _, err := os.Stat(filepath.Join(ref, "Cargo.toml")); err == nil {
+			continue
+		}
 		if _, err := os.Stat(filepath.Join(ref, "go.mod")); err != nil {
 			t.Errorf("%s names module %q, which has no go.mod (%v). A module that "+
 				"was renamed or deleted leaves the doc pointing readers at nothing.",
@@ -988,7 +1003,7 @@ func TestEveryCitingDocumentIsChecked(t *testing.T) {
 			switch {
 			case path == ".":
 				return nil
-			case strings.HasPrefix(d.Name(), "."), d.Name() == "vendor",
+			case strings.HasPrefix(d.Name(), "."), notOurs(d.Name()),
 				slash == "docs/specs", slash == "presentations":
 				return fs.SkipDir
 			}
@@ -1802,7 +1817,7 @@ func symbolDocs(t *testing.T) []string {
 			switch {
 			case path == ".":
 				return nil
-			case strings.HasPrefix(d.Name(), "."), d.Name() == "vendor",
+			case strings.HasPrefix(d.Name(), "."), notOurs(d.Name()),
 				slash == "docs/specs", slash == "presentations":
 				return fs.SkipDir
 			}
@@ -1973,10 +1988,10 @@ func TestEveryCitedSymbolResolves(t *testing.T) {
 					// the delegate's corpus. Adjudicating them HERE
 					// instead reported this file's and
 					// specclaims_test.go's own EXAMPLES of the citation
-					// form — markup.TestX, gooey.TestFoo, spelled without
-					// backticks now for the reason specclaims_test.go
-					// gives: a name that is not a live reference is not
-					// written as one. Raised in review of #490, twice.
+					// form — markup.TestX, gooey.TestX, spelled without
+					// backticks because a name that is not a live
+					// reference is not written as one. Raised in review
+					// of #490, twice.
 					continue
 				}
 				syms, ours := declared[pkg]
@@ -2245,7 +2260,7 @@ func buildGoCommentIndex() (*goCommentCorpus, error) {
 			return err
 		}
 		if d.IsDir() {
-			if n := d.Name(); p != "." && (strings.HasPrefix(n, ".") || n == "vendor" || n == "testdata") {
+			if n := d.Name(); p != "." && (strings.HasPrefix(n, ".") || notOurs(n) || n == "testdata") {
 				return fs.SkipDir
 			}
 			return nil

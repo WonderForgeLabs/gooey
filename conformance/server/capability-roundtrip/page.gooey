@@ -1,0 +1,6 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve" xmlns:nfc="wonderforge.io/gooey/cap/nfc">
+  <VStack>
+    <Button Name="scan" Content="Scan tag" Click="{{nfc:Read `ntag` | into .Tag}}"/>
+    <Text Name="tag">{{.Tag}}</Text>
+  </VStack>
+</Gooey>

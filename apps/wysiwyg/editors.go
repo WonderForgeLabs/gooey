@@ -2,6 +2,7 @@ package main
 
 import (
 	"image"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -195,7 +196,10 @@ func (ed *editor) valueSet(a markup.AttrSpec) []string {
 	case markup.KindBool:
 		return []string{"true", "false"}
 	case markup.KindStyle:
-		return sortedKeys(ed.docCtx.Styles)
+		// The style tokens are there with nobody registering them.
+		names := append(gooey.StyleTokens(), sortedKeys(ed.docCtx.Styles)...)
+		slices.Sort(names)
+		return slices.Compact(names)
 	case markup.KindCommand:
 		return ed.commandBindings()
 	case markup.KindBinding:

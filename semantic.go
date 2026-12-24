@@ -22,6 +22,25 @@ const (
 	RoleItem     Role = "item"
 )
 
+// The style tokens: the style names that mean the same everywhere. A
+// semantic client draws each its own way, and markup gives each a look in a
+// terminal (components.TokenStyle) unless the page or its host names its
+// own. StyleSuccess, StyleWarn and StyleFault say how the thing a node
+// shows is doing; StyleAccent and StyleMuted only say how much it matters.
+const (
+	StyleAccent  = "accent"
+	StyleMuted   = "muted"
+	StyleSuccess = "success"
+	StyleWarn    = "warn"
+	StyleFault   = "fault"
+)
+
+// StyleTokens returns every style token. The slice is a new copy on each
+// call.
+func StyleTokens() []string {
+	return []string{StyleAccent, StyleMuted, StyleSuccess, StyleWarn, StyleFault}
+}
+
 // States are the flags a client shows or announces. Invalid is the
 // validation message; empty means valid.
 type States struct {
@@ -30,8 +49,11 @@ type States struct {
 }
 
 // Semantics is one component's meaning: its role, accessible Name, current
-// Value, States, role-specific Hints and optional Style class. Hints keys
-// are plain strings so the tree serializes without reflection.
+// Value, States, role-specific Hints and optional Style, a style token.
+// Hints keys are plain strings so the tree serializes without reflection.
+//
+// A component that takes its Style from markup leaves Style empty: the name
+// is on its Layout (StyleName), and package serve reads it there.
 //
 // Only some Value types reach the control plane: string, int, int64, bool
 // and float64 as scalars, and map[string]any as JSON. Any other Value

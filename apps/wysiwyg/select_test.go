@@ -263,10 +263,10 @@ func nestedPage(t *testing.T) (ed *editor, c *gooey.Composer, innerX, innerY, ch
 // name is in two PRs' reviews and a reader tracking it will otherwise
 // reconstruct it wrong:
 //
-//  1. TestAPressOnANestedChildSelectsItsTopLevelNode — while ed.sel was
+//  1. "TestAPressOnANestedChildSelectsItsTopLevelNode" — while ed.sel was
 //     an int index into root.Kids, a flat index could not name a nested
 //     node, so a press had to climb to the top-level kid.
-//  2. TestAPressSelectsTheDEEPESTNodeItLandsOn — when the surface became
+//  2. "TestAPressSelectsTheDEEPESTNodeItLandsOn" — when the surface became
 //     chrome, the user's own root became chain[1] and everything they
 //     place is below it, so climbing to the top selected the root
 //     whatever you clicked. The policy went to the deepest node.

@@ -28,6 +28,34 @@ var (
 	styleAccent = render.Style{Fg: render.RGB(120, 170, 250)}
 )
 
+// TokenStyle is the look of a style token (gooey.StyleWarn and the others)
+// in a terminal, and whether name is one. The colors are the meters' own.
+func TokenStyle(name string) (render.Style, bool) {
+	switch name {
+	case gooey.StyleAccent:
+		return styleAccent, true
+	case gooey.StyleMuted:
+		return styleDim, true
+	case gooey.StyleSuccess:
+		return styleGood, true
+	case gooey.StyleWarn:
+		return styleWarn, true
+	case gooey.StyleFault:
+		return styleCrit, true
+	}
+	return render.Style{}, false
+}
+
+// styleOr is the style p holds, or own when p is nil or holds the zero
+// Style. The zero Style is no style, so a meter whose style is bound keeps
+// its own colors while there is none.
+func styleOr(p *prop.Property[render.Style], own render.Style) render.Style {
+	if s := getSty(p); s != (render.Style{}) {
+		return s
+	}
+	return own
+}
+
 // thresholdStyle is the good/warn/crit ramp shared by Gauge and
 // Sparkline, so a value means the same color in both.
 func thresholdStyle(v int) render.Style {

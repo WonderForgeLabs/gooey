@@ -48,23 +48,11 @@ nothing about **paint** — for the bar because its dropdown is lifted
 whatever the bar does, and for the other two because they carry the
 marker themselves.
 
-Layout is the half the marker does not touch, and for `AdornmentLayer`
-that half still decides something. The layer re-anchors during its own
-`Arrange` by reading each anchor's current bounds, and layout walks
-children in document order, which the lift does not change — so a layer
-declared before the content it adorns reads those bounds as absent on
-the first frame and cannot tell that apart from an anchor that is gone.
-A `Tooltip` never meets the case (it attaches on hover, long after) and
-a `ValidationMarker` persists through it; a custom adornment that does
-neither is dropped permanently. `docs/markup-reference.md`'s
-`AdornmentLayer` entry carries the scoped rule and the tests that pin
-its two exemptions.
-
-(The sentence before that one used to say "all three" and then "the
-bar", and neither had an antecedent it could take — the nearest three
-were `Tooltip`, `ToastHost` and `AdornmentLayer`, and `cmd/toolkit`
-declares no `Tooltip` at the end of its Grid, its tips being inside the
-job and overlays tabs. Naming them makes it say what the file does.)
+The marker does not change layout, and layout walks children in document
+order. That decides nothing for these two either: a toast pinned with
+`Near` and every adornment is placed when the whole tree has bounds, so
+the component it points at can be declared before or after the host
+([#514](https://github.com/WonderForgeLabs/gooey/issues/514)).
 
 A `Tooltip` is **not** one of them, and it reads as if it should be: its
 tip is `tipPopup`, an ordinary leaf the `AdornmentLayer` hosts, so the

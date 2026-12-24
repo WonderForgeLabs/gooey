@@ -116,15 +116,13 @@ func Decode(b []byte, idle bool) (Event, int, bool) {
 // grace period is term.PasteMarkerGrace, named there so the trade is one
 // number in one place; going deaf forever is the worse half of it.
 //
-// AND HALF OF #440'S SYMPTOM SURVIVES. The permanent strand is gone
-// unconditionally, but the absorbed keystroke is only fixed for a key
-// arriving AFTER the window — one arriving inside it is still swallowed,
-// because the window is exactly the interval in which the decoder is
-// still waiting for more bytes and the key is more bytes. ESC [ 2 then z
-// within 80ms yields no event at all. Closing that needs the decoder to
-// remember that this CSI began as a held prefix, which is state this
-// package does not have; it is
-// https://github.com/WonderForgeLabs/gooey/issues/447.
+// A KEY THAT ARRIVES DURING THE HOLD IS NOT THIS FUNCTION'S TO SAVE. It
+// joins the held prefix into one CSI (ESC [ 2 z) that means nothing, and
+// only the caller knows that a timeout passed in between. term's
+// decodeLoop remembers that and asks for the Esc key (#447). Within the
+// first timeout nobody can tell: a report split across two reads is the
+// same bytes, so ESC [ 2 z typed that fast is dropped, like any other
+// unmapped CSI.
 func DecodeFinal(b []byte) (Event, int, bool) { return decode(b, deadlineFinal) }
 
 // deadline is how much of the terminal's benefit of the doubt is left.
@@ -150,15 +148,15 @@ type deadline uint8
 //
 // What stood here said the opposite, in four clauses that were each
 // true when written and are now each false: that the guard was
-// markup.TestNoDocCommentNamesTheDeclarationBelowIt, that it lived in
+// "markup.TestNoDocCommentNamesTheDeclarationBelowIt", that it lived in
 // markup/doccomment_test.go, that it used goparser.ParseDir and so
 // could not see input/, and that panel.go's "scoped to markup/ today"
 // was the wording to copy. #483 moved the guard to the root and
 // deleted that file, and corrected panel.go's line in the same change.
 // The paragraph's own subject was a citation naming a guard that cannot
 // see the file it is written in — which is what it then became, and
-// nothing reddened: TestEveryCitedTestNameResolves reads CLAUDE.md and
-// docs/, not Go comments. Raised in review of #503.
+// nothing reddened: TestEveryCitedTestNameResolves read only names in
+// backticks here until #530. Raised in review of #503.
 //
 // ABOVE THE `const (`, NOT INSIDE IT. Written between the paren and the
 // first entry, godoc attaches it to deadlineLive — a paragraph about

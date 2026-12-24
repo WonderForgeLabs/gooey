@@ -1,0 +1,25 @@
+{
+  "diff": {
+    "fromRevision": "3",
+    "ops": [
+      {
+        "fields": {
+          "style": "warn"
+        },
+        "id": "r/n:disk",
+        "op": "OP_KIND_UPDATE"
+      },
+      {
+        "fields": {
+          "value": {
+            "stringValue": "warn"
+          }
+        },
+        "id": "r/n:state",
+        "op": "OP_KIND_UPDATE"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "4"
+  }
+}

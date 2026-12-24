@@ -656,7 +656,7 @@ func TestAStrippedCitationBannerIsTrue(t *testing.T) {
 			return err
 		}
 		if d.IsDir() {
-			if n := d.Name(); n == "vendor" || n == "node_modules" ||
+			if n := d.Name(); notOurs(n) ||
 				(strings.HasPrefix(n, ".") && n != ".") {
 				return fs.SkipDir
 			}
@@ -1802,7 +1802,7 @@ func walkDocFiles(root string) ([]string, error) {
 			if p == root {
 				return nil
 			}
-			if strings.HasPrefix(d.Name(), ".") || d.Name() == "vendor" {
+			if strings.HasPrefix(d.Name(), ".") || notOurs(d.Name()) {
 				return fs.SkipDir
 			}
 			return nil
@@ -3156,7 +3156,7 @@ func TestAWrappedHitKeepsTheLineAboveItsWindow(t *testing.T) {
 // failure this file exists to catch, in this file. It still opened
 // "Hit-testing really does still walk document order" — the premise #465
 // killed — above a function asserting the opposite, and it named
-// TestTheHitTestExemptionIsLineScoped, which no longer exists. Nothing
+// "TestTheHitTestExemptionIsLineScoped", which no longer exists. Nothing
 // went red: gofmt and vet are blind to a doc comment's subject, and the
 // retired-rule guard in this file scans for the DECLARE-IT-LAST rule,
 // not for claims about the hit walk. Found by rebasing, twice, not by
@@ -3279,9 +3279,8 @@ var visibilityRule = rulePlane{
 	of:        supersededOfHidden,
 	plane:     planeVisibility,
 	advice: "Hidden renders NO CONTENT and is NOT HIT-TESTED. \"Does not " +
-		"paint\" is wrong in both halves: a hidden LEAF still " +
-		"pre-clears its own bounds and so erases a visible sibling " +
-		"it overlaps (#508), and since #465 the hit walk skips a " +
+		"paint\" is wrong in both halves: a hidden CONTAINER's " +
+		"visible children still paint, and since #465 the hit walk skips a " +
 		"hidden NODE, so a press lands on whatever is beneath it. " +
 		"Say \"renders no content\" and say the node is not " +
 		"hit-tested, the way layout.go, docs/architecture.md and " +
