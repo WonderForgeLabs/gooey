@@ -188,6 +188,9 @@ type (
 		// Context cancel function to cancel user context
 		BackgroundContextCancel context.CancelCauseFunc
 
+		// Caller context before worker shutdown cancellation is added.
+		activityResponseContext context.Context
+
 		StickyScheduleToStartTimeout time.Duration
 
 		// WorkflowPanicPolicy is used for configuring how client's workflow task handler deals with workflow
@@ -252,8 +255,11 @@ type (
 
 		workerInstanceKey string
 
-		workerControlTaskQueue   string
+		namespaceWorker          *sharedNamespaceWorker
 		pollerGroupSnapshotStore *pollerGroupSnapshotStore
+
+		sdkName    string
+		sdkVersion string
 
 		activityCancellationCallbacks *activityCancellationCallbacks
 
@@ -585,8 +591,16 @@ func newSessionWorker(client *WorkflowClient, params workerExecutionParameters, 
 	sessionEnvironment := newSessionEnvironment(params.SessionResourceID, maxConcurrentSessionExecutionSize)
 
 	creationTaskqueue := getCreationTaskqueue(params.TaskQueue)
+	// Session workers export their own metrics. Keep their updates out of the
+	// ordinary activity worker's Worker Heartbeat.
+	metricsHandler := params.MetricsHandler
+	if heartbeatHandler, ok := metricsHandler.(*heartbeatMetricsHandler); ok {
+		metricsHandler = heartbeatHandler.Unwrap()
+	}
+	params.pollTimeTracker = nil
 	params.BackgroundContext = context.WithValue(params.BackgroundContext, sessionEnvironmentContextKey, sessionEnvironment)
 	params.TaskQueue = sessionEnvironment.GetResourceSpecificTaskqueue()
+	params.MetricsHandler = metricsHandler.WithTags(metrics.TaskQueueTags(params.TaskQueue))
 	params.pollerGroupSnapshotStore = newPollerGroupSnapshotStore()
 	// For the resource specific task queue, we don't need to include deployment options
 	// Save them to restore later
@@ -606,6 +620,7 @@ func newSessionWorker(client *WorkflowClient, params workerExecutionParameters, 
 		},
 	)
 	params.TaskQueue = creationTaskqueue
+	params.MetricsHandler = metricsHandler.WithTags(metrics.TaskQueueTags(params.TaskQueue))
 	params.pollerGroupSnapshotStore = nil
 	params.DeploymentOptions = deployments
 	params.UseBuildIDForVersioning = useBuildIDForVersioning
@@ -1354,8 +1369,12 @@ type AggregatedWorker struct {
 	activityWorker *activityWorker
 	sessionWorker  *sessionWorker
 	nexusWorker    *nexusWorker
-	logger         log.Logger
-	registry       *registry
+	// The Nexus worker's slot supplier. Unlike the other workers, nexusWorker is created during
+	// start rather than at construction, so slotUsage reads this atomic instead of nexusWorker to
+	// avoid a data race when called concurrently with start.
+	nexusSlotSupplier atomic.Pointer[trackingSlotSupplier]
+	logger            log.Logger
+	registry          *registry
 	// Stores a boolean indicating whether the worker has already been started.
 	started      atomic.Bool
 	shuttingDown atomic.Bool
@@ -1612,7 +1631,7 @@ func (aw *AggregatedWorker) start() error {
 				return fmt.Errorf("failed to create a nexus worker: %w", err)
 			}
 		}
-		reg.Use(nexusMiddleware(aw.registry.interceptors))
+		reg.Use(nexusMiddleware(aw.registry.interceptors, nexusServices))
 		handler, err := reg.NewHandler()
 		if err != nil {
 			return fmt.Errorf("failed to create a nexus worker: %w", err)
@@ -1627,6 +1646,7 @@ func (aw *AggregatedWorker) start() error {
 		if err != nil {
 			return fmt.Errorf("failed to create a nexus worker: %w", err)
 		}
+		aw.nexusSlotSupplier.Store(aw.nexusWorker.worker.slotSupplier)
 		if err := aw.nexusWorker.Start(); err != nil {
 			return fmt.Errorf("failed to start a nexus worker: %w", err)
 		}
@@ -2011,7 +2031,7 @@ func NewWorkflowReplayer(options WorkflowReplayerOptions) (*WorkflowReplayer, er
 		contextPropagators:          options.ContextPropagators,
 		enableLoggingInReplay:       options.EnableLoggingInReplay,
 		disableDeadlockDetection:    options.DisableDeadlockDetection,
-		inboundPayloadVisitor:       extstore.NewExternalRetrievalVisitor(storageParams),
+		inboundPayloadVisitor:       newInboundPayloadVisitor(options.DataConverter, storageParams),
 		storageParams:               storageParams,
 		workflowExecutionResults:    make(map[string]*commonpb.Payloads),
 		workflowReplayerInstanceKey: workflowReplayerInstanceKey,
@@ -2245,6 +2265,7 @@ func (aw *WorkflowReplayer) replayWorkflowHistoryRoot(
 		},
 		inboundVisitor: aw.inboundPayloadVisitor,
 		storageParams:  aw.storageParams,
+		dataConverter:  aw.dataConverter,
 	}
 	cache, cacheLease := newWorkerCache(&sharedWorkerCache{}, &sync.Mutex{}, 0)
 	defer cacheLease.release()
@@ -2275,19 +2296,20 @@ func (aw *WorkflowReplayer) replayWorkflowHistoryRoot(
 	if aw.disableDeadlockDetection {
 		params.DeadlockDetectionTimeout = math.MaxInt64
 	}
-	// Resolve externally stored payloads in the history before passing to the
-	// task handler. This mirrors what processWorkflowTask does for live workers.
-	if err := visitProtoPayloads(context.Background(), aw.inboundPayloadVisitor, task, 0); err != nil {
-		return err
-	}
-
 	taskHandler := newWorkflowTaskHandler(params, nil, aw.registry)
 	wfctx, err := taskHandler.GetOrCreateWorkflowContext(task, iterator)
 	defer wfctx.Unlock(err)
 	if err != nil {
 		return err
 	}
-	resp, err := taskHandler.ProcessWorkflowTask(&workflowTask{task: task, historyIterator: iterator}, wfctx, nil)
+	// Like processWorkflowTask, resolve externally stored payloads once the run's
+	// context is held, so they are decoded with the run's reference contexts.
+	wfTask := &workflowTask{task: task, historyIterator: iterator}
+	if err := resolveWorkflowTaskPayloads(context.Background(), aw.inboundPayloadVisitor, aw.dataConverter, wfTask, wfctx,
+		aw.storageParams.MaxOperationsPerMessage()); err != nil {
+		return err
+	}
+	resp, err := taskHandler.ProcessWorkflowTask(wfTask, wfctx, nil)
 	if err != nil {
 		return err
 	}
@@ -2485,10 +2507,10 @@ func NewAggregatedWorker(client *WorkflowClient, taskQueue string, options Worke
 	// should take a pointer to this struct and wait for it to be populated when the worker is run.
 	var capabilities workflowservice.GetSystemInfoResponse_Capabilities
 	var activityCancellationCallbacks *activityCancellationCallbacks
+	var namespaceWorker *sharedNamespaceWorker
 	if client.heartbeatManager != nil {
-		activityCancellationCallbacks = client.heartbeatManager.
-			sharedNamespaceWorkerFor(client.namespace).
-			activityCancellationCallbacks
+		namespaceWorker = client.heartbeatManager.sharedNamespaceWorkerFor(client.namespace)
+		activityCancellationCallbacks = namespaceWorker.activityCancellationCallbacks
 	}
 
 	baseMetricsHandler := client.metricsHandler.WithTags(metrics.TaskQueueTags(taskQueue))
@@ -2524,7 +2546,7 @@ func NewAggregatedWorker(client *WorkflowClient, taskQueue string, options Worke
 	}
 
 	payloadLimitVisitor, setErrorLimits := newPayloadLimitsVisitor(client.payloadWarningLimits, logger)
-	workerStorageParams := client.storageParams.WithOwnDriverOperationLimit().WithLogger(logger)
+	workerStorageParams := client.storageParams.WithOwnDriverOperationLimit().WithLogger(logger).WithNamespace(client.namespace)
 
 	cache, cacheLease := NewWorkerCache()
 	constructionComplete := false
@@ -2551,6 +2573,7 @@ func NewAggregatedWorker(client *WorkflowClient, taskQueue string, options Worke
 		EnableLoggingInReplay:            options.EnableLoggingInReplay,
 		BackgroundContext:                backgroundActivityContext,
 		BackgroundContextCancel:          backgroundActivityContextCancel,
+		activityResponseContext:          ctx,
 		StickyScheduleToStartTimeout:     options.StickyScheduleToStartTimeout,
 		TaskQueueActivitiesPerSecond:     options.TaskQueueActivitiesPerSecond,
 		WorkflowPanicPolicy:              options.WorkflowPanicPolicy,
@@ -2574,15 +2597,17 @@ func NewAggregatedWorker(client *WorkflowClient, taskQueue string, options Worke
 		capabilities:                     &capabilities,
 		pollTimeTracker:                  &pollTimeTracker{},
 		workerInstanceKey:                workerInstanceKey,
-		workerControlTaskQueue:           workerControlTaskQueue(client.namespace, client.workerGroupingKey),
+		namespaceWorker:                  namespaceWorker,
+		sdkName:                          client.sdkName,
+		sdkVersion:                       client.sdkVersion,
 		pollerGroupSnapshotStore:         newPollerGroupSnapshotStore(),
 		activityCancellationCallbacks:    activityCancellationCallbacks,
 		workerPollCompleteOnShutdown:     workerPollCompleteOnShutdown,
 		serverSupportsAutoscaling:        &atomic.Bool{},
 		workflowTaskCompletionPagination: &workflowTaskCompletionPaginationConfig{},
-		inboundPayloadVisitor:            extstore.NewExternalRetrievalVisitor(workerStorageParams),
+		inboundPayloadVisitor:            newInboundPayloadVisitor(client.dataConverter, workerStorageParams),
 		outboundPayloadVisitor: newCompositePayloadVisitor(
-			extstore.NewExternalStorageVisitor(workerStorageParams),
+			newOutboundStorageVisitor(client.dataConverter, workerStorageParams),
 			payloadLimitVisitor,
 		),
 		storageParams: workerStorageParams,
@@ -2891,8 +2916,7 @@ func getFunctionName(i any) (name string, isMethod bool) {
 	// Full function name that has a struct pointer receiver has the following format
 	// <prefix>.(*<type>).<function>
 	isMethod = strings.ContainsAny(fullName, "*")
-	elements := strings.Split(fullName, ".")
-	shortName := elements[len(elements)-1]
+	shortName := fullName[strings.LastIndexByte(fullName, '.')+1:]
 	// This allows to call activities by method pointer
 	// Compiler adds -fm suffix to a function name which has a receiver
 	// Note that this works even if struct pointer used to get the function is nil
