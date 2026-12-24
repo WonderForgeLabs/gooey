@@ -171,12 +171,22 @@ type Buffer struct {
 	cx0, cy0, cx1, cy1 int
 
 	// blended is whether a write blended a translucent color since the
-	// last TakeBlended. written is the Tick each cell was last written
-	// in; it is nil until TrackWrites, so a tree with no translucent
-	// color pays one nil test per write.
+	// last TakeBlended.
 	blended bool
-	tick    uint32
-	written []uint32
+	// written is what seq was at each cell's last write; it is nil until
+	// TrackWrites. seq grows at each Tick and PaintOver, and tick is what
+	// it was at the last Tick.
+	seq, tick uint32
+	written   []uint32
+	over      Over
+}
+
+// Over is how a component paints whose last paint is still in the buffer
+// (Buffer.PaintOver). The zero value is for one whose rect was cleared.
+type Over struct {
+	on     bool
+	ground Color
+	since  uint32
 }
 
 // TakeBlended reports whether anything written since the last call had a
@@ -187,7 +197,26 @@ func (b *Buffer) TakeBlended() bool {
 	return was
 }
 
-// TrackWrites starts recording which Tick each cell is written in.
+// PaintOver says whose writes follow and returns what it replaces, for
+// the caller to put back with Resume. on is for a component that paints
+// over its own last paint: ink of its that names no ground then goes on
+// ground, unless it has written that cell since, because the ground there
+// is its own old one, such as the bar of a tab that was selected.
+func (b *Buffer) PaintOver(on bool, ground Color) Over {
+	was := b.over
+	b.over = Over{}
+	if on {
+		b.TrackWrites()
+		b.seq++
+		b.over = Over{on: true, ground: ground, since: b.seq}
+	}
+	return was
+}
+
+// Resume puts back what PaintOver returned.
+func (b *Buffer) Resume(was Over) { b.over = was }
+
+// TrackWrites starts recording when each cell is written.
 func (b *Buffer) TrackWrites() {
 	if b.written == nil {
 		b.written = make([]uint32, len(b.Cells))
@@ -195,12 +224,15 @@ func (b *Buffer) TrackWrites() {
 }
 
 // Tick begins a new period for WrittenThisTick.
-func (b *Buffer) Tick() { b.tick++ }
+func (b *Buffer) Tick() {
+	b.seq++
+	b.tick = b.seq
+}
 
 // WrittenThisTick reports whether the cell was written since the last
 // Tick. It is false for every cell before TrackWrites.
 func (b *Buffer) WrittenThisTick(x, y int) bool {
-	return b.written != nil && b.tick != 0 && b.written[y*b.W+x] == b.tick
+	return b.written != nil && b.tick != 0 && b.written[y*b.W+x] >= b.tick
 }
 
 // Restore puts back a cell taken from At, exactly: no clip, no seam
@@ -216,7 +248,7 @@ func (b *Buffer) HealSeam(x, y int) { b.healSeam(x, y) }
 func (b *Buffer) store(i int, c Cell) {
 	b.Cells[i] = c
 	if b.written != nil {
-		b.written[i] = b.tick
+		b.written[i] = b.seq
 	}
 }
 
@@ -236,9 +268,12 @@ func (b *Buffer) blend(i int, c Cell, glass bool) Cell {
 	// Bg would draw the glyph in the color behind it, as a menu's shortcut
 	// letter is when it is written over its highlighted label.
 	if under := b.Cells[i].Style; !c.Style.Bg.Set && !c.Style.Reverse && !(glass && c.Rune == ' ' && c.Cluster == "") {
-		if under.Reverse {
+		switch {
+		case b.over.on && b.written[i] < b.over.since:
+			c.Style.Bg = b.over.ground
+		case under.Reverse:
 			c.Style.Bg = under.Fg
-		} else {
+		default:
 			c.Style.Bg = under.Bg
 		}
 	}

@@ -743,6 +743,7 @@ func (c *Composer) build(w Component, prev map[Component]*paintNode, parent *pai
 		// clears the old rect, and restoreUnder repaints every paintable
 		// node that intersects it — the earlier siblings, and a hidden
 		// container's still-visible children.
+		over := false
 		if b, ok := w.(Bounded); ok && paintable(w) {
 			r := b.Bounds()
 			see := n.glass || c.onGlass(n)
@@ -785,16 +786,21 @@ func (c *Composer) build(w Component, prev map[Component]*paintNode, parent *pai
 					fillRect(c.frame.Cells, r, render.Style{Bg: col})
 				}
 				n.covered = true
-			} else if n.glass {
+			} else if see {
 				// Chrome drawn in a translucent color would tint itself
-				// again on every repaint, so it goes over a clean rect
-				// and its children, above it, repaint.
+				// again on every repaint, and chrome on glass has no one
+				// color to go on, so it goes over a clean rect and its
+				// children, above it, repaint.
 				clear()
+			} else {
+				over = true
 			}
 			// A chrome-only container pre-clears nothing: its bounds
 			// enclose its children's cells, and wiping those would blank
 			// content whose own (clean) nodes won't repaint. It
-			// overpaints its own chrome in place instead.
+			// overpaints its own chrome in place instead (over), and its
+			// ink that names no ground goes on the ancestor's, as a
+			// leaf's does.
 		}
 		// A repaint re-records this node's pixel placements from nothing,
 		// which is what makes "painted no images this time" mean the
@@ -815,9 +821,15 @@ func (c *Composer) build(w Component, prev map[Component]*paintNode, parent *pai
 		// pixel plane against the same rect.
 		prevClip := c.frame.Cells.Clip(render.Rect(n.bounds))
 		c.frame.Cells.TakeBlended() // the pre-clear's or fill's own
+		var ground render.Color
+		if over {
+			ground = c.clearStyle(n).Bg
+		}
+		prevOver := c.frame.Cells.PaintOver(over, ground)
 		if paintable(w) {
 			w.Render(c.frame)
 		}
+		c.frame.Cells.Resume(prevOver)
 		if !paintable(w) {
 			n.back = nil // what is under it now can change unseen
 		} else if blended := c.frame.Cells.TakeBlended(); blended != n.glass {

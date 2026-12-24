@@ -455,10 +455,10 @@ not a shortcut.
 Inside an evaluating node — a paint node's `Render`, a validator, a style
 computed — `Get` subscribes. Anywhere else — `Measure`/`Arrange`, an event
 handler, a Composer sweep — the identical call is a plain read. Layout runs
-deliberately outside any evaluation context (`composer.go:1151`, in
+deliberately outside any evaluation context (`composer.go:1163`, in
 `Composer.Frame`), which is why `MeasureChild` can sync `Layout.Visibility`
 from a bound source without creating a dependency; the Composer arms a
-separate observer for that (`Composer.armVisibility`, `composer.go:859`).
+separate observer for that (`Composer.armVisibility`, `composer.go:871`).
 
 **Every component's `Render` is its own paint node.** `Composer.build`
 (`composer.go:702`) wraps each `Render` in a `prop.NewComputed`
