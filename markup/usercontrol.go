@@ -692,6 +692,9 @@ func (ctx *Context) BindingValue(attr string) (any, error) {
 // WatchAll polls several markup files and calls rebuild on any change.
 // One page rebuild covers every control instance, since UserControls
 // re-instantiate during Load. Returns a stop function.
+//
+// rebuild runs on the polling goroutine, so it may only signal: the Load
+// belongs on the UI goroutine.
 func WatchAll(fsys fs.FS, names []string, rebuild func()) func() {
 	stop := make(chan struct{})
 	go func() {
