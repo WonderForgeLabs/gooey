@@ -5,9 +5,11 @@ import (
 	goparser "go/parser"
 	gotoken "go/token"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -67,9 +69,10 @@ var mdFence = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})")
 // headings. Guessing from the heading would have missed the first and
 // failed on the other two.
 //
-// A historical mention — "formerly TestX", "it was TestX until" — is
-// spelled WITHOUT backticks instead, which is both honest (the name is
-// not a live reference) and mechanical (nothing has to classify it).
+// A historical mention in Markdown — "formerly TestX", "it was TestX
+// until" — is spelled WITHOUT backticks instead, which is both honest (the
+// name is not a live reference) and mechanical (nothing has to classify it).
+// A Go comment puts it in double quotes, see goCitations.
 //
 // THE EXEMPTION EXPIRES ON ITS OWN, which is the half that keeps it from
 // becoming the very list it replaces: TestNoMarkedSectionNamesALandedTest
@@ -111,13 +114,17 @@ var proseSkip = map[string]bool{
 	".git":              true,
 }
 
-// citation is one backticked test name in prose.
+// citation is one test name in prose. The last three fields are only set
+// for a Go comment, see goCitations.
 type citation struct {
-	file string
-	line int
-	pkg  string // "" when the citation is unqualified
-	name string
-	text string
+	file    string
+	line    int
+	pkg     string // "" when the citation is unqualified
+	name    string
+	text    string
+	joined  string // name with the first word of the next line, "" when it does not end its line
+	prefix  bool   // written with an ellipsis or a star, so it stands for every test it opens
+	retired bool   // in double quotes: a name that the tree no longer holds
 }
 
 func (c citation) cited() string {
@@ -248,7 +255,7 @@ func readProse(file, body string) (live, planned []citation, unclosed bool) {
 			continue
 		}
 		for _, m := range citedTestName.FindAllStringSubmatch(l, -1) {
-			c := citation{file, i + 1, m[1], m[2], strings.TrimSpace(l)}
+			c := citation{file: file, line: i + 1, pkg: m[1], name: m[2], text: strings.TrimSpace(l)}
 			if skip[i] {
 				planned = append(planned, c)
 			} else {
@@ -308,7 +315,7 @@ func testFuncsUnder(t *testing.T, root string) map[string]map[string]bool {
 			found[m[1]][dir] = true
 			// AND UNDER THE MODULE'S OWN NAME, for a root-package test.
 			// filepath.Base(filepath.Dir(path)) is "." there, so
-			// gooey.TestFoo — the natural spelling, and the one the
+			// gooey.TestX — the natural spelling, and the one the
 			// race-tier citation above now uses — could never resolve:
 			// the report read "the test exists, but in `.`, not gooey",
 			// which is a false failure with a confusing message. Raised
@@ -346,6 +353,24 @@ func unresolved(cites []citation, funcs map[string]map[string]bool) []fault {
 	var out []fault
 	for _, c := range cites {
 		dirs, ok := funcs[c.name]
+		if !ok && c.joined != "" {
+			dirs, ok = funcs[c.joined]
+		}
+		if !ok && c.prefix {
+			dirs = map[string]bool{}
+			for name, in := range funcs {
+				if strings.HasPrefix(name, c.name) {
+					ok = true
+					maps.Copy(dirs, in)
+				}
+			}
+		}
+		if c.retired {
+			if ok && (c.pkg == "" || dirs[c.pkg]) {
+				out = append(out, fault{c, "is in double quotes, which says that the test is gone, and it exists"})
+			}
+			continue
+		}
 		switch {
 		case !ok:
 			out = append(out, fault{c, "no such test exists"})
@@ -455,118 +480,38 @@ func TestEveryCitedTestNameResolves(t *testing.T) {
 		goCited += len(cites)
 		for _, f := range unresolved(cites, funcs) {
 			t.Errorf("%s:%d cites %s in a comment and %s.\n\t%s\n"+
-				"A renamed test leaves the sentence reading as a reference to "+
-				"something. Fix the name, or reword the sentence so it does not "+
-				"claim a test. DELETING THE BACKTICKS IS NOT THE FIX, though it "+
-				"would silence this: the backticks are the only reason this "+
-				"citation is checked at all, so removing them retires the claim "+
-				"instead of settling it — see goCitations' doc and #530. (#468)",
+				"Name the test that does this now, or drop the claim. If the "+
+				"sentence is about a test that is gone, put its old name in "+
+				"double quotes. (#468, #530)",
 				f.file, f.line, f.cited(), f.why, f.text)
 		}
 	}
 	if goCited == 0 {
-		// NOT NAMED, AND THAT IS THE SECOND ATTEMPT AT THIS MESSAGE.
-		// It listed the population — "TWO: dependabotdirs_test.go and
-		// testFuncsUnder's doc in this file" — on the argument that at
-		// two comments the realistic trigger is someone rewording one
-		// of them, so naming them lands the reader on the cause in one
-		// step.
-		//
-		// THE LIST WAS ACCURATE WHEN IT WAS WRITTEN, and the reason to
-		// delete it is not that it was wrong. On origin/main the
-		// population is exactly two and specclaims_test.go:269 IS
-		// testFuncsUnder's doc, so the message named both correctly.
-		// What deletes it is that THIS BRANCH added more citations, in
-		// files neither of them names, while touching neither named
-		// file — so a written list goes stale on any commit that adds
-		// a backtick anywhere in the tree, which no reviewer of that
-		// commit has reason to check. The count is left out on
-		// purpose: the version of this sentence that named three, in
-		// one file, was true at one commit of this branch and false at
-		// the next, which is the same failure one level up. Raised in
-		// review of #543. A reader sent
-		// to audit two comments that are not the cause has been sent
-		// further from it than a general diagnosis would have, and
-		// that is the failure the paragraph below this one already
-		// records about an earlier spelling of the same list.
-		//
-		// The first version of THIS paragraph claimed the list had
-		// been wrong twice inside one PR, counting a third citation
-		// from specclaims_test.go that is in fact one of the two it
-		// already named. A mis-measurement in a comment whose subject
-		// is measurements going stale. Raised in review of #490, and
-		// corrected in review of #543.
-		//
-		// So the message carries the COMMAND that re-derives them and
-		// no names at all.
-		t.Errorf("no Go comment in the tree cites a test in backticks, so the " +
-			"half of this guard that reads Go checks nothing. The population is " +
-			"small enough that the likely cause is one of the few comments " +
-			"that carries one being reworded or its backticks dropped, not " +
-			"the pattern drifting — so " +
-			"derive it rather than reading a list: grep the tree's Go files for " +
-			"a backticked identifier beginning Test (optionally package-" +
-			"qualified) on a comment line. goCitations' doc says why the " +
-			"population is that small, and #530 is where widening it lives.")
+		t.Errorf("no Go comment in the tree cites a test, so the half of this " +
+			"guard that reads Go checks nothing: goCitations or its pattern broke")
 	}
 }
 
-// goCitations is every backticked test-name citation in one Go file's
-// COMMENTS.
+// goTestName is a test name in a Go comment, with an optional package. One
+// letter after Test is not enough: TestX is a placeholder in this tree, and no
+// test has a name that short.
+var goTestName = regexp.MustCompile(`(?:\b([a-z][A-Za-z0-9_]*)\.)?\b(Test[A-Z][A-Za-z0-9_]+)`)
+
+// goCitations is every test name in one Go file's COMMENTS, backticked or
+// not. It read only the backticked ones until #530, which was 11 of about
+// 1600, and ten comments cited a test that did not exist.
 //
-// Go has no headings and no fences, so it needs none of readProse: the
-// parser separates comment from code, which is the only classification
-// this corpus requires.
+// A NAME IS LIVE UNLESS IT IS WRITTEN AS SOMETHING ELSE, and each other
+// spelling is checked or cannot be a claim:
 //
-// WHAT IT ADJUDICATES IS A SMALL FRACTION OF ITS OWN CORPUS, and the
-// sentence that used to stand here claimed otherwise: "a name that is
-// not a live reference is spelled WITHOUT backticks, which is honest and
-// needs nothing to classify it." Measured once, in review of #490, over
-// the files goCommentSources reaches: a single-digit count of backticked
-// citations against roughly thirteen hundred bare Test mentions, of
-// which 39 across 31 distinct names did not resolve. The bare ones are
-// overwhelmingly live references, several of them added by the same
-// commits that add guards. So backticks are not a liveness convention
-// this tree follows; they are an accident of how one author felt about
-// formatting on the day, and the guard checks whichever citations that
-// accident happened to mark.
-//
-// THE RATIO IS THE CLAIM AND THE COUNT IS NOT. This paragraph said TWO
-// and the floor's own message named the two files. Both were accurate
-// on main and both went stale inside this branch, which added
-// citations in files neither of them mentions — so the figure moves on
-// commits that have no reason to look here. Run the grep in that
-// message for today's number; what does not move is that the two
-// populations are MORE THAN AN ORDER OF MAGNITUDE apart, which is what
-// makes the fraction small however the numerator drifts.
-//
-// THE HEADROOM IS THE WHOLE POINT OF PICKING THAT FIGURE, and this
-// paragraph has now got it wrong twice in the same way. It said THREE
-// orders — 2 citations against ~1,300 mentions is ~650, which rounds to
-// three — and this branch took the numerator to 8, or 2.3 orders. The
-// repair said "more than two, which holds at 8 and at 14", and that is
-// false against the denominator this very paragraph states: 1,300 ÷ 14
-// is 93, which is 1.97 orders. It survived only against a denominator
-// written in a commit message and nowhere here. Measured on this tree
-// today: ~1,590 Test-prefixed mentions on Go comment lines against 11
-// backticked, a factor of ~145. One order needs the numerator to pass
-// ~150 before it fails, which is more than this whole population; two
-// orders fails at 16. So the claim is one order, and a figure that
-// needs the denominator quoted to survive is the wrong figure. Raised
-// in review of #543.
-//
-// THE FLOOR BELOW IS WHAT KEEPS THIS FROM BEING VACUOUS, not evidence of
-// coverage: goCited == 0 catches the pattern drifting to nothing, and at
-// a population this small it is very nearly that test already.
-//
-// LIVENESS AS THE CLASSIFIER is the fix and it is #530 rather than this
-// PR, because it is a sweep and not a rule change: 12 of the 31 are line
-// -wrap artifacts a join rule would resolve, ~9 are schematic
-// placeholders (TestX, TestFoo) needing a rule of their own that is not
-// a skip list, and ~19 are names that genuinely do not resolve and need
-// a rename chased or a sentence reworded. The measurement and the
-// breakdown are on the issue so the next person does not re-derive them.
-// Raised in review of #490.
+//   - in double quotes it is retired, for a sentence about a test that was
+//     renamed or deleted. unresolved reports one that exists, so the quotes
+//     are not a way to silence the guard for a live test;
+//   - before an ellipsis or a star it stands for the tests it opens, and one
+//     has to exist;
+//   - at the end of a line, with or without a hyphen, it can go on with the
+//     first word of the next line;
+//   - an indented comment line is a code block, as for gofmt, and is not read.
 //
 // It has no plannedMarker and wants none: the Markdown half needs one
 // because a spec's "Implementation plan" section proposes tests for
@@ -577,17 +522,36 @@ func goCitations(t *testing.T, path string) []citation {
 	if err != nil {
 		t.Fatalf("indexing Go comments: %v", err)
 	}
+	return citationsIn(path, c.files[path].lines)
+}
+
+func citationsIn(path string, lines []goCommentLine) []citation {
 	var out []citation
-	for _, l := range c.files[path].lines {
-		for _, m := range citedTestName.FindAllStringSubmatch(l.text, -1) {
-			out = append(out, citation{
+	for i, l := range lines {
+		if strings.HasPrefix(l.text, "//\t") {
+			continue
+		}
+		for _, m := range goTestName.FindAllStringSubmatchIndex(l.text, -1) {
+			before, after := l.text[:m[0]], l.text[m[1]:]
+			c := citation{
 				file: path, line: l.line,
-				pkg: m[1], name: m[2], text: strings.TrimSpace(l.text),
-			})
+				name: l.text[m[4]:m[5]], text: strings.TrimSpace(l.text),
+				prefix:  strings.HasPrefix(after, "…") || strings.HasPrefix(after, "...") || strings.HasPrefix(after, "*"),
+				retired: strings.HasSuffix(before, `"`) && strings.HasPrefix(after, `"`),
+			}
+			if m[2] >= 0 {
+				c.pkg = l.text[m[2]:m[3]]
+			}
+			if (after == "" || after == "-") && i+1 < len(lines) && lines[i+1].line == l.line+1 {
+				c.joined = c.name + firstWord.FindString(strings.TrimLeft(lines[i+1].text, "/ \t"))
+			}
+			out = append(out, c)
 		}
 	}
 	return out
 }
+
+var firstWord = regexp.MustCompile(`^[A-Za-z0-9_]*`)
 
 // TestNoMarkedSectionNamesALandedTest is what stops the exemption from
 // becoming the hand-maintained known-bad list it was written to avoid.
@@ -805,7 +769,7 @@ func TestTheCitationGuardCatchesWhatItIsFor(t *testing.T) {
 
 	// THE ROOT MODULE ANSWERS TO ITS OWN NAME. testFuncsUnder keys a
 	// root-package test under filepath.Base(filepath.Dir(path)), which is
-	// ".", so gooey.TestFoo — the spelling CLAUDE.md's race-tier
+	// ".", so gooey.TestX — the spelling CLAUDE.md's race-tier
 	// citation now uses — reported "the test exists, but in `.`, not
 	// gooey". A false failure with a confusing message. Raised in review
 	// of #476.
@@ -837,6 +801,49 @@ func TestTheCitationGuardCatchesWhatItIsFor(t *testing.T) {
 		got := unresolved(live, map[string]map[string]bool{"TestHere": {"markup": true}})
 		if len(got) != 1 || got[0].name != "TestGone" {
 			t.Errorf("unresolved reported %v, want exactly TestGone", got)
+		}
+	})
+
+	// The Go half has its own spellings, see goCitations.
+	t.Run("a Go comment", func(t *testing.T) {
+		funcs := map[string]map[string]bool{
+			"TestHere":             {"markup": true},
+			"TestALongNameThatRan": {"markup": true},
+		}
+		for _, tc := range []struct {
+			name, comment string
+			want          []string
+		}{
+			{"a bare name is a claim", "// TestHere and TestGone pin it.", []string{"TestGone"}},
+			{"a backticked name too", "// `TestHere` and `TestGone`.", []string{"TestGone"}},
+			{"a qualifier is checked", "// markup.TestHere, not input.TestHere", []string{"TestHere"}},
+			{"a retired name is no claim", `// it was "TestGone", and "input.TestHere"`, nil},
+			{"but it has to be gone", `// it was "TestHere"`, []string{"TestHere"}},
+			{"one quote does not retire", `// "TestGone passed"`, []string{"TestGone"}},
+			{"a name goes on in the next line", "// TestALongName\n// ThatRan pins it", nil},
+			{"after a hyphen too", "// TestALongName-\n// ThatRan pins it", nil},
+			{"only at the end of the line", "// TestALongName is\n// ThatRan", []string{"TestALongName"}},
+			{"and not past other code", "// TestALongName\n\n// ThatRan", []string{"TestALongName"}},
+			{"an ellipsis is a prefix", "// TestALong…, TestALong* and TestALong...", nil},
+			{"and keeps its qualifier", "// markup.TestALong… and input.TestALong…", []string{"TestALong"}},
+			{"that has to open a test", "// TestGo…", []string{"TestGo"}},
+			{"a placeholder", "// markup.TestX and func TestX(", nil},
+			{"a code block", "//\tgo test -run TestGone", nil},
+			{"not inside another word", "// NewTestGone and aTestGone", nil},
+		} {
+			var lines []goCommentLine
+			for i, l := range strings.Split(tc.comment, "\n") {
+				if l != "" {
+					lines = append(lines, goCommentLine{i + 1, l})
+				}
+			}
+			var got []string
+			for _, f := range unresolved(citationsIn("x.go", lines), funcs) {
+				got = append(got, f.name)
+			}
+			if !slices.Equal(got, tc.want) {
+				t.Errorf("%s: reported %v, want %v, in %q", tc.name, got, tc.want, tc.comment)
+			}
 		}
 	})
 
