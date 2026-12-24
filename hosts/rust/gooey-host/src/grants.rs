@@ -219,8 +219,8 @@ impl Gate {
     }
 }
 
-/// The longest resource the policy is asked about. A pack writes it, and
-/// no variable's name or path is longer.
+/// The longest resource a policy is asked about, whichever it is. The pack
+/// writes it, so it is bounded before the policy sees it.
 const RESOURCE_BYTES: usize = 4096;
 
 impl State {
