@@ -408,8 +408,8 @@ type ElementSpec struct {
 // applyLayout().
 //
 // It is declared here because those three functions read it by name and
-// nothing else states it. TestEveryUniversalAttrIsRead pins that each
-// row is actually consumed — the over-declaration direction, which
+// nothing else states it. TestDeclaredDefaultsAreDiscriminating fails for
+// a row that nothing consumes — the over-declaration direction, which
 // rejection cannot see.
 // The defaults below are read off gooey.Layout's zero value
 // (layout.go:36) and applyLayout's parsers: AlignStretch and Visible are

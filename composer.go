@@ -1095,9 +1095,9 @@ func (c *Composer) stopAll() {
 // paint node goes dirty.
 func (c *Composer) OnInvalidate(fn func()) { c.invalid = fn }
 
-// LayoutFault reports the deepest-tree breach seen by any layout pass so
-// far, or nil. Non-nil means some subtree was too deep to walk and was
-// left unlaid — the frame is still valid, just missing that part.
+// LayoutFault reports the first fault that any walk recorded, or nil.
+// Non-nil means some subtree repeats or is too deep, and was not walked —
+// the frame is still valid, just missing that part. See gooey.LayoutFault.
 func (c *Composer) LayoutFault() *LayoutFault { return c.fault }
 
 // Frame lays out, repaints dirty components only, and reports how many
@@ -1156,13 +1156,13 @@ func (c *Composer) Frame() (*Frame, int) {
 	// Unconditional layout, outside any eval context: reads here are
 	// not recorded as dependencies.
 	//
-	// There is deliberately no `layoutDepth = 0` reset here. It looks
-	// like prudent belt-and-braces and is dead code: MeasureChild and
-	// ArrangeChild decrement with a defer, and a deferred call runs
-	// during panic unwinding too, so the counter is already balanced on
-	// every path out — including the one a reset would supposedly cover.
-	// No edit to the reset can fail a test, which is the definition of a
-	// line that should not be here.
+	// There is deliberately no reset of layoutPath here. It looks like
+	// prudent belt-and-braces and is dead code: MeasureChild and
+	// ArrangeChild leave the path with a defer, and a deferred call runs
+	// during panic unwinding too, so the path is already empty on every
+	// path out — including the one a reset would supposedly cover. No edit
+	// to the reset can fail a test, which is the definition of a line that
+	// should not be here.
 	layoutTree(c.root, c.cols, c.rows)
 	if f := TakeLayoutFault(); f != nil && c.fault == nil {
 		c.fault = f

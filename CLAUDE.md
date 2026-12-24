@@ -463,7 +463,7 @@ change repaints exactly the components that read it.
 `ArrangeChild`.** The interface is `Container { ChildComponents() []Component }`
 (`component.go:39`) — the framework walks children, never the container.
 Parents never call `child.Measure`/`child.Arrange`; `MeasureChild`
-(`layout.go:346`) and `ArrangeChild` (`layout.go:403`) apply the
+(`layout.go:408`) and `ArrangeChild` (`layout.go:463`) apply the
 margin/size/align/visibility sandwich, and skipping them silently drops all
 four. A component calling `Base.Arrange(b)` on *itself* is fine and common.
 A cycle no longer kills the process, and the fix is bigger than the issue
@@ -472,31 +472,29 @@ asked for a depth cap on `MeasureChild`; capping that alone would have left
 the very crash it was filed for, because `Composer.build` runs BEFORE layout
 exists and dies on the **heap**, with no fatal error and no trace. Seven
 walks over `ChildComponents()` recurse in this package, and what each one
-bounds is not the same thing — the sentence here used to say "all seven
-are bounded now" and that reading flattered five of them:
+bounds is not the same thing:
 
-- **Compose and Focus bound by IDENTITY.** They already key a map by
-  component, so a cycle terminates however it is shaped.
+- **Compose, Focus, Focusable and Render bound by IDENTITY.** They refuse
+  a component that the walk has already met, so a cycle terminates however
+  it is shaped.
+- **Measure and Arrange need THREE bounds**, because a container may
+  measure a child twice and has to get the second answer. They cap depth,
+  they refuse a component that is its own ancestor, and after the first
+  fault they answer a repeat from the first call (`layoutAfterFault`).
+  Each of the first two alone hangs with the fault already recorded: a cap
+  leaves 2^512 paths through a container that is its own child twice, and
+  the ancestor check leaves about e·(K-1)! through K containers that all
+  hold each other ([#506](https://github.com/WonderForgeLabs/gooey/issues/506)).
+  A single-child cycle is a line and shows neither, so a new walk needs
+  both fixtures (`forkCycle`, `TestContainersThatAllHoldEachOtherStayCheap`).
 - **HitTest bounds TOTAL WORK.** Depth against `MaxLayoutDepth` (512,
   which is 73x the deepest tree this repo has ever laid out) *and* a
   whole-walk abort, which it needed once the ranked overlay layer took
   away its early return on a hit.
-- **Measure, Arrange, Focusable and Render bound DEPTH ONLY**, and a
-  depth cap bounds the length of a path, not the number of them. On a
-  cycle that BRANCHES — a container that is its own child twice — the
-  visit count is exponential in the cap, so the walk terminates in the
-  same sense that 2^512 visits terminate. Measured: `Measure` did not
-  return in 5s. A single-child self-cycle returns instantly, which is
-  why the existing fixtures are green — one kid makes a cycle a line.
-  Tracked as [#506](https://github.com/WonderForgeLabs/gooey/issues/506);
-  the fix belongs in [#375](https://github.com/WonderForgeLabs/gooey/issues/375)'s
-  one walk-the-children primitive rather than in four copies.
 
 A control that includes itself is a **load** error naming the loop.
-Nothing panics, and on the four above that is the trap rather than the
-reassurance: `Composer.LayoutFault()` / `App.LayoutFault()` record the
-breach and the walk keeps going, so the fault says "handled" while the
-process hangs.
+Nothing panics: `Composer.LayoutFault()` / `App.LayoutFault()` record the
+breach.
 
 Four walks OUTSIDE this package are still unbounded — `components/adorn.go`,
 `components/buttonbar.go`, `control/markup.go`, `control/snapshot.go`. They
@@ -691,7 +689,7 @@ past `HandleKey` still compiles and still passes most tests, and only
 `TestAttachmentKeysPrecedeHost` notices. After the bubble the mnemonics get
 the leftovers, in tree order; only then do tab/shift+tab and an unclaimed
 arrow fall through to focus navigation (`FocusDir`, `input.go:969`).
-`DispatchMouse` (`mouse.go:630`) bubbles the same way from the
+`DispatchMouse` (`mouse.go:603`) bubbles the same way from the
 captor-or-hit component. KeyBindings are scoped by their host component, so
 one only fires while the focused chain passes through it. Focus and hover
 are ordinary source properties (`FocusState`, `input.go:155`; `HoverState`,

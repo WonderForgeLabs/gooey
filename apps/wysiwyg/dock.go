@@ -82,7 +82,7 @@ package main
 // layout, out of paint, but not out of existence — a Collapsed component
 // keeps its state, it just measures zero).
 //
-// TestHidingAPaneKeepsItsWidthAndBlanksItsContent is the pin for that
+// TestHidingAPaneBlanksItsContentAndKeepsItsSubtree is the pin for that
 // pair; TestHideIsNotCollapse is the pin for the difference from the
 // operation next door.
 

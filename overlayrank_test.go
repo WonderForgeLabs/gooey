@@ -189,7 +189,7 @@ func TestTheOverlayLayerStillClearsThePage(t *testing.T) {
 }
 
 // TestARankOrdersHitTestingAsWellAsPaint is the INVERSION of
-// TestARankOrdersPaintAndNotHitTesting, which pinned the divergence
+// "TestARankOrdersPaintAndNotHitTesting", which pinned the divergence
 // while it stood.
 //
 // That test said: paint answers by rank, hitTest walks ChildComponents

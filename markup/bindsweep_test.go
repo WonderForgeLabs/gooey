@@ -1420,7 +1420,7 @@ func TestALiteralIntOrBoolStillLoads(t *testing.T) {
 // TestAnEmptyLiteralIsALoadError pins the third state, and it is the
 // OPPOSITE of what this test used to assert.
 //
-// It was TestAnEmptyLiteralMeansOmitted, enumerating <VStack Gap=""> and
+// It was "TestAnEmptyLiteralMeansOmitted", enumerating <VStack Gap=""> and
 // <Text Bold="">, and it was wrong twice over.
 //
 // WRONG ABOUT THE TREE. Height is both a Sparkline attribute and a
