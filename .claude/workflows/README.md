@@ -287,8 +287,9 @@ Workflow({ name: 'pr-babysit', args: { prs: [209], attempt: 3 } })
 
 Open PRs early and **ready for review**, not as drafts (CLAUDE.md, "Pull
 requests") — an early review costs an edit, a late one costs a rework —
-then loop this until every PR is DONE. DONE means three things, not one: code checks green, a verdict
-actually **rendered**, and every finding fixed or explicitly declined.
+then loop this until every PR is DONE. DONE means three things, not one:
+code checks green, a verdict actually **rendered** for the head commit,
+and every finding fixed or explicitly declined.
 
 The two traps it encodes are this repo's, learned the expensive way. A
 green `pr-review` is not a review: the run can abort and still exit 0,
