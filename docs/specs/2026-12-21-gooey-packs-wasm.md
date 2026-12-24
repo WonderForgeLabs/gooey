@@ -1,8 +1,11 @@
-# Packs as WASM packages, milestone 1: `str` and `sets`
+# Packs as WASM packages
 
 Date: 2026-12-21. Status: built, in PRs #668, #669, #670, #671, #675
 and #680, from the contract of round 3 (after contract reviews 1 and
-2). Epic: #633. Stacked on the `gooey` runner (PR #659).
+2), and extended in milestone 2 (#754, #755, #756, #757) with grants, event
+calls and typed values. Epic: #633.
+[docs/wasm.md](../wasm.md) is the short map of what this contract is part
+of.
 The design it builds on is
 `docs/specs/2026-12-21-packages-and-wasm-functions.md` (§3 the document,
 §5–§6 packs are components and the host keeps every rule, §7 policy, §12
@@ -1324,13 +1327,14 @@ functions are listed in the plan's Task 0; the tests name its prefix
   `gooey:host/packs` and `gooey:host/process`; `check_imports` is
   unit-tested with `wasi:sockets/tcp@0.2.12`.
 
-## 11. Left to milestone 2
+## 11. After milestone 1
 
-- **Capability imports, behind the interceptor (#637).** In milestone 1
-  WASM calls pass no interceptor; #637 adds it at the player's provider.
-  `env`, `fs`, `net` and `exec` are done
+What milestone 1 left, and where each part stands on 2026-12-24.
+
+- **Capability imports:** done for `env`, `fs`, `net` and `exec`
   (docs/specs/2026-12-24-gooey-pack-grants.md §4). `RUNTIME_IMPORTS` stays the
-  runtime set; a grant adds named interfaces per package.
+  runtime set; a grant adds named interfaces per package. The interceptor
+  that would also see each call to a function (#637) is not built.
 - **Grants are OPA decisions** (Ruling 4): done, as
   docs/specs/2026-12-24-gooey-pack-grants.md. Environment profiles are
   not: a program that embeds the host can put its own policy in.
@@ -1339,6 +1343,8 @@ functions are listed in the plan's Task 0; the tests name its prefix
 - **Typed arguments and results:** done (§4, "Typed functions"). A value
   position other than text and `<Image Src>`, and an image from a page to a
   pack, are not.
-- `oci://`, `https://` and wasm-pkg sources, discovery, signatures, a
+- **Packs from a registry:** done, as `gooey://` sources
+  (docs/specs/2026-12-22-gooey-pack-registry.md).
+- Not built: `https://` and wasm-pkg sources, discovery, signatures, a
   compiled-component cache across runs, an import check with wasmparser
   before compiling, and `http`, `serve` and `temporal` modes.

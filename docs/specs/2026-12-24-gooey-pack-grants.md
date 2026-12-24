@@ -235,6 +235,7 @@ option. Without the `--` the site is a load error that says so.
 
 - **A page opened with no command line** (a double click, the picker): it
   gets no grants, and a page that needs one shows §2's message. Whether the
-  host may ask the person, and remember the answer, is the owner's
-  decision. A remembered answer would have to be kept by digest: an `Id` is
+  host may ask the person, and remember the answer, was the owner's
+  decision: it asks (2026-12-24, "Make them ask"; #793, not built yet). A
+  remembered answer would have to be kept by digest: an `Id` is
   whatever the next document says it is.

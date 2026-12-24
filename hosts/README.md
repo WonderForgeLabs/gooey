@@ -209,6 +209,10 @@ a script that checks that they do ([demo/README.md](demo/README.md)).
 
 ## WASM packs
 
+How the page, the host and the packs fit together, which languages can
+write a pack, and what may call what is [docs/wasm.md](../docs/wasm.md);
+this section is how to build and run them.
+
 A document can run a pack as a WASM component instead of the host's
 native copy. It names the component in `<Gooey.Packages>` by a path
 beside the document (or by a `gooey://` URL, "Pack registry" below) and
