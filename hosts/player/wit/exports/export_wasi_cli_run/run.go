@@ -14,45 +14,49 @@ import (
 
 	"github.com/WonderForgeLabs/gooey/host"
 	"github.com/WonderForgeLabs/gooey/hosts/player/load"
+	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
 	"github.com/WonderForgeLabs/gooey/hosts/player/view"
 	process "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_process"
 	viewhost "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_view"
 	witTypes "go.bytecodealliance.org/pkg/wit/types"
 )
 
-const usage = "usage: player [--check | --view] /<file>"
+const usage = "usage: player [--check | --view | --snapshot COLSxROWS] /<file>"
 
 // Run takes os.Args as [player, "/<file>"], [player, "--check",
-// "/<file>"] or [player, "--view", "/<file>"], where the path is in the
-// player's file system (the host preopens the document's directory as /).
-// It runs the document (view.Run), with --check only loads it, and with
-// --view runs it with a view loop on gooey:host/view when the host has a
-// view attached. It returns Err, the exit code 1, after printing the
-// error on stderr. A signal that ended the run exits with exitCode's 128
-// plus the signal's number, which Err (exit 1) cannot carry.
+// "/<file>"], [player, "--view", "/<file>"] or [player, "--snapshot",
+// "<COLS>x<ROWS>", "/<file>"], where the path is in the player's file
+// system (the host preopens the document's directory as /). It runs the
+// document (view.Run), with --check only loads it, with --view runs it
+// with a view loop on gooey:host/view when the host has a view attached,
+// and with --snapshot prints its first frame on stdout (load.Snapshot).
+// Every mode loads the document's WASM packages through the host's
+// gooey:host/packs (witHost). It returns Err, the exit code 1, after
+// printing the error on stderr. A signal that ended the run exits with
+// exitCode's 128 plus the signal's number, which Err (exit 1) cannot
+// carry.
 func Run() witTypes.Result[witTypes.Unit, witTypes.Unit] {
 	err := run(os.Args[1:])
 	if code := exitCode(err); code > 1 {
 		os.Exit(code)
 	}
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "gooey:", err)
+		// Escaped: the error can carry a pack's or the host's text, and
+		// stderr is a terminal the renderer does not stand in front of.
+		fmt.Fprintln(os.Stderr, "gooey:", packs.EscapeControls(err.Error()))
 		return witTypes.Err[witTypes.Unit, witTypes.Unit](witTypes.Unit{})
 	}
 	return witTypes.Ok[witTypes.Unit, witTypes.Unit](witTypes.Unit{})
 }
 
 func run(args []string) error {
-	var check, viewed bool
-	if len(args) > 0 {
-		switch args[0] {
-		case "--check":
-			check, args = true, args[1:]
-		case "--view":
-			viewed, args = true, args[1:]
-		}
-	}
-	if len(args) != 1 {
+	var mode, size string
+	switch {
+	case len(args) == 2 && (args[0] == "--check" || args[0] == "--view"):
+		mode, args = args[0], args[1:]
+	case len(args) == 3 && args[0] == "--snapshot":
+		mode, size, args = args[0], args[1], args[2:]
+	case len(args) != 1 || args[0] == "--check" || args[0] == "--view" || args[0] == "--snapshot":
 		return errors.New(usage)
 	}
 	name, ok := strings.CutPrefix(args[0], "/")
@@ -62,17 +66,29 @@ func run(args []string) error {
 
 	host.SetRunner(runProcess)
 	fsys := os.DirFS("/")
-	if check {
-		return load.Check(fsys, name)
+	switch mode {
+	case "--check":
+		return load.Check(fsys, name, witHost{})
+	case "--snapshot":
+		cols, rows, err := load.ParseSize(size)
+		if err != nil {
+			return err
+		}
+		shot, err := load.Snapshot(fsys, name, witHost{}, cols, rows)
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.WriteString(shot)
+		return err
 	}
 	var link *view.Link
-	if viewed && viewhost.Attached() {
+	if mode == "--view" && viewhost.Attached() {
 		link = &view.Link{Publish: viewhost.Publish, Take: viewhost.TakeInput}
 	}
 	// nil after a close or the App's quit (exit 0); a *gooey.SignalError
 	// after a signal (exitCode); a document that fails to load is an
 	// error (exit 1).
-	return view.Run(fsys, name, link)
+	return view.Run(fsys, name, witHost{}, link)
 }
 
 // runProcess is the host.Runner over the host's gooey:host/process

@@ -15,8 +15,9 @@ use std::process::ExitCode;
 
 use args::{Cmd, Engine, USAGE, Usage};
 use gooey_host::escape;
+use gooey_host::remote;
 use gooey_host::terminal::{self, RawTerminal};
-use gooey_host::{MemoryOutputPipe, PlayerOptions, run_player};
+use gooey_host::{MemoryOutputPipe, PackPolicy, PlayerOptions, run_player};
 
 /// The player component, built by `hosts/player/build.sh`.
 static PLAYER: &[u8] = include_bytes!(env!("GOOEY_PLAYER_WASM"));
@@ -76,15 +77,18 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
             println!("gooey {}", env!("CARGO_PKG_VERSION"));
             Ok(0)
         }
-        Cmd::Check { file } => {
+        Cmd::Pull { reference } => Ok(pull(&reference)),
+        Cmd::Check { file, offline } => {
             let (dir, guest) = args::document(&file)?;
-            Ok(play(check_options(dir, guest)))
+            let packs = pack_policy(offline, |k| std::env::var(k).ok());
+            Ok(play(check_options(dir, guest, packs)))
         }
         Cmd::Run {
             file,
             engine: Engine::Web,
+            offline,
             ..
-        } => web(&file),
+        } => web(&file, offline),
         Cmd::Picker { file } => picker(file.as_deref()),
         Cmd::Register => registration(true),
         Cmd::Unregister => registration(false),
@@ -93,12 +97,13 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
             file,
             allow_process,
             engine: Engine::Console,
-        } => console(&file, allow_process),
+            offline,
+        } => console(&file, allow_process, offline),
     }
 }
 
 /// The document in this terminal.
-fn console(file: &Path, allow_process: bool) -> Result<u8, Usage> {
+fn console(file: &Path, allow_process: bool, offline: bool) -> Result<u8, Usage> {
     let (dir, guest) = args::document(file)?;
     if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
         return Err(Usage(format!(
@@ -132,6 +137,7 @@ fn console(file: &Path, allow_process: bool) -> Result<u8, Usage> {
         env,
         dir,
         processes,
+        packs: pack_policy(offline, |k| std::env::var(k).ok()),
         view: None,
         stdin,
         stdout: None,
@@ -247,13 +253,14 @@ fn absolute(file: &Path) -> Result<std::path::PathBuf, Usage> {
 
 /// `--engine web`: the document in a window.
 #[cfg(feature = "gui")]
-fn web(file: &Path) -> Result<u8, Usage> {
-    gui(gooey_web::Gui {
+fn web(file: &Path, offline: bool) -> Result<u8, Usage> {
+    let gui_args = gooey_web::Gui {
         page: PAGE,
         file: Some(absolute(file)?),
         picker: None,
         preset: None,
-    })
+    };
+    gui(gui_args, offline)
 }
 
 /// `--picker`: always through the event loop, so its errors show in the
@@ -267,7 +274,8 @@ fn picker(file: Option<&Path>) -> Result<u8, Usage> {
     launch::free_explorer_console();
     let file = file.map(absolute).transpose()?;
     let remembered = engine::config_dir().as_deref().and_then(engine::load);
-    gui(picker_gui(file, remembered))
+    // Explorer's command line carries no --offline: GOOEY_OFFLINE does.
+    gui(picker_gui(file, remembered), false)
 }
 
 /// The event loop's arguments for `--picker`.
@@ -293,7 +301,7 @@ fn picker_gui(file: Option<std::path::PathBuf>, remembered: Option<Engine>) -> g
 /// document in view mode. Then it ends the process through
 /// [`end_after_run`], with the usage error (exit 2) shown first.
 #[cfg(feature = "gui")]
-fn gui(gui: gooey_web::Gui) -> ! {
+fn gui(gui: gooey_web::Gui, offline: bool) -> ! {
     use gooey_web::{Engine as Picked, Pick};
     use std::sync::Arc;
 
@@ -327,7 +335,7 @@ fn gui(gui: gooey_web::Gui) -> ! {
             }
         }
     };
-    let play = |file: &Path, view: Arc<dyn gooey_host::View>| -> wasmtime::Result<i32> {
+    let play = move |file: &Path, view: Arc<dyn gooey_host::View>| -> wasmtime::Result<i32> {
         let (dir, guest) = args::document(file).map_err(|u| wasmtime::Error::msg(u.0))?;
         let (stderr, tail) = terminal::stderr_with_tail(16 * 1024);
         let opts = PlayerOptions {
@@ -335,6 +343,7 @@ fn gui(gui: gooey_web::Gui) -> ! {
             env: view_env(),
             dir,
             processes: None,
+            packs: pack_policy(offline, |k| std::env::var(k).ok()),
             view: Some(view),
             stdin: Some(terminal::no_input()),
             stdout: Some(terminal::no_output()),
@@ -401,7 +410,7 @@ fn gui_exit(result: wasmtime::Result<i32>) -> Result<u8, Usage> {
 }
 
 #[cfg(not(feature = "gui"))]
-fn web(_file: &Path) -> Result<u8, Usage> {
+fn web(_file: &Path, _offline: bool) -> Result<u8, Usage> {
     Err(no_gui("--engine web"))
 }
 
@@ -418,12 +427,13 @@ fn no_gui(what: &str) -> Usage {
     ))
 }
 
-fn check_options(dir: std::path::PathBuf, guest: String) -> PlayerOptions {
+fn check_options(dir: std::path::PathBuf, guest: String, packs: PackPolicy) -> PlayerOptions {
     PlayerOptions {
         args: vec!["gooey".into(), "--check".into(), guest],
         env: Vec::new(),
         dir,
         processes: None,
+        packs,
         view: None,
         stdin: None,
         // A check draws nothing; whatever the player writes there is
@@ -431,6 +441,44 @@ fn check_options(dir: std::path::PathBuf, guest: String) -> PlayerOptions {
         stdout: Some(terminal::no_output()),
         // The player's load error reaches this terminal escaped.
         stderr: Some(terminal::escaped_stderr()),
+    }
+}
+
+/// The pack policy of a run or a check: packs from a Gooey server are
+/// fetched, and only read from the cache when `offline` or `GOOEY_OFFLINE`
+/// says so. This is where `GOOEY_OFFLINE` and `GOOEY_INSECURE_REGISTRIES`
+/// are read.
+fn pack_policy(offline: bool, get: impl Fn(&str) -> Option<String>) -> PackPolicy {
+    let env_offline = get("GOOEY_OFFLINE").is_some_and(|v| !v.is_empty() && v != "0");
+    PackPolicy {
+        remote: true,
+        offline: offline || env_offline,
+        insecure_registries: remote::insecure_from_env(get("GOOEY_INSECURE_REGISTRIES").as_deref()),
+        ..PackPolicy::default()
+    }
+}
+
+/// `gooey pull`: prints what to paste into a document and returns 0, or
+/// prints the error and returns 1. A pull reads the server whatever
+/// `GOOEY_OFFLINE` says.
+fn pull(reference: &str) -> u8 {
+    let policy = PackPolicy {
+        offline: false,
+        ..pack_policy(false, |k| std::env::var(k).ok())
+    };
+    let pulled = remote::Remote::new()
+        .map_err(|e| format!("{reference}: cannot start a fetch: {e}"))
+        .and_then(|r| r.pull(&policy, reference));
+    match pulled {
+        Ok(p) => {
+            println!("{}", escape::lines(p.to_string()));
+            0
+        }
+        Err(e) => {
+            // The server's words and the reference can be in it.
+            eprintln!("gooey: {}", escape::controls(e));
+            1
+        }
     }
 }
 
@@ -578,5 +626,28 @@ mod tests {
         let abs = absolute(Path::new("no such dir/größe doc.gooey")).unwrap();
         assert!(abs.is_absolute());
         assert!(abs.ends_with("no such dir/größe doc.gooey"));
+    }
+
+    // One name lookup over a table, for pack_policy's `get`.
+    fn env<'a>(pairs: &'a [(&'a str, &'a str)]) -> impl Fn(&str) -> Option<String> + 'a {
+        move |k| {
+            pairs
+                .iter()
+                .find(|(n, _)| *n == k)
+                .map(|(_, v)| v.to_string())
+        }
+    }
+
+    #[test]
+    fn pack_policy_reads_the_environment() {
+        assert!(pack_policy(false, env(&[])).remote);
+        assert!(!pack_policy(false, env(&[])).offline);
+        assert!(pack_policy(false, env(&[("GOOEY_OFFLINE", "1")])).offline);
+        assert!(!pack_policy(false, env(&[("GOOEY_OFFLINE", "0")])).offline);
+        assert!(!pack_policy(false, env(&[("GOOEY_OFFLINE", "")])).offline);
+        assert!(pack_policy(true, env(&[])).offline);
+        let p = pack_policy(false, env(&[("GOOEY_INSECURE_REGISTRIES", "a.lan")]));
+        assert_eq!(p.insecure_registries, vec!["a.lan".to_string()]);
+        assert!(p.remote);
     }
 }

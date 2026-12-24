@@ -29,6 +29,7 @@ import (
 	"github.com/WonderForgeLabs/gooey/control"
 	"github.com/WonderForgeLabs/gooey/hosts/player/internal/escape"
 	"github.com/WonderForgeLabs/gooey/hosts/player/load"
+	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
@@ -621,8 +622,8 @@ type Link struct {
 // content that fails to build comes back from app.Run, which builds it
 // lazily, after starting the App's companions and before taking the
 // App's terminal (App.Run).
-func Run(fsys fs.FS, name string, link *Link, opts ...gooey.Option) error {
-	content, mctx, err := load.Document(fsys, name, nil)
+func Run(fsys fs.FS, name string, host packs.Host, link *Link, opts ...gooey.Option) error {
+	content, mctx, err := load.Document(fsys, name, nil, host)
 	if err != nil {
 		return err
 	}

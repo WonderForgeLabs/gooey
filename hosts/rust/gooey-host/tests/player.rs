@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 
 use gooey_host::player::gooey::host::process::{Host, RunError};
 use gooey_host::process::ProcessHost;
-use gooey_host::{Handoff, PlayerOptions, run_player};
+use gooey_host::{Handoff, PackPolicy, PlayerOptions, run_player};
 
 /// The player component that `hosts/player/build.sh` builds, or `None`
 /// (with a note) when `GOOEY_PLAYER_WASM` does not name one. Under CI
@@ -41,6 +41,7 @@ fn check(dir: PathBuf, file: &str) -> PlayerOptions {
         env: Vec::new(),
         dir,
         processes: None,
+        packs: PackPolicy::default(),
         view: None,
         stdin: None,
         stdout: None,
@@ -66,6 +67,17 @@ fn check_of_a_broken_document_exits_one() {
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(code, 1);
 }
+
+/// How long a key test waits for the player's first frame, which comes
+/// after wasmtime compiles the player component: under the parallel suite
+/// that took more than two minutes (`parity.rs` `run_page`, measured
+/// 2026-12-22). A wait that ends sooner sends the keys before the page is
+/// up and judges a run that has not started.
+#[cfg(unix)]
+const STARTUP: std::time::Duration = std::time::Duration::from_secs(600);
+/// How long a key test waits for a key's effect once the page is up.
+#[cfg(unix)]
+const ACTED: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Keys the test sends to the player, as a stdin stream; the end of the
 /// channel is the end of input.
@@ -110,6 +122,7 @@ fn a_console_run_has_no_view() {
         dir: samples(),
         processes: None,
         view: None,
+        packs: PackPolicy::default(),
         stdin: Some(wasmtime_wasi::cli::AsyncStdinStream::new(Keys(rx))),
         stdout: Some(Box::new(screen.clone())),
         stderr: None,
@@ -163,9 +176,10 @@ fn a_click_that_reads_a_file_shows_the_file() {
     let screen = MemoryOutputPipe::new(1 << 20);
     let (keys, rx) = tokio::sync::mpsc::unbounded_channel();
     let shown = |s: &str| String::from_utf8_lossy(&screen.contents()).contains(s);
-    let wait_for = |wait: Duration, s: &str| {
-        let end = Instant::now() + wait;
-        while !shown(s) && Instant::now() < end {
+    let exited = std::sync::atomic::AtomicBool::new(false);
+    let wait_for = |s: &str, d: Duration| {
+        let end = Instant::now() + d;
+        while !shown(s) && !exited.load(Ordering::SeqCst) && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));
         }
     };
@@ -177,6 +191,7 @@ fn a_click_that_reads_a_file_shows_the_file() {
         ],
         dir: dir.clone(),
         processes: None,
+        packs: PackPolicy::default(),
         view: None,
         stdin: Some(wasmtime_wasi::cli::AsyncStdinStream::new(Keys(rx))),
         stdout: Some(Box::new(screen.clone())),
@@ -185,12 +200,14 @@ fn a_click_that_reads_a_file_shows_the_file() {
     let code = std::thread::scope(|s| {
         // The thread owns `keys`, so its end is the end of input too.
         s.spawn(move || {
-            wait_for(FIRST_TREE, "unread"); // the first frame: the button has focus
+            wait_for("unread", STARTUP); // the first frame: the button has focus
             keys.send(b" ".to_vec()).unwrap();
-            wait_for(LATER_TREE, "notes-were-read");
+            wait_for("notes-were-read", ACTED);
             keys.send(b"\x03".to_vec()).unwrap(); // ctrl+c quits
         });
-        run_player(&wasm, opts).unwrap()
+        let code = run_player(&wasm, opts).unwrap();
+        exited.store(true, Ordering::SeqCst);
+        code
     });
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(code, 0);
@@ -231,9 +248,10 @@ fn a_click_that_fetches_shows_the_net_error() {
     let err = MemoryOutputPipe::new(1 << 16);
     let (keys, rx) = tokio::sync::mpsc::unbounded_channel();
     let shown = |s: &str| String::from_utf8_lossy(&screen.contents()).contains(s);
-    let wait_for = |wait: Duration, s: &str| {
-        let end = Instant::now() + wait;
-        while !shown(s) && Instant::now() < end {
+    let exited = std::sync::atomic::AtomicBool::new(false);
+    let wait_for = |s: &str, d: Duration| {
+        let end = Instant::now() + d;
+        while !shown(s) && !exited.load(Ordering::SeqCst) && Instant::now() < end {
             std::thread::sleep(Duration::from_millis(20));
         }
     };
@@ -245,6 +263,7 @@ fn a_click_that_fetches_shows_the_net_error() {
         ],
         dir: dir.clone(),
         processes: None,
+        packs: PackPolicy::default(),
         view: None,
         stdin: Some(wasmtime_wasi::cli::AsyncStdinStream::new(Keys(rx))),
         stdout: Some(Box::new(screen.clone())),
@@ -254,12 +273,14 @@ fn a_click_that_fetches_shows_the_net_error() {
         // The thread owns `keys`, so its end is the end of input too: a
         // document that fails to load still ends the test.
         s.spawn(move || {
-            wait_for(FIRST_TREE, "unfetched");
+            wait_for("unfetched", STARTUP);
             let _ = keys.send(b" ".to_vec()); // the player may be gone
-            wait_for(LATER_TREE, "ERROR:");
+            wait_for("ERROR:", ACTED);
             let _ = keys.send(b"\x03".to_vec());
         });
-        run_player(&wasm, opts).unwrap()
+        let code = run_player(&wasm, opts).unwrap();
+        exited.store(true, Ordering::SeqCst);
+        code
     });
     std::fs::remove_dir_all(&dir).unwrap();
     let stderr = String::from_utf8_lossy(&err.contents()).into_owned();
@@ -453,6 +474,7 @@ fn view_mode_of(
         dir,
         processes: None,
         view: Some(view),
+        packs: PackPolicy::default(),
         stdin: Some(gooey_host::terminal::no_input()),
         stdout: Some(gooey_host::terminal::no_output()),
         stderr,

@@ -1,0 +1,54 @@
+/// The WASM packages a document declares in <Gooey.Packages>
+/// (docs/specs/2026-12-21-gooey-packs-wasm.md). The host reads, checks,
+/// limits and runs each pack; the player only names them.
+interface packs {
+  use gooey:pack/types@0.1.0.{value, arg-shape, function-info, call-error};
+
+  record digest-mismatch { declared: string, actual: string }
+
+  /// Why `load` loaded nothing.
+  variant load-error {
+    /// The host's policy does not allow this package, or its source.
+    refused(string),
+    /// No file at source, or, offline, no cached copy of a gooey:// source.
+    not-found(string),
+    digest-mismatch(digest-mismatch),
+    /// The component imports an interface the host does not grant a
+    /// pack: its name, with its version.
+    forbidden-import(string),
+    /// A bad digest, too many packages, not a regular file, too large,
+    /// not a component, a feature the host turns off, another contract
+    /// version, a link error, no gooey:pack/functions@0.1.0 export, too
+    /// little memory or too few instances, memories or tables to start,
+    /// a bad describe, an id already loaded, or a fetch that failed.
+    invalid(string),
+    /// It trapped while starting or in describe.
+    trapped(string),
+  }
+
+  /// Why `check` or `call` produced no value.
+  variant call-failure {
+    /// The pack answered with an error.
+    pack(call-error),
+    /// The pack trapped; the host discarded the instance.
+    trapped(string),
+    out-of-fuel,
+    out-of-memory,
+    not-loaded(string),
+    /// The call ran past the host's wall-clock deadline.
+    timed-out,
+    /// The result is larger than the host takes.
+    result-too-large(string),
+    /// The pack failed too often; the host no longer runs it.
+    disabled(string),
+  }
+
+  /// Loads the pack at source, a slash-separated path relative to the
+  /// player's root (its `/`), or a `gooey://` URL the host fetches
+  /// (docs/specs/2026-12-22-gooey-pack-registry.md), checks its sha256
+  /// against digest ("sha256:" and 64 lowercase hex digits), and returns
+  /// what it defines.
+  load: func(id: string, source: string, digest: string) -> result<list<function-info>, load-error>;
+  check: func(id: string, name: string, args: list<arg-shape>) -> result<_, call-failure>;
+  call: func(id: string, name: string, args: list<value>) -> result<value, call-failure>;
+}

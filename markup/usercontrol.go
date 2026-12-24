@@ -237,6 +237,17 @@ func control(fsys fs.FS, name string, setup func(e Element, parent *Context) (*C
 		if err != nil {
 			return nil, err
 		}
+		// The packages a run loads are the page's to declare (spec
+		// docs/specs/2026-12-21-gooey-packs-wasm.md §6.1); a control
+		// reaches one through its own xmlns: instead.
+		// The block's own faults come first, as in a page (spec §6.2's
+		// row order).
+		if doc.pkgs.Name != "" {
+			if err := checkPackagesBlock(doc.pkgs); err != nil {
+				return nil, &fileError{name: name, err: err}
+			}
+			return nil, &fileError{name: name, err: errors.New(errPackagesInControl)}
+		}
 		// The declared-surface registry is page-wide (see Context.Declared):
 		// it is created on the topmost context the moment any control
 		// instantiates, and every child context below shares the same map,
@@ -692,6 +703,9 @@ func (ctx *Context) BindingValue(attr string) (any, error) {
 // WatchAll polls several markup files and calls rebuild on any change.
 // One page rebuild covers every control instance, since UserControls
 // re-instantiate during Load. Returns a stop function.
+//
+// rebuild runs on the polling goroutine, so it may only signal: the Load
+// belongs on the UI goroutine.
 func WatchAll(fsys fs.FS, names []string, rebuild func()) func() {
 	stop := make(chan struct{})
 	go func() {

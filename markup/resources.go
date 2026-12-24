@@ -256,7 +256,8 @@ func styleFieldNames() []string {
 var styleStates = map[string]bool{"Focus": true, "Hover": true, "Disabled": true}
 
 // rootResources parses the document scope — the <Gooey.Resources> block
-// on the root element — and rejects every other property element there.
+// on the root element — and rejects every property element there but it
+// and <Gooey.Packages>, which packages.go reads.
 //
 // The rejection is the second half of the feature. <Gooey.Anything> was
 // silently discarded before this existed: attachProp files it under the
@@ -269,8 +270,8 @@ func rootResources(root Element) (*resourceBlock, error) {
 	}
 	sort.Strings(names)
 	for _, name := range names {
-		if name != "Resources" {
-			return nil, fmt.Errorf("markup: <Gooey> does not accept the property element <Gooey.%s>; the root's only slot is <Gooey.Resources>", name)
+		if name != "Resources" && name != "Packages" {
+			return nil, fmt.Errorf("markup: <Gooey> does not accept the property element <Gooey.%s>; the root's slots are <Gooey.Resources> and <Gooey.Packages>", name)
 		}
 	}
 	return parseResourceBlock(root.Props["Resources"])

@@ -28,6 +28,8 @@ recordings/
 citelines*/
 # hosts/player/build.sh writes player.wasm here when OUT is not set.
 hosts/player/target/
+# hosts/packs/build.sh writes the packs and digests.txt here when OUT is not set.
+hosts/packs/target/
 # hosts/web/build.sh writes the page (dist/page.html) and the compiled JS.
 hosts/web/dist/
 # Built executables. `go build ./...` writes one file per main package into
@@ -86,6 +88,7 @@ hosts/web/dist/
 /handlers/temporal/visibilityworker
 /handlers/temporal/wizardui
 /handlers/temporal/wizardworker
+/hosts/registry/gooey-registry
 /howto-custom-draw
 /howto-forms
 /howto-handlers

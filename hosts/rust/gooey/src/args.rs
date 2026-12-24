@@ -4,6 +4,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use gooey_host::escape;
+use gooey_host::remote;
 
 /// Where a document runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +22,7 @@ pub enum Cmd {
         file: PathBuf,
         allow_process: bool,
         engine: Engine,
+        offline: bool,
     },
     /// The file manager's command: the remembered engine, or the picker.
     /// With no file, the OS hands the document over once the event loop
@@ -30,6 +32,10 @@ pub enum Cmd {
     },
     Check {
         file: PathBuf,
+        offline: bool,
+    },
+    Pull {
+        reference: String,
     },
     /// Makes gooey the handler for `.gooey` files, for the current user.
     Register,
@@ -52,9 +58,12 @@ impl fmt::Display for Usage {
     }
 }
 
-pub const USAGE: &str = "usage: gooey [--engine console|web] [--allow-process] FILE.gooey
+pub const USAGE: &str =
+    "usage: gooey [--engine console|web] [--allow-process] [--offline] FILE.gooey
        gooey --picker [FILE.gooey]
-       gooey --check FILE.gooey
+       gooey --check [--offline] FILE.gooey
+       gooey pull gooey://HOST[:PORT]/NAME:TAG
+       gooey pull gooey://HOST[:PORT]/NAME@sha256:HEX
        gooey register | unregister
        gooey settings --forget
        gooey --version";
@@ -104,6 +113,7 @@ fn in_app_bundle(exe: &Path) -> bool {
 pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
     if let Some((first, rest)) = argv.split_first() {
         match first.as_str() {
+            "pull" => return parse_pull_args(rest),
             "register" | "unregister" => {
                 if let Some(extra) = rest.first() {
                     return Err(usage(format!(
@@ -128,6 +138,7 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
     }
 
     let mut check = false;
+    let mut offline = false;
     let mut picker = false;
     let mut allow_process = false;
     let mut engine: Option<Engine> = None;
@@ -148,6 +159,7 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             "--check" => check = true,
             "--picker" => picker = true,
             "--allow-process" => allow_process = true,
+            "--offline" => offline = true,
             "--engine" => {
                 if engine.is_some() {
                     return Err(usage("--engine is given more than once"));
@@ -185,6 +197,11 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             "--picker asks for the engine, so --engine does not apply",
         ));
     }
+    if picker && offline {
+        return Err(usage(
+            "--picker takes no --offline; set GOOEY_OFFLINE=1 instead",
+        ));
+    }
     if picker && allow_process {
         return Err(usage(
             "--picker grants nothing, so --allow-process does not apply",
@@ -207,13 +224,32 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
         return Err(usage("no file given"));
     };
     Ok(if check {
-        Cmd::Check { file }
+        Cmd::Check { file, offline }
     } else {
         Cmd::Run {
             file,
             allow_process,
             engine: engine.unwrap_or(Engine::Console),
+            offline,
         }
+    })
+}
+
+/// `gooey pull`'s arguments, after the word `pull`.
+fn parse_pull_args(rest: &[String]) -> Result<Cmd, Usage> {
+    let [reference] = rest else {
+        return Err(usage(
+            "pull takes one reference, gooey://<host>[:<port>]/<name>:<tag> or gooey://<host>[:<port>]/<name>@sha256:<hex>",
+        ));
+    };
+    if remote::parse_pull(reference).is_none() {
+        return Err(usage(format!(
+            "{} is not gooey://<host>[:<port>]/<name>:<tag> or gooey://<host>[:<port>]/<name>@sha256:<hex>",
+            escape::controls(reference)
+        )));
+    }
+    Ok(Cmd::Pull {
+        reference: reference.clone(),
     })
 }
 
@@ -261,6 +297,7 @@ mod tests {
             file: file.into(),
             allow_process,
             engine: Engine::Console,
+            offline: false,
         })
     }
 
@@ -276,7 +313,8 @@ mod tests {
         assert_eq!(
             p(&["--check", "a.gooey"]),
             Ok(Cmd::Check {
-                file: "a.gooey".into()
+                file: "a.gooey".into(),
+                offline: false,
             })
         );
         assert_eq!(p(&["--version"]), Ok(Cmd::Version));
@@ -293,6 +331,7 @@ mod tests {
             file: "a.gooey".into(),
             allow_process: false,
             engine: Engine::Web,
+            offline: false,
         });
         assert_eq!(p(&["--engine", "web", "a.gooey"]), web);
         assert_eq!(p(&["a.gooey", "--engine", "web"]), web);
@@ -306,6 +345,7 @@ mod tests {
                 file: "a.gooey".into(),
                 allow_process: true,
                 engine: Engine::Console,
+                offline: false,
             })
         );
     }
@@ -459,6 +499,48 @@ mod tests {
         assert!(p(&["--check"]).unwrap_err().0.contains("no file"));
         assert!(p(&["a", "b"]).unwrap_err().0.contains("more than one"));
         assert!(p(&["--check", "--allow-process", "a"]).is_err());
+    }
+
+    #[test]
+    fn pull_form() {
+        assert_eq!(
+            p(&["pull", "gooey://h/a:v1"]),
+            Ok(Cmd::Pull {
+                reference: "gooey://h/a:v1".into()
+            })
+        );
+    }
+
+    #[test]
+    fn pull_mistakes() {
+        let one = "pull takes one reference, gooey://<host>[:<port>]/<name>:<tag> or gooey://<host>[:<port>]/<name>@sha256:<hex>";
+        assert!(p(&["pull"]).unwrap_err().0.contains(one));
+        assert!(p(&["pull", "a", "b"]).unwrap_err().0.contains(one));
+        let bad = "gooey://h/a is not gooey://<host>[:<port>]/<name>:<tag> or gooey://<host>[:<port>]/<name>@sha256:<hex>";
+        assert!(p(&["pull", "gooey://h/a"]).unwrap_err().0.contains(bad));
+        let shown = p(&["pull", "gooey://h/\x1b[2J"]).unwrap_err().0;
+        assert!(shown.contains(r"gooey://h/\x1b[2J is not"), "{shown}");
+    }
+
+    #[test]
+    fn offline_forms() {
+        assert_eq!(
+            p(&["--offline", "a.gooey"]),
+            Ok(Cmd::Run {
+                file: "a.gooey".into(),
+                allow_process: false,
+                engine: Engine::Console,
+                offline: true
+            })
+        );
+        assert_eq!(
+            p(&["--check", "--offline", "a.gooey"]),
+            Ok(Cmd::Check {
+                file: "a.gooey".into(),
+                offline: true
+            })
+        );
+        assert_eq!(p(&["--", "pull"]), run("pull", false));
     }
 
     fn scratch(name: &str) -> PathBuf {

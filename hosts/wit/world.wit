@@ -30,6 +30,7 @@ interface view {
 }
 
 world player {
+  import packs;
   import process;
   import view;
   export wasi:cli/run@0.2.12;

@@ -174,16 +174,24 @@ The Rust host (`hosts/rust`, [ADR-001](docs/ADR/001-wasm-core-and-rust-host.md))
 is a Cargo workspace, not a Go module, so neither `./...` nor the discovery
 below reaches it. `gooey` and the host's tests embed the Go player
 component (`hosts/player`), so build that first: `GOOEY_PLAYER_WASM` names
-the file, and the `gooey` crate does not build without it. `build.sh`
-needs componentize-go on `PATH` and Go 1.27.1 or later, which the whole
+the file, and the `gooey` crate does not build without it. The host's pack
+tests (`gooey-host/tests/packs.rs`, `parity.rs`) load the WASM packs
+`hosts/packs/build.sh` builds from the directory `GOOEY_PACKS_DIR` names
+(`hosts/README.md`, "WASM packs"). Each `build.sh` script needs
+componentize-go on `PATH` and Go 1.27.1 or later, which the whole
 workspace needs (ADR-001, Consequences). Verify it on its own, as
 `ci.yml`'s `rust` job does, from the repo root:
 
 ```sh
 (cd hosts/player && OUT=$PWD/target ./build.sh)
 git diff --exit-code hosts/player/wit   # build.sh regenerates the committed bindings
+(cd hosts/packs && OUT=$PWD/target ./build.sh)
+git diff --exit-code hosts/packs/wit    # and so does this one
 export GOOEY_PLAYER_WASM=$PWD/hosts/player/target/player.wasm
+export GOOEY_PACKS_DIR=$PWD/hosts/packs/target
 (export GOOS=wasip1 GOARCH=wasm && go build -o "$(mktemp -d)/" ./... &&
+  go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/) \
+    $(go list ./hosts/packs/... | grep -v -e /wit/imports/ -e /wit/exports/wit_exports))
   go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/))
 (cd hosts/web && pnpm test)   # builds dist/page.html, then the page's tests
 export GOOEY_WEB_PAGE=$PWD/hosts/web/dist/page.html
@@ -191,6 +199,18 @@ cd hosts/rust
 cargo fmt --all --check
 cargo clippy --workspace --exclude gooey-web --all-targets --no-default-features --locked -- -D warnings
 CI=true cargo test --workspace --exclude gooey-web --no-default-features --locked
+```
+
+The pack registry's end-to-end check runs real `oras` against
+`gooey-registry` and the `gooey` binary, which no test above does. Put
+`oras` on `PATH` (`ci.yml`'s `rust` job installs it, and pins the
+version and its sha256), build `gooey`, and run it from the repo root with
+`GOOEY_PACKS_DIR` still set; it prints `cross-check: ok`
+(`hosts/README.md`, "Pack registry"):
+
+```sh
+(cd hosts/rust && cargo build --locked --no-default-features -p gooey)
+GOOEY_BIN=$PWD/hosts/rust/target/debug/gooey hosts/registry/cross-check.sh
 ```
 
 That block builds `gooey` with its `gui` feature off (a console-only
@@ -201,7 +221,7 @@ must be the absolute path of `hosts/web/dist/page.html`, and on Linux
 the build needs WebKitGTK's development files. `hosts/web/build.sh`
 writes that file and needs Node 24 and pnpm. CI's `gooey-linux` job
 checks the whole workspace with `gui` on in a container, and the same
-two scripts run it here (Docker, from the repo root, with the two
+two scripts run it here (Docker, from the repo root, with the three
 variables above set):
 
 ```sh
@@ -222,10 +242,12 @@ line. `the_real_page_picks_types_and_pastes` loads the page that
 
 The wasip1-only Go code is invisible to the native `go vet` and `go test`
 above. The `GOOS=wasip1` subshell compiles and vets it (vet skips the
-generated imports, whose `unsafe.Pointer` use trips its `unsafeptr`
-check), and `gooey-host/tests/go_wasip1.rs` runs the `host` package's
-wasip1 tests under `gooey-host`'s Preview 1 host. `CI=true` makes a test
-that builds Go fail, not skip, when `go` is missing.
+generated imports and the packs' generated `wit/exports/wit_exports`,
+whose `unsafe.Pointer` use trips its `unsafeptr` check), and
+`gooey-host/tests/go_wasip1.rs` runs the `host` package's wasip1 tests
+under `gooey-host`'s Preview 1 host. `CI=true` makes a test
+that builds Go fail, not skip, when `go` is missing, and a test that needs
+`GOOEY_PACKS_DIR` fail, not skip, when it is unset.
 
 `./...` stops at the module boundary, and every nested module it skips has
 to be run on its own. **Discover them — never enumerate them.** A written
