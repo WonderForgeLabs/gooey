@@ -126,6 +126,7 @@ type PersistentAdornment interface {
 type AdornmentLayer struct {
 	gooey.Base
 	adorns    []Adornment
+	kids      []gooey.Component // see ToastHost.kids
 	structure func()
 	mgr       *gooey.FocusManager
 }
@@ -156,11 +157,13 @@ func (l *AdornmentLayer) SetStructureHook(fn func()) { l.structure = fn }
 func (l *AdornmentLayer) SetFocusManager(m *gooey.FocusManager) { l.mgr = m }
 
 func (l *AdornmentLayer) ChildComponents() []gooey.Component {
-	kids := make([]gooey.Component, len(l.adorns))
-	for i, a := range l.adorns {
-		kids[i] = a
+	if l.kids == nil && len(l.adorns) > 0 {
+		l.kids = make([]gooey.Component, len(l.adorns))
+		for i, a := range l.adorns {
+			l.kids[i] = a
+		}
 	}
-	return kids
+	return l.kids
 }
 
 // Adornments is what the layer is currently showing, in z-order.
@@ -180,6 +183,7 @@ func (l *AdornmentLayer) Adornments() []Adornment { return l.adorns }
 // reaches the tree; it appears on the next frame, positioned by Place.
 func (l *AdornmentLayer) Add(a Adornment) {
 	l.adorns = append(l.adorns, a)
+	l.kids = nil
 	if l.structure != nil {
 		l.structure()
 	}
@@ -191,6 +195,7 @@ func (l *AdornmentLayer) Remove(a Adornment) {
 	for i, x := range l.adorns {
 		if x == a {
 			l.adorns = append(l.adorns[:i], l.adorns[i+1:]...)
+			l.kids = nil
 			// THE RETENTION WINDOW THIS CLOSES IS ONE LAYOUT PASS, and
 			// saying so is the correction. This read "Arrange runs
 			// unconditionally — but that is an accident of scheduling
@@ -346,8 +351,11 @@ func (l *AdornmentLayer) ArrangeLate() {
 	}
 	l.adorns = live
 	clear(l.adorns[len(l.adorns):cap(l.adorns)])
-	if dropped && l.structure != nil {
-		l.structure()
+	if dropped {
+		l.kids = nil
+		if l.structure != nil {
+			l.structure()
+		}
 	}
 }
 

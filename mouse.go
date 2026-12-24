@@ -150,10 +150,10 @@ type PointerFollower interface{ FollowsPointer() bool }
 // The walk allocates nothing OF ITS OWN, which is the constraint the
 // design was built under — UNCAPTURED motion runs it, and ?1003h sends
 // one report per cell crossed. It still allocates whatever
-// ChildComponents allocates, and two shipped hosts build a fresh slice
-// per call, so a live toast or adornment costs one allocation per
-// motion event that reaches this function
-// (https://github.com/WonderForgeLabs/gooey/issues/513).
+// ChildComponents allocates, so a container should keep the slice it returns
+// instead of building one per call. ToastHost and AdornmentLayer do
+// since https://github.com/WonderForgeLabs/gooey/issues/513; Border and
+// other single-child containers do not yet (https://github.com/WonderForgeLabs/gooey/issues/725).
 //
 // A DRAG REACHES IT ON NO MOTION EVENT AT ALL, which is the scoping
 // this sentence lacked: while the pointer is captured, DispatchMouse

@@ -207,6 +207,10 @@ type ToastHost struct {
 	anyUp    *prop.Property[bool]
 
 	now func() time.Time // nil means time.Now; a seam for tests
+	// kids is ChildComponents' answer, kept because the hit walk asks on
+	// every uncaptured motion event (#513). A change to toasts drops it and
+	// never edits it, so a walk that holds the old one is not disturbed.
+	kids []gooey.Component
 }
 
 // OverlaysPage and OverlayRank put the host above the page and above any
@@ -221,11 +225,13 @@ func (h *ToastHost) OverlaysPage()    {}
 func (h *ToastHost) OverlayRank() int { return gooey.OverlayRankToast }
 
 func (h *ToastHost) ChildComponents() []gooey.Component {
-	kids := make([]gooey.Component, len(h.toasts))
-	for i, t := range h.toasts {
-		kids[i] = t.surface()
+	if h.kids == nil && len(h.toasts) > 0 {
+		h.kids = make([]gooey.Component, len(h.toasts))
+		for i, t := range h.toasts {
+			h.kids[i] = t.surface()
+		}
 	}
-	return kids
+	return h.kids
 }
 
 // SetStructureHook receives the composition's structural-change hook —
@@ -348,6 +354,7 @@ func (h *ToastHost) ShowWithFor(values map[string]any, d time.Duration, opts ...
 		}
 	}
 	h.toasts = append(h.toasts, t)
+	h.kids = nil
 	for h.MaxVisible > 0 && len(h.toasts) > h.MaxVisible {
 		h.Dismiss(h.toasts[0])
 	}
@@ -374,6 +381,7 @@ func (h *ToastHost) Dismiss(t *Toast) {
 			// exactly what has to move.
 			focused := h.focusIn(t)
 			h.toasts = append(h.toasts[:i], h.toasts[i+1:]...)
+			h.kids = nil
 			// The delete-splice shortens len and leaves the old last
 			// element in the vacated slot, so a host that peaked at N
 			// concurrent toasts kept up to N *Toast — each with a

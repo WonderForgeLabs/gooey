@@ -775,11 +775,10 @@ func TestTheHitWalkAllocatesNothing(t *testing.T) {
 	// THE ZERO ABOVE IS THE WALK'S, NOT THE FRAME'S, and measuring it
 	// against twoKids alone could not tell the two apart: twoKids
 	// returns a stored slice, so a walk through it allocates nothing
-	// whatever the walk costs its containers. Two shipped hosts build a
-	// fresh slice per call (ToastHost, AdornmentLayer — #513), and under
-	// either of them the number a user pays is 1 per motion event, not
-	// 0. Raised in review of #458, where the sentence had been restated
-	// in three normative places with no arm that could falsify it.
+	// whatever the walk costs its containers. ToastHost and AdornmentLayer
+	// built a fresh slice per call until #513. Raised in review of #458,
+	// where the sentence had been restated in three normative places with
+	// no arm that could falsify it.
 	//
 	// ONE PER ALLOCATING CONTAINER ON THE PATH is the assertion, not "1":
 	// the walk adds nothing of its own, so two nested cost exactly two.
