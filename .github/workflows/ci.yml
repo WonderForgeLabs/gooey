@@ -183,12 +183,19 @@ jobs:
       # Whether the `rust` job runs. A cold build of wasmtime and cranelift
       # takes a runner for up to its whole timeout, so a pull request
       # runs it only when it changes a file under hosts/rust, hosts/player,
-      # hosts/wit or vendor/, a Go file, a go.mod or go.sum, go.work or
-      # go.work.sum, or this file. The Go paths are there because the job
-      # builds and vets the whole tree for wasip1, runs the host package's
-      # wasip1 tests, and embeds the player, which imports the core. Every
-      # push (main, a tag) runs it. The base commit is fetched alone
-      # because only one checkout in this file may set fetch-depth
+      # hosts/packs, hosts/registry, hosts/wit, markup/testdata,
+      # handlers/*/testdata or vendor/, a Go file, a go.mod or go.sum,
+      # go.work or go.work.sum, or this file. The Go paths are there
+      # because the job builds and vets the whole tree for wasip1, runs the
+      # host package's wasip1 tests, and embeds the player, which imports
+      # the core. hosts/packs (build.sh, the parity page), hosts/registry
+      # (cross-check.sh) and the testdata directories (the shared gooey://
+      # cases and parity cases) hold files the job runs or its tests read.
+      # TestTheRustJobRunsForEveryFileItReadsOutsideItsTree
+      # (rustselector_test.go) finds those files and fails when this
+      # pattern misses one. Every push (main, a tag) runs it. The base
+      # commit is fetched alone because only one checkout in this file may
+      # set fetch-depth
       # (TestTheLegThatRunsTheRootModuleGetsFullHistory); on a
       # pull_request HEAD is the merge commit, so the diff is the PR's.
       - name: Decide whether the rust job runs
@@ -204,7 +211,7 @@ jobs:
           fi
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           changed=$(git diff --name-only "$BASE_SHA" HEAD)
-          if grep -qE '^(hosts/rust/|hosts/player/|hosts/wit/|vendor/|\.github/workflows/ci\.yml$|go\.work(\.sum)?$)|\.go$|(^|/)go\.(mod|sum)$' <<<"$changed"; then
+          if grep -qE '^(hosts/rust/|hosts/player/|hosts/packs/|hosts/registry/|hosts/wit/|markup/testdata/|handlers/[^/]+/testdata/|vendor/|\.github/workflows/ci\.yml$|go\.work(\.sum)?$)|\.go$|(^|/)go\.(mod|sum)$' <<<"$changed"; then
             echo "run=true" | tee -a "$GITHUB_OUTPUT"
           else
             echo "run=false" | tee -a "$GITHUB_OUTPUT"
@@ -1029,6 +1036,32 @@ jobs:
       # with CI set, a missing go fails them rather than skipping.
       - name: Test
         run: cargo test --workspace --locked
+
+      # The tarball holds the oras binary and its LICENSE.
+      - name: Install oras v1.5.0
+        working-directory: .
+        env:
+          ORAS_SHA256: a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/oras"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/oras.tar.gz" \
+            https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz
+          echo "$ORAS_SHA256  $dir/oras.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/oras.tar.gz" -C "$dir" oras
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Build gooey
+        run: cargo build --locked -p gooey
+
+      # Publishes str.wasm with oras, serves it with gooey-registry, then
+      # runs `gooey pull` and `gooey --check` against it, online and offline.
+      - name: Pull a pack from gooey-registry
+        working-directory: .
+        env:
+          GOOEY_BIN: hosts/rust/target/debug/gooey
+        run: hosts/registry/cross-check.sh
 
   # The standalone `gooey` binaries (hosts/rust/gooey): the host with the
   # player embedded, one static executable per platform, cross-built on the

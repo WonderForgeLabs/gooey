@@ -11,6 +11,11 @@ path = "src/main.rs"
 [dependencies]
 gooey-host = { path = "../gooey-host" }
 
+# tests/pull.rs includes gooey-host's test registry server, which hashes
+# with sha2.
+[dev-dependencies]
+sha2.workspace = true
+
 # tests/cli.rs runs gooey on a pty.
 [target.'cfg(unix)'.dev-dependencies]
 libc.workspace = true

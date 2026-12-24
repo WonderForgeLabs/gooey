@@ -186,11 +186,12 @@ var (
 // before any Load, a wasm entry whose Id has a
 // provider in either registry (Ruling 2) or that this run loaded with
 // another Source or Digest (Ruling 6). It then loads each wasm entry
-// through h with source path.Join(dir, Source), reusing the functions of
+// through h, reusing the functions of
 // an Id this run already loaded, and registers its providers. dir is
 // path.Dir of the document's name. It returns every package loaded this
-// run, as first declared, for Context.LoadedPackages. A nil h loads
-// nothing.
+// run, as first declared, for Context.LoadedPackages. A Source starting
+// gooey:// goes to Load unchanged, as written; any other is joined to dir
+// as path.Join(dir, Source). A nil h loads nothing.
 //
 // h must be comparable: it keys the run's record.
 func Register(h Host, dir string, decls []markup.PackageDecl) (map[string]markup.PackageDecl, error) {
@@ -216,7 +217,10 @@ func Register(h Host, dir string, decls []markup.PackageDecl) (map[string]markup
 		}
 		p, ok := run[d.ID]
 		if !ok {
-			source := path.Join(dir, d.Source)
+			source := d.Source
+			if !strings.HasPrefix(source, "gooey://") {
+				source = path.Join(dir, source)
+			}
 			fns, err := h.Load(d.ID, source, d.Digest)
 			if err != nil {
 				return nil, loadError(d, source, err)
