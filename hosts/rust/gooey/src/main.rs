@@ -175,7 +175,7 @@ fn console(
         }
     };
     // In raw mode, so the terminal's answer is not echoed or held for Enter.
-    opts.env.extend(terminal::probe());
+    terminal::probe(&mut opts.env);
     if allow_process {
         let grant = terminal::process_grant().map_err(|e| Usage(e.to_string()))?;
         opts.processes = Some(grant.processes);
