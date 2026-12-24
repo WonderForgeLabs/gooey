@@ -1323,6 +1323,62 @@ func TestTheWindowFloorIsTheLeftmostFittingClusterBoundary(t *testing.T) {
 	}
 }
 
+// TestAValueThatEndsInAnOverlongClusterKeepsItsCaret is #555: a cluster
+// longer than spanReach made windowFloor give up and answer 0, whatever
+// stood in front of it, so the window opened at the start of the value
+// and the caret was off the right of the field.
+//
+// The window is checked against the same O(len) oracle as the grid above,
+// and the frame is checked for the caret, which is what the user loses.
+func TestAValueThatEndsInAnOverlongClusterKeepsItsCaret(t *testing.T) {
+	marks := strings.Repeat("\u0301", 5000)
+	xs := strings.Repeat("x", 100)
+	// Only the caret is checked for this one: longClusterStart's doc says
+	// why its window can be a few columns off.
+	const zwjChain = "a long ZWJ chain"
+	for _, tc := range []struct{ name, value string }{
+		{"text, then a long cluster", xs + "a" + marks},
+		{"text on both sides", xs + "a" + marks + "yz"},
+		{"two long clusters", xs + "a" + marks + "b" + marks},
+		{"a wide base", xs + "世" + marks},
+		{"a wide cluster in front", xs + "👨\u200d👩\u200d👧\u200d👦" + "a" + marks},
+		{"a flag in front", xs + "🇺🇸🇺🇸" + "a" + marks},
+		{zwjChain, xs + strings.Repeat("👨\u200d", 3000) + "👨"},
+		{"only a long cluster", "a" + marks},
+		{"a long cluster with no base", marks},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runes := []rune(tc.value)
+			bs := clusterBoundaries(runes, len(runes))
+			for _, avail := range []int{1, 2, 3, 5, 20} {
+				want := len(runes)
+				for _, b := range bs {
+					if 1+clusterCols(runes[b:]) <= avail {
+						want = b
+						break
+					}
+				}
+				if got := windowFloor(runes, len(runes), 1, avail); got != want && tc.name != zwjChain {
+					t.Errorf("avail=%d: windowFloor says %d, the leftmost fitting "+
+						"cluster boundary is %d", avail, got, want)
+				}
+				// 50 is in the plain text in front, which lost its caret too:
+				// scrollFor clamps every caret to the tail's window.
+				for _, caret := range []int{50, len(runes)} {
+					tb := &TextBox{Text: prop.NewSource(tc.value)}
+					tb.SetFocused(true)
+					tb.setCaret(caret)
+					f := gooey.Compose(tb, term.Caps{Cols: avail, Rows: 1}, nil)
+					if reversedText(t, f) == "" && !strings.Contains(render.RowText(f.Cells, 0), "█") {
+						t.Errorf("avail=%d: a focused field with the caret at %d "+
+							"shows no caret", avail, caret)
+					}
+				}
+			}
+		})
+	}
+}
+
 // TestTheScrollWindowAlwaysOpensOnAClusterBoundary pins the property
 // Render and indexAt both depend on and neither can check.
 //

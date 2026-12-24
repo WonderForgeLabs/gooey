@@ -781,7 +781,8 @@ func eachClusterFrom(runes []rune, from, to int, fn func(at, n, w int) bool) {
 // timing it, because timing ratios went red on loaded CI runners with
 // nothing broken (#620, #679). The count sees ONLY the runes that go through
 // eachClusterFrom. A walk that does not segment is invisible to it: the
-// regional-indicator runStart scan above, or a window bound that sums
+// regional-indicator runStart scan above, longClusterStart's scan of one
+// cluster, or a window bound that sums
 // widths with render.StringWidth or render.EachCluster directly. Such a
 // walk can be O(len(value)) while both tests still report equal counts.
 // THAT IS A GAP: both tests were timed before, a timed test caught any
@@ -1094,6 +1095,11 @@ func windowFloor(runes []rune, end, reserve, avail int) int {
 	// O(len) for any vocabulary and is not this function's to remove —
 	// what these two bounds buy is that the figure stops growing.
 	//
+	// longClusterStart gave some of that back on purpose (#555): it looks
+	// at every rune of the cluster. Measured per repaint, caret at the
+	// end, on another machine: 0.49ms before and 1.15ms after at 50,000
+	// marks, and no change at 1,000.
+	//
 	// Raised in review of #521.
 	// THE REACH IS MEASURED, NOT A CONSTANT — see spanReach, which
 	// carries the measurement and the defect a fixed (avail+1)*
@@ -1145,55 +1151,18 @@ func windowFloor(runes []rune, end, reserve, avail int) int {
 	//	 5,000   3656     "█"     <- the field paints NOTHING but the caret
 	//	50,000   48656    "█"
 	//
-	// THERE IS NO BOUNDARY TO SNAP TO, which is why the answer is 0 and
-	// not a snap. clusterStartAt and clusterEndAt are both bounded by
-	// clusterSlack on purpose, and a cluster this long is already past
-	// what this file promises to segment — so neither can find its real
-	// edges, and both would hand back another arithmetic index wearing a
-	// boundary's name.
+	// THE CLUSTER'S START IS FOUND WITHOUT SEGMENTING IT, by
+	// longClusterStart, and the window then continues to the left of it
+	// as if the walk had never stopped. Until #555 the answer here was 0
+	// for every value. That is right for a value that IS one cluster and
+	// wrong for one that merely ENDS in one: 20 columns, caret at the
+	// end, on "x"x100 + "a" + U+0301 x n, the floor went from 81 at 1,000
+	// marks to 0 at 2,000, and the focused field showed no caret.
 	//
-	// Opening at 0 is the honest degradation FOR A VALUE THAT IS ONE
-	// CLUSTER, which is the shape both sentences above are about: the
-	// glyph is painted from its start, the caret is where a caret past
-	// a single-cluster value can be, and it is what the same value does
-	// at every length the floor does not reach. It costs nothing
-	// unbounded, because Render's own walk from 0 is capped by
-	// spanForCols. Raised in review of #521, on the floor added the
-	// round before.
+	// 0 is still the answer where the start cannot be found.
 	//
-	// IT IS THE WRONG ANSWER FOR A VALUE THAT MERELY ENDS IN ONE, and
-	// this paragraph claimed both until review of #521 measured it. The
-	// answer goes off a cliff rather than degrading — 20 columns,
-	// caret at the end, on "x"x100 + "a" + U+0301 x n, where 102
-	// cluster boundaries are findable at every n:
-	//
-	//	n        floor
-	//	   100   81
-	//	 1,000   81
-	//	 2,000   0     <- the caret is no longer on screen
-	//	 5,000   0
-	//
-	// and the symptom — a focused field showing its value with no caret
-	// — is the one TestAValueThatOpensWithACombiningMarkIsPaintedAndCarets
-	// exists for, one shape over. The input is reachable by paste;
-	// oneLine strips control characters and not combining marks.
-	//
-	// Nothing better is available from inside this function. The walk
-	// expands leftward from `end` and the trailing cluster is what it
-	// is inside, so it gives up before reaching the first whole
-	// cluster and there is no boundary in `segs` to fall back to
-	// either. Fixing it means letting the reach grow with the value,
-	// which is the cost bound the floor exists to impose — a trade to
-	// make on purpose rather than here. Tracked in #555.
-	//
-	// The coverage gap is the same finding's other half, and it is why
-	// this went unnoticed: replacing `gaveUp = true` with a panic
-	// reaches only TestADragDoesNotWalkAZeroWidthRun and
-	// TestARepaintDoesNotWalkAZeroWidthRun, whose value IS a single
-	// cluster — the one shape where 0 is right. No vocabulary entry has
-	// a cluster longer than spanReach, so
-	// TestTheWindowFloorIsTheLeftmostFittingClusterBoundary never sees
-	// this branch either.
+	// The recursion passes one such cluster per level, and each takes at
+	// least one column, so avail bounds its depth.
 	//
 	// `gaveUp` IS THE WHOLE TEST, and the two narrower ones tried first
 	// are both wrong. "The drop loop did not run" also covers the case
@@ -1208,9 +1177,51 @@ func windowFloor(runes []rune, end, reserve, avail int) int {
 	// real boundary is further left and findable, which is exactly the
 	// defect the adaptive reach removes.
 	if gaveUp {
-		return 0
+		// last is where the unfinished cluster ends: total already holds
+		// everything from there to end.
+		last := end
+		if len(segs) > 0 {
+			last = segs[0].at
+		}
+		start, ok := longClusterStart(runes, last)
+		if !ok {
+			return 0
+		}
+		total += caretCols(runes, start)
+		if total > avail {
+			return last
+		}
+		return windowFloor(runes, start, total, avail)
 	}
 	return i
+}
+
+// longClusterStart is where the cluster that ends at end begins, for a
+// cluster too long for clusterStartAt to walk. ok is false when the start
+// is not known.
+//
+// IT IS O(THE CLUSTER), and it is a category test per rune that segments
+// and copies nothing, the same trade eachClusterFrom makes for a run of
+// regional indicators. Bounding it is not possible: any bound is a
+// cluster length at which the caret leaves the screen again (#555).
+//
+// Only marks and ZWJ sequences are followed, which are the clusters that
+// a paste can make long. A run of conjoining jamo is not: clusterStartAt
+// then answers far from where the scan stopped, and that is what ok
+// reports.
+//
+// A LONG ZWJ CHAIN CAN COME OUT A FEW COLUMNS SHORT. eachClusterFrom's
+// restart inside "👨 ZWJ 👨 ZWJ …" reports a boundary after a ZWJ that is not
+// one, so the caller's last can be wrong before this function is asked.
+// The window then opens too far right and the caret stays on screen.
+func longClusterStart(runes []rune, end int) (start int, ok bool) {
+	const zwj = 0x200D
+	i := max(end-1, 0)
+	for i > 0 && (runes[i] == zwj || runes[i-1] == zwj || unicode.Is(unicode.M, runes[i])) {
+		i--
+	}
+	start = clusterStartAt(runes, i)
+	return start, i-start < clusterSlack
 }
 
 // HandleKey owns text editing while focused. Keys it does not use bubble
