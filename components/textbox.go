@@ -1224,6 +1224,10 @@ func windowFloor(runes []rune, end, reserve, avail int) int {
 // restart inside "👨 ZWJ 👨 ZWJ …" reports a boundary after a ZWJ that is not
 // one, so the caller's last can be wrong before this function is asked.
 // The window then opens too far right and the caret stays on screen.
+//
+// The caller takes the cluster's width from its first clusterSlack runes. A
+// spacing mark at the far end can add a column to that, and Render cuts
+// such a cluster off before it gets there, so the column is not painted.
 func longClusterStart(runes []rune, end int) (start int, ok bool) {
 	// base is the rune that the extending runes at or before i follow.
 	base := func(i int) int {
@@ -1234,10 +1238,11 @@ func longClusterStart(runes []rune, end int) (start int, ok bool) {
 	}
 	i := base(max(end-1, 0))
 	for i > 0 && runes[i-1] == zwj {
-		// A ZWJ joins only two pictographs. Anything else after one starts
-		// its own cluster.
+		// A ZWJ joins only two pictographs, and only some runes may stand
+		// between the first one and the ZWJ. The segmenter knows which, so
+		// it gets the runes themselves and not a summary of them.
 		b := base(i - 1)
-		if !oneCluster(runes[b], zwj, runes[i]) {
+		if !oneCluster(runes[b : i+1]...) {
 			break
 		}
 		i = b

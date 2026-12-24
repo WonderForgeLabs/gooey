@@ -1,6 +1,7 @@
 package components
 
 import (
+	"math/rand"
 	"slices"
 	"strings"
 	"testing"
@@ -1351,6 +1352,9 @@ func TestAValueThatEndsInAnOverlongClusterKeepsItsCaret(t *testing.T) {
 		{"a ZWJ that joins no emoji", xs + "c\u200dd" + marks},
 		{"a ZWJ between text and an emoji", xs + "c\u200d👨" + marks},
 		{"a ZWJ between an emoji and text", xs + "👨\u200dd" + marks},
+		{"two ZWJs", xs + "👨\u200d\u200d👩" + marks},
+		{"a spacing mark before the ZWJ", xs + "👨\u093e\u200d👩" + marks},
+		{"a mark between two ZWJs", xs + "👨\u200d\u0301\u200d👩" + marks},
 		{"a joined pair", xs + "👨🏽\u0301\u200d👩🏽" + marks},
 		{"a spacing mark that extends", xs + "ka\u093e" + marks},
 		{"a spacing mark that does not", xs + "k\u102b" + marks},
@@ -1386,6 +1390,42 @@ func TestAValueThatEndsInAnOverlongClusterKeepsItsCaret(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestTheCaretSurvivesAnyMixAroundAnOverlongCluster asks the user's question
+// of values nobody chose: the examples above each came from a mix that the
+// one before had missed. The seed is fixed, so a failure repeats.
+func TestTheCaretSurvivesAnyMixAroundAnOverlongCluster(t *testing.T) {
+	alphabet := []rune{'a', 'x', 0x200D, 0x200D, 0x200D, 0x200C, 0x0301, 0x093E,
+		0x102B, 0x094D, 0x0915, '👨', '👩', 0x1F3FD, 0xFE0F, 0x2764, 0x1F1FA,
+		0x1F1F8, 0x200B, 0xE0067, '世', '가', 0x11A8, 0x1100, 0x0600}
+	runs := []string{strings.Repeat("\u0301", 3000),
+		strings.Repeat("\u0301\u200d", 1500), strings.Repeat("\U000e0067", 3000)}
+	r := rand.New(rand.NewSource(1))
+	mix := func(n int) string {
+		out := make([]rune, n)
+		for i := range out {
+			out[i] = alphabet[r.Intn(len(alphabet))]
+		}
+		return string(out)
+	}
+	for range 400 {
+		v := strings.Repeat("x", 30) + mix(1+r.Intn(7)) + runs[r.Intn(len(runs))] + mix(r.Intn(4))
+		runes, avail := []rune(v), 1+r.Intn(13)
+		tb := &TextBox{Text: prop.NewSource(v)}
+		tb.SetFocused(true)
+		tb.setCaret(len(runes))
+		f := gooey.Compose(tb, term.Caps{Cols: avail, Rows: 1}, nil)
+		if !strings.Contains(render.RowText(f.Cells, 0), "█") {
+			t.Errorf("avail=%d: no caret on screen for %d runes that start %U and end %U",
+				avail, len(runes), runes[30:38], runes[len(runes)-4:])
+		}
+		if !slices.Contains(append(clusterBoundaries(runes, len(runes)), len(runes)), tb.scroll) {
+			t.Errorf("avail=%d: the window opens at %d, inside a cluster, for %d runes "+
+				"that start %U and end %U", avail, tb.scroll, len(runes), runes[30:38],
+				runes[len(runes)-4:])
+		}
 	}
 }
 
