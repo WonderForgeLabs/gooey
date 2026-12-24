@@ -5,8 +5,9 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 use gooey_host::player::gooey::host::process::{Host, RunError};
+use gooey_host::player_config;
 use gooey_host::process::ProcessHost;
-use gooey_host::{Handoff, PackPolicy, PlayerOptions, run_player};
+use gooey_host::{Handoff, PackPolicy, PlayerOptions, run_player, run_precompiled_player};
 
 /// The player component that `hosts/player/build.sh` builds, or `None`
 /// (with a note) when `GOOEY_PLAYER_WASM` does not name one. Under CI
@@ -66,6 +67,87 @@ fn check_of_a_broken_document_exits_one() {
     let code = run_player(&wasm, check(dir.clone(), "bad.gooey")).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(code, 1);
+}
+
+/// The triple of the system `os` on this machine's architecture.
+fn triple(os: &str) -> String {
+    format!("{}-{os}", std::env::consts::ARCH)
+}
+
+/// What [`run_precompiled_player`] says of `precompiled`, which it must
+/// refuse.
+fn refusal(precompiled: &[u8]) -> String {
+    // SAFETY: the tests below compile it here, or it is no native code.
+    let result = unsafe { run_precompiled_player(precompiled, check(samples(), "hello.gooey")) };
+    format!("{:#}", result.expect_err("the player ran"))
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_precompiled_player_runs() {
+    let Some(wasm) = player() else { return };
+    let native = player_config::precompile(&wasm, &triple("unknown-linux-gnu")).unwrap();
+    // SAFETY: compiled above.
+    let code = unsafe { run_precompiled_player(&native, check(samples(), "hello.gooey")) };
+    assert_eq!(code.unwrap(), 0);
+}
+
+/// `(component)` exports no `wasi:cli/run`, so one that loads fails later,
+/// with another error. That makes "loading the precompiled player" in the
+/// tests below the load's own refusal.
+const EMPTY: &str = "(component)";
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_component_compiled_for_this_system_loads() {
+    let wasm = wat::parse_str(EMPTY).unwrap();
+    let native = player_config::precompile(&wasm, &triple("unknown-linux-gnu")).unwrap();
+    let e = refusal(&native);
+    assert!(!e.contains("loading the precompiled player"), "{e}");
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_player_compiled_for_another_system_is_refused() {
+    let wasm = wat::parse_str(EMPTY).unwrap();
+    let native = player_config::precompile(&wasm, &triple("pc-windows-msvc")).unwrap();
+    let e = refusal(&native);
+    assert!(e.contains("loading the precompiled player"), "{e}");
+}
+
+#[test]
+fn a_player_compiled_with_another_configuration_is_refused() {
+    let wasm = wat::parse_str(EMPTY).unwrap();
+    let engine = wasmtime::Engine::new(player_config::config().consume_fuel(true)).unwrap();
+    let e = refusal(&engine.precompile_component(&wasm).unwrap());
+    assert!(e.contains("loading the precompiled player"), "{e}");
+}
+
+#[test]
+fn a_player_that_is_not_compiled_is_refused() {
+    let wasm = wat::parse_str(EMPTY).unwrap();
+    for bytes in [&wasm[..], &[]] {
+        let e = refusal(bytes);
+        assert!(e.contains("loading the precompiled player"), "{e}");
+    }
+}
+
+/// The machine that builds gooey may have a newer processor than the one
+/// that runs it. With no target, wasmtime would use every feature of the
+/// building machine's, and a machine without one would refuse the player.
+#[cfg(all(target_arch = "x86_64", target_os = "linux"))]
+#[test]
+fn a_precompiled_player_does_not_depend_on_this_processor() {
+    if !std::arch::is_x86_feature_detected!("sse4.2") {
+        eprintln!("skipped: this processor has nothing past the baseline to leave out");
+        return;
+    }
+    let wasm = wat::parse_str(EMPTY).unwrap();
+    let portable = player_config::precompile(&wasm, &triple("unknown-linux-gnu")).unwrap();
+    let native = wasmtime::Engine::new(&player_config::config())
+        .and_then(|engine| engine.precompile_component(&wasm))
+        .unwrap();
+    assert!(portable != native, "compiled for this machine's processor");
 }
 
 /// How long a key test waits for the player's first frame, which comes

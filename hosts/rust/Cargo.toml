@@ -88,8 +88,14 @@ wry = "0.58"
 x11rb = "0.14"
 
 # The dependencies are optimized in debug builds too. wasmtime compiles the
-# player when gooey starts, and its compiler built with no optimization takes
-# minutes for that: on a 4-core CI runner the tests that wait two minutes for
-# the first frame ran out of time.
+# player in gooey's build.rs and in gooey-host's tests, and its compiler
+# built with no optimization takes minutes for that: on a 4-core CI runner
+# the tests that wait two minutes for the first frame ran out of time.
 [profile.dev.package."*"]
 opt-level = 1
+
+# gooey's build.rs compiles the player, and a release build leaves build
+# scripts' dependencies unoptimized unless told otherwise.
+[profile.release.build-override]
+opt-level = 3
+codegen-units = 16

@@ -23,6 +23,13 @@ pnpm. On Linux the build also needs WebKitGTK's development files
 --no-default-features` builds a console-only `gooey`, which needs
 neither the page nor WebKitGTK.
 
+The build compiles the player to native code for the system it builds for
+(`hosts/rust/gooey/build.rs`), so `gooey` starts without compiling it.
+Build on a machine of the processor architecture you build for; another
+system on that architecture is fine. The compiled player is part of the
+executable, not a file `gooey` writes and reads back. The compiler stays in
+`gooey`, for a document's WASM packs: it compiles those when they load.
+
 `gooey` is one standalone binary. It embeds the player, a Go component
 (`hosts/player`) that exports `wasi:cli/run`, and runs it on the
 `wasmtime` crate. The host protocol is the WIT world `gooey:host` in
@@ -82,7 +89,8 @@ CI builds the artifacts in Surface 7 of the Web engine spec
 Web engine), Linux with the Web engine (WebKitGTK linked dynamically),
 Linux console-only (musl, static) and macOS (arm64). The jobs are
 `gooey-binaries`, `gooey-linux` and `gooey-macos` in
-`.github/workflows/ci.yml`.
+`.github/workflows/ci.yml`. Each result opens a sample with `--check` on
+its own system; `gooey-windows` does that for the Windows one.
 
 ## Engines, the picker and `register`
 

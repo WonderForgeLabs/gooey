@@ -1399,6 +1399,15 @@ jobs:
             *) echo "::error::the console gooey is not statically linked"; exit 1 ;;
           esac
 
+      # The player in it was compiled at build time, for musl on this machine's
+      # architecture: only a run shows that gooey accepts it. gooey-windows
+      # does the same for the Windows binary.
+      - name: Run the console binary
+        working-directory: .
+        run: |
+          time hosts/rust/target/x86_64-unknown-linux-musl/release/gooey \
+            --check hosts/player/samples/hello.gooey
+
       - name: Check the Windows binary imports only system DLLs
         working-directory: .
         run: |
@@ -1420,6 +1429,29 @@ jobs:
           name: gooey-windows-x64
           path: hosts/rust/target/x86_64-pc-windows-msvc/release/gooey.exe
           if-no-files-found: error
+
+  # gooey-binaries builds the Windows `gooey` on Linux, player included: its
+  # build.rs compiles the player for Windows. Only Windows can show that the
+  # result loads. Nothing is built here.
+  gooey-windows:
+    needs: gooey-binaries
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gooey-windows-x64
+          path: ${{ runner.temp }}/gooey
+
+      - name: Run it
+        shell: bash
+        run: |
+          set -euo pipefail
+          time "$RUNNER_TEMP/gooey/gooey.exe" --check hosts/player/samples/hello.gooey
 
   # The macOS `gooey` (the Web engine on), built natively, on a
   # standard GitHub-hosted Mac, which is free for a public repository. The
@@ -1487,24 +1519,28 @@ jobs:
         working-directory: .
         run: .github/scripts/check-macos-imports.sh hosts/rust/target/release/gooey
 
+      - name: Run it
+        working-directory: .
+        run: time hosts/rust/target/release/gooey --check hosts/player/samples/hello.gooey
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gooey-macos-arm64
           path: hosts/rust/target/release/gooey
           if-no-files-found: error
 
-  # The gate for the runner's builds. `rust`, `gooey-linux`, `gooey-binaries`
-  # and `gooey-macos` are not in `modules`' needs, and a job nothing needs
+  # The gate for the runner's builds. `rust`, `gooey-linux`, `gooey-binaries`,
+  # `gooey-windows` and `gooey-macos` are not in `modules`' needs, and a job nothing needs
   # blocks nothing: this job needs them all and runs even when one fails or
   # is skipped. When `discover` decided that the `rust` job runs, each must
   # have succeeded, so a skipped build is a failure here, as in `modules`.
-  # When it decided that no file the builds read changed, all four must be
+  # When it decided that no file the builds read changed, all five must be
   # skipped, and that passes. `discover` itself must have succeeded, because
-  # its failure skips the four as well. The branch ruleset (outside this
+  # its failure skips the five as well. The branch ruleset (outside this
   # repository) must name this job, `gooey-runner`, as a required check;
   # until it does a red build above does not block a merge.
   gooey-runner:
-    needs: [discover, rust, gooey-linux, gooey-binaries, gooey-macos]
+    needs: [discover, rust, gooey-linux, gooey-binaries, gooey-windows, gooey-macos]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -1517,6 +1553,7 @@ jobs:
           RUST_RESULT: ${{ needs.rust.result }}
           LINUX_RESULT: ${{ needs.gooey-linux.result }}
           BINARIES_RESULT: ${{ needs.gooey-binaries.result }}
+          WINDOWS_RESULT: ${{ needs.gooey-windows.result }}
           MACOS_RESULT: ${{ needs.gooey-macos.result }}
         run: |
           set -euo pipefail
@@ -1524,6 +1561,7 @@ jobs:
           echo "rust:           $RUST_RESULT"
           echo "gooey-linux:    $LINUX_RESULT"
           echo "gooey-binaries: $BINARIES_RESULT"
+          echo "gooey-windows:  $WINDOWS_RESULT"
           echo "gooey-macos:    $MACOS_RESULT"
           [ "$DISCOVER_RESULT" = success ] || { echo "::error::discover did not succeed"; exit 1; }
           case "$RUST_RUNS" in
@@ -1534,6 +1572,7 @@ jobs:
           [ "$RUST_RESULT" = "$want" ] || { echo "::error::rust is $RUST_RESULT, want $want"; exit 1; }
           [ "$LINUX_RESULT" = "$want" ] || { echo "::error::gooey-linux is $LINUX_RESULT, want $want"; exit 1; }
           [ "$BINARIES_RESULT" = "$want" ] || { echo "::error::gooey-binaries is $BINARIES_RESULT, want $want"; exit 1; }
+          [ "$WINDOWS_RESULT" = "$want" ] || { echo "::error::gooey-windows is $WINDOWS_RESULT, want $want"; exit 1; }
           [ "$MACOS_RESULT" = "$want" ] || { echo "::error::gooey-macos is $MACOS_RESULT, want $want"; exit 1; }
 
   image:

@@ -2,13 +2,15 @@
 //!
 //! [`run_player`] runs the player component (`hosts/player`), which
 //! exports `wasi:cli/run` and imports the `gooey:host` world
-//! (`hosts/wit`). [`run`] runs a WASI preview 1 module (`GOOS=wasip1`),
+//! (`hosts/wit`), and [`run_precompiled_player`] runs one compiled ahead
+//! of time. [`run`] runs a WASI preview 1 module (`GOOS=wasip1`),
 //! the demos' path. Neither touches the terminal: [`terminal`] does the
 //! terminal work WASI cannot do, for the binaries.
 
 pub mod escape;
 pub mod packs;
 pub mod player;
+pub mod player_config;
 pub mod process;
 pub mod remote;
 pub mod terminal;
@@ -19,15 +21,18 @@ pub mod view;
 use std::path::{Path, PathBuf};
 
 use wasmtime::error::Context;
-use wasmtime::{Engine, Linker, Module, Result, Store};
+use wasmtime::{Engine, Linker, Module, Store};
 use wasmtime_wasi::cli::AsyncStdinStream;
 use wasmtime_wasi::p1::{self, WasiP1Ctx};
 use wasmtime_wasi::{FsPerms, I32Exit, WasiCtxBuilder};
 
 pub use packs::{PackLimits, PackPolicy};
-pub use player::{PlayerOptions, run_player};
+pub use player::{PlayerOptions, run_player, run_precompiled_player};
 pub use process::Handoff;
 pub use view::View;
+/// What [`run_player`] returns, for a binary that does not depend on
+/// wasmtime itself.
+pub use wasmtime::Result;
 pub use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
 
 /// What the host gives a module. The module sees these variables and no
