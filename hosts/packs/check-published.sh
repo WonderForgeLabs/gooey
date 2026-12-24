@@ -4,8 +4,8 @@
 #
 #   GOOEY_BIN=path/to/gooey hosts/packs/check-published.sh ghcr.io/wonderforgelabs/gooey-packs
 #
-# GOOEY_PACKS_DIR is as in publish.sh. For each pack, `gooey pull` by its
-# name must give the digest in digests.txt. Then a page that names str and
+# GOOEY_PACKS_DIR is as in publish.sh. For each pack, `gooey pull` by the
+# tag of its bytes must give the digest in digests.txt. Then a page that names str and
 # sets there must load, and so must each sample page that build.sh put
 # beside the packs, with its packs' files replaced by the registry; each
 # page starts with an empty cache.
@@ -32,13 +32,15 @@ trap 'rm -rf "$work"' EXIT
 
 while read -r digest file; do
   name=${file%.wasm}
+  hex=${digest#sha256:}
+  tag="$name-$(printf %.12s "$hex")"
   want="Source=\"$source\" Digest=\"$digest\""
-  got=$(XDG_CACHE_HOME="$work/$name" "$GOOEY_BIN" pull "$source:$name" 2>"$work/err") || {
+  got=$(XDG_CACHE_HOME="$work/$name" "$GOOEY_BIN" pull "$source:$tag" 2>"$work/err") || {
     grep -q 'the server asks for credentials' "$work/err" &&
       fail "$source is not public: $(cat "$work/err")" 3
-    fail "gooey pull $source:$name failed: $(cat "$work/err")"
+    fail "gooey pull $source:$tag failed: $(cat "$work/err")"
   }
-  [ "$got" = "$want" ] || fail "gooey pull $source:$name printed $got, want $want"
+  [ "$got" = "$want" ] || fail "gooey pull $source:$tag printed $got, want $want"
   printf 'pulled %s\n' "$got"
 done <"$digests"
 

@@ -1202,7 +1202,7 @@ jobs:
           docker run --detach --rm --name packs-registry --publish 127.0.0.1:5000:5000 registry:3.0.0
           trap 'docker stop packs-registry >/dev/null' EXIT
           curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:5000/v2/
-          # Twice: the second run finds every pack there and pushes none.
+          # Twice: a pack that is there already is no error.
           hosts/packs/publish.sh 127.0.0.1:5000/wonderforgelabs/gooey-packs
           hosts/packs/publish.sh 127.0.0.1:5000/wonderforgelabs/gooey-packs
           hosts/packs/check-published.sh 127.0.0.1:5000/wonderforgelabs/gooey-packs
@@ -1220,7 +1220,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    # One at a time, so two merges close together do not push one pack at once.
+    # One at a time. Not in the order of the merges, though: "Publish" sees to that.
     concurrency:
       group: packs-publish
       cancel-in-progress: false
@@ -1256,11 +1256,21 @@ jobs:
           tar -xzf "$dir/oras.tar.gz" -C "$dir" oras
           echo "$dir" >> "$GITHUB_PATH"
 
+      # A merge that is built faster can publish before an older one. So the
+      # tags without a digest move only when nothing that a pack is built
+      # from has changed on main since this commit. The commit that changed
+      # it moves them in its own run.
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          git fetch --quiet --depth 1 origin main
+          PACKS_NEWEST=true
+          git diff --quiet HEAD FETCH_HEAD -- '*.go' '*go.mod' '*go.sum' 'go.work*' \
+            vendor hosts/packs hosts/wit .github/workflows/ci.yml || PACKS_NEWEST=false
+          export PACKS_NEWEST
+          echo "PACKS_NEWEST=$PACKS_NEWEST"
           printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
           hosts/packs/publish.sh "$PACKS_IMAGE"
           oras logout ghcr.io
