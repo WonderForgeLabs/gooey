@@ -392,7 +392,13 @@ interface packs {
     result-too-large(string),
     /// The pack failed too often; the host no longer runs it.
     disabled(string),
+    /// Too many of the pack's event calls are still running.
+    busy(string),
   }
+
+  /// An event call that ended: the number `start` gave it, and its
+  /// answer.
+  record finished-call { call: u64, answer: result<value, call-failure> }
 
   /// Loads the pack at source, a slash-separated path relative to the
   /// player's root (its `/`), or a `gooey://` URL the host fetches
@@ -401,7 +407,16 @@ interface packs {
   /// what it defines.
   load: func(id: string, source: string, digest: string) -> result<list<function-info>, load-error>;
   check: func(id: string, name: string, args: list<arg-shape>) -> result<_, call-failure>;
+  /// Runs a function and waits for it: for a value, which the page is
+  /// being drawn with.
   call: func(id: string, name: string, args: list<value>) -> result<value, call-failure>;
+  /// Starts a function for an event, off the player's thread, and returns
+  /// the call's number. The function may wait: for a file, a server, a
+  /// program.
+  start: func(id: string, name: string, args: list<value>) -> result<u64, call-failure>;
+  /// The event calls that ended since the player last asked. Never
+  /// blocks.
+  finished: func() -> list<finished-call>;
 }
 ```
 
@@ -509,8 +524,10 @@ unlisted function goes to `check` and gets `unknown-function`), never
 markup's host-facing "no registered provider" error (Ruling 10). A
 call site runs `packs.check` at load; a value site becomes a
 `prop.NewComputed` that reads every argument and runs `packs.call`; an
-event site becomes a command that does the same when the event fires and
-delivers the text to its target.
+event site becomes a command that reads the arguments and runs
+`packs.start` when the event fires, and delivers the text to its target
+when the call ends (§7.5). An event site with no `| into` target is a load
+error.
 
 Load errors from markup (each prefixed `markup: `):
 
@@ -615,6 +632,7 @@ wraps each as §5 says):
 | Needs a feature the pack engine turns off (§7.4) | `invalid("<source> is not a WebAssembly component: <error>")` (wasmtime's error names the feature) |
 | A `canon lift` or `canon lower` uses a string encoding other than `utf8` | `invalid("<source> uses <encoding> strings; a pack must use utf8")` |
 | Imports a `gooey:pack/…` interface at a version other than 0.1.0 | `invalid("<source> is built for gooey:pack@<v>; this host runs gooey:pack@0.1.0")` |
+| Imports a capability its package was not granted (docs/specs/2026-12-24-gooey-pack-grants.md) | `refused("<source> <what it does>, which this package is not allowed to do; to allow it, start gooey with --allow …")` |
 | Imports anything else outside §7.3's set (a `gooey:pack/…@0.1.0` interface other than `types` included) | `forbidden-import("<interface name with version>")`, the first in the component's import order |
 | Linking fails (an import whose type does not match the host's) | `invalid("<source> cannot be linked: <error>")` |
 | No `gooey:pack/functions@0.1.0` export | `invalid("<source> does not export gooey:pack/functions@0.1.0: <error>")` |
@@ -663,9 +681,12 @@ pub struct PackLimits {
     /// Fuel for starting an instance.
     pub start_fuel: u64,       // default 100_000_000
     /// Wall-clock backstop for a start, describe, check or call.
+    pub event_fuel: u64,         // §7.5, default 2,000,000,000
+    pub event_time: Duration,    // §7.5, default 60 s
+    pub events: usize,           // §7.5, default 8
     pub call_deadline: Duration, // default 2 s
     /// Total wall time one pack may spend in starts, describes, checks
-    /// and calls in a run (Ruling 6).
+    /// and calls in a run, event calls aside (Ruling 6).
     pub call_time: Duration,     // default 10 s
     /// The total of all linear memories in one instance's store.
     pub memory_bytes: usize,   // default 64 << 20
@@ -698,13 +719,16 @@ pub struct PackLimits {
     /// The time one whole fetch of a pack may take.
     pub fetch_time: Duration,    // default 60 s
 }
-/// Milestone 1's v0 grant (Ruling 4): WASM packs with the runtime
-/// imports only, or none. Milestone 2's grants are OPA decisions, not
-/// fields here.
+/// Whether WASM packs load at all, their limits, and what the person who
+/// started the host lets each package reach.
 pub struct PackPolicy {
     /// `false` refuses every load with `load-error::refused`.
     pub wasm: bool,            // default true (Ruling 1)
     pub limits: PackLimits,
+    /// What each package may reach, and the policy that decides it
+    /// (docs/specs/2026-12-24-gooey-pack-grants.md).
+    pub grants: Vec<Grant>,    // default empty
+    pub decider: Arc<[u8]>,    // default DEFAULT_POLICY
     /// `false` refuses every `gooey://` source with `load-error::refused`
     /// (docs/specs/2026-12-22-gooey-pack-registry.md).
     pub remote: bool,          // default false
@@ -723,9 +747,9 @@ impl Default for PackPolicy { /* the defaults above, limits: default */ }
 pub const RUNTIME_IMPORTS: &[&str];
 /// The type-only interface every pack imports.
 pub const TYPES_IMPORT: &str = "gooey:pack/types@0.1.0";
-/// Why an import list fails §7.2 step 9, or None.
+/// The capabilities an import list needs, or why it fails §7.2 step 9.
 pub enum ImportProblem<'a> { OtherContract(&'a str /* the version */), Forbidden(&'a str /* the name */) }
-pub fn check_imports<'a>(imports: impl IntoIterator<Item = &'a str>) -> Option<ImportProblem<'a>>;
+pub fn check_imports<'a>(imports: impl IntoIterator<Item = &'a str>) -> Result<Vec<Capability>, ImportProblem<'a>>;
 
 pub struct PackHost { /* the pack engine, its epoch ticker (started at the first load), the root, the policy, the loaded packs */ }
 impl PackHost {
@@ -802,7 +826,9 @@ In order, each step's failure being the §6.2 host row:
    (§6.2's unreadable row). Then it requires the opened file to be a
    regular file and, on unix, the one step 5 checked (the same device
    and inode; else `invalid("<source>: the file changed between its
-   check and its open")`, the same row). On Windows the file is opened
+   check and its open")`, the same row). A cache entry that changed is
+   looked at again from step 5, up to 8 times in all: two hosts that
+   fetch one digest at once each rename their copy over it. On Windows the file is opened
    by its canonical path: a link swapped in between step 5 and the open
    is followed, and neither the walk nor the same-file check runs; the
    digest pin still bounds what such a swap can load. Then it reads the
@@ -825,7 +851,9 @@ In order, each step's failure being the §6.2 host row:
 
 ### 7.3 What a pack is linked with
 
-The pack's linker holds only the `RUNTIME_IMPORTS` interfaces, linked one
+The pack's linker holds the capability interfaces, each of whose calls
+asks the grants (docs/specs/2026-12-24-gooey-pack-grants.md §4), and
+otherwise only the `RUNTIME_IMPORTS` interfaces, linked one
 by one with wasmtime-wasi's per-interface p2 `add_to_linker` functions
 (the body of `p2::add_to_linker_with_options_sync` without its
 `wasi:sockets` lines; the plan's Task 4 names the public pieces it uses),
@@ -844,7 +872,7 @@ wasi:clocks/monotonic-clock, wasi:clocks/wall-clock,
 wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
 ```
 
-- **The clock never waits.** The host links its own
+- **The clock never waits**, but in an event call (§7.5). The host links its own
   `wasi:clocks/monotonic-clock`: `now` and `resolution` are WASI's, and
   `subscribe-duration` and `subscribe-instant` return a pollable that is
   ready at once (§1).
@@ -922,8 +950,32 @@ wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
   checks and calls; once the total passes `call_time`, later checks and
   calls get `disabled("package \"<id>\" used more than <limit> of call
   time and is disabled for this run")` (Ruling 6).
-- Calls run on the player's thread, inside its `packs` import, one at a
-  time.
+- Checks and value calls run on the player's thread, inside its `packs`
+  import, one at a time.
+
+### 7.5 Event calls
+
+An event function may wait: for a file, a server, a program. So `start`
+runs it off the player's thread and returns a number, and `finished`
+returns the calls that ended since it was last asked.
+
+- **Each runs on an instance and a thread of its own.** Nothing a pack
+  keeps in memory passes from one event call to the next, or between them
+  and the value calls. Calls end in their own order.
+- **It has limits of its own:** `event_fuel`, `event_time` with waiting
+  included, and at most `events` running for one pack; one more is `busy`.
+  Memory is each instance's. The time does not count toward `call_time`,
+  which is there because the page waits for those calls.
+- **The clock waits**, up to the end of `event_time`, unlike §7.3's.
+- **A call stuck where neither fuel nor the deadline reaches it** (a host
+  call that does not return) is answered `timed-out` 2 seconds after its
+  time. Its thread counts as running until it ends.
+- Failures count toward `failures` with every other call's. A disabled pack
+  starts nothing.
+- **The player asks** for `finished` every 20 ms while a call runs, and not
+  otherwise: the host cannot call into a component that is running.
+- A call from a page that has since been loaded again still ends, into the
+  old page.
 
 ## 8. Surface 6: the Go side
 
@@ -1018,13 +1070,13 @@ func Call(fn string, args []Value) (Value, *Error) // an unlisted fn is UnknownF
 ```
 
 `build.sh` regenerates the bindings with componentize-go 0.5.4,
-`--ignore-toml-files -d ../wit -w gooey:pack/pack@0.1.0 bindings
+`--ignore-toml-files -d ../wit -w gooey:host/capable-pack bindings
 --pkg-name github.com/WonderForgeLabs/gooey/hosts/packs/wit`, tags and
 formats them as `hosts/player/build.sh` does, and builds each pack from
 its own directory (`hosts/packs/<pack>`), so there with `-d ../../wit`,
 and with `GOFLAGS` extended by `-trimpath -buildvcs=false`.
 `digests.txt` has one line per pack a document declares (`str.wasm`,
-`sets.wasm`; not the tests' `fixture.wasm`, whose digest the tests
+`sets.wasm`, `env.wasm`, `fs.wasm`; not the tests' `fixture.wasm`, whose digest the tests
 compute), `sha256:<hex>  <file>`.
 
 ### 8.4 The player's side
@@ -1196,18 +1248,17 @@ functions are listed in the plan's Task 0; the tests name its prefix
 
 - **Capability imports, behind the interceptor (#637).** In milestone 1
   WASM calls pass no interceptor; #637 adds it at the player's provider.
-  `env` needs a `gooey:host/environment` import (`get: func(name:
-  string) -> option<string>`), `fs` `wasi:filesystem` with the host's
+  `env` is done, over `gooey:host/environment`
+  (docs/specs/2026-12-24-gooey-pack-grants.md), and so is `fs`, over
+  `wasi:filesystem` with the granted
   roots as preopens, `net` `wasi:http/outgoing-handler` with the host's
   origin rules, `exec` `gooey:host/process`. `RUNTIME_IMPORTS` stays the
   runtime set; a grant adds named interfaces per package.
-- **Grants are OPA decisions** (Ruling 4): Rego compiled to WASM, run in
-  the host's wasmtime, deciding per package which interfaces it gets and
-  in which environment profile; `PackPolicy` stays the v0 grant.
+- **Grants are OPA decisions** (Ruling 4): done, as
+  docs/specs/2026-12-24-gooey-pack-grants.md. Environment profiles are
+  not: a program that embeds the host can put its own policy in.
   `<Package.Configuration>` with host-supplied secrets comes with them.
-- **Event functions that wait** (`net`, `exec`): a call that does I/O
-  cannot run on the UI goroutine under fuel alone; it needs an async
-  call and its own deadline.
+- **Event functions that wait:** done (§7.5).
 - **Typed arguments and results:** parameter kinds in `describe`, typed
   targets, and `json` decoded with `UseNumber`, as `gooey:pack@0.2.0`.
 - `oci://`, `https://` and wasm-pkg sources, discovery, signatures, a

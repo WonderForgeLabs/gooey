@@ -1,0 +1,64 @@
+[
+  {
+    "fromRevision": "1",
+    "ops": [
+      {
+        "id": "r/n:rows/k:c",
+        "op": "OP_KIND_MOVE",
+        "parent": "r/n:rows"
+      },
+      {
+        "fields": {
+          "states": {
+            "selected": true
+          }
+        },
+        "id": "r/n:rows/k:c",
+        "op": "OP_KIND_UPDATE"
+      },
+      {
+        "fields": {
+          "states": {}
+        },
+        "id": "r/n:rows/k:a",
+        "op": "OP_KIND_UPDATE"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "2"
+  },
+  {
+    "fromRevision": "2",
+    "ops": [
+      {
+        "id": "r/n:rows/k:b",
+        "op": "OP_KIND_REMOVE"
+      },
+      {
+        "index": 1,
+        "node": {
+          "children": [
+            {
+              "id": "r/n:rows/k:d/0",
+              "name": "Delta",
+              "role": "text",
+              "states": {}
+            }
+          ],
+          "hints": {
+            "key": {
+              "stringValue": "d"
+            }
+          },
+          "id": "r/n:rows/k:d",
+          "role": "item",
+          "states": {}
+        },
+        "op": "OP_KIND_INSERT",
+        "parent": "r/n:rows"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "3"
+  }
+]

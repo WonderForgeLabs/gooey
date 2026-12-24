@@ -116,3 +116,11 @@ p := envhandlers.New("USER").Configure(
 
 which is also how a host hands a page a synthetic environment without
 touching the real one.
+
+## As a WASM pack
+
+`hosts/packs/env` is the reads (`env:Get`, `env:Names`) as a WebAssembly
+component, over the same core as this provider (`envcore`). There the
+allowlist is not in the program but on the command line of the person who
+runs the page: `gooey --allow gooey.dev/packs/env=env:USER,TERM page.gooey`
+([hosts/README.md](../../hosts/README.md) "WASM packs").

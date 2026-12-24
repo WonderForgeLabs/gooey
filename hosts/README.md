@@ -23,11 +23,18 @@ pnpm. On Linux the build also needs WebKitGTK's development files
 --no-default-features` builds a console-only `gooey`, which needs
 neither the page nor WebKitGTK.
 
+The build compiles the player to native code for the system it builds for
+(`hosts/rust/gooey/build.rs`), so `gooey` starts without compiling it.
+Build on a machine of the processor architecture you build for; another
+system on that architecture is fine. The compiled player is part of the
+executable, not a file `gooey` writes and reads back. The compiler stays in
+`gooey`, for a document's WASM packs: it compiles those when they load.
+
 `gooey` is one standalone binary. It embeds the player, a Go component
 (`hosts/player`) that exports `wasi:cli/run`, and runs it on the
 `wasmtime` crate. The host protocol is the WIT world `gooey:host` in
-`hosts/wit` (world `player`: it imports `process` and `packs`). The WASI WIT it
-`hosts/wit` (world `player`: it imports `process` and `view`). The WASI WIT it
+`hosts/wit` (world `player`: it imports `packs`, `process`, `terminal` and
+`view`). The WASI WIT it
 depends on is wasmtime-wasi's, in `hosts/wit/deps`.
 
 - `gooey [--allow-process] FILE` runs the document. `--allow-process`
@@ -54,19 +61,23 @@ depends on is wasmtime-wasi's, in `hosts/wit/deps`.
   `net` namespaces are granted. The player has no network, so a `net`
   call fails when it runs, with the namespace's `ERROR: …` result; the
   document still loads.
+- A console run follows the terminal's size. WASI has no resize notice,
+  so the running app asks the host for the size ten times a second
+  (`terminal.size`) and lays the page out again when it changed.
 - The player's environment is `COLUMNS`, `LINES`, `TERM`, and those of
-  the colour variables in `gooey-host` `terminal::COLOR_ENV` that are set
-  (`COLORTERM` and the terminals' identity variables, which
-  `term/color.go` `colorDepthFrom` reads), so a 24-bit terminal draws in
-  24-bit colour. When `TERM` is unset, `gooey` passes
+  the colour variables that `term/color.go` `colorDepthFrom` reads and
+  that are set (`gooey-host` `terminal::color_env`): the value where it
+  names a terminal or a version, and only `1` where it is a path or an
+  identifier. So a 24-bit terminal draws in 24-bit colour. When `TERM` is unset, `gooey` passes
   `TERM=xterm-256color`, so the app still picks 256 colours: Windows
   consoles set no `TERM`. `gooey-host` passes `TERM` only when it is set.
 - Exit codes: 0 on a normal run; 1 when the document fails to load, the
   player exits non-zero for any reason, or the terminal cannot enter raw
   mode (the error prints after the terminal is restored); 2 for a usage
   error, a missing file, or no terminal on stdin or stdout; 128 plus the
-  signal's number when SIGTERM, SIGHUP or SIGINT ends it on unix (the
-  terminal is restored first). The player's own non-zero code does not
+  signal's number when SIGTERM, SIGHUP, SIGINT or SIGQUIT ends it on unix
+  (the terminal is restored first). A SIGINT or SIGQUIT that comes while a
+  child has the terminal is the child's, and `gooey` goes on. The player's own non-zero code does not
   reach `gooey`. The component imports `wasi:cli/exit`'s `exit`, which
   carries only success or failure, and not `exit-with-code` (measured
   2026-12-21 with componentize-go v0.5.4: the names in the built
@@ -81,7 +92,8 @@ CI builds the artifacts in Surface 7 of the Web engine spec
 Web engine), Linux with the Web engine (WebKitGTK linked dynamically),
 Linux console-only (musl, static) and macOS (arm64). The jobs are
 `gooey-binaries`, `gooey-linux` and `gooey-macos` in
-`.github/workflows/ci.yml`.
+`.github/workflows/ci.yml`. Each result opens a sample with `--check` on
+its own system; `gooey-windows` does that for the Windows one.
 
 ## Engines, the picker and `register`
 
@@ -179,6 +191,9 @@ A double-clicked document has no stderr that anyone reads, so its errors
 show in the window. On Windows, an error from before the window shows in
 a message box.
 
+`demo/` is a page to type into whose results all come from WASM packs, and
+a script that checks that they do ([demo/README.md](demo/README.md)).
+
 ## WASM packs
 
 A document can run a pack as a WASM component instead of the host's
@@ -210,8 +225,8 @@ one the host registered natively.
   `gooey:pack/functions@0.1.0` export (`hosts/wit/deps/gooey-pack`).
   `fixture/` is the tests' pack, one function per way a pack can fail.
 - **`build.sh`** builds `str.wasm`, `sets.wasm`, `fixture.wasm` and
-  `digests.txt` (the digests of `str.wasm` and `sets.wasm`) into `$OUT`
-  (default `target/`), and regenerates the
+  `env.wasm`, `fs.wasm`, and `digests.txt` (the digests of all but the fixture) into
+  `$OUT` (default `target/`), and regenerates the
   committed bindings in `hosts/packs/wit` first. It needs what
   `hosts/player/build.sh` needs:
 
@@ -222,12 +237,38 @@ one the host registered natively.
 
 - **What a pack may import:** the type-only `gooey:pack/types@0.1.0`
   and the WASI interfaces Go's runtime imports, `gooey-host`
-  `packs::RUNTIME_IMPORTS`, at any `0.2` version. Any other import is a
-  load error naming it (`packs::check_imports`). Those interfaces reach
+  `packs::RUNTIME_IMPORTS`, at any `0.2` version, and the capabilities
+  below. Any other import is a
+  load error naming it (`packs::check_imports`). The WASI interfaces reach
   nothing: no arguments, environment, preopened directory or network,
   an empty stdin, stdout discarded, and a clock that never waits, so
   `time.Sleep` runs the call out of fuel instead of blocking. Only
   `utf8` string encodings load.
+- **A function called for an event may wait** (a file, a server): it runs on
+  an instance and a thread of its own, where the clock waits too, for up
+  to `event_time`, and its result comes to the page when it ends. The page
+  goes on meanwhile, and up to `events` calls of one pack run at once.
+- **What a pack may reach** is only what you allow when you start
+  `gooey` ([the contract](../docs/specs/2026-12-24-gooey-pack-grants.md)).
+  A page cannot allow itself anything. A pack that wants something it was
+  not allowed does not load, and the error gives the flag:
+
+  ```sh
+  gooey --allow gooey.dev/packs/env=env:USER,TERM page.gooey
+  gooey --allow gooey.dev/packs/fs=fs:docs page.gooey
+  ```
+
+  The package is named by its `Id` in the document, or by its `sha256:…`
+  digest to allow those bytes only. `env` lets a pack read the
+  variables named, and there is no way to allow them all; `fs` lets it read
+  the files under one directory, and change nothing. An Open Policy
+  Agent policy decides (`gooey-host/policy/grants.rego`), at the load and
+  again at each use; `gooey-host/policy/build.sh` compiles it to the
+  committed `grants.wasm`.
+- **`GOOEY_TRACE_PACKS=FILE`** makes `gooey` write one line per load,
+  check, grant decision and call to FILE, with the arguments, the answer and the fuel used
+  (`packs::PackEvent`). It holds what the document passes, typed text
+  included, so it is off unless set.
 - **The limits** are `gooey-host` `PackLimits::default`; its fields are
   the full list. Among them, per pack: fuel per call, a wall-clock
   deadline per call, a total of call time per run, the memory of one
@@ -335,12 +376,16 @@ the program that launches the module does that part:
 - **Raw mode.** The host puts the terminal in raw mode (no echo, no line
   buffering) before the module starts. `term` does not try on `wasip1`.
 - **Size.** The host passes it in `COLUMNS` and `LINES`. WASI has no
-  resize notice, so a resize while the app runs is not seen yet.
+  resize notice, so a module sees a resize only when its host gives it
+  something to ask: the module registers that with `term.SetSizeSource`,
+  as `gooey`'s player does over `gooey:host/terminal`. A Preview 1 module
+  under `gooey-host` has no such import, and keeps the size it started
+  with.
 - **Cleanup.** When the app ends, the host turns off mouse tracking,
   bracketed paste, the alternate screen and the hidden cursor, then
   restores the terminal. An app that is killed never runs its own
   cleanup. On unix, `gooey` and `gooey-host` also do this when SIGTERM,
-  SIGHUP or SIGINT ends them, then exit with 128 plus the signal's
+  SIGHUP, SIGINT or SIGQUIT ends them, then exit with 128 plus the signal's
   number (`terminal::restore_on_signal`). SIGKILL leaves the terminal as
   the app left it.
 - **Files.** The app's own files (for `cmd/state`, `state.gooey`) come
@@ -358,8 +403,8 @@ every goroutine until a key arrived.
   `gooey-host APP.wasm [DIR]` does the steps above itself: raw mode and
   the size through `crossterm`, the reset when the module returns, on a
   panic and on the signals under Cleanup, DIR read-only as `/`, and only
-  `COLUMNS`, `LINES`, `TERM` (when it is set) and the set
-  `terminal::COLOR_ENV` variables in the module's environment.
+  `COLUMNS`, `LINES`, `TERM` (when it is set) and the colour variables
+  as `gooey` passes them (above) in the module's environment.
   - `gooey-host` takes no `--allow-process`: a Preview 1 module has no
     process import. `host.Run` on `wasip1` calls the runner registered
     with `host.SetRunner`, and the player component registers one that
@@ -372,8 +417,7 @@ every goroutine until a key arrived.
   keypad-mode sequences at start and exit; they are harmless to Gooey.
 
 The Rust host is where the rest of Gooey's own imports (the
-network, `$HOME`, a process whose output is captured) and terminal resize
-land (#634).
+network, `$HOME`, a process whose output is captured) land (#633).
 
 ## Which demos run
 

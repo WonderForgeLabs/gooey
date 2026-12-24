@@ -1,0 +1,21 @@
+{
+  "diff": {
+    "fromRevision": "1",
+    "ops": [
+      {
+        "fields": {
+          "states": {
+            "checked": true
+          },
+          "value": {
+            "boolValue": true
+          }
+        },
+        "id": "r/n:agree",
+        "op": "OP_KIND_UPDATE"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "2"
+  }
+}

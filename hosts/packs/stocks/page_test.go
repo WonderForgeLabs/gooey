@@ -72,6 +72,37 @@ func (native) Call(id, fn string, args []packs.Value) (packs.Value, error) {
 	return packs.Value{Kind: packs.Kind(v.Kind), Text: v.Text, Image: v.Image}, nil
 }
 
+// ended is the event calls that answered since they were last asked for.
+var ended struct {
+	sync.Mutex
+	calls []packs.Finished
+	last  uint64
+}
+
+func (n native) Start(id, fn string, args []packs.Value) (uint64, error) {
+	v, err := n.Call(id, fn, args)
+	ended.Lock()
+	defer ended.Unlock()
+	ended.last++
+	ended.calls = append(ended.calls, packs.Finished{Call: ended.last, Value: v, Err: err})
+	return ended.last, nil
+}
+
+// started is how many event calls the pack has been given.
+func started() uint64 {
+	ended.Lock()
+	defer ended.Unlock()
+	return ended.last
+}
+
+func (native) Finished() []packs.Finished {
+	ended.Lock()
+	defer ended.Unlock()
+	calls := ended.calls
+	ended.calls = nil
+	return calls
+}
+
 // The window the page is drawn in. A new Windows Terminal window is this
 // big; size changes it for one test.
 var cols, rows = 120, 30
@@ -192,10 +223,20 @@ func (s *screen) click(name string) int {
 	if r.W == 0 || r.H == 0 {
 		s.t.Fatalf("%q is not on the screen", name)
 	}
+	before := started()
 	for _, k := range []input.MouseKind{input.MousePress, input.MouseRelease} {
 		s.comp.HandleMouse(input.MouseEvent{X: r.X + r.W/2, Y: r.Y + r.H/2, Button: input.ButtonLeft, Kind: k})
 	}
 	n := s.disp.Drain()
+	if started() != before {
+		// The pack's answer comes on a later turn (packs.Host.Start).
+		for late := time.Now().Add(5 * time.Second); n == 0; n = s.disp.Drain() {
+			if time.Now().After(late) {
+				s.t.Fatalf("%q: no answer from the pack", name)
+			}
+			time.Sleep(time.Millisecond)
+		}
+	}
 	s.comp.Frame()
 	return n
 }

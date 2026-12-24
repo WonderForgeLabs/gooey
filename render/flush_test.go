@@ -236,8 +236,8 @@ func TestFlushCellsUnchangedForOneShotPath(t *testing.T) {
 	if err := FlushCells(&sb, b, TrueColor, false); err != nil {
 		t.Fatal(err)
 	}
-	want := "\x1b[H" + sgr(Style{Bold: true}, TrueColor) + "ab" +
-		sgr(Style{}, TrueColor) + "  \r\n    " + "\x1b[0m"
+	want := "\x1b[H" + string(appendSGR(nil, Style{Bold: true}, TrueColor)) + "ab" +
+		string(appendSGR(nil, Style{}, TrueColor)) + "  \r\n    " + "\x1b[0m"
 	if sb.String() != want {
 		t.Fatalf("FlushCells = %q, want %q", sb.String(), want)
 	}

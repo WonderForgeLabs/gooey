@@ -386,7 +386,7 @@ func (s *Service) Screen(styled bool) (string, error) {
 		if styled {
 			return croppedStyled(c.Cells(), r, c.Caps().Color)
 		}
-		return cropped(c.Cells(), r), nil
+		return plainText(cropped(c.Cells(), r)), nil
 	}
 	if styled {
 		var sb strings.Builder
@@ -397,46 +397,30 @@ func (s *Service) Screen(styled bool) (string, error) {
 		}
 		return sb.String(), nil
 	}
-	buf := c.Cells()
-	lines := make([]string, 0, buf.H)
-	for y := 0; y < buf.H; y++ {
-		row := make([]rune, 0, buf.W)
-		for x := 0; x < buf.W; x++ {
-			r := buf.At(x, y).Rune
-			if r == 0 {
-				r = ' '
-			}
-			row = append(row, r)
-		}
-		lines = append(lines, strings.TrimRight(string(row), " "))
-	}
-	return strings.Join(lines, "\n"), nil
+	return plainText(c.Cells()), nil
 }
 
-// cropped renders one rectangle of the cell plane as plain text, one
-// line per row with trailing blanks trimmed — the same shape Screen's
-// unscoped plain form has, over a window instead of the plane. Cells
-// outside the buffer are blanks: an island arranged partly offscreen
-// reads as short rows, never as a bounds panic.
-func cropped(buf *render.Buffer, r gooey.Rect) string {
-	if r.W <= 0 || r.H <= 0 {
-		return ""
-	}
-	lines := make([]string, 0, r.H)
-	for y := r.Y; y < r.Y+r.H; y++ {
-		row := make([]rune, 0, r.W)
-		for x := r.X; x < r.X+r.W; x++ {
-			ch := ' '
-			if x >= 0 && y >= 0 && x < buf.W && y < buf.H {
-				if got := buf.At(x, y).Rune; got != 0 {
-					ch = got
-				}
-			}
-			row = append(row, ch)
-		}
-		lines = append(lines, strings.TrimRight(string(row), " "))
+// plainText is one line per row, trailing blanks trimmed.
+func plainText(buf *render.Buffer) string {
+	lines := make([]string, buf.H)
+	for y := range lines {
+		lines[y] = strings.TrimRight(render.RowText(buf, y), " ")
 	}
 	return strings.Join(lines, "\n")
+}
+
+// cropped is one rectangle of the cell plane as a buffer of its own. Cells
+// outside buf are blanks: an island arranged partly offscreen reads as short
+// rows, never as a bounds panic. A wide glyph that the rectangle cuts in half
+// is a blank, as it is at the edge of a terminal.
+func cropped(buf *render.Buffer, r gooey.Rect) *render.Buffer {
+	sub := render.NewBuffer(max(r.W, 0), max(r.H, 0))
+	for y := 0; y < sub.H; y++ {
+		for x := 0; x < sub.W; x++ {
+			sub.SetCell(x, y, buf.At(r.X+x, r.Y+y))
+		}
+	}
+	return sub
 }
 
 // croppedStyled renders one rectangle of the cell plane as a
@@ -463,22 +447,8 @@ func croppedStyled(buf *render.Buffer, r gooey.Rect, depth render.ColorDepth) (s
 	if r.W <= 0 || r.H <= 0 {
 		return "", nil
 	}
-	sub := render.NewBuffer(r.W, r.H)
-	for y := 0; y < r.H; y++ {
-		for x := 0; x < r.W; x++ {
-			ch, st := ' ', render.Style{}
-			if sx, sy := r.X+x, r.Y+y; sx >= 0 && sy >= 0 && sx < buf.W && sy < buf.H {
-				c := buf.At(sx, sy)
-				st = c.Style
-				if c.Rune != 0 {
-					ch = c.Rune
-				}
-			}
-			sub.Set(x, y, ch, st)
-		}
-	}
 	var sb strings.Builder
-	if err := render.Flush(&sb, sub, depth); err != nil {
+	if err := render.Flush(&sb, cropped(buf, r), depth); err != nil {
 		return "", err
 	}
 	return sb.String(), nil

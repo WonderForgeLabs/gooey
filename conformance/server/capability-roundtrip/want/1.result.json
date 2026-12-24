@@ -1,0 +1,18 @@
+{
+  "diff": {
+    "fromRevision": "1",
+    "requests": [
+      {
+        "args": [
+          "ntag"
+        ],
+        "capability": "nfc",
+        "fn": "Read",
+        "nodeId": "r/n:scan",
+        "requestId": "1"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "2"
+  }
+}

@@ -3,6 +3,8 @@
 
 use std::io::Write;
 use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm::terminal;
 use wasmtime::Result;
@@ -62,27 +64,45 @@ fn restore_to(out: &mut impl Write) {
     let _ = terminal::disable_raw_mode();
 }
 
-/// On SIGTERM, SIGHUP or SIGINT, does what dropping a [`RawTerminal`]
+/// On SIGTERM, SIGHUP, SIGINT or SIGQUIT, does what dropping a [`RawTerminal`]
 /// does and exits with 128 plus the signal's number, the code a shell
 /// gives a process that a signal ended. Without it a signal ends the
 /// process with no drop run, and the terminal stays raw, on the alternate
-/// screen and in mouse mode. In raw mode ctrl+c is a key, so SIGINT comes
-/// from `kill`, or from ctrl+c while a child holds the terminal
-/// (`--allow-process`), which ends gooey too (#658). The wait is on a
-/// thread of its own, so a guest that never returns still ends. The guest
-/// keeps running until the exit, so the reset goes out only after
-/// [`take_terminal`] has taken the terminal from it: nothing it writes,
-/// on stdout or stderr, can follow the reset. The signal path prints
-/// nothing of its own.
+/// screen and in mouse mode. In raw mode ctrl+c and `ctrl+\` are keys, so
+/// SIGINT and SIGQUIT come from `kill`. While a child holds the terminal
+/// (`--allow-process`) those two do nothing here, as in `system(3)`: the
+/// terminal sends them to every process in the foreground, and they were
+/// meant for the child (#658). The wait is on a thread of its own, so a guest
+/// that never returns still ends. The guest keeps running until the
+/// exit, so the reset goes out only after [`take_terminal`] has taken the
+/// terminal from it: nothing it writes, on stdout or stderr, can follow
+/// the reset. The signal path prints nothing of its own.
 #[cfg(unix)]
 pub fn restore_on_signal() -> Result<()> {
-    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-    let mut signals =
-        signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT]).context("signals")?;
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    // Read when the signal arrives, not when the thread wakes: by then the
+    // child can have ended and given the terminal back. Registered before
+    // `Signals`, so it has run when the thread is told.
+    for signo in [SIGINT, SIGQUIT] {
+        // SAFETY: the action only touches atomics.
+        unsafe {
+            signal_hook::low_level::register(signo, || {
+                if !CHILD_HAS_TERMINAL.load(Ordering::SeqCst) {
+                    INTERRUPTED.store(true, Ordering::SeqCst);
+                }
+            })
+        }
+        .context("signals")?;
+    }
+    let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT, SIGQUIT])
+        .context("signals")?;
     std::thread::Builder::new()
         .name("gooey-signals".into())
         .spawn(move || {
-            if let Some(signo) = signals.forever().next() {
+            let ends = |&signo: &i32| {
+                !matches!(signo, SIGINT | SIGQUIT) || INTERRUPTED.load(Ordering::SeqCst)
+            };
+            if let Some(signo) = signals.forever().find(ends) {
                 match take_terminal() {
                     Some(mut tty) => restore_to(&mut tty),
                     None => restore(),
@@ -93,6 +113,15 @@ pub fn restore_on_signal() -> Result<()> {
         .context("starting the signal thread")?;
     Ok(())
 }
+
+/// A child has the terminal: between [`TerminalHandoff`]'s `before` and
+/// `after`.
+#[cfg(unix)]
+static CHILD_HAS_TERMINAL: AtomicBool = AtomicBool::new(false);
+
+/// A SIGINT or SIGQUIT arrived while no child had the terminal.
+#[cfg(unix)]
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 /// How long [`take_terminal`] waits for a write already under way through
 /// Rust's stdout or stderr to end.
@@ -169,14 +198,69 @@ pub fn no_output() -> Box<dyn wasmtime_wasi::cli::StdoutStream + Sync> {
 }
 
 /// A stderr for a player whose errors the user reads somewhere else (the
-/// Web engine's window): every write goes to this process's stderr as it
-/// arrives, and the last `limit` bytes are kept in the [`Tail`].
+/// Web engine's window): every write goes to this process's stderr, its
+/// controls escaped as it arrives, the line feed kept
+/// ([`escape::Lines`](crate::escape::Lines)), and the last `limit`
+/// bytes, as the player wrote them, are kept in the [`Tail`].
 pub fn stderr_with_tail(limit: usize) -> (Box<dyn wasmtime_wasi::cli::StdoutStream + Sync>, Tail) {
-    tee_with_tail(limit, |bytes| {
-        // A stderr that cannot be written (a freed console) loses the
-        // bytes; the tail still keeps them.
-        let _ = std::io::stderr().write_all(bytes);
-    })
+    tee_with_tail(
+        limit,
+        escaping(|text| {
+            // A stderr that cannot be written (a freed console) loses the
+            // text; the tail still keeps the bytes.
+            let _ = std::io::stderr().write_all(text);
+        }),
+    )
+}
+
+/// A stderr for a player that writes to this process's stderr
+/// (`gooey --check`): [`stderr_with_tail`]'s forwarding, with no tail.
+pub fn escaped_stderr() -> Box<dyn wasmtime_wasi::cli::StdoutStream + Sync> {
+    stderr_with_tail(0).0
+}
+
+/// `forward` behind [`escape::Lines`](crate::escape::Lines): a guest's
+/// stderr is line-oriented, so the line feed stays the line break and
+/// every other control is escaped. A UTF-8 sequence split between two
+/// writes is held back until the rest arrives; what is still held when
+/// the stream drops goes out then, escaped.
+fn escaping(forward: impl Fn(&[u8]) + Send + Sync + 'static) -> impl Fn(&[u8]) + Send + Sync {
+    let escaped = Escaped {
+        lines: std::sync::Mutex::new(crate::escape::Lines::default()),
+        forward,
+    };
+    move |bytes| escaped.write(bytes)
+}
+
+/// [`escaping`]'s state: the stream's escaper and where its text goes.
+struct Escaped<F: Fn(&[u8])> {
+    lines: std::sync::Mutex<crate::escape::Lines>,
+    forward: F,
+}
+
+impl<F: Fn(&[u8])> Escaped<F> {
+    /// Escapes and sends `bytes` with the lock held, so two writers'
+    /// text goes out in the order the escaper took it.
+    fn write(&self, bytes: &[u8]) {
+        let mut lines = self.lines.lock().unwrap_or_else(|e| e.into_inner());
+        let text = lines.push(bytes);
+        if !text.is_empty() {
+            (self.forward)(text.as_bytes());
+        }
+    }
+}
+
+impl<F: Fn(&[u8])> Drop for Escaped<F> {
+    fn drop(&mut self) {
+        let rest = self
+            .lines
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .finish();
+        if !rest.is_empty() {
+            (self.forward)(rest.as_bytes());
+        }
+    }
 }
 
 /// [`stderr_with_tail`] with the forwarding write given.
@@ -504,6 +588,7 @@ struct TerminalHandoff {
 #[cfg(unix)]
 impl Handoff for TerminalHandoff {
     fn before(&self) {
+        CHILD_HAS_TERMINAL.store(true, Ordering::SeqCst);
         self.input.pause();
         let _ = terminal::disable_raw_mode();
     }
@@ -511,6 +596,7 @@ impl Handoff for TerminalHandoff {
     fn after(&self) {
         let _ = terminal::enable_raw_mode();
         self.input.resume();
+        CHILD_HAS_TERMINAL.store(false, Ordering::SeqCst);
     }
 }
 
@@ -691,6 +777,30 @@ mod tests {
         write_through(&*out, b"failed\n");
         assert_eq!(seen.lock().unwrap().as_slice(), b"load failed\n");
         assert_eq!(tail.contents(), b"led\n");
+    }
+
+    #[test]
+    fn stderr_with_tail_escapes_what_it_forwards_and_keeps_the_bytes() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let (out, tail) = tee_with_tail(
+            64,
+            escaping(move |b| sink.lock().unwrap().extend_from_slice(b)),
+        );
+        // ESC, CR, BEL, U+009B split between two writes, an invalid byte.
+        write_through(&*out, b"gooey: \x1b]0;pwn\x07 a\rb\xc2");
+        write_through(&*out, b"\x9b2J \xff\nnext \xe6");
+        assert_eq!(
+            String::from_utf8(seen.lock().unwrap().clone()).unwrap(),
+            "gooey: \\x1b]0;pwn\\x07 a\\x0db\\u009b2J \\xff\nnext "
+        );
+        assert_eq!(
+            tail.contents(),
+            b"gooey: \x1b]0;pwn\x07 a\rb\xc2\x9b2J \xff\nnext \xe6"
+        );
+        // The stream's end lets go of the sequence it cut off.
+        drop(out);
+        assert!(seen.lock().unwrap().ends_with(b"next \\xe6"));
     }
 
     #[test]

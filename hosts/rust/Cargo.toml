@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["gooey", "gooey-host", "gooey-web"]
+members = ["gooey", "gooey-demo", "gooey-host", "gooey-web"]
 
 [workspace.package]
 edition = "2024"
@@ -29,8 +29,8 @@ rustls-platform-verifier = "0.7"
 # made at test time on ring (no aws-lc-rs) and with no PEM.
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
 serde_json = "1"
-sha2 = "0.10"
-signal-hook = "0.3"
+sha2 = "0.11"
+signal-hook = "0.4"
 tokio = { version = "1", features = ["sync", "rt", "time", "net"] }
 tower = { version = "0.5", default-features = false, features = ["util"] }
 # wasmparser and wat are pinned exactly: each must equal the version
@@ -86,3 +86,16 @@ wry = "0.58"
 # gooey-web's desktop tests close their window as a window manager would
 # (a WM_DELETE_WINDOW ClientMessage), with no one at the screen.
 x11rb = "0.14"
+
+# The dependencies are optimized in debug builds too. wasmtime compiles the
+# player in gooey's build.rs and in gooey-host's tests, and its compiler
+# built with no optimization takes minutes for that: on a 4-core CI runner
+# the tests that wait two minutes for the first frame ran out of time.
+[profile.dev.package."*"]
+opt-level = 1
+
+# gooey's build.rs compiles the player, and a release build leaves build
+# scripts' dependencies unoptimized unless told otherwise.
+[profile.release.build-override]
+opt-level = 3
+codegen-units = 16

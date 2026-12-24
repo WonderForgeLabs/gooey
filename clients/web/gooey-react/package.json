@@ -1,0 +1,36 @@
+{
+  "name": "@wonderforgelabs/gooey-react",
+  "version": "0.0.0",
+  "private": true,
+  "description": "Draws a gooey.serve.v1 surface in a browser with React",
+  "license": "UNLICENSED",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./gooey.css": "./src/gooey.css"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "build": "node build.mjs page",
+    "test": "tsc -p tsconfig.json && node build.mjs test && node --test \"dist/test/*.test.js\"",
+    "test:browser": "node build.mjs page test && node --test \"dist/test/*.browser.js\""
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.17.0",
+    "@connectrpc/connect": "^2.4.2",
+    "@connectrpc/connect-web": "^2.4.2",
+    "@wonderforgelabs/gooey-control-connect": "file:../../ts/connect",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/jsdom": "^30.0.0",
+    "@types/node": "^24.19.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "esbuild": "^0.28.2",
+    "jsdom": "^31.3.0",
+    "playwright-core": "^1.66.1",
+    "typescript": "^7.1.2"
+  }
+}

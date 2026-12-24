@@ -162,7 +162,7 @@ reads the page as it does without this.
 | `name` | string | the element's `Name` in markup |
 | `role` | string | `gooey.SemanticsOf(c).Role`; `""` folds into its children |
 | `label` | string | semantics `Name` |
-| `value` | any | semantics `Value` (string, number, bool); present whenever the component reports one, `""`, `false` and `0` included; masked on a password field (below) |
+| `value` | any | semantics `Value` (string, number, bool); present whenever the component reports one, `""`, `false` and `0` included; absent for NaN and the infinities, which JSON cannot hold; masked on a password field (below) |
 | `states` | object | `disabled`, `checked`, `selected`, `busy` (bool), `invalid` (string) |
 | `hints` | object | semantics `Hints`; on a `choice`, also `spans` (below) |
 | `focused`, `hovered` | bool | the App's focus manager |
@@ -181,8 +181,11 @@ The page clicks option `i` at `{"x": x + ⌊w/2⌋, "y": bounds.y +
 
 **A password field's value.** A `field` whose `hints.kind` is `"password"`
 carries `value` with each rune replaced by `•` (U+2022), so the clear text
-never leaves the player; `caret` and `selection` are unchanged (they count
-runes, and the mask has as many). No component reports that kind on
+is never in the tree; `caret` and `selection` are unchanged (they count
+runes, and the mask has as many). `screen` is what the component drew, cell
+for cell, and nothing masks it: a component that reports `"password"` must
+paint bullets itself, on every frame, as it must for a terminal. With both,
+the clear text never leaves the player. No component reports that kind on
 2026-12-21 (`components/textbox.go` `TextBox.Semantics` reports `"text"`);
 the rule binds the first one that does.
 
@@ -216,6 +219,9 @@ the rule binds the first one that does.
 - `mouse` is what a terminal reports: `kind` is `press`, `release`, `move`,
   `wheelup` or `wheeldown`, `button` `left`, `middle` or `right` (omitted for
   none), with `ctrl`, `alt` and `shift`. The page sends a move once per cell.
+  When 32 events or more wait for the player, the host keeps only the last
+  of consecutive moves with the same button and modifiers; it drops nothing
+  else.
 - `resize` is the App's new size, what fits in the window.
 - `ctrl+c` ends the App when nothing in it takes the key, as in a terminal.
   The page also puts a focused field's selection on the clipboard with it,
@@ -332,9 +338,13 @@ impl Tail { pub fn contents(&self) -> Vec<u8>; }             // the last `limit`
 ```
 
 `stderr_with_tail` is a stderr for a player whose errors the user reads
-in a window: every write goes to this process's stderr as it arrives, and
-the last `limit` bytes are kept. `Tail::contents` returns the raw bytes; a
-caller that shows them decodes them lossily.
+in a window: every write goes to this process's stderr, its controls
+escaped as it arrives, the line feed kept
+(`gooey_host::escape::Lines`: every other C0 control, DEL and invalid
+byte is `\xNN`, a C1 control `\u00NN`;
+[#674](https://github.com/WonderForgeLabs/gooey/issues/674)),
+and the last `limit` bytes are kept. `Tail::contents` returns the raw
+bytes; a caller that shows them decodes them lossily.
 
 A player driven by a view gets `no_input()` and `no_output()`: an
 inherited stdin is at end of file from a desktop launch (which ends the
@@ -630,9 +640,9 @@ make no request there.
 
 The Linux desktop build links WebKitGTK and GTK dynamically (runner design
 §3); the console-only build is the static one. A macOS binary links only
-the system's frameworks and `libSystem`, which every macOS has. The
-self-hosted pools have no Mac, so the macOS artifact is the one job on a
-hosted runner (free for a public repository). `hosts/web/build.sh` writes
+the system's frameworks and `libSystem`, which every macOS has. CI
+builds each artifact on a standard GitHub-hosted runner (free for a public
+repository). `hosts/web/build.sh` writes
 `hosts/web/dist/page.html`, which `GOOEY_WEB_PAGE` names.
 
 ## Left to the builders

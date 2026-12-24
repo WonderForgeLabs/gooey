@@ -22,16 +22,24 @@ import (
 // decode happens here, at build time, which is what makes hot reload
 // re-read the file: a page rebuild re-runs this builder.
 //
+// Ref names the image for semantic clients, which receive a blob
+// reference and never pixels. Src is optional when Ref is supplied: such
+// an Image paints nothing in the terminal. An Image with neither is a
+// load error.
+//
 // Cols and Rows are required. An Image without a size measures 0×0 and
 // silently vanishes, and a component that can disappear by omission is
 // a debugging session, not a default.
 func buildImage(e Element, ctx *Context) (gooey.Component, error) {
 	raw := strings.TrimSpace(e.Attrs["Src"])
-	if raw == "" {
-		return nil, fmt.Errorf(`markup: <Image> needs Src — a file path in the page's FS, or a binding like {{.Logo}}`)
+	hasRef := suppliedAttr(e, "Ref")
+	if raw == "" && !hasRef {
+		return nil, fmt.Errorf(`markup: <Image> needs Src or Ref — Src is a file path in the page's FS or a binding like {{.Logo}}, and Ref names the image's blob for semantic clients`)
 	}
 	var src *prop.Property[image.Image]
-	if bindRe.MatchString(raw) {
+	if raw == "" {
+		// Ref only: nothing to paint.
+	} else if bindRe.MatchString(raw) {
 		var err error
 		if src, err = Bound[image.Image](e, ctx, "Src"); err != nil {
 			return nil, err
@@ -64,7 +72,7 @@ func buildImage(e Element, ctx *Context) (gooey.Component, error) {
 		return nil, err
 	}
 	im := &components.Image{Src: src, Cols: cols, Rows: rows}
-	if _, ok := e.Attrs["Ref"]; ok {
+	if hasRef {
 		if im.Ref, err = BoundText(e, ctx, "Ref"); err != nil {
 			return nil, err
 		}

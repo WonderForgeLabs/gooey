@@ -2,10 +2,12 @@ package main
 
 import (
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/markup"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // The claim in scene.gooey's comment — that the border, the title and
@@ -61,31 +63,9 @@ func TestChangingEffectRepaintsTheLabelToo(t *testing.T) {
 	if painted < 2 {
 		t.Fatalf("changing effect painted %d components, want at least 2 (Scene + the name)", painted)
 	}
-	if !containsRow(f, "starfield") {
+	if !strings.Contains(render.BufferText(f.Cells), "starfield") {
 		t.Errorf("the effect name did not reach the cells after Next()")
 	}
-}
-
-func containsRow(f *gooey.Frame, want string) bool {
-	for y := 0; y < f.Cells.H; y++ {
-		row := make([]rune, 0, f.Cells.W)
-		for x := 0; x < f.Cells.W; x++ {
-			row = append(row, f.Cells.At(x, y).Rune)
-		}
-		if contains(string(row), want) {
-			return true
-		}
-	}
-	return false
-}
-
-func contains(hay, needle string) bool {
-	for i := 0; i+len(needle) <= len(hay); i++ {
-		if hay[i:i+len(needle)] == needle {
-			return true
-		}
-	}
-	return false
 }
 
 // The raster must stay inside its Grid row. Nothing in the app draws

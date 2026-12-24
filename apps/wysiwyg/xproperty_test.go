@@ -1508,13 +1508,9 @@ func TestEnvelopePartsNeverHandsBackTheEditorsOwnMap(t *testing.T) {
 // preview cannot come from AbsentValue — a Declaration does not know
 // its consumer — so it is a separate decision; when it is made, this
 // test goes red and every page that describes the fourth case goes with
-// it: docs/architecture.md, docs/markup-reference.md and seedDeclared's
-// own doc, which this commit scoped, plus
-// docs/specs/2026-08-10-markup-declared-properties.md, which it did
-// not — that page's worked example is card.gooey, the one file in the
-// tree that demonstrates this exception rather than the rule, and it is
-// #556. A count in prose is a sample taken once, so this names them
-// instead of counting them. Raised in review of #522.
+// it: docs/architecture.md, docs/markup-reference.md, seedDeclared's own
+// doc and docs/specs/2026-08-10-markup-declared-properties.md. A count in
+// prose is a sample taken once, so this names them instead.
 func TestAnAnyDeclarationSeedsAHandleItsConsumersRefuse(t *testing.T) {
 	root := workspaceFixture(t)
 	const doc = `<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:x="` +
@@ -1533,8 +1529,9 @@ func TestAnAnyDeclarationSeedsAHandleItsConsumersRefuse(t *testing.T) {
 	if !strings.Contains(got, "*prop.Property[interface {}]") {
 		t.Errorf("the status reads %q. If this now BUILDS, the preview has "+
 			"gained an answer for Type=\"any\" — update seedDeclared's doc, "+
-			"docs/architecture.md and docs/markup-reference.md, all three of "+
-			"which describe the fourth case, and then delete this test", got)
+			"docs/architecture.md, docs/markup-reference.md and "+
+			"docs/specs/2026-08-10-markup-declared-properties.md, which "+
+			"describe the fourth case, and then delete this test", got)
 	}
 	// OPENED, which is the half that makes the failure a preview gap
 	// rather than a refusal: openPath is set, so ctrl+s still works and

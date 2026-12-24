@@ -45,15 +45,42 @@ func (witHost) Check(id, fn string, args []packs.Shape) error {
 }
 
 func (witHost) Call(id, fn string, args []packs.Value) (packs.Value, error) {
+	res := hostpacks.Call(id, fn, values(args))
+	return answer(res.IsErr(), res.Err, res.Ok)
+}
+
+func (witHost) Start(id, fn string, args []packs.Value) (uint64, error) {
+	res := hostpacks.Start(id, fn, values(args))
+	if res.IsErr() {
+		return 0, callFailure(res.Err())
+	}
+	return res.Ok(), nil
+}
+
+func (witHost) Finished() []packs.Finished {
+	calls := hostpacks.Finished()
+	out := make([]packs.Finished, len(calls))
+	for i, c := range calls {
+		v, err := answer(c.Answer.IsErr(), c.Answer.Err, c.Answer.Ok)
+		out[i] = packs.Finished{Call: c.Call, Value: v, Err: err}
+	}
+	return out
+}
+
+func values(args []packs.Value) []packtypes.Value {
 	vals := make([]packtypes.Value, len(args))
 	for i, a := range args {
 		vals[i] = packtypes.MakeValueText(a.Text)
 	}
-	res := hostpacks.Call(id, fn, vals)
-	if res.IsErr() {
-		return packs.Value{}, callFailure(res.Err())
+	return vals
+}
+
+// answer converts a result<value, call-failure>, given as its parts.
+func answer(failed bool, err func() hostpacks.CallFailure, ok func() packtypes.Value) (packs.Value, error) {
+	if failed {
+		return packs.Value{}, callFailure(err())
 	}
-	v := res.Ok()
+	v := ok()
 	switch v.Tag() {
 	case packtypes.Value_Text:
 		return packs.Value{Kind: packs.KindText, Text: v.Text()}, nil
@@ -110,6 +137,8 @@ func callFailure(e hostpacks.CallFailure) *packs.Failure {
 		return &packs.Failure{Kind: packs.FailResultTooLarge, Message: e.ResultTooLarge()}
 	case hostpacks.CallFailure_Disabled:
 		return &packs.Failure{Kind: packs.FailDisabled, Message: e.Disabled()}
+	case hostpacks.CallFailure_Busy:
+		return &packs.Failure{Kind: packs.FailBusy, Message: e.Busy()}
 	}
 	return &packs.Failure{Kind: packs.FailPack, Message: fmt.Sprintf("host: call-failure case %d", e.Tag())}
 }

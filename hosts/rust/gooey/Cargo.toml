@@ -24,6 +24,10 @@ serde_json.workspace = true
 # wasmtime::Result.
 wasmtime = { workspace = true, optional = true }
 
+# build.rs compiles the player.
+[build-dependencies]
+wasmtime.workspace = true
+
 # Registration (the HKEY_CURRENT_USER keys, SHChangeNotify) and the console
 # launcher (CREATE_NEW_CONSOLE).
 [target.'cfg(windows)'.dependencies]

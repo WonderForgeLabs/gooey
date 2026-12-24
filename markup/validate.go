@@ -61,6 +61,19 @@ type Validate struct {
 
 	rules []validate.Rule[string]
 	into  string
+	hints map[string]any
+}
+
+// FieldHints are the rules a semantic client can check itself, as hints
+// of its field node: "required" (true), "minLength" and "maxLength"
+// (ints) and "pattern" (the expression), each present only when its
+// attribute installs a rule. The other rules run on the server only.
+func (v *Validate) FieldHints() map[string]any {
+	out := make(map[string]any, len(v.hints))
+	for k, x := range v.hints {
+		out[k] = x
+	}
+	return out
 }
 
 func (v *Validate) Measure(gooey.Size) gooey.Size { return gooey.Size{} }
@@ -151,7 +164,7 @@ func unboundedWhy(name string, f float64) string {
 // built-ins first — Required, then MinLen/MaxLen, then Pattern — then
 // registered rules (ctx.Rules) in name order.
 func buildValidate(e Element, ctx *Context) (*Validate, error) {
-	v := &Validate{}
+	v := &Validate{hints: map[string]any{}}
 	minLen, maxLen := 0, 0
 	builtin := map[string]bool{}
 	for _, n := range validateBuiltins {
@@ -192,6 +205,7 @@ func buildValidate(e Element, ctx *Context) (*Validate, error) {
 		}
 		if req {
 			v.rules = append(v.rules, validate.Required(msg))
+			v.hints["required"] = true
 		}
 	}
 	// MinLen/MaxLen through the HOUSE INT READER, for the reason
@@ -260,6 +274,12 @@ func buildValidate(e Element, ctx *Context) (*Validate, error) {
 	if minLen > 0 || maxLen > 0 {
 		v.rules = append(v.rules, validate.Len(minLen, maxLen, msg))
 	}
+	if minLen > 0 {
+		v.hints["minLength"] = minLen
+	}
+	if maxLen > 0 {
+		v.hints["maxLength"] = maxLen
+	}
 	if _, ok := e.Attrs["Pattern"]; ok {
 		// THE CHECKED VALUE IS THE COMPILED VALUE: raw comes from the
 		// helper, not from a second read of the map.
@@ -288,6 +308,7 @@ func buildValidate(e Element, ctx *Context) (*Validate, error) {
 			return nil, fmt.Errorf("markup: <Validate Pattern=%q>: %v", raw, err)
 		}
 		v.rules = append(v.rules, validate.Pattern(raw, msg))
+		v.hints["pattern"] = raw
 	}
 	// The fixed-shape annotation rules, in their declared order.
 	for _, name := range boolRuleOrder {

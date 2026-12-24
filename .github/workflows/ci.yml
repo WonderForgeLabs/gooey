@@ -10,11 +10,12 @@ concurrency:
   # A second push to a pull request makes the first run's result
   # unusable: required checks are matched against the PR's HEAD SHA, so
   # an older run can only ever produce rows for a commit nobody is going
-  # to merge. Without this stanza it still ran to completion, and on a
-  # pool of ephemeral VMs that is not free — it holds a runner the newer
+  # to merge. Without this stanza it still ran to completion, and with a
+  # limit on concurrent jobs that is not free — it holds a slot the newer
   # run is queued behind.
   #
-  # Measured on 2026-08-25, before this existed: `land/ide-shell` alone
+  # Measured on 2026-08-25, before this existed and on the self-hosted pool
+  # these jobs used then: `land/ide-shell` alone
   # had FOUR CI runs queued simultaneously, three of them for superseded
   # commits, against a pool serving three or four jobs at a time. Two
   # legs of an unrelated PR sat 45 minutes without ever being assigned a
@@ -63,9 +64,12 @@ jobs:
   # `TestCLAUDEMDVerifyLoopReachesEveryNestedModule` pins the doc the same
   # way, so the workflow and the doc cannot drift apart either.
   discover:
-    # find + git ls-files + jq, no build toolchain and no Docker — the
-    # shape forge-runners-small-vsphere's 2Gi tier exists for.
-    runs-on: forge-runners-small-vsphere
+    # GitHub-hosted, like every job in this file. gooey is public, so
+    # standard hosted runners cost nothing, and they don't queue behind
+    # the rest of the org. The jobs moved to the org's self-hosted pools
+    # in #334 because the repo was private then and hosted minutes were
+    # billed. On those pools a required check could wait eight hours.
+    runs-on: ubuntu-latest
     outputs:
       matrix: ${{ steps.mods.outputs.matrix }}
       count: ${{ steps.mods.outputs.count }}
@@ -147,7 +151,7 @@ jobs:
           # EXACT, not a floor: a rename of a suite or its action directory
           # would otherwise leave this green having run nothing. Bump when an
           # action gains or loses a suite.
-          expected=1
+          expected=2
           if [ ${#tests[@]} -ne "$expected" ]; then
             echo "::error::Expected ${expected} composite-action shell test suite(s), found ${#tests[@]}: ${tests[*]:-none}. A suite was added, renamed or removed without updating this guard."
             exit 1
@@ -157,8 +161,9 @@ jobs:
             bash "${t}"
           done
 
-      # The same for .github/scripts: rust-toolchain-pin.yml runs only the
-      # script's --check, weekly, so its own suite runs here. (The review
+      # The same for .github/scripts: rust-toolchain-pin.yml and
+      # build-outside.yml run their scripts weekly, so the scripts' own suites
+      # run here. (The review
       # mirror's assert-review-rendered_test.sh is run by
       # reviewmirror_test.go, and this glob does not match it.)
       - name: Run workflow script shell tests
@@ -166,7 +171,7 @@ jobs:
           shopt -s nullglob
           tests=(.github/scripts/*.test.sh)
           # EXACT, as above: bump when a script gains or loses a suite.
-          expected=1
+          expected=2
           if [ ${#tests[@]} -ne "$expected" ]; then
             echo "::error::Expected ${expected} workflow script shell test suite(s), found ${#tests[@]}: ${tests[*]:-none}. A suite was added, renamed or removed without updating this guard."
             exit 1
@@ -177,16 +182,18 @@ jobs:
           done
 
       # Whether the `rust` job runs. A cold build of wasmtime and cranelift
-      # takes a 4Gi runner for up to its whole timeout, so a pull request
-      # runs it only when it changes a file under hosts/rust, hosts/player,
-      # hosts/packs, hosts/registry, hosts/wit, markup/testdata,
-      # handlers/*/testdata or vendor/, a Go file, a go.mod or go.sum,
-      # go.work or go.work.sum, or this file. The Go paths are there
-      # because the job builds and vets the whole tree for wasip1, runs the
-      # host package's wasip1 tests, and embeds the player, which imports
-      # the core. hosts/packs (build.sh, the parity page), hosts/registry
-      # (cross-check.sh) and the testdata directories (the shared gooey://
-      # cases and parity cases) hold files the job runs or its tests read.
+      # takes a runner for up to its whole timeout, so a pull request
+      # runs it only when it changes a file under hosts/rust, hosts/demo,
+      # hosts/player, hosts/packs, hosts/registry, hosts/web, hosts/wit,
+      # hosts/testdata, markup/testdata, handlers/*/testdata or vendor/, a Go
+      # file, a go.mod or go.sum, go.work or go.work.sum, or this file. The Go
+      # paths are there because the job builds and vets the whole tree for
+      # wasip1, runs the host package's wasip1 tests, and embeds the player,
+      # which imports the core. hosts/demo (its pages), hosts/packs (build.sh,
+      # the parity page), hosts/registry (cross-check.sh), hosts/web (the page
+      # it builds and tests) and the testdata directories (the shared
+      # gooey:// cases, parity cases and escape vectors) hold files the job
+      # runs or its tests read.
       # TestTheRustJobRunsForEveryFileItReadsOutsideItsTree
       # (rustselector_test.go) finds those files and fails when this
       # pattern misses one. Every push (main, a tag) runs it. The base
@@ -207,7 +214,7 @@ jobs:
           fi
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           changed=$(git diff --name-only "$BASE_SHA" HEAD)
-          if grep -qE '^(hosts/rust/|hosts/player/|hosts/packs/|hosts/registry/|hosts/web/|hosts/wit/|markup/testdata/|handlers/[^/]+/testdata/|vendor/|\.github/workflows/ci\.yml$|go\.work(\.sum)?$)|\.go$|(^|/)go\.(mod|sum)$' <<<"$changed"; then
+          if grep -qE '^(hosts/rust/|hosts/demo/|hosts/player/|hosts/packs/|hosts/registry/|hosts/web/|hosts/wit/|hosts/testdata/|markup/testdata/|handlers/[^/]+/testdata/|vendor/|\.github/workflows/ci\.yml$|go\.work(\.sum)?$)|\.go$|(^|/)go\.(mod|sum)$' <<<"$changed"; then
             echo "run=true" | tee -a "$GITHUB_OUTPUT"
           else
             echo "run=false" | tee -a "$GITHUB_OUTPUT"
@@ -392,9 +399,8 @@ jobs:
   # One leg per TIER — vet, test, race — each looping the modules
   # discovery put in that tier. It used to be a leg per module, which read
   # better (`apps/gitui (vet)` red by name) and cost 25 runner slots per
-  # push to say it. On the shared, non-elastic vSphere pool this repo now
-  # schedules on, that is 25 pods competing with production for a job
-  # whose slowest leg is two minutes.
+  # push to say it. Hosted runners are capped per account, so one push could
+  # take most of the slots every other open PR is waiting for.
   #
   # What the per-module shape actually bought was FAILURE ATTRIBUTION, and
   # that is kept rather than traded: the loop below records every failing
@@ -418,20 +424,10 @@ jobs:
   test:
     needs: discover
     name: ${{ matrix.mode }} (${{ matrix.count }} modules)
-    # Go compiles here, so NOT forge-runners-small-vsphere: its 2Gi cap
-    # comes with a firm rule against yarn/dotnet/docker-build/Go-compile
-    # work, and the documented exception for a small Go module requires
-    # measuring that module rather than assuming it. Measured for this
-    # repo: a cold-cache `go test -race` on a packs/temporal-* module
-    # peaks at ~790 MiB across the process tree, which would fit — but
-    # the legs below run EVERY module in a tier, and the number that
-    # matters is the largest one, not the one that got measured.
-    # default-vsphere (4Gi) is the smallest tier that clears the rule.
-    # Not medium/heavy: those are the tightly-capped pools reserved for
-    # docker build/push and one-pod-per-node e2e work, and promoting into
-    # them buys memory this does not need at the cost of a far smaller
-    # pool.
-    runs-on: forge-runners-default-vsphere
+    # Still one leg per tier, not one per module: hosted runners are free
+    # here but capped per account, at a number that depends on the plan,
+    # and several PRs are usually open at once.
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
@@ -447,10 +443,8 @@ jobs:
       # than a plain value because it has to be. This job has one
       # `steps:` block and three legs — discovery packs one per tier,
       # `vet`, `test` and `race` — so an unconditional fetch-depth pays
-      # the full-history fetch three times per push, on the shared
-      # non-autoscaling pool this file spends four paragraphs justifying
-      # pod counts for, and two of those three legs never run the suite
-      # that wants it.
+      # the full-history fetch three times per push, and two of those
+      # three legs never run the suite that wants it.
       #
       # THE TIER NAME IS NOT THE RULE, which is what this heading said
       # until #497's review: it read "on the `test` leg ONLY" and "the
@@ -514,38 +508,27 @@ jobs:
           lfs: true
           fetch-depth: ${{ matrix.depth }}
 
-      # NO actions/setup-go. It installs the go.mod version and puts it on
-      # PATH, which looks right and is not: the runner image ships its own
-      # Go and exports GOROOT, and the `go` driver honours $GOROOT over its
-      # own location. So the 1.25.6 driver reached into the image's 1.26.6
-      # toolchain and every build died with
-      #
-      #   compile: version "go1.26.6" does not match go tool version "go1.25.6"
-      #
-      # on all 25 modules at once — green on ubuntu-latest, red on the pools,
-      # which is exactly the class of breakage moving runners introduces.
-      # forge's self-hosted Go jobs do not use setup-go either, for this
-      # reason ("Same runner image, so go/kustomize/helm are all present").
-      #
-      # Using the image's Go means the version is no longer pinned by
-      # go.mod, so it is CHECKED instead — see the step below. Losing the
-      # pin silently is the trade this refuses to make.
+      # go.work names the newest Go any module in the tree needs. No cache:
+      # vendor/ already holds the dependencies.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: false
+
       # Checks every module THIS LEG will build, not just the root one.
-      # A root-only check reads as sufficient and is not: the loop below
-      # `cd`s into each module in the tier, and a nested module is free to
-      # declare a stricter `go` directive than root. hosts/player does:
-      # componentize-go needs Go 1.27.1, so its go.mod (and go.work, which
-      # must be at least every module's) asks for more than root's. A
-      # root-only check would report "compatible" while that module fails
-      # with the toolchain error this step exists to pre-empt.
-      - name: Check the image's Go satisfies every module in this leg
+      # setup-go is meant to install the Go that go.work names, and `go`
+      # itself refuses a workspace with a module that asks for more. So this
+      # checks that setup-go did its job, before a tier fails halfway with a
+      # toolchain error. Every module rather than the root, because one below
+      # root may ask for more than root does.
+      - name: Check the installed Go satisfies every module in this leg
         env:
           MODE: ${{ matrix.mode }}
           MODULES: ${{ matrix.modules }}
         run: |
           set -u
           have=$(go env GOVERSION)          # e.g. go1.26.6
-          echo "image toolchain: $have"
+          echo "installed Go: $have"
 
           # Same deliberate unquoted expansion + `set -f` pairing as the
           # build step below; see the comment there.
@@ -583,7 +566,7 @@ jobs:
             if printf '%s\n%s\n' "$want" "${have#go}" | sort -V -C; then
               echo "  ok  $name needs go$want"
             else
-              echo "::error::$name requires go$want but the runner image ships $have"
+              echo "::error::$name requires go$want but this runner has $have"
               bad=1
             fi
           done
@@ -671,8 +654,7 @@ jobs:
   modules:
     needs: [discover, test]
     if: always()
-    # Three `echo`s and a `case`. Nothing smaller than small exists.
-    runs-on: forge-runners-small-vsphere
+    runs-on: ubuntu-latest
     steps:
       - name: All discovered modules passed
         env:
@@ -695,30 +677,21 @@ jobs:
   # client actually compiles/passes its smoke test.
   contract:
     # Compiles Go (buf via `go tool`), then `npm ci` + `tsc` for two TS
-    # clients and the Python client's suite — three toolchains, so the
-    # same 4Gi tier the module legs use rather than small's 2Gi.
-    runs-on: forge-runners-default-vsphere
+    # clients and the Python client's suite. The hosted image ships Node
+    # and Python.
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           lfs: true
 
-      # NO actions/setup-go. It installs the go.mod version and puts it on
-      # PATH, which looks right and is not: the runner image ships its own
-      # Go and exports GOROOT, and the `go` driver honours $GOROOT over its
-      # own location. So the 1.25.6 driver reached into the image's 1.26.6
-      # toolchain and every build died with
-      #
-      #   compile: version "go1.26.6" does not match go tool version "go1.25.6"
-      #
-      # on all 25 modules at once — green on ubuntu-latest, red on the pools,
-      # which is exactly the class of breakage moving runners introduces.
-      # forge's self-hosted Go jobs do not use setup-go either, for this
-      # reason ("Same runner image, so go/kustomize/helm are all present").
-      #
-      # Using the image's Go means the version is no longer pinned by
-      # go.mod, so it is CHECKED instead — see the step below. Losing the
-      # pin silently is the trade this refuses to make.
+      # go.work names the newest Go any module in the tree needs. No cache:
+      # vendor/ already holds the dependencies.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: false
+
       # TWO modules, not one. `contract` builds the root module (the
       # generated clients) and `tools` (buf, whose `tool` directive lives
       # there so that importing gooey does not oblige you to buf's
@@ -726,11 +699,11 @@ jobs:
       # `go` directive of the two, so a root-only check here would report
       # "compatible" and then fail in the buf build with the toolchain
       # error this step exists to pre-empt.
-      - name: Check the image's Go satisfies both modules
+      - name: Check the installed Go satisfies both modules
         run: |
           set -u
           have=$(go env GOVERSION)          # e.g. go1.26.6
-          echo "image toolchain: $have"
+          echo "installed Go: $have"
 
           bad=0
           for m in . tools; do
@@ -743,7 +716,7 @@ jobs:
             if printf '%s\n%s\n' "$want" "${have#go}" | sort -V -C; then
               echo "  ok  $m needs go$want"
             else
-              echo "::error::$m requires go$want but the runner image ships $have"
+              echo "::error::$m requires go$want but this runner has $have"
               bad=1
             fi
           done
@@ -886,19 +859,13 @@ jobs:
       # clients. Leaving a copy here would have made grpc the one module
       # this file still named.
 
-      # `--break-system-packages` is load-bearing on the self-hosted pools
-      # and was not needed on ubuntu-latest, which is the whole story: the
-      # runner image's Python is Debian-managed, so pip refuses to touch
+      # `--break-system-packages` is load-bearing: the runner image's
+      # Python is Ubuntu's own, so pip refuses to touch
       # the system environment and exits 1 with PEP 668's
       # "externally-managed-environment". Nothing is actually broken by
-      # overriding it — the container is destroyed at the end of the job,
-      # so there is no system Python here to protect, which is exactly the
-      # case the flag exists for.
-      #
-      # A venv would be the answer on a real machine, and is deliberately
-      # NOT used: Debian ships `venv` in a separate python3-venv package
-      # that this image is not known to carry, so it would trade a
-      # diagnosed failure for an undiagnosed one.
+      # overriding it — the hosted VM is discarded after the job, so there is
+      # no system Python here to protect, which is exactly the case the flag
+      # exists for.
       - name: Python client smoke
         run: |
           python3 -m pip install --break-system-packages ./clients/python
@@ -913,6 +880,44 @@ jobs:
           npm ci
           npx tsc -p tsconfig.json
 
+      # The React client (clients/web/gooey-react): the client half of the
+      # conformance suite, then the page that grpc/web embeds, built again
+      # and compared with the committed one, then that page in the image's
+      # Chrome against grpc/cmd/webdemo. jsdom needs Node 22.22 or 24.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Web client tests
+        run: |
+          cd clients/web/gooey-react
+          npm ci
+          npm test
+
+      - name: Web page drift
+        run: |
+          npm --prefix clients/web/gooey-react run build
+          git diff --exit-code --stat -- grpc/web/page || {
+            echo "::error::grpc/web/page is not what clients/web/gooey-react builds. Run npm ci and npm run build there, and commit grpc/web/page."
+            exit 1
+          }
+
+      - name: Web page in a browser
+        env:
+          GOOEY_SHOTS: ${{ runner.temp }}/web-page
+          GOOEY_WEBDEMO: ${{ runner.temp }}/webdemo
+        run: |
+          mkdir -p "$GOOEY_SHOTS"
+          go -C grpc build -o "$GOOEY_WEBDEMO" ./cmd/webdemo
+          GOOEY_CHROME=$(command -v google-chrome) npm --prefix clients/web/gooey-react run test:browser
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: web-page-pictures
+          path: ${{ runner.temp }}/web-page
+          if-no-files-found: ignore
+
   # The Rust host (hosts/rust, #634): one Cargo workspace, outside the Go
   # module discovery above. The same steps as eh-homelab/ScadBuddy's `rust`
   # job: the toolchain comes from rust-toolchain.toml, then fmt, clippy and
@@ -921,23 +926,22 @@ jobs:
   # The player comes first: the `gooey` crate embeds hosts/player's
   # player.wasm (GOOEY_PLAYER_WASM), and its build.rs fails without it, so
   # even clippy needs it. The same variable switches on the gooey-host tests
-  # that run a document in the player. The player builds with the runner
-  # image's own Go (go1.27.5 in the `test` job's `image toolchain` line,
-  # 2026-12-20; hosts/player needs 1.27.1 or later) and with componentize-go,
+  # that run a document in the player. The player builds with the
+  # Go that go.work names (hosts/player needs 1.27.1 or later) and with
+  # componentize-go,
   # which is downloaded as a release asset pinned by sha256: `go install`
   # would fetch its binary unpinned at run time.
   #
   # The `gui` feature (the Web engine: gooey-web, wry, WebKitGTK) is on by
-  # default, and it needs WebKitGTK's development files, which this runner
-  # image is not known to hold. So this job checks the workspace without it
+  # default, and it needs WebKitGTK's development files, which the hosted
+  # image does not promise. So this job checks the workspace without it
   # (`--exclude gooey-web --no-default-features`), and `gooey-linux` checks the
   # whole workspace with it, inside a container that has them. This job also
   # builds the Web engine's page (hosts/web/build.sh, `GOOEY_WEB_PAGE`) once,
   # for every job that builds gooey with `gui`, and runs the page's tests.
   rust:
-    # Compiles wasmtime and cranelift: the 4Gi default tier, as the module
-    # legs use, not small's 2Gi.
-    runs-on: forge-runners-default-vsphere
+    # GitHub-hosted for the reason given at the first job.
+    runs-on: ubuntu-latest
     # 45, not 30: the job also builds the player (Go, then componentize-go)
     # before the Rust steps, which are the 30 minutes the budget was set for.
     timeout-minutes: 45
@@ -951,6 +955,12 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           lfs: true
+
+      # The Go that go.work names, as in the `test` job.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: false
 
       # A tool the image lacks fails here, by name, not in a later step.
       - name: Check the tools this job uses
@@ -1007,6 +1017,25 @@ jobs:
             exit 1
           fi
 
+      # gooey-host embeds the compiled grant policy, so building gooey needs
+      # no OPA. This is where the committed file is held to its source, and
+      # where the policy's own tests run. The version is build.sh's.
+      - name: Test the grant policy and check its compiled form
+        working-directory: .
+        env:
+          OPA_VERSION: 1.23.3
+          OPA_SHA256: eb9f15fa31dcef64b0becae753dbd3e27ec6fe7641748614d4ea7903af50bd1c
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/opa"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/opa" \
+            "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_amd64_static"
+          echo "$OPA_SHA256  $dir/opa" | sha256sum -c -
+          chmod +x "$dir/opa"
+          PATH="$dir:$PATH" hosts/rust/gooey-host/policy/build.sh
+          git diff --exit-code hosts/rust/gooey-host/policy
+
       # The wasip1-only Go code, which the native jobs never compile. vet
       # skips the generated imports: wit-bindgen's unsafe.Pointer arithmetic
       # trips vet's unsafeptr check. The root module's own tests do not build
@@ -1042,7 +1071,16 @@ jobs:
           path: |
             ${{ runner.temp }}/packs/str.wasm
             ${{ runner.temp }}/packs/sets.wasm
+            ${{ runner.temp }}/packs/env.wasm
+            ${{ runner.temp }}/packs/fs.wasm
             ${{ runner.temp }}/packs/digests.txt
+          if-no-files-found: error
+
+      # The tests' own pack, for gooey-linux, which runs the same tests.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gooey-packs-fixture
+          path: ${{ runner.temp }}/packs/fixture.wasm
           if-no-files-found: error
 
       # The page is built with Node and pnpm at the versions below, not the
@@ -1123,6 +1161,33 @@ jobs:
       - name: Test
         run: cargo test --workspace --exclude gooey-web --no-default-features --locked
 
+      # The tarball holds the oras binary and its LICENSE.
+      - name: Install oras v1.5.0
+        working-directory: .
+        env:
+          ORAS_SHA256: a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/oras"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/oras.tar.gz" \
+            https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz
+          echo "$ORAS_SHA256  $dir/oras.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/oras.tar.gz" -C "$dir" oras
+          echo "$dir" >> "$GITHUB_PATH"
+
+      # Without the Web engine, as in the steps above: no GTK here.
+      - name: Build gooey
+        run: cargo build --locked --no-default-features -p gooey
+
+      # Publishes str.wasm with oras, serves it with gooey-registry, then
+      # runs `gooey pull` and `gooey --check` against it, online and offline.
+      - name: Pull a pack from gooey-registry
+        working-directory: .
+        env:
+          GOOEY_BIN: hosts/rust/target/debug/gooey
+        run: hosts/registry/cross-check.sh
+
   # The Linux desktop `gooey` (the Web engine on): the whole hosts/rust
   # workspace checked with `gui` on (fmt, clippy, tests, then each gooey-web
   # window test in its own process under Xvfb and a D-Bus session, which fails
@@ -1131,17 +1196,15 @@ jobs:
   # where their development files are: a container, not the runner image,
   # which `rust` and `gooey-binaries` do not assume holds them.
   #
-  # Why `docker run` on this tier, and not `container:` or `apt-get install`:
-  # no step of the default tier uses Docker, and `apt-get` needs a root the
-  # steps are not known to have. The `image` job builds with Docker on the
-  # medium tier, so that is the one place this repo has shown it works. The
-  # base image and Go are pinned in .github/scripts/gooey-linux-image.sh
+  # Why `docker run`, and not `apt-get install` on the runner: the same two
+  # scripts give the same build on a developer's machine (CLAUDE.md, Verify).
+  # The base image and Go are pinned in .github/scripts/gooey-linux-image.sh
   # (digest and sha256). The Debian packages are not: apt installs the
   # newest in the image's Debian release, so a security update can change
   # WebKitGTK between runs. That is a known gap, not a pin.
   gooey-linux:
     needs: rust
-    runs-on: forge-runners-medium-vsphere
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1157,6 +1220,12 @@ jobs:
         with:
           name: web-page
           path: ${{ runner.temp }}/web
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: gooey-packs*
+          merge-multiple: true
+          path: ${{ runner.temp }}/packs
 
       - name: Build the image
         run: .github/scripts/gooey-linux-image.sh gooey-linux-gui:ci
@@ -1179,6 +1248,7 @@ jobs:
         env:
           GOOEY_PLAYER_WASM: ${{ runner.temp }}/player/player.wasm
           GOOEY_WEB_PAGE: ${{ runner.temp }}/web/page.html
+          GOOEY_PACKS_DIR: ${{ runner.temp }}/packs
           GOOEY_CARGO_HOME: ${{ runner.temp }}/gooey-cargo-home
         run: .github/scripts/gooey-linux-gui.sh gooey-linux-gui:ci
 
@@ -1187,32 +1257,6 @@ jobs:
           name: gooey-linux-x64
           path: hosts/rust/target/release/gooey
           if-no-files-found: error
-
-      # The tarball holds the oras binary and its LICENSE.
-      - name: Install oras v1.5.0
-        working-directory: .
-        env:
-          ORAS_SHA256: a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6
-        run: |
-          set -euo pipefail
-          dir="$RUNNER_TEMP/oras"
-          mkdir -p "$dir"
-          curl -fsSL -o "$dir/oras.tar.gz" \
-            https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz
-          echo "$ORAS_SHA256  $dir/oras.tar.gz" | sha256sum -c -
-          tar -xzf "$dir/oras.tar.gz" -C "$dir" oras
-          echo "$dir" >> "$GITHUB_PATH"
-
-      - name: Build gooey
-        run: cargo build --locked -p gooey
-
-      # Publishes str.wasm with oras, serves it with gooey-registry, then
-      # runs `gooey pull` and `gooey --check` against it, online and offline.
-      - name: Pull a pack from gooey-registry
-        working-directory: .
-        env:
-          GOOEY_BIN: hosts/rust/target/debug/gooey
-        run: hosts/registry/cross-check.sh
 
   # The standalone `gooey` binaries (hosts/rust/gooey): the host with the
   # player embedded, cross-built on the Linux runner. Two artifacts:
@@ -1226,17 +1270,18 @@ jobs:
   # cargo-xwin downloads Microsoft's CRT and Windows SDK (it needs the licence
   # accepted: XWIN_ACCEPT_LICENSE=1 below; the owner chose MSVC through
   # cargo-xwin, which means accepting it, 2026-12-21). It compiles the C of
-  # the dependencies (zstd-sys) with clang-cl, so clang is installed from
-  # LLVM's release tarball; lld-link and llvm-ar come from the Rust toolchain's
+  # the dependencies (zstd-sys) with clang-cl, which it links to the runner
+  # image's own clang; lld-link and llvm-ar come from the Rust toolchain's
   # `llvm-tools`. The Linux desktop build is `gooey-linux` above, and the macOS
   # one is `gooey-macos` below.
   #
-  # Zig, cargo-xwin, cargo-zigbuild and LLVM are pinned by version; Zig's and
-  # LLVM's tarballs also by sha256.
+  # Zig, cargo-xwin and cargo-zigbuild are pinned by version, Zig's tarball
+  # also by sha256. clang is the image's: LLVM's own tarball of the version
+  # used before is built for Ubuntu 18.04 and needs its libtinfo.so.5, which
+  # ubuntu-latest no longer has.
   gooey-binaries:
     needs: rust
-    # The same tier as `rust`: it compiles the same wasmtime.
-    runs-on: forge-runners-default-vsphere
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       ZIG_VERSION: 0.17.1
@@ -1251,8 +1296,6 @@ jobs:
       XWIN_VERSION: "17"
       XWIN_CRT_VERSION: 14.44.17.14
       XWIN_SDK_VERSION: 10.0.26100
-      LLVM_VERSION: 18.1.8
-      LLVM_SHA256: 54ec30358afcc9fb8aa74307db3046f5187f9fb89fb37064cdde906e062ebf36
     defaults:
       run:
         working-directory: hosts/rust
@@ -1264,9 +1307,10 @@ jobs:
       # A tool the image lacks fails here, by name, not in a later step.
       - name: Check the tools this job uses
         run: |
-          for t in curl file xz tar sha256sum; do
+          for t in clang curl file xz tar sha256sum; do
             command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 1; }
           done
+          clang --version
 
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
@@ -1302,33 +1346,29 @@ jobs:
         with:
           workspaces: hosts/rust
 
+      # ziglang.org can take minutes to send this file (6 and 11 minutes in
+      # two runs on 2026-12-23), so runs share one download. The checksum is
+      # checked on every run, whether or not the file came from the cache.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/zig/zig.tar.xz
+          key: zig-x86_64-linux-${{ env.ZIG_VERSION }}-${{ env.ZIG_SHA256 }}
+
       - name: Install Zig
         run: |
           set -euo pipefail
           dir="$RUNNER_TEMP/zig"
           mkdir -p "$dir"
-          curl -fsSL -o "$dir/zig.tar.xz" \
-            "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          if [ ! -f "$dir/zig.tar.xz" ]; then
+            # A transfer under 10 KB/s for a minute is given up and tried
+            # again; a slow one that still moves is left alone.
+            curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 \
+              --speed-limit 10240 --speed-time 60 -o "$dir/zig.tar.xz" \
+              "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          fi
           echo "$ZIG_SHA256  $dir/zig.tar.xz" | sha256sum -c -
           tar -xJf "$dir/zig.tar.xz" -C "$dir"
           echo "$dir/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
-
-      # Only clang (and its builtin headers) of the tarball is kept: cargo-xwin
-      # links it as clang-cl.
-      - name: Install clang
-        run: |
-          set -euo pipefail
-          dir="$RUNNER_TEMP/llvm"
-          major="${LLVM_VERSION%%.*}"
-          mkdir -p "$dir"
-          curl -fsSL -o "$dir/llvm.tar.xz" \
-            "https://github.com/llvm/llvm-project/releases/download/llvmorg-${LLVM_VERSION}/clang+llvm-${LLVM_VERSION}-x86_64-linux-gnu-ubuntu-18.04.tar.xz"
-          echo "$LLVM_SHA256  $dir/llvm.tar.xz" | sha256sum -c -
-          tar -xJf "$dir/llvm.tar.xz" -C "$dir" --strip-components=1 --wildcards \
-            '*/bin/clang' "*/bin/clang-${major}" "*/lib/clang/${major}/include/*"
-          rm "$dir/llvm.tar.xz"
-          "$dir/bin/clang" --version
-          echo "$dir/bin" >> "$GITHUB_PATH"
 
       - name: Install cargo-zigbuild and cargo-xwin
         run: |
@@ -1380,6 +1420,15 @@ jobs:
             *) echo "::error::the console gooey is not statically linked"; exit 1 ;;
           esac
 
+      # The player in it was compiled at build time, for musl on this machine's
+      # architecture: only a run shows that gooey accepts it. gooey-windows
+      # does the same for the Windows binary.
+      - name: Run the console binary
+        working-directory: .
+        run: |
+          time hosts/rust/target/x86_64-unknown-linux-musl/release/gooey \
+            --check hosts/player/samples/hello.gooey
+
       - name: Check the Windows binary imports only system DLLs
         working-directory: .
         run: |
@@ -1402,11 +1451,33 @@ jobs:
           path: hosts/rust/target/x86_64-pc-windows-msvc/release/gooey.exe
           if-no-files-found: error
 
-  # The macOS `gooey` (the Web engine on), built natively. This is the one job
-  # on a GitHub-hosted runner: the self-hosted pools have no Mac, and the
-  # repository is public, so hosted minutes cost nothing. The runner executes
-  # this repository's code, as every job does; it holds no secret and the
-  # workflow's token is read-only. The binary links only system frameworks and
+  # gooey-binaries builds the Windows `gooey` on Linux, player included: its
+  # build.rs compiles the player for Windows. Only Windows can show that the
+  # result loads. Nothing is built here.
+  gooey-windows:
+    needs: gooey-binaries
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gooey-windows-x64
+          path: ${{ runner.temp }}/gooey
+
+      - name: Run it
+        shell: bash
+        run: |
+          set -euo pipefail
+          time "$RUNNER_TEMP/gooey/gooey.exe" --check hosts/player/samples/hello.gooey
+
+  # The macOS `gooey` (the Web engine on), built natively, on a
+  # standard GitHub-hosted Mac, which is free for a public repository. The
+  # runner executes this repository's code, as every job does; it holds no
+  # secret and the workflow's token is read-only. The binary links only system frameworks and
   # libSystem, which every macOS has.
   gooey-macos:
     needs: rust
@@ -1469,50 +1540,68 @@ jobs:
         working-directory: .
         run: .github/scripts/check-macos-imports.sh hosts/rust/target/release/gooey
 
+      - name: Run it
+        working-directory: .
+        run: time hosts/rust/target/release/gooey --check hosts/player/samples/hello.gooey
+
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: gooey-macos-arm64
           path: hosts/rust/target/release/gooey
           if-no-files-found: error
 
-  # The gate for the runner's builds. `rust`, `gooey-linux`, `gooey-binaries`
-  # and `gooey-macos` are not in `modules`' needs, and a job nothing needs
-  # blocks nothing: this job needs them all, runs even when one fails or is
-  # skipped, and fails unless each succeeded. A skipped build is a failure
-  # here, as in `modules`. The branch ruleset (outside this repository) must
-  # name this job, `gooey-runner`, as a required check; until it does a red
-  # build above does not block a merge.
+  # The gate for the runner's builds. `rust`, `gooey-linux`, `gooey-binaries`,
+  # `gooey-windows` and `gooey-macos` are not in `modules`' needs, and a job nothing needs
+  # blocks nothing: this job needs them all and runs even when one fails or
+  # is skipped. When `discover` decided that the `rust` job runs, each must
+  # have succeeded, so a skipped build is a failure here, as in `modules`.
+  # When it decided that no file the builds read changed, all five must be
+  # skipped, and that passes. `discover` itself must have succeeded, because
+  # its failure skips the five as well. The branch ruleset (outside this
+  # repository) must name this job, `gooey-runner`, as a required check;
+  # until it does a red build above does not block a merge.
   gooey-runner:
-    needs: [rust, gooey-linux, gooey-binaries, gooey-macos]
+    needs: [discover, rust, gooey-linux, gooey-binaries, gooey-windows, gooey-macos]
     if: always()
-    runs-on: forge-runners-small-vsphere
+    runs-on: ubuntu-latest
     steps:
+      # TestTheRunnerGateAcceptsASkipOnlyWhenDiscoverDecidedIt
+      # (runnergate_test.go) runs this script.
       - name: Every build and check passed
         env:
+          DISCOVER_RESULT: ${{ needs.discover.result }}
+          RUST_RUNS: ${{ needs.discover.outputs.rust }}
           RUST_RESULT: ${{ needs.rust.result }}
           LINUX_RESULT: ${{ needs.gooey-linux.result }}
           BINARIES_RESULT: ${{ needs.gooey-binaries.result }}
+          WINDOWS_RESULT: ${{ needs.gooey-windows.result }}
           MACOS_RESULT: ${{ needs.gooey-macos.result }}
         run: |
+          set -euo pipefail
+          echo "discover:       $DISCOVER_RESULT (rust job runs: $RUST_RUNS)"
           echo "rust:           $RUST_RESULT"
           echo "gooey-linux:    $LINUX_RESULT"
           echo "gooey-binaries: $BINARIES_RESULT"
+          echo "gooey-windows:  $WINDOWS_RESULT"
           echo "gooey-macos:    $MACOS_RESULT"
-          [ "$RUST_RESULT" = success ] || { echo "::error::rust did not succeed"; exit 1; }
-          [ "$LINUX_RESULT" = success ] || { echo "::error::gooey-linux did not succeed"; exit 1; }
-          [ "$BINARIES_RESULT" = success ] || { echo "::error::gooey-binaries did not succeed"; exit 1; }
-          [ "$MACOS_RESULT" = success ] || { echo "::error::gooey-macos did not succeed"; exit 1; }
+          [ "$DISCOVER_RESULT" = success ] || { echo "::error::discover did not succeed"; exit 1; }
+          case "$RUST_RUNS" in
+            true) want=success ;;
+            false) want=skipped ;;
+            *) echo "::error::discover did not say whether the rust job runs"; exit 1 ;;
+          esac
+          [ "$RUST_RESULT" = "$want" ] || { echo "::error::rust is $RUST_RESULT, want $want"; exit 1; }
+          [ "$LINUX_RESULT" = "$want" ] || { echo "::error::gooey-linux is $LINUX_RESULT, want $want"; exit 1; }
+          [ "$BINARIES_RESULT" = "$want" ] || { echo "::error::gooey-binaries is $BINARIES_RESULT, want $want"; exit 1; }
+          [ "$WINDOWS_RESULT" = "$want" ] || { echo "::error::gooey-windows is $WINDOWS_RESULT, want $want"; exit 1; }
+          [ "$MACOS_RESULT" = "$want" ] || { echo "::error::gooey-macos is $MACOS_RESULT, want $want"; exit 1; }
 
   image:
     # `modules`, not `test`: an empty matrix leaves `test` SKIPPED, and a
     # skipped dependency would let the image publish on a run that
     # compiled nothing.
     needs: modules
-    # docker build/push is exactly what forge-runners-medium-vsphere is
-    # the tier for. It is one of the two tightly-capped pools, which is
-    # affordable here because this is a single job — and buildx against
-    # the 4Gi default tier is the case those caps exist to keep off it.
-    runs-on: forge-runners-medium-vsphere
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write

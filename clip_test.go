@@ -2,10 +2,12 @@ package gooey
 
 import (
 	"image"
+	"slices"
 	"testing"
 
 	"github.com/WonderForgeLabs/gooey/graphics"
 	"github.com/WonderForgeLabs/gooey/render"
+	"github.com/WonderForgeLabs/gooey/term"
 )
 
 // #357: a component must not be able to write another component's cells.
@@ -72,13 +74,13 @@ func TestAComponentCannotPaintOverItsNeighboursCells(t *testing.T) {
 	// The half that must still work. A clip that also rejected legitimate
 	// writes would satisfy the assertion below while breaking every
 	// component in the framework, so it is checked first.
-	if got := rowOf(f.Cells, 0, 4, 10); got != "RRRRRR" {
+	if got := render.SpanText(f.Cells, 4, 0, 6); got != "RRRRRR" {
 		t.Fatalf("the overflowing component painted %q inside its OWN bounds, want %q — "+
 			"the clip is rejecting writes it should accept", got, "RRRRRR")
 	}
 	// The half #357 is about: cells 0..3 belong to a component that has
 	// already painted and is now clean.
-	if got := rowOf(f.Cells, 0, 0, 4); got != "LLLL" {
+	if got := render.SpanText(f.Cells, 0, 0, 4); got != "LLLL" {
 		t.Errorf("cells 0..3 are %q, want %q — the right component painted over its "+
 			"neighbour. Those cells are clean, so nothing will ever repaint them", got, "LLLL")
 	}
@@ -147,13 +149,84 @@ func TestAPlacementIsClippedToItsComponentToo(t *testing.T) {
 	}
 }
 
-// rowOf reads cells [x0,x1) of row y as a string.
-func rowOf(b *render.Buffer, y, x0, x1 int) string {
-	out := make([]rune, 0, x1-x0)
-	for x := x0; x < x1; x++ {
-		out = append(out, b.At(x, y).Rune)
+// wideOver writes a two-column glyph across its left edge, and one across its
+// right edge: half of each is its own.
+type wideOver struct{ Base }
+
+func (w *wideOver) Measure(Size) Size { return Size{W: 1, H: 1} }
+func (w *wideOver) Render(f *Frame) {
+	b := w.Bounds()
+	f.Cells.SetString(b.X-1, b.Y, "世", render.Style{})
+	f.Cells.SetString(b.X+b.W-1, b.Y, "界", render.Style{})
+}
+
+// noBounds is a component without a rect, so it owns no cells.
+type noBounds struct{}
+
+func (noBounds) Measure(Size) Size { return Size{W: 2, H: 1} }
+func (noBounds) Arrange(Rect)      {}
+func (noBounds) Render(f *Frame)   { f.Cells.SetString(0, 0, "zz", render.Style{}) }
+
+type withNoBounds struct {
+	Base
+	kids []Component
+}
+
+func (w *withNoBounds) ChildComponents() []Component { return w.kids }
+func (w *withNoBounds) Measure(avail Size) Size      { return avail }
+func (w *withNoBounds) Arrange(r Rect)               { w.Base.Arrange(r); w.kids[0].(*overflowing).Arrange(r) }
+func (w *withNoBounds) Render(*Frame)                {}
+
+// TestBothPaintPathsClipToTheComponent is #493: gooey.Compose did not clip,
+// so it showed cells that Composer cuts off.
+func TestBothPaintPathsClipToTheComponent(t *testing.T) {
+	victim := func() Component { return &overflowing{r: 'L'} }
+	for _, tc := range []struct {
+		name, want string
+		build      func() Component
+	}{
+		{"a run before its rect", "LLLLRRRRRR", func() Component {
+			return &twoUp{a: victim(), b: &overflowing{r: 'R', under: 4}, split: 4}
+		}},
+		{"a wide glyph across each edge", "LLLL      ", func() Component {
+			return &twoUp{a: victim(), b: &wideOver{}, split: 4}
+		}},
+		{"an image wider than its rect", "    RRRRRR", func() Component {
+			return &twoUp{a: &placing{cols: 9, rows: 1}, b: &overflowing{r: 'R'}, split: 4}
+		}},
+		{"a component whose rect is empty", "LLLLLLLLLL", func() Component {
+			return &twoUp{a: victim(), b: &overflowing{r: 'R', under: 4}, split: 10}
+		}},
+		{"a component without bounds", "LLLLLLLLLL", func() Component {
+			return &withNoBounds{kids: []Component{victim(), noBounds{}}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			one := Compose(tc.build(), term.Caps{Cols: 10, Rows: 1}, nil)
+			c := NewComposer(tc.build(), 10, 1)
+			t.Cleanup(c.Close)
+			kept, _ := c.Frame()
+			if !slices.Equal(one.Cells.Cells, kept.Cells.Cells) {
+				t.Errorf("the paths disagree:\n  gooey.Compose  %q\n  Composer.Frame %q",
+					render.RowText(one.Cells, 0), render.RowText(kept.Cells, 0))
+			}
+			spans := func(f *Frame) (out []Rect) {
+				for _, p := range f.Placements() {
+					out = append(out, Rect{X: p.Col, Y: p.Row, W: p.Cols, H: p.Rows})
+				}
+				return out
+			}
+			if a, b := spans(one), spans(kept); !slices.Equal(a, b) {
+				t.Errorf("the images disagree: gooey.Compose %+v, Composer.Frame %+v", a, b)
+			}
+			if got := render.RowText(one.Cells, 0); got != tc.want {
+				t.Errorf("gooey.Compose painted %q, want %q", got, tc.want)
+			}
+			if got := one.Cells.ClipRect(); got != (render.Rect{W: 10, H: 1}) {
+				t.Errorf("the clip is still %+v after the compose", got)
+			}
+		})
 	}
-	return string(out)
 }
 
 // The clip must be put BACK after every Render, and the failure mode if

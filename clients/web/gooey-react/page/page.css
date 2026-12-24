@@ -1,0 +1,5 @@
+body { margin: 0; background: var(--gooey-paper); color: var(--gooey-ink); font-family: var(--gooey-font); }
+#gooey { max-width: 60rem; margin: 0 auto; padding: 1.5rem 1rem 3rem; }
+
+/* The first text of a page is its title. The role set has no heading yet. */
+.gooey-page > .gooey-body > .gooey-stack > .gooey-text:first-child { font-size: 1.5rem; font-weight: 650; line-height: 1.25; }

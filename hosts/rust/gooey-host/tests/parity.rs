@@ -249,6 +249,7 @@ fn play_with(wasm: &[u8], dir: &Path, args: &[&str], file: &str, packs: PackPoli
         env: Vec::new(),
         dir: dir.to_path_buf(),
         processes: None,
+        console_size: None,
         packs,
         net: gooey_host::NetPolicy::default(),
         view: None,
@@ -282,6 +283,50 @@ fn the_parity_page_renders_the_same_through_wasm() {
         run.stdout,
         read_repo("hosts/packs/testdata/parity-page.txt")
     );
+}
+
+/// The WASM demo's pages (`hosts/demo`), with the digests its `build.sh`
+/// fills in, draw what its `prove.py` looks for.
+#[test]
+fn the_demo_pages_render_through_wasm() {
+    let (Some(wasm), Some(p), Some(fixture)) = (player(), str_and_sets(), pack("fixture")) else {
+        return;
+    };
+    p.dir.write("fixture.wasm", &fixture);
+    for (page, wants) in [
+        (
+            "page.gooey",
+            &[
+                "│Upper     WONDERFORGE ",
+                "│Truncate  wonde… ",
+                "│Has Nav   true ",
+            ][..],
+        ),
+        (
+            "sandbox.gooey",
+            &[
+                "good pack    STILL HERE\n",
+                "loops        ERROR: loop:Loop: ",
+                "panics       ERROR: panic:Panic: ",
+                "eats memory  ERROR: hungry:Hungry: ",
+            ],
+        ),
+    ] {
+        let doc = read_repo(&format!("hosts/demo/{page}"))
+            .replace("@STR@", &p.str_digest)
+            .replace("@SETS@", &p.sets_digest)
+            .replace("@FIXTURE@", &digest_of(&fixture));
+        p.dir.write(page, doc.as_bytes());
+        let run = play(&wasm, &p.dir.0, &["--snapshot", "100x20"], page);
+        assert_eq!(run.code, 0, "{page}: stderr: {}", run.stderr);
+        for want in wants {
+            assert!(
+                run.stdout.contains(want),
+                "{page}: the screen\n{}\ndoes not hold {want:?}",
+                run.stdout
+            );
+        }
+    }
 }
 
 #[test]
@@ -666,6 +711,7 @@ fn run_page(wasm: &[u8], dir: &Path, first: &str, keys: &[u8], last: &str) -> Sc
         ],
         dir: dir.to_path_buf(),
         processes: None,
+        console_size: None,
         packs: PackPolicy::default(),
         net: gooey_host::NetPolicy::default(),
         view: None,
@@ -771,5 +817,29 @@ fn an_event_function_delivers_its_result_through_wasm() {
         "Shout's result never reached the screen: {:?}; stderr: {}",
         run.terminal,
         run.stderr
+    );
+}
+
+/// A click whose function waits holds up nothing: a second click's result
+/// is on the screen before the first's.
+#[cfg(unix)] // Keys needs tokio, a unix-only dependency
+#[test]
+fn a_page_goes_on_while_an_event_function_waits() {
+    let Some(wasm) = player() else { return };
+    let Some(dir) = fixture_doc(
+        "  <x:Property Name=\"Slow\" Type=\"string\" Default=\"unsaid\"/>\n  <x:Property Name=\"Quick\" Type=\"string\"/>\n",
+        "    <Button Content=\"nap\" Click=\"{{fx:Nap `3s` `NAPPED` | into .Slow}}\"/>\n    <Button Content=\"shout\" Click=\"{{fx:Shout `hi-there` | into .Quick}}\"/>\n    <Text>{{.Slow}}</Text>\n    <Text>{{.Quick}}</Text>\n",
+    ) else {
+        return;
+    };
+    // Space clicks the first button, tab goes to the second.
+    let run = run_page(&wasm, &dir.0, "unsaid", b" \t ", "NAPPED");
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    let quick = run.terminal.find("HI-THERE");
+    let slow = run.terminal.find("NAPPED");
+    assert!(
+        quick.is_some() && quick < slow,
+        "the second click's result is at {quick:?}, the first's at {slow:?}: {:?}",
+        run.terminal
     );
 }

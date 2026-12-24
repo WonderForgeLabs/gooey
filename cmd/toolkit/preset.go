@@ -44,6 +44,8 @@ type colorPreset struct {
 	hi      *prop.Property[int] // the dropdown highlight, the picker's own
 	changed gooey.Action
 	pop     *components.Popup
+
+	kids []gooey.Component // what ChildComponents last returned
 }
 
 func newColorPreset(sel *prop.Property[int], changed gooey.Action) *colorPreset {
@@ -57,7 +59,10 @@ func newColorPreset(sel *prop.Property[int], changed gooey.Action) *colorPreset 
 // gooey.Overlay, so it paints above what it covers from wherever this
 // preset sits — being the only child here is incidental.
 func (p *colorPreset) ChildComponents() []gooey.Component {
-	return []gooey.Component{p.pop.Surface()}
+	if p.kids == nil { // the surface is the same one for the popup's life
+		p.kids = []gooey.Component{p.pop.Surface()}
+	}
+	return p.kids
 }
 
 // Wiring line 2: forward the FocusHost call — focus save/restore and

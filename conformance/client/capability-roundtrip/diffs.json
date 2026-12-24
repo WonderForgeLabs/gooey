@@ -1,0 +1,32 @@
+[
+  {
+    "fromRevision": "1",
+    "requests": [
+      {
+        "args": [
+          "ntag"
+        ],
+        "capability": "nfc",
+        "fn": "Read",
+        "nodeId": "r/n:scan",
+        "requestId": "1"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "2"
+  },
+  {
+    "fromRevision": "2",
+    "ops": [
+      {
+        "fields": {
+          "name": "04A1B2"
+        },
+        "id": "r/n:tag",
+        "op": "OP_KIND_UPDATE"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "3"
+  }
+]

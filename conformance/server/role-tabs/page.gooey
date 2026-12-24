@@ -1,0 +1,8 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack>
+  <Tabs Name="tabs" Selected="{{.Tab}}">
+    <Tab Header="One"><Text>first</Text></Tab>
+    <Tab Header="Two"><Text>second</Text></Tab>
+  </Tabs>
+  </VStack>
+</Gooey>

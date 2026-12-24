@@ -315,6 +315,8 @@ func existsInRepo(name string) bool {
 			return fs.SkipAll
 		case d.IsDir() && p != "." && strings.HasPrefix(d.Name(), ".") && d.Name() != ".github":
 			return fs.SkipDir
+		case d.IsDir() && notOurs(d.Name()):
+			return fs.SkipDir
 		case !d.IsDir() && d.Name() == name:
 			found = true
 			return fs.SkipAll

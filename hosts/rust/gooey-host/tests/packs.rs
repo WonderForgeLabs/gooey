@@ -7,12 +7,12 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
-use gooey_host::packs::PackHost;
+use gooey_host::packs::{PackHost, PackTrace};
 use gooey_host::player::gooey::host::packs::{
     ArgShape, CallError, CallFailure, DigestMismatch, Host, LoadError, Value,
 };
 use gooey_host::player::gooey::pack::types::Positions;
-use gooey_host::{PackLimits, PackPolicy};
+use gooey_host::{Grant, PackLimits, PackPolicy};
 use sha2::{Digest, Sha256};
 
 /// The path a variable names, or `None` (with a note) when the variable
@@ -191,6 +191,32 @@ impl Setup {
         let args = args.iter().map(|a| Value::Text(a.to_string())).collect();
         self.host.call("fx".into(), name.into(), args)
     }
+
+    fn start(&mut self, name: &str, args: &[&str]) -> Result<u64, CallFailure> {
+        let args = args.iter().map(|a| Value::Text(a.to_string())).collect();
+        self.host.start("fx".into(), name.into(), args)
+    }
+
+    /// The next event calls that end.
+    fn ended(&mut self) -> Vec<(u64, Result<Value, CallFailure>)> {
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            let done = self.host.finished();
+            if !done.is_empty() {
+                return done.into_iter().map(|d| (d.call, d.answer)).collect();
+            }
+            assert!(Instant::now() < end, "no event call ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// One event call, start to end.
+    fn event(&mut self, name: &str, args: &[&str]) -> Result<Value, CallFailure> {
+        let call = self.start(name, args)?;
+        let mut done = self.ended();
+        assert_eq!((done.len(), done[0].0), (1, call));
+        done.remove(0).1
+    }
 }
 
 /// Asserts that `got` prints as `want` does: the bindings' types derive
@@ -270,12 +296,12 @@ fn loads_the_fixture_and_describes_it() {
     let names: Vec<&str> = fns.iter().map(|(n, _)| n.as_str()).collect();
     for want in [
         "Echo", "Picky", "Wordy", "Number", "Big", "Mojibake", "Loop", "Sleep", "Panic", "Hungry",
-        "Exit", "Random", "Shout",
+        "Exit", "Random", "Shout", "Nap", "Peek",
     ] {
         assert!(names.contains(&want), "{want} is not in {names:?}");
     }
     for (name, positions) in &fns {
-        let want = if name == "Shout" {
+        let want = if ["Shout", "Nap", "Peek"].contains(&name.as_str()) {
             Positions::EVENT
         } else {
             Positions::VALUE
@@ -468,6 +494,61 @@ fn a_refused_policy_loads_nothing() {
     );
 }
 
+/// The trace gets one line per load, check and call, in order, with the
+/// fuel of those that ran the pack; text in a line has its controls
+/// escaped, so a pack or a page cannot add a line of its own.
+#[test]
+fn a_trace_is_told_of_every_crossing() {
+    let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let sink = lines.clone();
+    let policy = PackPolicy {
+        trace: Some(PackTrace::new(move |e| {
+            sink.lock().unwrap().push(e.to_string());
+        })),
+        ..PackPolicy::default()
+    };
+    let Some(s) = setup("fixture", policy) else {
+        return;
+    };
+    let mut s = s.fx();
+    s.host
+        .check(
+            "fx".into(),
+            "Echo".into(),
+            vec![ArgShape::Bound("A".into())],
+        )
+        .unwrap();
+    assert_eq!(text(s.call("Echo", &["a\nb"])), "a\nb");
+    s.call("Loop", &[]).unwrap_err();
+    // No such package: no pack code ran, so no fuel.
+    s.host.call("none".into(), "F".into(), vec![]).unwrap_err();
+    assert_eq!(text(s.event("Shout", &["hey"])), "HEY");
+    s.host.start("none".into(), "F".into(), vec![]).unwrap_err();
+
+    let lines = lines.lock().unwrap();
+    let starts = [
+        r#"load "fx" "p.wasm" "sha256:"#,
+        r#"check "fx" "Echo" [ArgShape::Bound("A")] -> Ok(()) fuel="#,
+        r#"call "fx" "Echo" [Value::Text("a\nb")] -> Ok(Value::Text("a\nb")) fuel="#,
+        r#"call "fx" "Loop" [] -> Err("#,
+        r#"call "none" "F" [] -> Err("#,
+        r#"event "fx" "Shout" [Value::Text("hey")] -> Ok(Value::Text("HEY")) fuel="#,
+        r#"event "none" "F" [] -> Err("#,
+    ];
+    assert_eq!(lines.len(), starts.len(), "{lines:#?}");
+    for (line, start) in lines.iter().zip(starts) {
+        assert!(line.starts_with(start), "{line:?} does not start {start:?}");
+        assert!(!line.contains('\n'), "{line:?} is more than one line");
+    }
+    let all = PackLimits::default().call_fuel;
+    assert!(
+        lines[3].ends_with(&format!(" fuel={all}")),
+        "a loop uses all of its fuel: {:?}",
+        lines[3]
+    );
+    assert!(!lines[4].contains("fuel="), "{:?}", lines[4]);
+}
+
 #[test]
 fn too_many_packages_are_invalid() {
     let Some(mut s) = setup("fixture", limits(|l| l.packages = 2)) else {
@@ -605,6 +686,85 @@ fn a_sleeping_call_does_not_wait() {
     };
     same(r, Err(CallFailure::OutOfFuel));
     assert!(took < Duration::from_secs(1), "Sleep took {took:?}");
+}
+
+/// An event call may wait. The page's own calls run meanwhile, and so do
+/// other event calls, which end in their own time.
+#[test]
+fn an_event_call_waits_while_other_calls_run() {
+    let Some(s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let mut s = s.fx();
+    let began = Instant::now();
+    let slow = s.start("Nap", &["3s", "slow"]).unwrap();
+    let quick = s.start("Nap", &["50ms", "quick"]).unwrap();
+    assert_eq!(text(s.call("Echo", &["drawn"])), "drawn");
+    let mut done = s.ended();
+    assert!(began.elapsed() < Duration::from_secs(3), "the first waited");
+    assert_eq!((done.len(), done[0].0), (1, quick));
+    assert_eq!(text(done.remove(0).1), "quick");
+    let mut done = s.ended();
+    assert!(began.elapsed() >= Duration::from_secs(3), "it did not wait");
+    assert_eq!(done[0].0, slow);
+    assert_eq!(text(done.remove(0).1), "slow");
+    assert!(s.host.finished().is_empty());
+}
+
+#[test]
+fn an_event_call_has_limits_of_its_own() {
+    let policy = limits(|l| {
+        l.event_time = Duration::from_millis(300);
+        l.event_fuel = 50_000_000;
+        l.events = 2;
+        l.failures = 3;
+    });
+    let Some(s) = setup("fixture", policy) else {
+        return;
+    };
+    let mut s = s.fx();
+    // Asleep for an hour, it is ended at its time.
+    let began = Instant::now();
+    same(s.event("Nap", &["1h", "x"]), Err(CallFailure::TimedOut));
+    assert!(began.elapsed() < Duration::from_secs(20));
+    same(s.event("Loop", &[]), Err(CallFailure::OutOfFuel));
+
+    let first = s.start("Nap", &["100ms", "a"]).unwrap();
+    s.start("Nap", &["100ms", "b"]).unwrap();
+    same(
+        s.start("Nap", &["1ms", "c"]),
+        Err(CallFailure::Busy(
+            "package \"fx\" has 2 calls running, the most it may have at once".into(),
+        )),
+    );
+    let mut ended = 0;
+    while ended < 2 {
+        ended += s.ended().len();
+    }
+    assert!(s.start("Nap", &["1ms", "c"]).unwrap() > first);
+    s.ended();
+
+    // Its failures count with every other's, and its trap leaves the
+    // page's instance alone.
+    assert_eq!(text(s.call("Echo", &["a"])), "a");
+    match s.event("Panic", &[]) {
+        Err(CallFailure::Trapped(_)) => {}
+        other => panic!("{other:?}"),
+    }
+    let disabled = || {
+        CallFailure::Disabled("package \"fx\" failed 3 times and is disabled for this run".into())
+    };
+    same(s.start("Nap", &["1ms", "c"]), Err(disabled()));
+    same(s.call("Echo", &["a"]), Err(disabled()));
+}
+
+#[test]
+fn an_event_call_to_an_unloaded_id_is_not_loaded() {
+    let mut host = PackHost::new(TempDir::new().0.clone(), PackPolicy::default()).unwrap();
+    same(
+        host.start("fx".into(), "Shout".into(), vec![]),
+        Err(CallFailure::NotLoaded("fx".into())),
+    );
 }
 
 #[test]
@@ -885,6 +1045,224 @@ fn a_refused_growth_does_not_outlive_its_call() {
     match s.host.check("raw".into(), "F".into(), Vec::new()) {
         Err(CallFailure::Trapped(m)) => assert!(m.contains("unreachable"), "{m}"),
         other => panic!("want trapped, got {other:?}"),
+    }
+}
+
+/// A policy with these grants, as `gooey --allow` reads them.
+fn grants(allow: &[&str]) -> PackPolicy {
+    PackPolicy {
+        grants: allow.iter().map(|g| Grant::parse(g).unwrap()).collect(),
+        ..PackPolicy::default()
+    }
+}
+
+/// The load error of a pack that was not granted what it imports.
+fn refusal(r: Result<Vec<(String, Positions)>, LoadError>) -> String {
+    match r {
+        Err(LoadError::Refused(m)) => m,
+        other => panic!("{other:?}, want a refusal"),
+    }
+}
+
+/// The env pack imports the environment, so with no grant, or one for
+/// another package, it does not load; and the refusal comes before any of
+/// its code runs.
+#[test]
+fn a_pack_without_its_grant_does_not_load() {
+    for allow in [&[][..], &["other=env:PATH"], &["ENV=env:PATH"]] {
+        let Some(mut s) = setup("env", grants(allow)) else {
+            return;
+        };
+        assert_eq!(
+            refusal(s.load("env")),
+            "p.wasm reads environment variables, which this package is not allowed to do; \
+             to allow it, start gooey with --allow env=env:NAME",
+            "{allow:?}"
+        );
+        same(
+            s.host.call("env".into(), "Names".into(), vec![]),
+            Err(CallFailure::NotLoaded("env".into())),
+        );
+    }
+}
+
+/// With a grant, the pack reads the variables it names and no others,
+/// though its code can ask for any.
+#[test]
+fn a_granted_pack_reads_only_the_granted_variables() {
+    // cargo sets both for every test.
+    let name = std::env::var("CARGO_PKG_NAME").unwrap();
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+    let allow = ["env=env:CARGO_PKG_NAME,GOOEY_TEST_UNSET"];
+    let Some(mut s) = setup("env", grants(&allow)) else {
+        return;
+    };
+    s.load("env").unwrap();
+    let mut call = |f: &str, args: &[&str]| {
+        let args = args.iter().map(|a| Value::Text(a.to_string())).collect();
+        s.host.call("env".into(), f.into(), args)
+    };
+    assert_eq!(text(call("Get", &["CARGO_PKG_NAME"])), name);
+    assert_eq!(text(call("Get", &["GOOEY_TEST_UNSET"])), "");
+    assert_eq!(text(call("Get", &["GOOEY_TEST_UNSET", "none"])), "none");
+    assert_eq!(text(call("Names", &[])), "CARGO_PKG_NAME, GOOEY_TEST_UNSET");
+    // The call is refused too, not only the check a page's load makes.
+    let refused = call("Get", &["CARGO_MANIFEST_DIR", "none"]);
+    let why = "\"CARGO_MANIFEST_DIR\" is not a variable this package is allowed to read; \
+               allowed: CARGO_PKG_NAME, GOOEY_TEST_UNSET";
+    same(
+        refused,
+        Err(CallFailure::Pack(CallError::Failed(why.into()))),
+    );
+    let shape = |n: &str| vec![ArgShape::Literal(n.into())];
+    s.host
+        .check("env".into(), "Get".into(), shape("CARGO_PKG_NAME"))
+        .unwrap();
+    same(
+        s.host
+            .check("env".into(), "Get".into(), shape("CARGO_MANIFEST_DIR")),
+        Err(CallFailure::Pack(CallError::BadArguments(why.into()))),
+    );
+}
+
+/// A grant can name the pack's file instead of the `Id` a document gives
+/// it.
+#[test]
+fn a_grant_by_digest_is_for_that_file() {
+    let Some(path) = pack_file("env") else { return };
+    let digest = digest_of(&std::fs::read(path).unwrap());
+    let by_digest = format!("{digest}=env:CARGO_PKG_NAME");
+    let mut s = setup("env", grants(&[&by_digest])).unwrap();
+    s.load("any-id").unwrap();
+    // Another file under the same grant.
+    let flipped = if digest.ends_with('0') { "1" } else { "0" };
+    let other = format!("{}{flipped}", &digest[..digest.len() - 1]);
+    let mut s = setup("env", grants(&[&format!("{other}=env:PATH")])).unwrap();
+    refusal(s.load("any-id"));
+}
+
+/// The policy decides, not the list of grants: one that refuses refuses a
+/// granted pack.
+#[test]
+fn a_policy_that_cannot_answer_refuses_a_granted_pack() {
+    let policy = PackPolicy {
+        decider: (*b"\0asm\x01\0\0\0").into(),
+        ..grants(&["env=env:PATH"])
+    };
+    let Some(mut s) = setup("env", policy) else {
+        return;
+    };
+    refusal(s.load("env"));
+}
+
+/// Grants change nothing for a pack that imports none.
+#[test]
+fn a_pack_that_reaches_nothing_needs_no_grant() {
+    let Some(mut s) = setup("str", grants(&[])) else {
+        return;
+    };
+    s.load("str").unwrap();
+}
+
+/// A directory with one file in it and one beside it, a link from the
+/// first to the second, and the fs pack allowed the directory.
+#[cfg(unix)]
+fn files_pack(allow: impl Fn(&str) -> Vec<String>) -> Option<(TempDir, Setup)> {
+    let dir = TempDir::new();
+    let docs = dir.0.join("docs");
+    std::fs::create_dir(&docs).unwrap();
+    std::fs::write(docs.join("a.txt"), "inside").unwrap();
+    std::fs::write(docs.join("binary"), b"\xffx").unwrap();
+    std::fs::write(dir.0.join("secret"), "outside").unwrap();
+    std::os::unix::fs::symlink(dir.0.join("secret"), docs.join("abs")).unwrap();
+    std::os::unix::fs::symlink("../secret", docs.join("rel")).unwrap();
+    let allow = allow(docs.to_str().unwrap());
+    let allow: Vec<&str> = allow.iter().map(String::as_str).collect();
+    Some((dir, setup("fs", grants(&allow))?))
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pack_reads_the_directory_it_was_granted_and_nothing_outside() {
+    let Some((dir, mut s)) = files_pack(|d| vec![format!("fx=fs:{d}")]) else {
+        return;
+    };
+    let fns = s.load("fx").unwrap();
+    assert!(fns.iter().all(|(_, p)| *p == Positions::EVENT), "{fns:?}");
+    assert_eq!(text(s.event("Read", &["a.txt"])), "inside");
+    assert_eq!(text(s.event("Read", &["binary"])), "\u{fffd}x");
+    assert_eq!(text(s.event("Glob", &["*.txt"])), r#"["a.txt"]"#);
+    let stat = text(s.event("Stat", &["a.txt"]));
+    assert!(
+        stat.starts_with(r#"{"name":"a.txt","size":6,"dir":false,"modTime":"2"#),
+        "{stat}"
+    );
+    let list = text(s.event("List", &["."]));
+    assert!(
+        list.contains(r#""name":"a.txt""#) && !list.contains("secret"),
+        "{list}"
+    );
+    for out in ["abs", "rel", "../secret", "/etc/passwd", "none"] {
+        let got = text(s.event("Read", &[out]));
+        assert!(
+            got.starts_with("ERROR: ") && !got.contains("outside"),
+            "{out}: {got}"
+        );
+    }
+    // Each call sees the directory as it is then.
+    std::fs::write(dir.0.join("docs/a.txt"), "changed").unwrap();
+    assert_eq!(text(s.event("Read", &["a.txt"])), "changed");
+    // A call the page waits for reads no file: a file can make it wait.
+    same(
+        s.call("Read", &["a.txt"]),
+        Err(CallFailure::Pack(CallError::Failed(
+            "files can be read only from an event, such as a Click".into(),
+        ))),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pack_without_one_readable_directory_does_not_load() {
+    type Allow = fn(&str) -> Vec<String>;
+    let cases: [(Allow, &str); 4] = [
+        (
+            |_| vec![],
+            "which this package is not allowed to do; to allow it, start gooey with --allow fx=fs:DIR",
+        ),
+        (
+            |d| vec![format!("fx=fs:{d}"), format!("fx=fs:{d}/..")],
+            "it is allowed 2 directories, and may have one",
+        ),
+        (|d| vec![format!("fx=fs:{d}/none")], "No such file"),
+        (|d| vec![format!("fx=fs:{d}/a.txt")], "ot a directory"),
+    ];
+    for (allow, why) in cases {
+        let Some((_dir, mut s)) = files_pack(allow) else {
+            return;
+        };
+        let got = refusal(s.load("fx"));
+        assert!(got.starts_with("p.wasm reads files"), "{got}");
+        assert!(got.contains(why), "{got}, want {why}");
+    }
+}
+
+/// Every Go pack can call the file system. One that does not say it wants
+/// files gets none, whatever it was granted.
+#[test]
+fn a_pack_that_does_not_ask_for_files_reaches_none() {
+    let dir = TempDir::new();
+    std::fs::write(dir.0.join("a.txt"), "inside").unwrap();
+    let allow = format!("fx=fs:{}", dir.0.display());
+    let Some(s) = setup("fixture", grants(&[&allow])) else {
+        return;
+    };
+    let mut s = s.fx();
+    for path in ["/a.txt", "a.txt", "/p.wasm", "/etc/passwd"] {
+        match s.event("Peek", &[path]) {
+            Err(CallFailure::Pack(CallError::Failed(_))) => {}
+            other => panic!("{path}: {other:?}"),
+        }
     }
 }
 

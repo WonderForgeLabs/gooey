@@ -567,7 +567,7 @@ func (f *Frame) Placements() []graphics.Placement { return f.placements }
 // it Compose had nowhere to put a fault, which is why it used to leave
 // one in the package global for somebody else to find.
 //
-// Non-nil means some subtree was too deep to walk and was left unlaid.
+// Non-nil means some subtree repeats or is too deep, and was not walked.
 // The frame is still valid, just missing that part.
 func (f *Frame) LayoutFault() *LayoutFault { return f.fault }
 
@@ -587,40 +587,31 @@ func (f *Frame) LayoutFault() *LayoutFault { return f.fault }
 // rather than pinning each to a string, so they cannot drift together
 // either.
 //
-// Z-ORDER, THOUGH, AND NOT THE PICTURE — the claim above is scoped on
-// purpose, because two things this path does NOT do are easy to assume
-// from a wider one:
+// IT CLIPS AS Composer DOES (#493): a Render can write only inside its own
+// bounds, in cells and in images. TestBothPaintPathsClipToTheComponent
+// compares the two on components that overrun.
 //
-//   - Composer brackets every Render with Cells.Clip(bounds)
-//     (#357/#409); paintOne does not clip at all, so a component that
-//     overruns its rect reaches a neighbour's cells here and is cut off
-//     there.
-//   - `covered` and everything downstream of it — restoreUnder, the
-//     forced repaint of a filled container's subtree — is damage
-//     bookkeeping, and a one-shot compose has no damage.
+// What this path does not have is `covered` and everything downstream of it —
+// restoreUnder, the forced repaint of a filled container's subtree. That is
+// damage bookkeeping, and a one-shot compose has no damage.
 //
 // THE PRE-CLEAR RULES THEMSELVES ARE MIRRORED, which this comment
 // denied. It said they "have no counterpart here" while paintOne was
 // already clearing leaves — the same round added the clear and left the
 // sentence — and then the two remaining arms were built FROM the
 // sentence, so a container whose background had been cleared painted
-// nothing and a hidden container left its bounds alone. A doc that is
-// wrong about its own function is worse than one that is silent: this
-// one was read as a specification. All three arms are paintOne's now,
-// spelled in the same order as composer.go's chain, and
-// TestBothPaintPathsFillAContainerWhoseBackgroundIsCleared and
-// TestBothPaintPathsBlankAHiddenContainersBounds compare them against
-// Composer rather than against this paragraph.
+// nothing. A doc that is wrong about its own function is worse than one
+// that is silent: this one was read as a specification. Every arm is
+// paintOne's now, spelled in the same order as composer.go's chain, and
+// TestBothPaintPathsFillAContainerWhoseBackgroundIsCleared,
+// TestAHiddenLeafLeavesTheSiblingBeneathItOnScreen and
+// TestAHiddenContainerLeavesTheSiblingBeneathItOnScreen compare them
+// against Composer rather than against this paragraph.
 //
 // TestBothPaintPathsAgree compares two whole rendered rows, so it can
 // see ANY picture difference and not only z-order — the wording this
 // paragraph carried until review of #457, eight lines under an argument
 // that a doc wrong about its own function is worse than a silent one.
-//
-// What no test in the suite pins is the Cells.Clip divergence, because
-// every fixture fills exactly its own rect; a Render that overran b.W
-// would split the paths immediately. Tracked as #493.
-// Narrowed in review of #457, corrected in the round after.
 //
 // It BRACKETS the pass with TakeLayoutFault, and both halves are load
 // bearing because layoutFault is package-level state.
@@ -645,9 +636,8 @@ func Compose(root Component, caps term.Caps, enc graphics.Encoder) *Frame {
 		CellH:    caps.CellH,
 		Caps:     caps,
 	}
-	root.Measure(Size{caps.Cols, caps.Rows})
-	root.Arrange(Rect{0, 0, caps.Cols, caps.Rows})
-	renderTree(root, f, 0)
+	layoutTree(root, caps.Cols, caps.Rows)
+	renderTree(root, f)
 	f.fault = TakeLayoutFault()
 	return f
 }
@@ -662,9 +652,9 @@ func Compose(root Component, caps term.Caps, enc graphics.Encoder) *Frame {
 // reason Composer keeps c.nodes (structure) apart from c.paint (order).
 // A tree with no Overlay in it collects one slice, buckets nothing, and
 // paints in exactly the order it always did.
-func renderTree(w Component, f *Frame, depth int) {
+func renderTree(w Component, f *Frame) {
 	var ordinary, lifted []paintItem
-	collectPaint(w, depth, false, 0, render.Style{}, &ordinary, &lifted)
+	collectPaint(w, map[Component]bool{}, false, 0, render.Style{}, &ordinary, &lifted)
 	// THE SAME BUCKET PASS THE RETAINED PATH USES, not a sort. Equal
 	// ranks keep document order because they are appended in encounter
 	// order — a consequence of the construction rather than a claim about
@@ -714,27 +704,15 @@ type paintItem struct {
 // component gets a paint node and only the Render inside it is gated —
 // so the prune was the two paths' last picture difference.
 //
-// BELOW THE ROOT IT BOUGHT NOTHING, with one exception named below.
+// BELOW THE ROOT IT BOUGHT NOTHING.
 // ArrangeChild zeroes a Collapsed child's rect, and a zero rect makes
 // every fill in paintOne a no-op and leaves a Render nothing to write;
 // the subtree beneath it is arranged from that zero rect and is equally
 // empty. The prune was a second belt on a rule the rects already
 // enforce.
 //
-// THE EXCEPTION IS A Render THAT IGNORES ITS RECT, and it widens #493
-// rather than adding a new difference. paintOne does not clip and
-// Composer brackets every Render with Cells.Clip(bounds), so a component
-// writing outside its own rect already splits the two paths anywhere in
-// the tree. What the prune did was mask that ONE region of the input
-// space: beneath a Collapsed container the one-shot walk never reached
-// the overrunning Render at all, so the paths agreed there by not
-// painting rather than by clipping. Removing it makes that region
-// reachable like every other.
-//
-// It is not re-added for that, because the prune bought the agreement at
-// the cost of the root divergence measured above — a blank frame against
-// a painted one, reachable from any fixture — and #493 is the defect
-// that actually needs closing. Raised in review of #456.
+// A Render that ignores its rect changes nothing here: paintOne clips it to
+// the zero rect (#493).
 //
 // AT THE ROOT IT DIVERGED, because Compose and Composer both call
 // root.Arrange directly and bypass the ArrangeChild sandwich, so a
@@ -756,20 +734,21 @@ type paintItem struct {
 // changes nothing on the retained path, which never had it.
 // TestBothPaintPathsAgreeOnAVisibleHiddenOrCollapsedRoot pins all six
 // cells.
-func collectPaint(w Component, depth int, parentOverlay bool, parentRank int, parentClear render.Style, ordinary, lifted *[]paintItem) {
-	if depth > MaxLayoutDepth {
-		noteLayoutFaultAt("Render", w, depth)
+func collectPaint(w Component, met map[Component]bool, parentOverlay bool, parentRank int, parentClear render.Style, ordinary, lifted *[]paintItem) {
+	// One paint item per component, as Composer.build makes one node (#506).
+	if met[w] {
+		noteIdentityFault("Render", w)
 		return
 	}
+	met[w] = true
 	overlay, rank := overlayOf(w, parentOverlay, parentRank)
 	// EVERY component becomes an item, hidden ones included, because
 	// Composer gives every component a paint node and gates only the
-	// Render inside it. Collecting only the paintable ones dropped the
-	// hidden-container arm of the pre-clear chain entirely: a hidden
-	// container must BLANK its bounds, which is a thing to paint, and a
-	// path that never reaches paintOne cannot do it. paintOne asks
-	// paintable() again for the Render.
-	// Raised in review of #457.
+	// Render inside it; paintOne asks paintable() for that. Collection
+	// once skipped hidden components, which dropped the hidden-container
+	// fill of #457's review. #591 removed that fill from both paths, so
+	// a hidden item writes no cells today. It stays an item so that the
+	// two paths keep one shape.
 	it := paintItem{w: w, rank: rank, clear: parentClear}
 	if overlay {
 		*lifted = append(*lifted, it)
@@ -791,16 +770,16 @@ func collectPaint(w Component, depth int, parentOverlay bool, parentRank int, pa
 	}
 	if c, ok := w.(Container); ok {
 		for _, ch := range c.ChildComponents() {
-			collectPaint(ch, depth+1, overlay, rank, childClear, ordinary, lifted)
+			collectPaint(ch, met, overlay, rank, childClear, ordinary, lifted)
 		}
 	}
 }
 
 // paintOne is the per-component half renderTree used to do inline, and
 // it is ONE if/else chain deliberately spelled in composer.go's order:
-// leaf, hidden container, declared background, then the component's own
-// Render. Reading the two side by side is the only check there is that
-// they still say the same thing, so the shape is part of the code.
+// hidden, leaf, declared background, then the component's own Render.
+// Reading the two side by side is the only check there is that they
+// still say the same thing, so the shape is part of the code.
 //
 // LEAVES PRE-CLEAR, which they did not until #457's review. Composer
 // clears every leaf's rect to the nearest ancestor's background
@@ -820,36 +799,34 @@ func collectPaint(w Component, depth int, parentOverlay bool, parentRank int, pa
 // A CHROME-ONLY container is excluded for the reason Composer excludes
 // it: its bounds enclose children, so clearing would wipe siblings that
 // have already painted. A container states its opacity by declaring a
-// Background instead — and the arms either side of that are the two this
-// function was missing until the round after, both for the same reason.
-// Compose's doc said the pre-clear rules "have no counterpart here"
-// while the leaf clear above was already in it, and the missing arms
-// were written to match the sentence rather than composer.go:
+// Background instead. Compose's doc said the pre-clear rules "have no
+// counterpart here" while the leaf clear above was already in it. The
+// code followed that sentence rather than composer.go, and two arms
+// were missing:
 //
 //   - a declared background whose colour is UNSET still fills, with the
 //     ancestor's background. That is HasBackground's own documented
 //     contract, and without it a container that cleared its background
-//     at runtime painted nothing at all here;
-//   - a HIDDEN container blanks its bounds, because its chrome has to
-//     leave the screen the way a hidden leaf's content does. This one
-//     was not merely unwritten but unWRITABLE: collectPaint gated
-//     COLLECTION on paintable(w), so the component never reached this
-//     function. It gates Render, now, which is where Composer has always
-//     had it.
-//
-// Neither is observable on a blank buffer, which is what a one-shot
-// compose starts from — an overlapping earlier sibling is what makes
-// "fill with the ancestor's background" and "do nothing" different
-// answers, and it is what both fixtures put underneath.
+//     at runtime painted nothing at all here. A blank buffer cannot show
+//     this arm, so its fixture puts an earlier sibling underneath: that
+//     is what makes "fill with the ancestor's background" and "do
+//     nothing" different answers;
+//   - a HIDDEN component, leaf or container, writes nothing, as in
+//     Composer.build. Collection does not gate on paintable(w); Render
+//     does, which is where Composer has always had it. A hidden leaf's
+//     clear (#508) and a hidden container's fill (#591) were here once,
+//     to match Composer. Both only erased an EARLIER sibling they
+//     overlapped, and both paths dropped them together.
 func paintOne(w Component, clear render.Style, f *Frame) {
+	var r Rect // empty without Bounds, as a Composer node's is
 	if b, ok := w.(Bounded); ok {
-		r := b.Bounds()
+		r = b.Bounds()
 		switch {
-		case !isContainer(w):
-			fillRect(f.Cells, r, clear)
 		case !paintable(w):
-			// A hidden container's chrome has to leave the screen the
-			// way a hidden leaf's content does.
+			// A hidden component writes nothing, as in Composer.build
+			// (#508, #591): a clear or a fill would only erase what an
+			// earlier sibling painted beneath it.
+		case !isContainer(w):
 			fillRect(f.Cells, r, clear)
 		default:
 			if bp := backgroundProp(w); bp != nil {
@@ -868,7 +845,9 @@ func paintOne(w Component, clear render.Style, f *Frame) {
 		}
 	}
 	if paintable(w) {
+		prev := f.Cells.Clip(render.Rect(r))
 		w.Render(f)
+		f.Cells.Unclip(prev)
 	}
 }
 

@@ -45,6 +45,8 @@ type Pane struct {
 	// overlay is the design-time layout guide, painted OVER the
 	// previewed tree. Nil until BindOverlay.
 	overlay *Overlay
+
+	kids []gooey.Component // what ChildComponents last returned
 }
 
 // BindOverlay installs the design-time layout overlay.
@@ -55,7 +57,7 @@ type Pane struct {
 // document subtree, and anything Pane drew itself would go underneath
 // and be erased by the tree's own pre-clears. See overlay.go's file
 // comment.
-func (p *Pane) BindOverlay(o *Overlay) { p.overlay = o }
+func (p *Pane) BindOverlay(o *Overlay) { p.overlay, p.kids = o, nil }
 
 // Overlay is the bound layout guide, or nil. Exported for the tests that
 // need to assert against its arranged bounds — an overlay covering
@@ -251,20 +253,23 @@ func (p *Pane) Child() gooey.Component { return p.child }
 // overlay.go carries that reasoning. Do not read this comment as the
 // general rule — docs/learn/concepts/overlays.md has that one.
 func (p *Pane) ChildComponents() []gooey.Component {
-	var out []gooey.Component
-	if p.child != nil {
-		out = append(out, p.child)
+	// Kept between calls: the hit walk asks on every motion event. The two
+	// setters drop it.
+	if p.kids == nil {
+		if p.child != nil {
+			p.kids = append(p.kids, p.child)
+		}
+		if p.overlay != nil {
+			p.kids = append(p.kids, p.overlay)
+		}
 	}
-	if p.overlay != nil {
-		out = append(out, p.overlay)
-	}
-	return out
+	return p.kids
 }
 
 // Swap replaces the previewed tree. Called on the UI goroutine, from a
 // property subscription — never from another goroutine.
 func (p *Pane) Swap(c gooey.Component) {
-	p.child = c
+	p.child, p.kids = c, nil
 	if p.hook != nil {
 		p.hook()
 	}

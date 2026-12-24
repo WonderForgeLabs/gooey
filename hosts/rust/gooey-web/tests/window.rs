@@ -504,20 +504,20 @@ fn a_picked_document_plays_in_the_window() {
     end();
 }
 
-/// Presses keys with `press` until the page sends input, at most 20 times
-/// a second apart, and returns what it sent: a key the page is not yet up
-/// to take (while it loads) is lost, and pressing again is what a user
-/// would do.
+/// Presses keys with `press` until the page sends a user's input
+/// ([`user_input`]), at most 20 times a second apart, and returns what it
+/// sent: a key the page is not yet up to take (while it loads) is lost,
+/// and pressing again is what a user would do.
 fn press_until_input(view: &dyn View, press: impl Fn()) -> Result<Vec<String>> {
     for _ in 0..20 {
         press();
         let sent = Instant::now();
         while sent.elapsed() < Duration::from_secs(1) {
-            let mut input = view.take_input();
+            let mut input = user_input(view);
             if !input.is_empty() {
                 // Another press may be on its way.
                 thread::sleep(Duration::from_millis(300));
-                input.extend(view.take_input());
+                input.extend(user_input(view));
                 return Ok(input);
             }
             thread::sleep(Duration::from_millis(20));
@@ -534,10 +534,44 @@ fn events(input: &[String]) -> Vec<serde_json::Value> {
         .collect()
 }
 
+/// Whether an event asks for another size of the app, with both sides set.
+fn is_resize(e: &serde_json::Value) -> bool {
+    let side = |name| e["resize"][name].as_u64().is_some_and(|n| n > 0);
+    side("cols") && side("rows")
+}
+
+/// The input the page sent that a user made. Left out is what the real page
+/// sends by itself: its size, and the move of a pointer at rest where the
+/// window opened under it.
+fn user_input(view: &dyn View) -> Vec<String> {
+    let mut input = view.take_input();
+    input.retain(|e| {
+        let e: serde_json::Value = serde_json::from_str(e).unwrap();
+        !is_resize(&e) && e["mouse"]["kind"] != "move"
+    });
+    input
+}
+
+/// [`answer`], of a user's input.
+fn user_answer(view: &dyn View) -> Result<Vec<String>> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let input = user_input(view);
+        if !input.is_empty() {
+            return Ok(input);
+        }
+        if Instant::now() > deadline {
+            bail!("the page sent no input of a user");
+        }
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
 /// The real page (`GOOEY_WEB_PAGE`) on a real keyboard (XTEST): Enter in
-/// its picker opens the checked engine, a typed key reaches the player as
-/// text, and Ctrl+V reaches it as one paste of the clipboard's text, and
-/// as no key. `gooey` offers Console first; here Web is first, so Enter
+/// its picker opens the checked engine, the shown document asks for an app
+/// as large as the window, a typed key reaches the player as text, and
+/// Ctrl+V reaches it as one paste of the clipboard's text, and as no key.
+/// `gooey` offers Console first; here Web is first, so Enter
 /// alone opens it and an Enter pressed again cannot move the choice.
 #[test]
 #[ignore = "needs a display"]
@@ -589,7 +623,7 @@ fn the_real_page_picks_types_and_pastes() {
                 fail_now(&format!("{e:#}"));
             }
             close_window("hello.gooey", hold());
-            if answer(&*view)? != [r#"{"close":{}}"#] {
+            if user_answer(&*view)? != [r#"{"close":{}}"#] {
                 fail_now("no close");
             }
             Ok(5)
@@ -602,6 +636,12 @@ fn the_real_page_picks_types_and_pastes() {
 /// The app's part of [`the_real_page_picks_types_and_pastes`].
 fn types_and_pastes(view: &dyn View, clipboard: &str) -> Result<()> {
     view.publish(hello_tree());
+    // Once the document shows, the page asks for an app as large as the
+    // window, before any key.
+    let sized = answer(view)?;
+    if !events(&sized).first().is_some_and(is_resize) {
+        bail!("the shown document sent {sized:?}");
+    }
     let keys = x11::Keyboard::of("hello.gooey");
     let typed = press_until_input(view, || keys.press(&[x11::X]))?;
     let key = serde_json::json!({"keys": {"text": "x"}});
@@ -609,9 +649,9 @@ fn types_and_pastes(view: &dyn View, clipboard: &str) -> Result<()> {
         bail!("typing x sent {typed:?}");
     }
     keys.press(&[x11::CONTROL_L, x11::V]);
-    let mut pasted = answer(view)?;
+    let mut pasted = user_answer(view)?;
     thread::sleep(Duration::from_millis(500));
-    pasted.extend(view.take_input());
+    pasted.extend(user_input(view));
     if events(&pasted) != [serde_json::json!({"paste": {"text": clipboard}})] {
         bail!("Ctrl+V sent {pasted:?}");
     }

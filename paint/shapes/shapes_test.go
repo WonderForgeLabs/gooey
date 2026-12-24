@@ -37,7 +37,7 @@ func page(body string) []byte {
 	return []byte(`<Gooey xmlns="wonderforge.io/gooey/2026">` + body + `</Gooey>`)
 }
 
-func buildPage(t *testing.T, body string) gooey.Component {
+func buildPage(t testing.TB, body string) gooey.Component {
 	t.Helper()
 	w, err := markup.Build(page(body), ctx())
 	if err != nil {
@@ -291,7 +291,7 @@ func TestPixelTierPlacesOneImageForAFullFigure(t *testing.T) {
 // whole reason for existing: placements composite OVER the cells, so a
 // figure with contents must not place an image across them.
 func TestRingPlacesFourSlicesAndLeavesTheInteriorAlone(t *testing.T) {
-	_, f := fig(t, `<Figure Slice="Ring"><Rectangle Stroke="#6c9cff" StrokeThickness="2"/><Text>inside</Text></Figure>`, 20, 6, graphics.Sixel{}, 8, 16)
+	_, f := fig(t, `<Figure Slice="Ring"><Rectangle Stroke="#6c9cff" StrokeThickness="2"/><Text>世界 inside</Text></Figure>`, 20, 6, graphics.Sixel{}, 8, 16)
 	p := f.Placements()
 	if len(p) != 4 {
 		t.Fatalf("a ring placed %d images, want 4 (top, bottom, left, right)", len(p))
@@ -305,7 +305,7 @@ func TestRingPlacesFourSlicesAndLeavesTheInteriorAlone(t *testing.T) {
 		}
 	}
 	// The child's text is on the cell plane and no placement covers it.
-	if got := rowOf(f.Cells, 1, 20); !strings.Contains(got, "inside") {
+	if got := render.RowText(f.Cells, 1); !strings.Contains(got, "世界 inside") {
 		t.Fatalf("the interior row is %q; the ring's contents must stay on the cell plane", got)
 	}
 	for _, q := range p {
@@ -343,7 +343,7 @@ func TestCellTierDrawsTheSameCells(t *testing.T) {
 // for.
 func TestCellTierInksThinStrokes(t *testing.T) {
 	_, f := fig(t, `<Figure><Line From="0,0.5" To="1,0.5" Stroke="#6c9cff" StrokeThickness="1"/></Figure>`, 20, 6, nil, 0, 0)
-	row := rowOf(f.Cells, 3, 20)
+	row := render.RowText(f.Cells, 3)
 	if strings.TrimSpace(row) == "" {
 		t.Fatalf("a 1-pixel line left row 3 blank: %q", row)
 	}
@@ -706,12 +706,4 @@ func isShade(r rune) bool {
 		}
 	}
 	return false
-}
-
-func rowOf(b *render.Buffer, y, cols int) string {
-	var sb strings.Builder
-	for x := 0; x < cols; x++ {
-		sb.WriteRune(b.At(x, y).Rune)
-	}
-	return sb.String()
 }

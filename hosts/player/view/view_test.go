@@ -611,6 +611,51 @@ func TestRunReturnsTheSignalErrorAfterASignal(t *testing.T) {
 	}
 }
 
+// Nothing calls the link after Run has returned: Run waits for the view
+// loop. The signal ends the App while the loop is inside Take.
+func TestRunJoinsTheLoop(t *testing.T) {
+	guard := make(chan os.Signal, 8)
+	signal.Notify(guard, syscall.SIGTERM)
+	t.Cleanup(func() { signal.Stop(guard) })
+	p := newPTY(t)
+	var published, inside atomic.Bool
+	taking := make(chan struct{})
+	var once sync.Once
+	link := &Link{
+		Publish: func(string) { published.Store(true) },
+		Take: func() []string {
+			if published.Load() {
+				inside.Store(true)
+				once.Do(func() { close(taking) })
+				time.Sleep(500 * time.Millisecond)
+				inside.Store(false)
+			}
+			return nil
+		},
+	}
+	done := make(chan bool, 1)
+	go func() {
+		Run(os.DirFS("../samples"), "hello.gooey", nil, link, gooey.WithTerminal(p.open))
+		done <- inside.Load()
+	}()
+	select {
+	case <-taking:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the loop took nothing after a tree")
+	}
+	if err := syscall.Kill(os.Getpid(), syscall.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case still := <-done:
+		if still {
+			t.Fatal("Run returned while the loop was inside Take")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("Run did not end after SIGTERM")
+	}
+}
+
 // A paste reaches the focused field's paste handling as one paste: its
 // newline and tab are not an Enter and a Tab, so the Enter binding does
 // not fire and focus stays. An Enter key does fire the binding.

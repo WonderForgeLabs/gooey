@@ -41,7 +41,13 @@ interface packs {
     result-too-large(string),
     /// The pack failed too often; the host no longer runs it.
     disabled(string),
+    /// Too many of the pack's event calls are still running.
+    busy(string),
   }
+
+  /// An event call that ended: the number `start` gave it, and its
+  /// answer.
+  record finished-call { call: u64, answer: result<value, call-failure> }
 
   /// Loads the pack at source, a slash-separated path relative to the
   /// player's root (its `/`), or a `gooey://` URL the host fetches
@@ -50,5 +56,14 @@ interface packs {
   /// what it defines.
   load: func(id: string, source: string, digest: string) -> result<list<function-info>, load-error>;
   check: func(id: string, name: string, args: list<arg-shape>) -> result<_, call-failure>;
+  /// Runs a function and waits for it: for a value, which the page is
+  /// being drawn with.
   call: func(id: string, name: string, args: list<value>) -> result<value, call-failure>;
+  /// Starts a function for an event, off the player's thread, and returns
+  /// the call's number. The function may wait: for a file, a server, a
+  /// program.
+  start: func(id: string, name: string, args: list<value>) -> result<u64, call-failure>;
+  /// The event calls that ended since the player last asked. Never
+  /// blocks.
+  finished: func() -> list<finished-call>;
 }

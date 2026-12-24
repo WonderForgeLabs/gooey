@@ -1,0 +1,25 @@
+{
+  "diff": {
+    "fromRevision": "2",
+    "ops": [
+      {
+        "fields": {
+          "style": ""
+        },
+        "id": "r/n:disk",
+        "op": "OP_KIND_UPDATE"
+      },
+      {
+        "fields": {
+          "value": {
+            "stringValue": "nobody named this"
+          }
+        },
+        "id": "r/n:state",
+        "op": "OP_KIND_UPDATE"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "3"
+  }
+}

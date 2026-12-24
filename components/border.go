@@ -24,9 +24,27 @@ type Border struct {
 	Title      *prop.Property[string]
 	Style      *prop.Property[render.Style]
 	Background *prop.Property[render.Color]
+
+	kids []gooey.Component // what ChildComponents last returned
 }
 
-func (b *Border) ChildComponents() []gooey.Component { return []gooey.Component{b.Child} }
+func (b *Border) ChildComponents() []gooey.Component {
+	b.kids = oneChild(b.kids, b.Child)
+	return b.kids
+}
+
+// oneChild is ChildComponents for a container of one child: kids, the slice
+// it returned last time, while child is still in it, and a new one when it is
+// not. The hit walk asks on every uncaptured motion event, so building one per
+// call is garbage per cell of pointer travel (#725). Child is a public field
+// that anyone can set, which is why this compares instead of waiting to be
+// told, and kids is never edited, because a walk may be inside it.
+func oneChild(kids []gooey.Component, child gooey.Component) []gooey.Component {
+	if len(kids) == 1 && kids[0] == child {
+		return kids
+	}
+	return []gooey.Component{child}
+}
 
 func (b *Border) BackgroundProperty() *prop.Property[render.Color] { return b.Background }
 

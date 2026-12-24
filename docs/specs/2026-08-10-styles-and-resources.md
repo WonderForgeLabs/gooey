@@ -10,7 +10,9 @@ the resources stage (scoped resources, `<Style>`/`<Setter>`) landed in
 matching with state pseudo-classes
 ([#57](https://github.com/WonderForgeLabs/gooey/issues/57)) and the demo
 migration ([#58](https://github.com/WonderForgeLabs/gooey/issues/58)) have
-not landed: Parts 3 and 5 are still proposals.
+not landed: Parts 3 and 5 are still proposals. Since 2026-12-24 `Style`
+also binds to a string that holds a style's name, and five names need no
+declaration ([role set v2](2026-12-24-role-set-v2.md)).
 
 ## The commitments
 

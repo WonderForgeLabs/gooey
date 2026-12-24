@@ -320,7 +320,7 @@ func TestAKeptPixelIsDeclaredAtItsOwnColourNotItsPremultipliedOne(t *testing.T) 
 // cell-size guard are independent claims about the same encoder.
 //
 // One test was dropped in the union, deliberately.
-// TestAnEmptyTargetIsAnErrorNotAnEmptyImage asserted the same guard from the
+// "TestAnEmptyTargetIsAnErrorNotAnEmptyImage" asserted the same guard from the
 // palette side, but only for {0,0} and only that `err != nil`. The version
 // below supersedes it on every axis: four cases including a negative and both
 // mixed ones, the error's SHAPE rather than its existence, and the assertion

@@ -91,3 +91,29 @@ func TestChainedComputedsAndInvalidateHook(t *testing.T) {
 		t.Fatalf("invalidate fired %d times after clean, want 2", fired)
 	}
 }
+
+func TestResetEvalDropsTheEvaluationsAPanicLeft(t *testing.T) {
+	src := NewSource(1)
+	boom := NewComputed(func() int {
+		src.Get()
+		panic("boom")
+	})
+	depth := EvalDepth()
+	func() {
+		defer func() { _ = recover() }()
+		boom.Get()
+	}()
+	if EvalDepth() != depth+1 {
+		t.Fatalf("EvalDepth after the panic = %d, want %d", EvalDepth(), depth+1)
+	}
+	ResetEval(depth)
+	if EvalDepth() != depth {
+		t.Fatalf("EvalDepth after ResetEval = %d, want %d", EvalDepth(), depth)
+	}
+	// A read outside any evaluation records no edge, as before the panic.
+	other := NewSource(2)
+	other.Get()
+	if len(other.n.dependents) != 0 {
+		t.Errorf("a read after ResetEval recorded %d dependents", len(other.n.dependents))
+	}
+}

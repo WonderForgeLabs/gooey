@@ -20,7 +20,8 @@ import (
 // no raw mode, no window size, no resize notice. The host that launches
 // the module owns those. It puts its terminal in raw mode before the
 // module starts and restores it after, and declares the size in COLUMNS
-// and LINES. The module then reads key bytes from stdin and writes
+// and LINES. A host that can also say the size later has the module
+// register how to ask it (SetSizeSource). The module then reads key bytes from stdin and writes
 // escape sequences to stdout, which WASI already allows.
 
 func openTerminal() (*Screen, error) { return FromFiles(os.Stdin, os.Stdout), nil }
@@ -57,8 +58,8 @@ type inputState struct {
 	// syscall, so it sees the flag within one inputPoll.
 	stopped atomic.Bool
 
-	// fd is read once, through control: Fd() would switch stdin to
-	// blocking mode on a runtime that hands it over non-blocking.
+	// fdOnce guards fd, which is read through control: Fd() would switch
+	// stdin to blocking mode on a runtime that hands it over non-blocking.
 	fdOnce sync.Once
 	fd     uint32
 	fdErr  error
@@ -190,8 +191,41 @@ func (s *Screen) makeRaw() (*term.State, error) { return nil, nil }
 
 func (s *Screen) restoreRaw(*term.State) {}
 
-// hostSize reads the size the host declared in COLUMNS and LINES.
+// sizeSource is what SetSizeSource registered.
+var sizeSource atomic.Pointer[func() (cols, rows int, ok bool)]
+
+// SetSizeSource registers how to ask the host for the terminal's size
+// now. WASI has no call for it, so a host that can answer gives the
+// module an import of its own, and the module passes it here before the
+// app starts. A Screen then reports what f answers, and the size in
+// COLUMNS and LINES only when f has none; and gooey.App asks again while
+// it runs, so it follows a resize. Without a source the size is the one
+// the host declared at the start. nil removes the source.
+func SetSizeSource(f func() (cols, rows int, ok bool)) {
+	if f == nil {
+		sizeSource.Store(nil)
+		return
+	}
+	sizeSource.Store(&f)
+}
+
+// SizeSource is the registered size source, nil when there is none and
+// the size cannot change while the app runs.
+func SizeSource() func() (cols, rows int, ok bool) {
+	if f := sizeSource.Load(); f != nil {
+		return *f
+	}
+	return nil
+}
+
+// hostSize is the size source's answer, or else the size the host
+// declared in COLUMNS and LINES.
 func hostSize() (cols, rows int, ok bool) {
+	if f := sizeSource.Load(); f != nil {
+		if c, r, ok := (*f)(); ok && c > 0 && r > 0 {
+			return c, r, true
+		}
+	}
 	c, _ := strconv.Atoi(os.Getenv("COLUMNS"))
 	r, _ := strconv.Atoi(os.Getenv("LINES"))
 	if c <= 0 || r <= 0 {

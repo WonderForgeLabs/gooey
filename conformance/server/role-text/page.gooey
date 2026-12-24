@@ -1,0 +1,6 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack>
+    <Text Name="plain">Plain text</Text>
+    <Text Name="bound">Count: {{.Count}}</Text>
+  </VStack>
+</Gooey>

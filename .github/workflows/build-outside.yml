@@ -1,0 +1,59 @@
+# Builds each module the way somebody outside this repo gets it. A failure is
+# the reminder to move the requires: .github/scripts/bump-own-requires.sh, in a
+# reviewed PR. The script says why no pull request check can do this.
+#
+# GitHub tells only one person about a failed scheduled run, so that run also
+# opens an issue, or comments on the one that is open.
+name: build outside the repo
+
+on:
+  schedule:
+    - cron: "41 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  build:
+    # Hosted, as every job that needs the Go that go.work names.
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          lfs: true
+          persist-credentials: false
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: false
+      - name: Build every module from outside
+        run: |
+          set -o pipefail
+          .github/scripts/build-outside.sh HEAD 2>&1 | tee "$RUNNER_TEMP/build-outside.log"
+      - name: Report a scheduled failure in an issue
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="A module does not build outside this repo"
+          {
+            echo "The weekly check failed: $RUN_URL"
+            echo
+            echo '```'
+            tail -n 60 "$RUNNER_TEMP/build-outside.log" || echo "The build did not start."
+            echo '```'
+          } >"$RUNNER_TEMP/report.md"
+          open="$(gh issue list --state open --limit 200 --search "in:title \"$title\"" --json number,title \
+            --jq "map(select(.title == \"$title\"))[0].number // empty")"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body-file "$RUNNER_TEMP/report.md"
+          else
+            gh issue create --title "$title" --label bug --body-file "$RUNNER_TEMP/report.md"
+          fi

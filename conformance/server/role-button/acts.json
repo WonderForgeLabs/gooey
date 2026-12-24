@@ -1,0 +1,5 @@
+[
+  {"nodeId": "r/n:go", "invoke": "Click"},
+  {"nodeId": "r/n:go", "invoke": "Activate"},
+  {"nodeId": "r/n:who", "invoke": "Click"}
+]

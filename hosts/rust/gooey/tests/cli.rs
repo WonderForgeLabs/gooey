@@ -50,6 +50,79 @@ fn a_missing_file_is_a_usage_error_naming_the_path() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("missing.gooey"));
 }
 
+/// `err` holds `escaped` and no raw control: a terminal reading it moves
+/// no cursor, sets no title and rings no bell.
+fn assert_escaped(err: &[u8], escaped: &str) {
+    let text = String::from_utf8_lossy(err);
+    assert!(text.contains(escaped), "{escaped} not in {text:?}");
+    let raw = text
+        .chars()
+        .find(|&c| c != '\n' && (c.is_control() || c == '\u{fffd}'));
+    assert_eq!(raw, None, "a raw control in {text:?}");
+}
+
+#[test]
+fn an_argument_with_an_escape_is_escaped_in_the_usage_error() {
+    let out = gooey(&["--bad\x1b[2J\x07"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_escaped(&out.stderr, r"unknown option --bad\x1b[2J\x07");
+}
+
+#[test]
+fn a_file_name_with_an_escape_is_escaped_in_the_usage_error() {
+    let out = gooey(&["missing\x1b]0;pwn\x07\r.gooey"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_escaped(&out.stderr, r"missing\x1b]0;pwn\x07\x0d.gooey");
+}
+
+/// The player's own stderr on `--check` reaches the terminal escaped: a
+/// template error quotes the document's text, here a C1 CSI (XML refuses
+/// a character reference to ESC, not to U+009B).
+#[test]
+fn check_escapes_the_players_stderr() {
+    let dir = Scratch::new("check-c1");
+    let doc = dir.0.join("c1.gooey");
+    std::fs::write(
+        &doc,
+        r#"<Gooey xmlns="wonderforge.io/gooey/2026"><Text>{{.X&#x9b;[2J}}</Text></Gooey>"#,
+    )
+    .unwrap();
+    let out = gooey(&["--check", doc.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_escaped(&out.stderr, r"\u009b[2J");
+}
+
+/// A document the player cannot read, named with an ESC: the player's
+/// error names it, escaped on the way out. Root reads any file, so the
+/// test says so and checks nothing there.
+#[cfg(unix)]
+#[test]
+fn check_escapes_an_unreadable_documents_name() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: geteuid only reads this process's effective user id.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: root reads a mode 000 file");
+        return;
+    }
+    let dir = Scratch::new("check-mode000");
+    let doc = dir.0.join("secret\x1b[2J.gooey");
+    std::fs::write(&doc, "<Gooey/>").unwrap();
+    std::fs::set_permissions(&doc, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let out = gooey(&["--check", doc.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_escaped(&out.stderr, r"secret\x1b[2J.gooey");
+}
+
 #[test]
 fn a_directory_is_a_usage_error() {
     let out = gooey(&["src"]);
@@ -72,6 +145,8 @@ struct OnPty {
     child: std::process::Child,
     screen: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
     slave: std::os::fd::OwnedFd,
+    /// What is written here is typed.
+    keys: std::fs::File,
 }
 
 #[cfg(unix)]
@@ -79,6 +154,11 @@ impl OnPty {
     /// Starts gooey on `doc` (relative to this crate) with `envs` added to
     /// the test's environment.
     fn spawn(doc: &str, envs: &[(&str, &str)]) -> Self {
+        Self::spawn_with(&[doc], envs)
+    }
+
+    /// Starts gooey with `args`.
+    fn spawn_with(args: &[&str], envs: &[(&str, &str)]) -> Self {
         use std::io::Read;
         use std::os::fd::{FromRawFd, OwnedFd};
         use std::sync::{Arc, Mutex};
@@ -106,6 +186,7 @@ impl OnPty {
             unsafe { (OwnedFd::from_raw_fd(master), OwnedFd::from_raw_fd(slave)) };
 
         let screen = Arc::new(Mutex::new(Vec::new()));
+        let keys = std::fs::File::from(master.try_clone().unwrap());
         let mut reader = std::fs::File::from(master);
         let sink = screen.clone();
         // Never joined: the read ends only when every copy of the pty's other
@@ -122,7 +203,7 @@ impl OnPty {
 
         let tty = || Stdio::from(slave.try_clone().unwrap());
         let child = Command::new(env!("CARGO_BIN_EXE_gooey"))
-            .arg(doc)
+            .args(args)
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .env("TERM", "xterm-256color")
             .envs(envs.iter().copied())
@@ -135,6 +216,7 @@ impl OnPty {
             child,
             screen,
             slave,
+            keys,
         }
     }
 
@@ -147,8 +229,7 @@ impl OnPty {
         screen.len() >= from && screen[from..].windows(s.len()).any(|w| w == s)
     }
 
-    /// Waits up to two minutes (the debug player compiles slowly) for `s`
-    /// to appear at or after byte `from`.
+    /// Waits up to two minutes for `s` to appear at or after byte `from`.
     fn wait_for(&self, from: usize, s: &[u8]) -> bool {
         use std::time::{Duration, Instant};
         let end = Instant::now() + Duration::from_secs(120);
@@ -225,6 +306,151 @@ fn colorterm_truecolor_reaches_the_player() {
     let _ = run.child.kill();
     let _ = run.child.wait();
     assert!(drawn, "no 24-bit background:\n{:?}", run.dump());
+}
+
+/// A resize of the terminal reaches the page while it runs: WASI sends the
+/// player no notice, so it asks the host (`gooey:host/terminal`), and lays
+/// the page out again at the new size.
+#[cfg(unix)]
+#[test]
+fn a_resize_lays_the_page_out_again() {
+    use std::os::fd::AsRawFd;
+
+    let mut run = OnPty::spawn("tests/color.gooey", &[]);
+    // The page's border fills the window, so its last row is as wide as
+    // the window, and is its last row.
+    let last = |cols: usize| format!("╰{}╯", "─".repeat(cols - 2)).into_bytes();
+    let started = run.wait_for(0, &last(80));
+    let mark = run.len();
+    let size = libc::winsize {
+        ws_row: 30,
+        ws_col: 100,
+        ws_xpixel: 0,
+        ws_ypixel: 0,
+    };
+    // SAFETY: slave is an open terminal and size a valid winsize.
+    let set = unsafe { libc::ioctl(run.slave.as_raw_fd(), libc::TIOCSWINSZ, &raw const size) };
+    let grown = run.wait_for(mark, &last(100));
+    let screen = run.screen.lock().unwrap()[mark..].to_vec();
+    let rows = 1 + screen.windows(2).filter(|w| w == b"\r\n").count();
+    let _ = run.child.kill();
+    let _ = run.child.wait();
+    assert!(started, "the document never drew:\n{:?}", run.dump());
+    assert_eq!(set, 0, "TIOCSWINSZ: {}", std::io::Error::last_os_error());
+    assert!(grown, "100 columns were never drawn:\n{:?}", run.dump());
+    assert_eq!(rows, 30, "rows drawn after the resize:\n{:?}", run.dump());
+}
+
+/// A directory with the pack `pack` and a page holding `body`, which
+/// reaches it by the prefix `p`: its Id is `acme/p`. `None` (with a note)
+/// when `GOOEY_PACKS_DIR` is unset; with `CI` set, that fails instead.
+fn pack_page(name: &str, pack: &str, body: &str) -> Option<(Scratch, String)> {
+    use sha2::Digest;
+    let Some(packs) = std::env::var_os("GOOEY_PACKS_DIR") else {
+        assert!(std::env::var_os("CI").is_none(), "GOOEY_PACKS_DIR is unset");
+        eprintln!("skipped: GOOEY_PACKS_DIR is unset; build hosts/packs/build.sh and set it");
+        return None;
+    };
+    let dir = Scratch::new(name);
+    let bytes = std::fs::read(std::path::Path::new(&packs).join(format!("{pack}.wasm"))).unwrap();
+    std::fs::write(dir.0.join("p.wasm"), &bytes).unwrap();
+    let digest: String = sha2::Sha256::digest(&bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let page = format!(
+        r#"<Gooey xmlns:x="wonderforge.io/gooey/x" xmlns:p="acme/p">
+  <Gooey.Packages>
+    <Package Id="acme/p" Mode="wasm" Source="p.wasm" Digest="sha256:{digest}"/>
+  </Gooey.Packages>
+  <x:Property Name="Note" Type="string" Default="nothing yet"/>
+  <VStack>{body}</VStack>
+</Gooey>"#
+    );
+    let file = dir.0.join("page.gooey");
+    std::fs::write(&file, page).unwrap();
+    let file = file.to_str().unwrap().to_owned();
+    Some((dir, file))
+}
+
+/// A page cannot give its packs anything: the one who starts gooey does,
+/// variable by variable, and a refusal says how.
+#[test]
+fn a_page_reads_only_the_variables_it_was_allowed() {
+    let Some((_dir, page)) = pack_page("env-check", "env", "<Text>{{p:Get `PATH`}}</Text>") else {
+        return;
+    };
+    let check = |args: &[&str]| {
+        let out = gooey(&[&["--check"], args, &[&page[..]]].concat());
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.code(), err)
+    };
+    let (code, err) = check(&[]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains("start gooey with --allow acme/p=env:NAME"),
+        "{err}"
+    );
+    let (code, err) = check(&["--allow", "acme/p=env:HOME"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains("\"PATH\" is not a variable this package is allowed to read; allowed: HOME"),
+        "{err}"
+    );
+    let (code, err) = check(&["--allow", "acme/p=env:HOME,PATH"]);
+    assert_eq!(code, Some(0), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_allowed_variable_shows_on_the_page() {
+    let Some((_dir, page)) = pack_page(
+        "env-run",
+        "env",
+        "<Text>it says {{p:Get `GOOEY_TEST_SAYS`}}.</Text>",
+    ) else {
+        return;
+    };
+    let args = ["--allow", "acme/p=env:GOOEY_TEST_SAYS", &page];
+    let mut run = OnPty::spawn_with(&args, &[("GOOEY_TEST_SAYS", "hello from outside")]);
+    let shown = run.wait_for(0, b"it says hello from outside.");
+    let _ = run.child.kill();
+    let _ = run.child.wait();
+    assert!(shown, "{:?}", run.dump());
+}
+
+/// The fs pack on a page reads the directory `--allow` names, which need
+/// not be the page's.
+#[cfg(unix)]
+#[test]
+fn an_allowed_directory_is_read_on_a_click() {
+    let Some((dir, page)) = pack_page(
+        "fs-run",
+        "fs",
+        "<Button Content=\"open\" Click=\"{{p:Read `note.txt` | into .Note}}\"/><Text>it says {{.Note}}.</Text>",
+    ) else {
+        return;
+    };
+    let docs = dir.0.join("elsewhere");
+    std::fs::create_dir(&docs).unwrap();
+    std::fs::write(docs.join("note.txt"), "read by the pack").unwrap();
+    let out = gooey(&["--check", &page]);
+    let err = String::from_utf8_lossy(&out.stderr).into_owned();
+    assert_eq!(out.status.code(), Some(1), "{err}");
+    assert!(
+        err.contains("reads files, which this package is not allowed to do"),
+        "{err}"
+    );
+
+    let allow = format!("acme/p=fs:{}", docs.display());
+    let mut run = OnPty::spawn_with(&["--allow", &allow, &page], &[]);
+    let up = run.wait_for(0, b"it says nothing yet.");
+    std::io::Write::write_all(&mut run.keys, b" ").unwrap();
+    // The frame after redraws only what changed.
+    let shown = run.wait_for(0, b"read by the pack.");
+    let _ = run.child.kill();
+    let _ = run.child.wait();
+    assert!(up && shown, "{:?}", run.dump());
 }
 
 /// A scratch directory for one test, removed when it drops.

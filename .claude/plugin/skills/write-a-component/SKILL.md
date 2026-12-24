@@ -95,11 +95,14 @@ In `composer.go` (search `clearStyle`):
 2. **A chrome-only container pre-clears nothing.** Its bounds enclose children
    whose own clean nodes will not repaint. Getting this wrong is the bug that
    once wiped pane interiors.
-3. **A hidden container, and a container with a declared `HasBackground`
-   handle, *do* fill their bounds** and are marked `covered` — which makes the
-   z-ordered pass force their subtree to repaint above them in the same frame.
+3. **A container with a declared `HasBackground` handle *does* fill its
+   bounds** and is marked `covered` — which makes the z-ordered pass force its
+   subtree to repaint above it in the same frame.
+4. **A hidden component, leaf or container, writes no cells** and is not
+   `covered` (#508, #591). The visibility sweep erases its old rect on the
+   frame it turns `Hidden`. Its visible children still paint.
 
-If you are adding a container, decide which of the three you are and check it
+If you are adding a container, decide which of these you are and check it
 with a damage count, not by looking at the screen.
 
 ## Events are `gooey.Action`, not `func()`

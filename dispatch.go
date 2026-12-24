@@ -16,14 +16,20 @@ import "sync"
 // The loop selects on Wake and calls Drain:
 //
 //	for running {
-//	    if needsFrame { … }
+//	    if needsFrame { needsFrame = false; … }
+//	    var again <-chan struct{}
+//	    if needsFrame { again = ready } // a closed channel
 //	    select {
+//	    case <-again:
 //	    case <-disp.Wake():
 //	        disp.Drain()
 //	    case ev := <-events:
 //	        comp.Handle(ev)
 //	    }
 //	}
+//
+// Frame can ask for another frame. The again case draws it without waiting
+// for an event, and input still gets its turn.
 //
 // Drained funcs run on the loop goroutine, so they may Set freely; the
 // Sets mark dependents dirty, the scheduler hook asks for a frame, and

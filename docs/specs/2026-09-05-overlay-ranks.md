@@ -169,10 +169,9 @@ of it.
 The paragraph is rewritten rather than deleted because the
 divergence it described was real for the length of a stack, and the
 sentence it replaced is the reason the two paths share a rule instead of
-having two implementations of one. What remains different is
-**clipping**, not order: `Composer.Frame` brackets every `Render` with
-`Cells.Clip(bounds)` and `paintOne` does not
-([#493](https://github.com/WonderForgeLabs/gooey/issues/493)).
+having two implementations of one. Clipping was the last difference, and
+[#493](https://github.com/WonderForgeLabs/gooey/issues/493) closed it:
+`paintOne` brackets `Render` with `Cells.Clip(bounds)` too.
 
 Repaired the way the menu-item-icons spec's row was when its name started
 resolving here: a section titled "what is NOT changed" that outlives the
@@ -193,7 +192,7 @@ sat one file away from the spec saying the opposite. Raised in review of
 | Ranks order PAINT | `TestAnAdornmentIsAboveAToast` | M2, M4 |
 | These hosts claim these ranks | `TestTheOverlayHostsClaimTheRanksTheyDocument` | rank `AdornmentLayer` at the floor (M1) |
 | Every self-marked host has a rank row | `TestTheOverlayHostsClaimTheRanksTheyDocument` | delete a row from its table |
-| The freedom guard's excuse is SENTENCE-scoped | `TestNoDocSaysASelfMarkedHostStaysInDocumentOrder` | move the excuse back to the block (`distinctionRe.MatchString(b)`) |
+| The freedom guard's excuse is SENTENCE-scoped | *withdrawn* — [#514](https://github.com/WonderForgeLabs/gooey/issues/514) made the position of both hosts free, so there is no claim left to guard | — |
 | A negative rank lands on the floor | `TestANegativeRankLandsOnTheFloor` | drop the clamp in `overlayRank` (`component.go`) |
 | Ranks order paint and NOT hit-testing | *withdrawn* — the divergence this row pinned was closed by [#465](https://github.com/WonderForgeLabs/gooey/issues/465); the row is now `TestARankOrdersHitTestingAsWellAsPaint`, asserting the two agree |
 

@@ -1,0 +1,16 @@
+{
+  "diff": {
+    "fromRevision": "2",
+    "ops": [
+      {
+        "fields": {
+          "name": "04A1B2"
+        },
+        "id": "r/n:tag",
+        "op": "OP_KIND_UPDATE"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "3"
+  }
+}

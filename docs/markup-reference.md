@@ -16,7 +16,7 @@ ctx := &markup.Context{
 tree, err := markup.Load(fsys, "app.gooey", ctx)
 ```
 
-`Load` reads from any `fs.FS` — `os.DirFS` in development, `embed.FS` in release; the loader cannot tell the difference. `markup.Watch` (single file) and `markup.WatchAll` (a set of files) poll ModTimes ([#53](https://github.com/WonderForgeLabs/gooey/issues/53) replaces the polling with filesystem notifications) and rebuild on change, which is the hot-reload path: edit the file while the app runs and the tree rebuilds in place, with all state intact because the viewmodel properties are the durable thing and the tree is disposable (see `cmd/markuplog`, [media/demos/markuplog.gif](media/demos/markuplog.gif)) — focus is the one thing a reload still drops, which is [#52](https://github.com/WonderForgeLabs/gooey/issues/52). On an immutable FS this degrades to a natural no-op. Parse or build errors during a reload leave the current tree in place.
+`Load` reads from any `fs.FS` — `os.DirFS` in development, `embed.FS` in release; the loader cannot tell the difference. `markup.Watch` (single file) and `markup.WatchAll` (a set of files) poll ModTimes ([#53](https://github.com/WonderForgeLabs/gooey/issues/53) replaces the polling with filesystem notifications), which is the hot-reload path. `Watch` rebuilds the tree on change, through a `post` function that you give it, so that the build runs on the UI goroutine; `WatchAll` only signals, and the caller rebuilds. With either one, edit the file while the app runs and the tree rebuilds in place, with all state intact because the viewmodel properties are the durable thing and the tree is disposable (see `cmd/markuplog`, [media/demos/markuplog.gif](media/demos/markuplog.gif)) — focus is the one thing a reload still drops, which is [#52](https://github.com/WonderForgeLabs/gooey/issues/52). On an immutable FS this degrades to a natural no-op. Parse or build errors during a reload leave the current tree in place.
 
 Apps built on `gooey.App` do not call `Load` and `Watch` themselves — they hand the whole arrangement to `markup.Page`:
 
@@ -436,9 +436,9 @@ Both forms satisfy `gooey.Action`, which is what every event field is typed as, 
 
 | Attribute | Meaning |
 |---|---|
-| `Src` | Required. A literal is a **file path resolved in the same `fs.FS` the page was loaded from** (`markup.Load`'s FS; inside a UserControl or markup-only control, the control's own FS) and decoded at build time — a missing or undecodable file is a load error naming the path and format, wrapping `*imaging.Error`. A binding shares the viewmodel's `*prop.Property[image.Image]` handle. |
+| `Src` | The picture. Required unless `Ref` is set: an `Image` with `Ref` alone loads and paints nothing in the terminal, and one with neither is a load error. A literal is a **file path resolved in the same `fs.FS` the page was loaded from** (`markup.Load`'s FS; inside a UserControl or markup-only control, the control's own FS) and decoded at build time — a missing or undecodable file is a load error naming the path and format, wrapping `*imaging.Error`. A binding shares the viewmodel's `*prop.Property[image.Image]` handle. |
 | `Cols`, `Rows` | Required size in cells: a positive int literal, or a binding to an int property. The literal is the **house int rule** — a negative, a zero, a leading `+`, a leading zero or an empty value is a load error, not a silent 0; surrounding whitespace is trimmed, as it is everywhere else. Until [#470](https://github.com/WonderForgeLabs/gooey/pull/470) these two read their value with a bare `strconv.Atoi`, so `Cols="007"` loaded and meant 7 while `Gap="007"` was refused — the same second grammar the `Validate` rules had, in the one pair of attributes a sweep over `Kind` cannot see (they are declared `KindBinding`, and the int is in their `GoType`). |
-| `Ref` | Optional name for semantic clients, such as `photo.png`: a literal or a binding to a string property. It is never painted. The semantic tree reports it with a media type taken from its extension. |
+| `Ref` | A name for semantic clients, such as `photo.png`. Required unless `Src` is set: a literal or a binding to a string property. It is never painted. The semantic tree reports it with a media type taken from its extension. |
 
 Literal `Src` decodes through the `imaging` registry: **png, jpeg, gif, bmp, ico** in core (GIF shows its first frame — animation is a player's job, see the browser demo's gifplay, and an animated player is [#105](https://github.com/WonderForgeLabs/gooey/issues/105); ICO decodes its largest entry). **SVG** needs the nested module — blank-import `github.com/WonderForgeLabs/gooey/imagefmt/svg` and `.svg` paths rasterize at their intrinsic size (capped at 1024 px). Formats are sniffed by content, not extension.
 
@@ -480,7 +480,7 @@ Overlap is safe under damage tracking: the Composer's z-ordered repaint means th
 | `Value` | **Required binding** to a `*prop.Property[int]`, clamped to 0-100 on read. |
 | `Label` | Text before the bar. Bindable or literal. |
 | `BarWidth` | Preferred width in cells; absent = 34. Anything else — an empty value, a negative, `8px`, a binding — is a load error, not a silent 0. |
-| `Style` | Overrides the threshold ramp entirely when present. |
+| `Style` | Replaces the threshold ramp. No style, an empty bound name included, keeps the ramp. |
 
 ### Sparkline
 
@@ -491,7 +491,7 @@ Overlap is safe under damage tracking: the Composer's z-ordered repaint means th
 | `Values` | **Required binding** to a `*prop.Property[[]float64]`. |
 | `Height` | Rows tall; absent = 1. Anything else — an empty value, a negative, `8px`, a binding — is a load error, not a silent 0. |
 | `BarWidth` | Preferred width in cells; absent = 40. Anything else — an empty value, a negative, `8px`, a binding — is a load error, not a silent 0. |
-| `Style` | Overrides the threshold ramp. |
+| `Style` | Replaces the threshold ramp, as on `Gauge`. |
 
 The series is tail-cropped to the arranged width, so a narrower window shows recent history rather than compressing all of it.
 
@@ -507,7 +507,7 @@ The series is tail-cropped to the arranged width, so a narrower window shows rec
 | `BarWidth` | Preferred width in cells; absent = 34. Anything else — an empty value, a negative, `8px`, a binding — is a load error, not a silent 0. |
 | `Tick` | Animation step, any `time.ParseDuration` string; absent = 80ms. Empty, unparseable, or non-positive is a load error. |
 | `Thresholds` | `"true"` colors the bar with the shared good/warn/crit ramp. Only `"true"` or `"false"`, written literally; anything else, an empty value included, is a load error rather than a silent `"false"`. |
-| `Style` | Overrides the coloring entirely when present. |
+| `Style` | Replaces the coloring, as on `Gauge`. |
 
 ```xml
 <ProgressBar Value="{{.Pct}}" Indeterminate="{{.Busy}}" Label="build " BarWidth="34"/>
@@ -711,30 +711,73 @@ While open the bar holds the pointer capture: clicks on items activate, motion t
 
 ### ToastHost
 
-`components.ToastHost` — the notification layer: transient messages stacked in the top-right corner, auto-dismissed by a timer, painted above everything.
+`components.ToastHost` — the notification layer: transient messages stacked in a corner, auto-dismissed by a timer, painted above everything. A toast is a one-row bar by default; with a `<ToastHost.ToastTemplate>` each toast is a small piece of markup that can carry actions ([#624](https://github.com/WonderForgeLabs/gooey/issues/624), [spec](specs/2026-12-21-actionable-toasts.md)).
 
 ```xml
-<ToastHost Name="Toasts" Grid.Row="0" Grid.RowSpan="12" Duration="2500ms"/>
+<ToastHost Name="Toasts" Grid.Row="0" Grid.RowSpan="12" Duration="5s" Corner="BottomRight" Inset="1" MaxVisible="3">
+  <ToastHost.ToastTemplate>
+    <HStack Gap="1">
+      <Text>{{.Text}}</Text>
+      <Button Content="Undo" Click="{{.Undo}}"/>
+      <Button Content="x" Click="{{._dismiss}}"/>
+    </HStack>
+  </ToastHost.ToastTemplate>
+</ToastHost>
 ```
 
 | Attribute | Meaning |
 |---|---|
-| `Duration` | Default lifetime for `Show`. Any `time.ParseDuration` string; absent means 3s. Empty or unparseable is a load error, like every other duration. **The one duration attribute where a negative value is meaningful** — it means sticky — so it is exempt from the must-be-positive rule alone: it reads through the same shared helper (`readDuration`, which owns empty-is-a-typo and unparseable-is-an-error) by way of `signedDuration`, which simply does not add positivity. One question asked one way; one rule that does not apply here. |
-| `Style` | Named style applied to the toasts; absent paints reverse-video. |
+| `Corner` | The corner the toasts stack in: `TopRight`, `TopLeft`, `BottomRight` or `BottomLeft`. Absent means `TopRight`. |
+| `Duration` | Default lifetime for `Show` and `ShowWith`. Any `time.ParseDuration` string; absent means 3s. Empty or unparseable is a load error, like every other duration. **The one duration attribute where a negative value is meaningful** — it means sticky — so it is exempt from the must-be-positive rule alone: it reads through the same shared helper (`readDuration`, which owns empty-is-a-typo and unparseable-is-an-error) by way of `signedDuration`, which simply does not add positivity. One question asked one way; one rule that does not apply here. |
+| `Inset` | The gap between the stack and the host's edges, in `Margin`'s thickness syntax (`"1"`, `"2,1"`, `"l,t,r,b"`). Absent means 0. It is not `Margin`: `Margin` places the host, `Inset` places the toasts inside it. |
+| `MaxVisible` | How many toasts may be up at once. Showing one more dismisses the oldest. Absent or 0 means no cap; negative is a load error. Separately, when the stack is taller than the host, the oldest toasts that do not fit are hidden (no paint, no focus) until there is room. |
+| `Stack` | `Down` puts each new toast below the ones already up; `Up` puts it above them. Absent means `Down`. |
+| `Style` | Named style for the **plain** bars; absent paints reverse-video. A template styles its own content. |
 
-The host takes no children — toasts are shown from code, through the named element:
+The host takes no visual children. Toasts are shown from code, through the named element:
 
 ```go
 toasts, _ := markup.Find[*components.ToastHost](ctx, "Toasts")
 toasts.Show("job deployed")          // up for the host's Duration
 toasts.ShowFor("stuck?", -1)         // sticky until Dismiss
+toasts.ShowWith(map[string]any{      // a templated toast with an action
+    "Text": "3 rows deleted",
+    "Undo": gooey.Command(restore),
+})
+toasts.ShowWithFor(values, 10*time.Second)
+toasts.Show("copied", components.Near(copyButton)) // pinned to a component
 ```
 
-Place it **anywhere in the tree**, spanning the page (in a `Grid`, `Grid.RowSpan` across every row). Position no longer decides the stacking: the host is a ranked overlay at `gooey.OverlayRankToast`, which is above the page and above any open popup, so a toast raised while a menu is open is still readable. "Declare it last" is what this used to say, and it was both unnecessary and — once popups moved to their own layer — insufficient; see [#439](https://github.com/WonderForgeLabs/gooey/issues/439).
+**Pinned toasts.** Every show method takes `components.Near(target)`, which places that toast against `target` instead of in the corner stack: below it and left-aligned with it, or above it when there is no room below, following it as it moves. Toasts pinned to one target do not overlap. A pinned toast that would cover a toast already placed (in the corner stack, or pinned to another target) goes above its target when that side is free; the host only flips, so with both sides taken it stays below and overlaps, and the later toast paints over the earlier one. While `target` has left the tree, is hidden, or has no size, the toast is in the corner stack, and it pins again when `target` is back. `Near(nil)` is the corner. Everything else about the toast is unchanged: template, timer, pause, focus, pointer and `MaxVisible`. `Inset`, `Corner` and `Stack` place the corner stack only. The `ToastHost` can be declared before or after `target`.
 
-**The freedom covers the click too.** It did not until [#465](https://github.com/WonderForgeLabs/gooey/issues/465): hit-testing was a separate walk that preferred later siblings and knew nothing about ranks, so a host declared **first** painted its toasts above a button and left the press to the button. Both walks now derive their answer from one function, so a toast that paints over something interactive also takes the press, wherever the host is declared. **Read that the other way too:** `Toast` is an ordinary leaf and is not hit-test-transparent — only the host is — so a toast you never meant anyone to click still swallows presses on whatever it covers, for as long as it is up. **And hovers**, which is the quieter half: `DispatchMouse` walks the tree once and derives both the press target and the hover target from that one answer, so the covered button also loses its highlight and its tooltip for the toast's lifetime — and unlike a swallowed click there is no gesture the user repeats and notices. A three-second toast over a button is three seconds of that button being unclickable and unhoverable. That is consistent with paint (whoever owns the cells owns the clicks in them) and it was already true before #465 whenever the host happened to be declared last; making `Toast` itself transparent is the alternative, and it is a behaviour change with its own semantics for toasts that *are* meant to be clicked — tracked as [#481](https://github.com/WonderForgeLabs/gooey/issues/481), which carries the three options and what each costs. The host itself paints nothing and costs nothing while no toast is up; each toast is an ordinary leaf realized through the same structural re-sync a list uses, so showing one paints one component and dismissing one repaints exactly what it was covering.
+**The template.** `<ToastHost.ToastTemplate>` takes exactly one child; anything else is a load error. It is captured at load and built once per toast, by the same factory `<ItemsView.ItemTemplate>` uses for a row, so the same partition applies: dot is **that toast's values**, and the page's values are out of reach. A binding that names a value the toast does not carry fails that toast, not the load (the values arrive with `ShowWith`); the toast then shows the error as a plain bar and `Toast.Err` returns it. `Show(msg)` and `ShowFor` still work on a templated host: they show the template with `Text` set to `msg`. A host with no template paints today's one-row bar, unchanged.
 
-Auto-dismiss follows the Timer discipline: the goroutine posts the dismissal to the `Dispatcher` and the UI loop runs it, and `Composer.Close` stops-and-joins so no dismissal can arrive after teardown. A host composed without a dispatcher still shows toasts; they just do not expire on their own.
+**Every toast's values carry `_dismiss`**, a command that dismisses that toast, **and `_unfocus`**, a command that gives focus back and leaves the toast up (see the keyboard, below). A value the caller passes under either key is replaced.
+
+**Invoking an element inside a toast dismisses the toast after its command runs**: a Button's `Click`, a `KeyBinding`'s `Command`, a `MenuItem`'s `Command` and an ItemsView's `Activate`, whether the command is passed in the values, named as a code-behind handler or a handler-namespace call, and also inside a control or a nested list in the template. A change notification or a tick does not dismiss: a TextBox's or Toggle's `Changed`, a Timer's `Tick` and a list's `SelectionChanged` run and leave the toast up, so a toast can hold a reply box or a countdown. A command that refuses (`CanExecute` false) neither runs nor dismisses. `_unfocus` is the one built-in command that does not dismiss.
+
+**The pointer.** A toast is `gooey.PointerSparse`: a press or a hover on its empty area — its text, its padding, the whole of a plain bar — reaches whatever the toast covers. Only the components inside it that take the pointer (a `Button`, a focus stop) take it. This resolves [#481](https://github.com/WonderForgeLabs/gooey/issues/481): until 2026-12-21 a toast took every press and every hover on what it covered for its whole lifetime, and a three-second toast over a button made that button unclickable for three seconds.
+
+**The timer pauses** while the pointer is over a toast or focus is inside it, and resumes with the time that toast had left, not a fresh duration.
+
+**The keyboard, jump in first.** A toast never takes focus on its own: showing one leaves focus where it is, and focus the framework places (a new page's first stop, or the fallback when the focused component leaves the tree) skips the toasts. **The host claims no key.** It exposes commands, and the page binds them with `<KeyBinding>` like any other command:
+
+```go
+ctx.Values["FocusToasts"] = toasts.FocusCommand()     // enabled while a toast with a focus stop is up
+ctx.Values["ClearToasts"] = toasts.DismissAllCommand() // enabled while any toast is up
+```
+
+```xml
+<KeyBinding Gesture="alt+n" Command="{{.FocusToasts}}"/>
+```
+
+`FocusCommand` moves focus to the first focus stop of the newest toast that has one. While no such toast is up its condition is false, so the binding does not match and the key goes on to whatever else wants it. `esc` is the template's to bind, scoped to the toast: `<KeyBinding Gesture="esc" Command="{{._unfocus}}"/>` inside the template gives focus back to the component that had it, or to the first focus stop outside the toasts if that component is gone, and leaves the toast up; bound to `{{._dismiss}}` it closes the toast instead. Dismissing a toast that holds focus gives focus back the same way. `tab` still reaches a toast's buttons in tree order. A `Button` mnemonic inside a toast is page-wide, like every `Button` mnemonic.
+
+Place it **anywhere in the tree**, spanning the page (in a `Grid`, `Grid.RowSpan` across every row). Position no longer decides the stacking: the host is a ranked overlay at `gooey.OverlayRankToast`, which is above the page and above any open popup, so a toast raised while a menu is open is still readable. "Declare it last" is what this used to say, and it was both unnecessary and — once popups moved to their own layer — insufficient; see [#439](https://github.com/WonderForgeLabs/gooey/issues/439). Hit-testing asks the same overlay layer and ranks since [#465](https://github.com/WonderForgeLabs/gooey/issues/465), so a toast's buttons take the press wherever the host is declared.
+
+The host itself paints nothing and costs nothing while no toast is up; each toast is realized through the same structural re-sync a list uses, so showing one paints that toast and dismissing one repaints exactly what it was covering. A templated toast's frame fills its rectangle with the page background, so the page does not show through its gaps.
+
+Auto-dismiss follows the Timer discipline: the goroutine posts the dismissal to the `Dispatcher` and the UI loop runs it, and `Composer.Close` stops-and-joins so no dismissal can arrive after teardown. A pause does not stop that goroutine; the expiry it posts is stale when it arrives and does nothing. A host composed without a dispatcher still shows toasts; they just do not expire on their own.
 
 ### AdornmentLayer
 
@@ -744,15 +787,13 @@ Auto-dismiss follows the Timer discipline: the goroutine posts the dismissal to 
 <AdornmentLayer Grid.Row="0" Grid.RowSpan="12"/>
 ```
 
-Place it **anywhere in the tree**, spanning the page — with one ordering caveat, below, which is narrower than it first reads and which no adornment this repo ships can reach. Tooltips paint above toasts, and it takes no ordering discipline to get that: the layer is a ranked overlay at `gooey.OverlayRankAdornment`, the top of the stack, because an adornment describes something already on screen and is useless underneath it. It takes no children and no attributes beyond `Name`: adornments attach themselves at runtime (a `Tooltip` finds the layer on its own), and code adds custom adorners through `Add`/`Remove`. The layer paints nothing, is transparent to the pointer, and re-anchors every adornment each frame, so a moved or resized target drags its adornments along and a target that leaves the tree or turns non-visible takes them down.
+Place it **anywhere in the tree**, spanning the page. Tooltips paint above toasts, and it takes no ordering discipline to get that: the layer is a ranked overlay at `gooey.OverlayRankAdornment`, the top of the stack, because an adornment describes something already on screen and is useless underneath it. It takes no children and no attributes beyond `Name`: adornments attach themselves at runtime (a `Tooltip` finds the layer on its own), and code adds custom adorners through `Add`/`Remove`. The layer paints nothing, is transparent to the pointer, and re-anchors every adornment each frame, so a moved or resized target drags its adornments along and a target that leaves the tree or turns non-visible takes them down.
 
-> **The caveat: a custom adornment that is neither a `components.PersistentAdornment` nor a `gooey.PointerFollower`, added before its anchor's first arrange, is orphaned and dropped, permanently** — not merely misplaced for a frame. Declaring the layer after the content it adorns is the one-word fix, and the only one: nothing in the framework catches the case for you.
-
-This is where the hosting rule differs from `ToastHost`'s, and the difference is not about paint: layout walks children in document order (the overlay lift moves *paint* only), and the layer re-anchors during its own `Arrange` by reading each anchor's **current** bounds. An anchor that has not been arranged yet this frame has no bounds, which the layer cannot tell apart from an anchor that is gone. The two exemptions are exemptions because `Arrange` answers them before it asks about bounds at all — a persisting adornment whose anchor is in the tree is parked at its origin for that frame and placed on the next, and a pointer follower has no anchor to be early for. That is why the three shipped customers are all safe by construction rather than by discipline: a `Tooltip` adds its adornment on hover, long after the anchor has bounds; a `ValidationMarker`'s popup persists; a `DragGhost` follows the pointer. `components.TestAnAdornmentLayerDeclaredBeforeItsAnchorLosesTheAdornment` pins the drop and the ordering that causes it, and `components.TestAPersistentAdornmentSurvivesALayerDeclaredFirst` and `components.TestAPointerFollowerIsUnaffectedByDeclarationOrder` pin the two exemptions — without those two arms nothing goes red if the persist branch stops being taken, and the first would read as a rule about adornments in general. The conflation itself is [#514](https://github.com/WonderForgeLabs/gooey/issues/514).
+Its place among its siblings decides nothing. The overlay lift takes care of paint, and the layer places its adornments when the whole tree is arranged (`gooey.LateArranger`), so an anchor declared after it already has its bounds (`components.TestALayerPlacesAnAdornmentFromEitherSideOfItsAnchor`, [#514](https://github.com/WonderForgeLabs/gooey/issues/514)).
 
 **The layer's transparency stops at the layer.** It is the host that is `HitTestTransparent`, not what it holds — and since [#465](https://github.com/WonderForgeLabs/gooey/issues/465) an adornment that paints over something interactive also takes the press **and the hover** over it, because `DispatchMouse` derives both targets from one walk. Everything shipped declares `HitTestTransparent` and `TestEveryAdornmentIsHitTestTransparent` calls the method on each, so the exposure is the adorner somebody else writes: `Add` is exported and `Adornment` is an interface, so one that simply omits the method is opaque, at `OverlayRankAdornment` — the **top** rank — with no load error, no vet and no test to say so.
 
-The duration is the half that is worse here than for a toast. A toast's swallowing is three seconds of an unclickable button; a `PersistentAdornment` is up for exactly as long as its anchor is invalid, so an opaque validation marker sits on the very field the user is trying to fix, and there is no timer to wait out. `components/adorn.go` carries the full argument and the remedy.
+The duration is what made this worse than the toast case. A toast's swallowing lasted three seconds of an unclickable button, and toasts no longer swallow at all (they are `gooey.PointerSparse`, [#481](https://github.com/WonderForgeLabs/gooey/issues/481)); a `PersistentAdornment` is up for exactly as long as its anchor is invalid, so an opaque validation marker sits on the very field the user is trying to fix, and there is no timer to wait out. `components/adorn.go` carries the full argument and the remedy.
 
 **Free adornments are the exception to that last clause.** An adornment implementing `gooey.PointerFollower` is positioned against the **pointer** rather than a component: it has no anchor, so nothing can take it down but its owner, and its `Place` receives the pointer's 1x1 cell. That is what makes drag ghosts, drop indicators, marquee rectangles and crosshairs expressible ([#177](https://github.com/WonderForgeLabs/gooey/issues/177), [spec](specs/2026-08-23-free-adornments.md)). There is no markup element for one — a free adornment is raised and dismissed inside a gesture, from code — and `components.DragGhost` is the shipped example. Pointer motion costs nothing while nothing is following; see [concepts/overlays.md](learn/concepts/overlays.md).
 
@@ -839,7 +880,7 @@ Mouse: a click places the caret, dragging selects (the drag survives leaving the
 
 Cut and copy use a kill buffer shared by every TextBox in the process — `components.KillBuffer` / `components.SetKillBuffer`. It is deliberately not the system clipboard. Reaching that means OSC 52, which the framework does have — `Screen.SetClipboard`, used by the wysiwyg editor — but wiring a text field to it is a decision on purpose rather than a side effect of adding cut and paste, and OSC 52 is write-only for reasons `term.ClipboardCaveat` sets out.
 
-The field scrolls horizontally to keep the caret visible in either direction, and the caret and the selection anchor are source properties, so moving the caret repaints only this component.
+The field scrolls horizontally to keep the caret visible in either direction. One value defeats it: a run of thousands of conjoining Hangul consonants with no vowel, which is one glyph that the field does not look for the start of. The caret and the selection anchor are source properties, so moving the caret repaints only this component.
 
 ### Validate
 
@@ -1201,7 +1242,7 @@ What a host declaration **does** get is the ordinary unknown-attribute gate, und
 | `Width`, `Height` | integer cells | Explicit size; 0/absent = auto. |
 | `Margin` | 1, 2, or 4 comma-separated integers | `"1"` = all four sides; `"2,0"` = horizontal, vertical; `"2,0,0,0"` = left, top, right, bottom. Each value follows the integer grammar below, and a refusal names the element and which side is wrong (`left`, `top`, `right`, `bottom`, or `horizontal`/`vertical` for the two-value form). |
 | `HAlign`, `VAlign` | `Stretch` (default), `Start`, `Center`, `End` | Alignment inside the layout slot. Stretch fills the slot; the others use the measured desired size. |
-| `Visibility` | `Visible` (default), `Hidden`, `Collapsed`, or a `{{...}}` binding | Hidden occupies space and renders no content; Collapsed occupies nothing (and its subtree is skipped by focus traversal). **Neither is hit-tested** — a Hidden node is skipped by the hit walk since [#465](https://github.com/WonderForgeLabs/gooey/issues/465), so a press lands on whatever is beneath it. **The two skips are not the same size**, and this row said only Hidden's until review of [#458](https://github.com/WonderForgeLabs/gooey/pull/458): for Hidden only the NODE is skipped, so a Visible child of a Hidden parent is still on screen and still hittable, while Collapsed returns from `hitTest` ABOVE the bounds test, so a Visible child of a Collapsed parent is not hittable at all. That is the difference to weigh when choosing between the two values, which is what this page is for. One sharp edge worth knowing before you reach for Hidden over Collapsed: a hidden LEAF still pre-clears its own bounds, so it erases a visible sibling it overlaps ([#508](https://github.com/WonderForgeLabs/gooey/issues/508)). The bound form accepts a `*prop.Property[gooey.Visibility]` or a `*prop.Property[bool]` (true→Visible, false→Collapsed); a `Set` repaints exactly what the literal flip repaints. |
+| `Visibility` | `Visible` (default), `Hidden`, `Collapsed`, or a `{{...}}` binding | Hidden occupies space and renders no content; Collapsed occupies nothing (and its subtree is skipped by focus traversal). **Neither is hit-tested** — a Hidden node is skipped by the hit walk since [#465](https://github.com/WonderForgeLabs/gooey/issues/465), so a press lands on whatever is beneath it. **The two skips are not the same size**, and this row said only Hidden's until review of [#458](https://github.com/WonderForgeLabs/gooey/pull/458): for Hidden only the NODE is skipped, so a Visible child of a Hidden parent is still on screen and still hittable, while Collapsed returns from `hitTest` ABOVE the bounds test, so a Visible child of a Collapsed parent is not hittable at all. That is the difference to weigh when choosing between the two values, which is what this page is for. A hidden node writes no cells, leaf or container, so a visible sibling it overlaps stays on screen; until [#508](https://github.com/WonderForgeLabs/gooey/issues/508) a hidden leaf pre-cleared its bounds, and until [#591](https://github.com/WonderForgeLabs/gooey/issues/591) a hidden container filled them, and each erased that sibling. A hidden CONTAINER's visible children still paint — so before you reach for Hidden over Collapsed on a container, know that Hidden hides only the container's own chrome. The bound form accepts a `*prop.Property[gooey.Visibility]` or a `*prop.Property[bool]` (true→Visible, false→Collapsed); a `Set` repaints exactly what the literal flip repaints. |
 | `Grid.Row`, `Grid.Col` | integer | Cell address when the parent is a Grid — the attached-property syntax. |
 | `Grid.RowSpan`, `Grid.ColSpan` | integer | Cells spanned; 0/absent means 1. |
 | `Canvas.Left`, `Canvas.Top` | integer cells | Offset from the parent Canvas's top-left corner — the attached-property syntax again. |
@@ -1344,6 +1385,8 @@ markup.RegisterHandlers(temporalhandlers.URI, temporalhandlers.New(client, "gooe
 ```
 
 **Registration is the capability grant.** Markup can only invoke namespaces the host app registered; drop a registration and the same document stops loading, naming the URI it wanted. That is what makes markup loaded from an untrusted `fs.FS` safe to run *for handlers*: a handler URI reaches exactly the capabilities its host chose to hand it, and nothing else — no markup syntax registers a provider or widens a handler grant. A host that serves many documents in one process can grant a namespace to one context alone with `markup.Context.Providers`, which is consulted before the global registry and is inherited by the controls that context loads (`TestContextProviderDoesNotLeakToAnotherContext`).
+
+**A sealed context reaches no global grant.** A context with `Sealed` set never consults the global registries: its handler namespaces come from `Providers` alone and it resolves no value namespace, so markup the host did not write reaches none of the namespaces the host registered for its own pages (`TestASealedContextIgnoresTheGlobalRegistries`).
 
 > **`<Companion>` is the exception, and it is not covered by this grant.** It names a binary directly rather than a registered namespace, so a document that declares one expands what the process does without any Go-side registration. It is enabled by default; `GOOEY_MARKUP_COMPANIONS=0` is the only thing that takes it away, process-wide. "Untrusted `fs.FS` is safe to run" holds for handlers, not for a build that allows companions — see [Companion](#companion). The full doctrine (pack taxonomy, module boundaries, grant scopes) is [docs/specs/2026-08-10-pack-distribution.md](specs/2026-08-10-pack-distribution.md).
 
@@ -1532,6 +1575,8 @@ Styles: map[string]render.Style{
 
 Be honest about what `Context.Styles` is: a named lookup, not a styling system. A page can declare its own named styles, in lexically scoped blocks, with [resources](#resources-a-palette-a-page-can-declare) — but there is still no inheritance between styles, no per-property overrides on an element (except `Text Bold`), no state sections, and no selectors.
 
+Five names need no registration, because they mean the same on every page: `accent`, `muted`, `success`, `warn` and `fault`. A page or a host that names one gives it its own look. A page served to a browser sends the name too, so the browser can show a fault as a fault ([role set v2](specs/2026-12-24-role-set-v2.md)).
+
 An unknown style name is a **load error** — `no style named "typo" is registered` — not a silent zero style. If you are calling `styleValue`'s logic from your own `Builder`, use the exported `markup.ResolveStyle(e, ctx, "Style", name)` rather than indexing `ctx.Styles` directly; a bare map index yields the zero `Style` on a misspelled name, so the element loads, paints unstyled, and reports nothing. Going through `ResolveStyle` also gets your builder the markup-declared scopes below, which a document author already expects from every built-in.
 
 `Style` also accepts a **binding**, which is a different thing entirely:
@@ -1550,6 +1595,14 @@ accentStyle := prop.NewComputed(func() render.Style {
 ```
 
 Setting `accent` dirties `accentStyle`, which dirties exactly the components that read it while painting, and they repaint. No styling system is involved — it is the ordinary property graph. `cmd/colors` styles its border, title, and swatches this way from the color being edited. `Text Bold="true"` composes over either form.
+
+A binding to a **string** is a name that may change, looked up as a written one is:
+
+```xml
+<Text Style="{{.State}}">{{.Name}}</Text>
+```
+
+With `State` a `*prop.Property[string]` that holds `fault`, the row is drawn in that style, and a `Set` repaints it. Nobody can check data at load, so a string that names no style is no style.
 
 ## Resources: a palette a page can declare
 
@@ -1625,7 +1678,7 @@ A builder resolves its own attributes through the same four functions the built-
 | `markup.Bound[T](e, ctx, attr)` | `"{{.Path}}"` → the viewmodel's own `*prop.Property[T]`, shared two-way | load error |
 | `markup.BoundText(e, ctx, attr)` | a literal, an interpolation like `"Hi {{.Who}}!"`, or a `{{ns:Func …}}` call — always a handle, never nil | empty literal |
 | `markup.BoundColor(e, ctx, attr)` | `"#rgb"`/`"#rrggbb"`, or a bound `render.Color` | `nil` |
-| `markup.BoundStyle(e, ctx)` | `Style="name"` from `Context.Styles`, or a bound `render.Style` | the zero style |
+| `markup.BoundStyle(e, ctx)` | `Style="name"` from `Context.Styles`, a bound string that holds such a name, or a bound `render.Style` | the zero style |
 
 `markup.Bound[bool](e, ctx, "Checked")` is what makes `Checked="{{.Auto}}"` two-way: the builder gets the viewmodel's handle, so `Render` reading it is the repaint dependency and toggling `Set`s the same node.
 
@@ -1683,7 +1736,7 @@ Context isolation is the contract: `setup(e, parent)` returns the instance's own
 - `parent.Command(e.Attrs["Open"])` resolves an event attribute the same way `Click` does; the control can then hand the command to a component or expose it in its own context (storylist puts `Open` in its context so its markup can hand it to `<ItemsView Activate>`).
 - Literal attributes arrive as plain strings (`Title="stories"`).
 
-Everything a page registers inherits from the parent context when the child leaves it unset — `Styles`, `Components`, `Elements`, `Handlers`, `Rules`, `Providers`, `Declared`, `Includes`, `Dispatcher`, `Dir` and `Variant`. What does NOT cross is `Values`, `Named` and `LoadedPackages`: values arrive only through the declared surface, which is what makes a control a contract rather than a macro, `Named` is scoped per instance (like `x:Name` in templates), and `LoadedPackages` is read by the page's build alone (a control reaches a package through its own `xmlns:` and the process-wide registries). That partition is not maintained by hand — `markup.boundaryPartition` (in `markup/boundaryfields_test.go`, which is where both partitions and their guard live) carries a row per field with the reason, and a test fails if `Context` grows a field the partition does not account for ([#314](https://github.com/WonderForgeLabs/gooey/issues/314) is what happens when a list like the one this sentence used to be goes stale: it named four of the ten). Layout attributes on the instance element apply to the instance and are not passed through.
+Everything a page registers inherits from the parent context when the child leaves it unset — `Styles`, `Components`, `Elements`, `Handlers`, `Rules`, `Providers`, `Sealed`, `Declared`, `Includes`, `Dispatcher`, `Dir` and `Variant`. What does NOT cross is `Values`, `Named` and `LoadedPackages`: values arrive only through the declared surface, which is what makes a control a contract rather than a macro, `Named` is scoped per instance (like `x:Name` in templates), and `LoadedPackages` is read by the page's build alone (a control reaches a package through its own `xmlns:` and the process-wide registries). That partition is not maintained by hand — `markup.boundaryPartition` (in `markup/boundaryfields_test.go`, which is where both partitions and their guard live) carries a row per field with the reason, and a test fails if `Context` grows a field the partition does not account for ([#314](https://github.com/WonderForgeLabs/gooey/issues/314) is what happens when a list like the one this sentence used to be goes stale: it named four of the ten). Layout attributes on the instance element apply to the instance and are not passed through.
 
 `Elements` inheriting has a cost, and it is a document that used to load and now does not. A control whose setup registers `Components["Meter"]` privately, on a page that declares `Elements["Meter"]`, is a name present in both maps — one of the two is unreachable, and which one won would depend on the order of the arms that read them, so the loader refuses it rather than picking. The refusal names the control, because at this seam the two registrations have two authors and neither wrote a duplicate. Two ways out: stop registering the private builder and let the declared element through, or declare the control's own under a different name.
 

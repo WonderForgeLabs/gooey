@@ -55,16 +55,14 @@
 package fshandlers
 
 import (
-	"encoding/json"
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
-	"path"
 	"strings"
-	"time"
 
 	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/handlers/fs/fscore"
+	"github.com/WonderForgeLabs/gooey/handlers/pure"
 	"github.com/WonderForgeLabs/gooey/markup"
 )
 
@@ -75,16 +73,16 @@ const URI = "gooey.dev/handlers/fs"
 // constants, enumerated by AllNames, with error text derived from the
 // same lists so the inventory cannot drift from the messages.
 const (
-	NameRead   = "Read"
-	NameList   = "List"
-	NameStat   = "Stat"
-	NameGlob   = "Glob"
+	NameRead   = fscore.NameRead
+	NameList   = fscore.NameList
+	NameStat   = fscore.NameStat
+	NameGlob   = fscore.NameGlob
 	NameWrite  = "Write"  // writable grant only
 	NameAppend = "Append" // writable grant only
 )
 
 var (
-	readNames  = []string{NameRead, NameList, NameStat, NameGlob}
+	readNames  = fscore.Names()
 	writeNames = []string{NameWrite, NameAppend}
 )
 
@@ -98,7 +96,7 @@ func AllNames() []string {
 // DefaultMaxRead caps what fs:Read can put into a property. A terminal
 // shows a screenful; a markup pipeline pointed at a 2GB log should get
 // an error naming the cap, not become the application's memory profile.
-const DefaultMaxRead = 1 << 20
+const DefaultMaxRead = fscore.DefaultMaxRead
 
 // Provider implements markup.HandlerProvider for the fs namespace.
 type Provider struct {
@@ -164,14 +162,8 @@ func (p *Provider) functions() string {
 // NewCommand resolves one {{fs:…}} expression at load time.
 func (p *Provider) NewCommand(c *markup.Call) (gooey.Command, error) {
 	switch c.Fn {
-	case NameRead:
-		return p.query(c, "the path", p.readFile)
-	case NameList:
-		return p.query(c, "the directory", p.listDir)
-	case NameStat:
-		return p.query(c, "the path", p.statPath)
-	case NameGlob:
-		return p.globCmd(c)
+	case NameRead, NameList, NameStat, NameGlob:
+		return p.read(c)
 	case NameWrite, NameAppend:
 		if p.root == nil {
 			return nil, fmt.Errorf("%s needs a writable grant — this namespace was registered read-only (fshandlers.New); the host must register fshandlers.NewWritable(dir) to allow writes", c.Fn)
@@ -181,44 +173,31 @@ func (p *Provider) NewCommand(c *markup.Call) (gooey.Command, error) {
 	return nil, fmt.Errorf("unknown function %q; fs provides: %s", c.Fn, p.functions())
 }
 
-// query builds the shared shape of the four read functions: one path
-// argument, a required target, the work off the UI goroutine.
-func (p *Provider) query(c *markup.Call, what string, run func(string) string) (gooey.Command, error) {
-	if len(c.Args) != 1 {
-		return nil, fmt.Errorf("%s takes 1 argument (%s), got %d", c.Fn, what, len(c.Args))
+// read is one of the four read functions: fscore's checks, a required
+// target, and the work off the UI goroutine.
+func (p *Provider) read(c *markup.Call) (gooey.Command, error) {
+	args := make([]pure.Arg, len(c.Args))
+	for i, a := range c.Args {
+		if a.IsLiteral() {
+			args[i] = pure.Arg{Literal: true, Text: a.String()}
+		} else {
+			args[i] = pure.Arg{Path: a.Path}
+		}
+	}
+	if err := fscore.Check(c.Fn, args); err != nil {
+		return nil, err
 	}
 	if !c.Target.Valid() {
 		return nil, fmt.Errorf("%s needs a result target — add `| into .SomeProperty`", c.Fn)
 	}
-	if a := c.Args[0]; a.IsLiteral() && !fs.ValidPath(a.String()) {
-		return nil, fmt.Errorf("%s: %q is not a valid path — fs paths are relative, slash-separated, without \"..\" (fs.ValidPath)", c.Fn, a.String())
-	}
-	src, target := c.Args[0], c.Target
+	files := fscore.Files{FS: p.fsys, MaxRead: p.maxRead, Raise: " (fshandlers.WithMaxRead raises it)"}
+	fn, src, target := c.Fn, c.Args[0], c.Target
 	return func() {
 		// Read the argument handle HERE: the command runs on the UI
 		// goroutine, where touching properties is legal. The value, not
 		// the handle, crosses to the worker goroutine.
-		name := src.String()
-		go func() { target.Deliver(run(name)) }()
-	}, nil
-}
-
-func (p *Provider) globCmd(c *markup.Call) (gooey.Command, error) {
-	if len(c.Args) != 1 {
-		return nil, fmt.Errorf("Glob takes 1 argument (the pattern), got %d", len(c.Args))
-	}
-	if !c.Target.Valid() {
-		return nil, fmt.Errorf("Glob needs a result target — add `| into .SomeProperty`")
-	}
-	if a := c.Args[0]; a.IsLiteral() {
-		if _, err := path.Match(a.String(), ""); err != nil {
-			return nil, fmt.Errorf("Glob: %q is not a valid pattern: %v", a.String(), err)
-		}
-	}
-	src, target := c.Args[0], c.Target
-	return func() {
-		pattern := src.String()
-		go func() { target.Deliver(p.globPaths(pattern)) }()
+		arg := src.String()
+		go func() { target.Deliver(files.Run(fn, arg)) }()
 	}, nil
 }
 
@@ -241,93 +220,9 @@ func (p *Provider) writeCmd(c *markup.Call) (gooey.Command, error) {
 	}, nil
 }
 
-func badPath(name string) string {
-	return fmt.Sprintf("ERROR: %q: not a valid path — fs paths are relative, slash-separated, without \"..\"", name)
-}
-
-// readFile delivers the file's contents, or an ERROR string. The cap is
-// enforced by reading one byte past it: no Stat round-trip, no
-// time-of-check gap, works on FSes that report no size.
-func (p *Provider) readFile(name string) string {
-	if !fs.ValidPath(name) {
-		return badPath(name)
-	}
-	f, err := p.fsys.Open(name)
-	if err != nil {
-		return "ERROR: " + err.Error()
-	}
-	defer f.Close()
-	data, err := io.ReadAll(io.LimitReader(f, p.maxRead+1))
-	if err != nil {
-		return fmt.Sprintf("ERROR: fs:Read %s: %s", name, err)
-	}
-	if int64(len(data)) > p.maxRead {
-		return fmt.Sprintf("ERROR: fs:Read %s: file exceeds the %d-byte cap (fshandlers.WithMaxRead raises it)", name, p.maxRead)
-	}
-	return string(data)
-}
-
-// entry is the JSON shape List and Stat deliver — documented in the
-// package comment; change it there too or not at all.
-type entry struct {
-	Name    string `json:"name"`
-	Size    int64  `json:"size"`
-	Dir     bool   `json:"dir"`
-	ModTime string `json:"modTime"`
-}
-
-func entryOf(info fs.FileInfo) entry {
-	e := entry{Name: info.Name(), Size: info.Size(), Dir: info.IsDir()}
-	if t := info.ModTime(); !t.IsZero() {
-		e.ModTime = t.UTC().Format(time.RFC3339Nano)
-	}
-	return e
-}
-
-func (p *Provider) listDir(name string) string {
-	if !fs.ValidPath(name) {
-		return badPath(name)
-	}
-	des, err := fs.ReadDir(p.fsys, name)
-	if err != nil {
-		return "ERROR: " + err.Error()
-	}
-	entries := make([]entry, 0, len(des))
-	for _, de := range des {
-		info, err := de.Info()
-		if err != nil {
-			return fmt.Sprintf("ERROR: fs:List %s: %s", name, err)
-		}
-		entries = append(entries, entryOf(info))
-	}
-	return mustJSON(entries)
-}
-
-func (p *Provider) statPath(name string) string {
-	if !fs.ValidPath(name) {
-		return badPath(name)
-	}
-	info, err := fs.Stat(p.fsys, name)
-	if err != nil {
-		return "ERROR: " + err.Error()
-	}
-	return mustJSON(entryOf(info))
-}
-
-func (p *Provider) globPaths(pattern string) string {
-	matches, err := fs.Glob(p.fsys, pattern)
-	if err != nil {
-		return fmt.Sprintf("ERROR: fs:Glob %s: %s", pattern, err)
-	}
-	if matches == nil {
-		matches = []string{}
-	}
-	return mustJSON(matches)
-}
-
 func (p *Provider) writeFile(fn, name, data string, appendMode bool) string {
 	if !fs.ValidPath(name) {
-		return badPath(name)
+		return fscore.BadPath(name)
 	}
 	if appendMode {
 		f, err := p.root.OpenFile(name, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644)
@@ -348,13 +243,4 @@ func (p *Provider) writeFile(fn, name, data string, appendMode bool) string {
 		return fmt.Sprintf("ERROR: fs:%s %s: %s", fn, name, err)
 	}
 	return ""
-}
-
-// mustJSON marshals values whose types cannot fail to marshal.
-func mustJSON(v any) string {
-	b, err := json.Marshal(v)
-	if err != nil {
-		return "ERROR: " + err.Error() // unreachable for entry/[]string
-	}
-	return string(b)
 }

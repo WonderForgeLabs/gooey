@@ -2,8 +2,8 @@
 # gooey-linux-gui.sh IMAGE: inside the image gooey-linux-image.sh builds, checks
 # the whole hosts/rust workspace with the Web engine (fmt, clippy, tests) and
 # builds the Linux desktop gooey. Run from the repository root. GOOEY_PLAYER_WASM
-# and GOOEY_WEB_PAGE name the files gooey embeds (absolute paths, as for a
-# cargo build); the build lands in hosts/rust/target/, which the mounted
+# and GOOEY_WEB_PAGE name the files gooey embeds, and GOOEY_PACKS_DIR the built
+# packs the tests run (absolute paths, as for a cargo build); the build lands in hosts/rust/target/, which the mounted
 # checkout keeps. The container runs as the caller, so the checkout stays
 # deletable by the runner. --shm-size=1g: WebKitGTK needs more than Docker's
 # 64 MB default (the window tests). dbus-run-session refuses a uid the
@@ -15,7 +15,7 @@
 set -euo pipefail
 
 image="${1:?usage: gooey-linux-gui.sh IMAGE}"
-: "${GOOEY_PLAYER_WASM:?}" "${GOOEY_WEB_PAGE:?}"
+: "${GOOEY_PLAYER_WASM:?}" "${GOOEY_WEB_PAGE:?}" "${GOOEY_PACKS_DIR:?}"
 
 work="$(pwd)"
 player_dir="$(dirname "$GOOEY_PLAYER_WASM")"
@@ -50,6 +50,7 @@ docker run --rm \
   --volume "$work:/work" \
   --volume "$player_dir:/inputs/player:ro" \
   --volume "$page_dir:/inputs/page:ro" \
+  --volume "$GOOEY_PACKS_DIR:/inputs/packs:ro" \
   --volume "$cargo_home:/ci-cargo" \
   --workdir /work/hosts/rust \
   --env HOME=/tmp \
@@ -57,6 +58,7 @@ docker run --rm \
   --env CI=true \
   --env "GOOEY_PLAYER_WASM=/inputs/player/$(basename "$GOOEY_PLAYER_WASM")" \
   --env "GOOEY_WEB_PAGE=/inputs/page/$(basename "$GOOEY_WEB_PAGE")" \
+  --env GOOEY_PACKS_DIR=/inputs/packs \
   "$image" bash -euxo pipefail -c '
     pkg-config --modversion webkit2gtk-4.1
     cargo fmt --all --check
@@ -64,6 +66,7 @@ docker run --rm \
     cargo test --workspace --locked
     /work/.github/scripts/gooey-desktop-tests.sh
     cargo build --release --locked -p gooey
+    time target/release/gooey --check ../player/samples/hello.gooey
     # Dynamic by design: the Web engine links WebKitGTK and GTK, so every
     # library the binary names must be in the image, and WebKitGTK must be
     # one of them (a gooey built without the window would not name it).

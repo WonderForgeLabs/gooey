@@ -33,11 +33,20 @@ import (
 // mirror of sixel_test.go's
 // TestAKeptPixelIsDeclaredAtItsOwnColourNotItsPremultipliedOne.
 func DrawHalfblock(b *render.Buffer, img image.Image, col, row, cols, rows int) {
-	px := Scale(img, cols, rows*2)
+	// A picture already at the target size is read as it is, the same
+	// rule as Sixel.Encode's: Scale would resample it onto itself, a
+	// bilinear pass and a full copy that change nothing
+	// (TestScaleIsExactAtOneToOne). It is read relative to its own
+	// bounds, which need not start at the origin.
+	px, ok := img.(*image.RGBA)
+	if !ok || px.Rect.Dx() != cols || px.Rect.Dy() != rows*2 {
+		px = Scale(img, cols, rows*2)
+	}
+	x0, y0 := px.Rect.Min.X, px.Rect.Min.Y
 	for y := 0; y < rows; y++ {
 		for x := 0; x < cols; x++ {
-			tr, tg, tb, _ := px.At(x, y*2).RGBA()
-			br, bg, bb, _ := px.At(x, y*2+1).RGBA()
+			tr, tg, tb, _ := px.At(x0+x, y0+y*2).RGBA()
+			br, bg, bb, _ := px.At(x0+x, y0+y*2+1).RGBA()
 			b.Set(col+x, row+y, '▀', render.Style{
 				Fg: render.RGB(uint8(tr>>8), uint8(tg>>8), uint8(tb>>8)),
 				Bg: render.RGB(uint8(br>>8), uint8(bg>>8), uint8(bb>>8)),

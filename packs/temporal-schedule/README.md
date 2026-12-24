@@ -165,8 +165,8 @@ a decision to make with the demo in hand.
 
 Standalone-activity *invocation* (a client executing these directly, no
 workflow) needs SDK ≥ 1.41 and server ≥ 1.31. The pack pins
-`go.temporal.io/sdk v1.47.0` and takes its proto types from
-`go.temporal.io/api v1.63.5`. Schedules themselves need server ≥ 1.17
+`go.temporal.io/sdk v1.51.0` and takes its proto types from
+`go.temporal.io/api v1.64.3`. Schedules themselves need server ≥ 1.17
 (where the Schedule API shipped); serving these activities to workflow
 callers adds no floor beyond that.
 

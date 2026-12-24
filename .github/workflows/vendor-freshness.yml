@@ -46,6 +46,9 @@ on:
       # does not, because it only ever acts on Dependabot PRs and those
       # always move a go.mod.
       - 'vendor/**'
+      # For the tidy step: an import with no matching require is a change to
+      # a .go file only, and the workspace builds it (#526).
+      - '**.go'
   # ALSO ON main, and the justification is a SCHEDULING gap rather than a
   # blindness. An earlier version of this comment said a pull_request-only
   # check "cannot see" a two-PR semantic conflict "by construction", and that
@@ -62,9 +65,8 @@ on:
   #
   # THE COST, since an unargued trade gets re-litigated in this repo: no
   # paths filter here — deliberately, since the case is the one where no
-  # single commit looks responsible — so this spends one default-tier pod
-  # running the Go toolchain over the whole tree on EVERY merge to main, on
-  # pools CLAUDE.md describes as shared with production and non-autoscaling.
+  # single commit looks responsible — so this spends one hosted runner
+  # running the Go toolchain over the whole tree on EVERY merge to main.
   # A nightly `schedule:` is the cheaper alternative and is deliberately not
   # taken: it would leave main knowingly broken for up to a day, and the
   # thing being guarded is the state every other branch forks from.
@@ -98,11 +100,8 @@ concurrency:
 
 jobs:
   vendor:
-    # default, not small: small is documented in ci.yml as the 2Gi tier for
-    # "find + git ls-files + jq, no build toolchain". `go work vendor` runs
-    # the Go toolchain over 26 modules and writes thousands of files, which
-    # is what `contract` uses default for.
-    runs-on: forge-runners-default-vsphere
+    # GitHub-hosted for the reason ci.yml gives at its first job.
+    runs-on: ubuntu-latest
     steps:
       # lfs: true is not optional — TestEveryCheckoutFetchesLFS fails the root
       # module for ANY workflow checkout without it. The repo keeps
@@ -111,6 +110,13 @@ jobs:
       - uses: actions/checkout@v4
         with:
           lfs: true
+
+      # The same Go as ci.yml, from the same file.
+      - uses: actions/setup-go@v6
+        id: setup-go
+        with:
+          go-version-file: go.work
+          cache: false
 
       # `go work vendor` is idempotent: on a correct tree it rewrites the same
       # bytes and git sees nothing. So the check is "did running it change
@@ -124,33 +130,43 @@ jobs:
       - name: Regenerate the vendor directory
         env:
           GOTOOLCHAIN: local
+        # bash -eo pipefail (GitHub's `shell: bash`), not the default
+        # `bash -e`: a failing command anywhere in a pipe stops the step.
+        shell: bash
         run: |
-          # WHICH Go produced these bytes is part of the answer, not trivia.
-          # ci.yml spends ~70 lines (its "Check the image's Go satisfies both
-          # modules" step) on the fact that these pools ship their own Go and
-          # export GOROOT, so actions/setup-go breaks rather than helps and
-          # the version is CHECKED instead of pinned. These jobs inherit the
-          # unpinned half of that trade, and GOTOOLCHAIN=local removes the
-          # download that would otherwise paper over a drifted image.
-          #
-          # Two things then need this line. A toolchain-drift failure dies
-          # inside `go work vendor` with a message that never says what the
-          # image shipped; and vendor/modules.txt's format has changed across
-          # Go releases, so an image upgrade is a plausible cause of a red
-          # guard on a tree nobody touched. Without this the reader has
-          # nothing to suspect it with. Raised in review of #452.
+          # WHICH Go produced these bytes is part of the answer, not trivia:
+          # vendor/modules.txt's format has changed across Go releases, so a
+          # Go upgrade is a plausible cause of a red guard on a tree nobody
+          # touched. vendor-autofix.yml uses the Go main's go.work names. This
+          # job reads the merge of the PR into main, so the two agree unless
+          # the PR changes go.work or main moved since autofix ran.
+          # Raised in review of #452.
           go env GOVERSION
           go work vendor
+          # `go work vendor` does not check go.work's own `go` line against
+          # the modules' go directives: with go.work at go 1.25.10 and
+          # modules at go 1.26.0 it exits 0 and writes a correct vendor/,
+          # while every other go command stops with "module ... requires
+          # go >= 1.26.0, but go.work lists go 1.25.10" (measured with
+          # go1.26.0 on the tree of #694). `go list -m` loads the workspace,
+          # so this guard fails on that too. Not `-m all`: in vendor mode it
+          # stops with "can't compute 'all' using the vendor directory".
+          go list -m > /dev/null
 
       - name: Fail if it changed anything
+        shell: bash
         run: |
+          # The assignment, not `[ -z "$(git status …)" ]`: a git that fails
+          # inside a test's substitution yields an empty string, which reads
+          # as "clean". In an assignment, bash -e stops the step instead.
+          changes=$(git status --porcelain)
           # `git status --porcelain`, NOT `git diff --quiet`, and the
           # difference is the whole check. git diff sees TRACKED files only,
           # and the most important case here adds UNTRACKED ones: a bump that
           # introduces a NEW dependency creates whole new directories under
           # vendor/, which git diff reports as clean. The guard would have
           # gone green on precisely the change it exists to catch.
-          if [ -z "$(git status --porcelain)" ]; then
+          if [ -z "$changes" ]; then
             echo "vendor/ matches the modules."
             exit 0
           fi
@@ -163,3 +179,39 @@ jobs:
           echo '--- vendor/modules.txt ---'
           git diff -- vendor/modules.txt
           exit 1
+
+      # Every build in the tree resolves through go.work and vendor/, so
+      # nothing here reads a nested module's own go.mod and go.sum as
+      # somebody outside does. A missing require, a missing hash or a `go`
+      # line below a required module's stays green in here and fails there
+      # (#526: hosts/player and hosts/packs did not load at all).
+      #
+      # GOWORK=off is what makes tidy read the module alone, and -diff
+      # changes no file. Last, and also after a vendor failure, so that
+      # neither check hides the other. Not after a setup-go failure: the
+      # runner's own Go would then call every module untidy.
+      - name: Check that every module is tidy
+        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        shell: bash
+        run: |
+          # The same discovery as ci.yml, for the reasons given there.
+          find . -mindepth 1 -name '.?*' -prune -o -name go.mod -print | sort > "$RUNNER_TEMP/mods"
+          # An empty walk would check nothing and pass.
+          tracked=$(git ls-files 'go.mod' '**/go.mod' | wc -l)
+          found=$(wc -l < "$RUNNER_TEMP/mods")
+          if [ "$found" -ne "$tracked" ] || [ "$found" -eq 0 ]; then
+            echo "::error::the walk found $found go.mod files and git tracks $tracked"
+            exit 1
+          fi
+          failed=0
+          while IFS= read -r mod; do
+            m=$(dirname "$mod"); m=${m#./}
+            if ! (cd "$m" && go mod tidy -diff); then
+              echo "::error file=$m/go.mod::go mod tidy fails or would change this module. Run: (cd $m && GOWORK=off go mod tidy) && go work vendor"
+              failed=1
+            fi
+          done < "$RUNNER_TEMP/mods"
+          exit "$failed"

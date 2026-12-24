@@ -11,11 +11,7 @@ import (
 )
 
 func cellRow(b *render.Buffer, y int) string {
-	var sb strings.Builder
-	for x := 0; x < b.W; x++ {
-		sb.WriteRune(b.At(x, y).Rune)
-	}
-	return strings.TrimRight(sb.String(), " ")
+	return strings.TrimRight(render.RowText(b, y), " ")
 }
 
 // Visibility="{{...}}" binds a *prop.Property[gooey.Visibility]: the

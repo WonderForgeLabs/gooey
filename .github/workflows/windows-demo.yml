@@ -11,13 +11,13 @@ name: Windows demo
 
 on:
   push:
-    branches: [demo/render-mode]
+    branches: [demo/windows-build]
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-demo-render
+  group: windows-demo
   cancel-in-progress: true
 
 jobs:
@@ -407,22 +407,16 @@ jobs:
           pattern: evidence*
           merge-multiple: true
           path: evidence
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-        with:
-          lfs: true
-          path: repo
-      - name: Save it on this temporary branch
+      - name: Push to demo/windows-evidence
+        env:
+          TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          cd repo
-          rm -rf evidence/windows
-          mkdir -p evidence
-          mv ../evidence evidence/windows
-          echo "commit $GITHUB_SHA, run $GITHUB_RUN_ID" > evidence/windows/run.txt
-          echo '* -filter -diff -merge -text' > evidence/.gitattributes # plain files, not LFS
+          cd evidence
+          echo "commit $GITHUB_SHA, run $GITHUB_RUN_ID" > run.txt
+          git init -q -b demo/windows-evidence
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -Af evidence
-          git commit -q -m "Evidence of the Windows run $GITHUB_RUN_ID"
-          git pull -q --rebase origin "$GITHUB_REF_NAME"
-          git push -q origin "HEAD:$GITHUB_REF_NAME"
+          git add .
+          git commit -q -m "Evidence of the Windows demo, run $GITHUB_RUN_ID"
+          git push -q --force "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:demo/windows-evidence

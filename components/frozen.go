@@ -67,9 +67,14 @@ type Frozen struct {
 	cachedAllow gooey.Allow
 	cachedErr   error
 	cacheValid  bool
+
+	kids []gooey.Component // what ChildComponents last returned
 }
 
-func (f *Frozen) ChildComponents() []gooey.Component { return []gooey.Component{f.Child} }
+func (f *Frozen) ChildComponents() []gooey.Component {
+	f.kids = oneChild(f.kids, f.Child)
+	return f.kids
+}
 
 func (f *Frozen) SetChild(i int, w gooey.Component) bool {
 	if i != 0 {

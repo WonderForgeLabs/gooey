@@ -1,0 +1,3 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack Visibility="{{.Show}}"><Text>hidden</Text></VStack>
+</Gooey>

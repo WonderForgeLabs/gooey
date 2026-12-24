@@ -277,7 +277,7 @@ func TestToggleClickPicksTheSideItLandedOn(t *testing.T) {
 // a switch with two ends. This test kept its assertions and gained the one
 // line that asks for the old behaviour explicitly — the rule it describes
 // is still real, still reachable, and still worth a pin. The cycling half
-// is pinned next door in TestSegmentedArrowsWrapByDefault.
+// is pinned in TestTheRailWrapsAtBothEndsByDefault.
 func TestSegmentedArrowsStopAtTheEnds(t *testing.T) {
 	sel := prop.NewSource(0)
 	sg := &Segmented{

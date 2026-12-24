@@ -291,7 +291,7 @@ func TestTheEnvelopesOwnAttributesSurviveASave(t *testing.T) {
 }
 
 // TestARebuildCarriesAHandlerNamespaceAndPinsTheDispatcher replaces
-// TestARebuildCannotCarryAHandlerNamespaceYet, which was written as a
+// "TestARebuildCannotCarryAHandlerNamespaceYet", which was written as a
 // latch precisely so that closing #472 would turn it red and hand its
 // author this instruction: with the namespace surviving a rebuild, a
 // dispatcher assertion through the path the running editor takes has

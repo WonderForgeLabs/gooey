@@ -20,8 +20,10 @@ import (
 	"github.com/WonderForgeLabs/gooey/hosts/player/web"
 	nethost "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_net"
 	process "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_process"
+	terminalhost "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_terminal"
 	viewhost "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_view"
 	"github.com/WonderForgeLabs/gooey/markup"
+	"github.com/WonderForgeLabs/gooey/term"
 	witTypes "go.bytecodealliance.org/pkg/wit/types"
 )
 
@@ -98,12 +100,27 @@ func run(args []string) error {
 	if mode == "--view" && viewhost.Attached() {
 		link = &view.Link{Publish: viewhost.Publish, Take: viewhost.TakeInput, Render: render}
 	}
+	if link == nil {
+		// In a window the size comes with the view's resize events.
+		term.SetSizeSource(terminalSize)
+	}
 	// nil after a close or the App's quit (exit 0); a *gooey.SignalError
 	// after a signal (exitCode); a document that fails to load is an
 	// error (exit 1).
 	// The probe reads what the host found out about its terminal
 	// (term/term_wasip1.go).
 	return view.Run(fsys, name, witHost{}, link, gooey.WithCapabilityProbe())
+}
+
+// terminalSize is the term.SetSizeSource source over the host's
+// gooey:host/terminal import.
+func terminalSize() (cols, rows int, ok bool) {
+	size := terminalhost.Size()
+	if size.IsNone() {
+		return 0, 0, false
+	}
+	d := size.Some()
+	return int(d.Cols), int(d.Rows), true
 }
 
 // runProcess is the host.Runner over the host's gooey:host/process

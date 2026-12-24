@@ -14,18 +14,28 @@ use std::path::Path;
 use std::process::ExitCode;
 
 use args::{Cmd, Engine, Render, USAGE, Usage};
+use gooey_host::escape;
+use gooey_host::packs::PackTrace;
 use gooey_host::remote;
 use gooey_host::terminal::{self, RawTerminal};
-use gooey_host::{MemoryOutputPipe, NetPolicy, PackPolicy, PlayerOptions, run_player};
+use gooey_host::{
+    Grant, MemoryOutputPipe, NetPolicy, PackPolicy, PlayerOptions, run_precompiled_player,
+};
 
-/// The player component, built by `hosts/player/build.sh`.
-static PLAYER: &[u8] = include_bytes!(env!("GOOEY_PLAYER_WASM"));
+/// The player component, built by `hosts/player/build.sh` and compiled for
+/// this system by build.rs.
+static PLAYER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/player.cwasm"));
 
 /// The Web engine's page, built by `hosts/web/build.sh`.
 #[cfg(feature = "gui")]
 static PAGE: &str = include_str!(env!("GOOEY_WEB_PAGE"));
 
 const USAGE_EXIT: u8 = 2;
+
+/// Names a file that gets one line per call the document makes into a
+/// WASM pack ([`gooey_host::packs::PackEvent`]). The lines hold what is
+/// typed into the page, so it is off unless set.
+const TRACE_PACKS: &str = "GOOEY_TRACE_PACKS";
 
 fn main() -> ExitCode {
     // An unknown executable path reads as outside an app bundle; the path
@@ -43,14 +53,15 @@ fn main() -> ExitCode {
 }
 
 /// The arguments as text. One that is not valid UTF-8 is a usage error
-/// rather than a panic: the player names documents by UTF-8 paths.
+/// rather than a panic: the player names documents by UTF-8 paths. The
+/// error shows it escaped, its invalid bytes as `\xNN`.
 fn utf8_args(argv: impl IntoIterator<Item = std::ffi::OsString>) -> Result<Vec<String>, Usage> {
     argv.into_iter()
         .map(|a| {
             a.into_string().map_err(|a| {
                 Usage(format!(
                     "{} is not valid UTF-8; gooey takes only UTF-8 paths and arguments",
-                    a.to_string_lossy()
+                    escape::controls(a.as_encoded_bytes())
                 ))
             })
         })
@@ -76,18 +87,26 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
             Ok(0)
         }
         Cmd::Pull { reference } => Ok(pull(&reference)),
-        Cmd::Check { file, offline } => {
+        Cmd::Check {
+            file,
+            offline,
+            grants,
+        } => {
             let (dir, guest) = args::document(&file)?;
-            let packs = pack_policy(offline, |k| std::env::var(k).ok());
-            Ok(play(check_options(dir, guest, packs)))
+            Ok(play(check_options(
+                dir,
+                guest,
+                page_policy(offline, grants)?,
+            )))
         }
         Cmd::Run {
             file,
             engine: Engine::Web,
             render,
             offline,
+            grants,
             ..
-        } => web(&file, render, offline),
+        } => web(&file, render, offline, grants),
         Cmd::Picker { file } => picker(file.as_deref()),
         Cmd::Register => registration(true),
         Cmd::Unregister => registration(false),
@@ -97,24 +116,31 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
             allow_process,
             engine: Engine::Console,
             offline,
+            grants,
             ..
-        } => console(&file, allow_process, offline),
+        } => console(&file, allow_process, offline, grants),
     }
 }
 
 /// The document in this terminal.
-fn console(file: &Path, allow_process: bool, offline: bool) -> Result<u8, Usage> {
+fn console(
+    file: &Path,
+    allow_process: bool,
+    offline: bool,
+    grants: Vec<Grant>,
+) -> Result<u8, Usage> {
     let (dir, guest) = args::document(file)?;
     if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
         return Err(Usage(format!(
             "{0} needs a terminal on stdin and stdout; use `gooey --check {0}` to load it without one\n{USAGE}",
-            file.display(),
+            escape::path(file),
         )));
     }
     // Everything that can refuse comes before the terminal changes.
     if allow_process {
         terminal::can_grant_processes().map_err(|e| Usage(e.to_string()))?;
     }
+    let packs = page_policy(offline, grants)?;
     let (cols, rows) = terminal::size().map_err(|e| Usage(format!("{e:#}")))?;
     let err = MemoryOutputPipe::new(1 << 20);
     let mut env = vec![
@@ -131,8 +157,9 @@ fn console(file: &Path, allow_process: bool, offline: bool) -> Result<u8, Usage>
         env,
         dir,
         processes: None,
-        packs: pack_policy(offline, |k| std::env::var(k).ok()),
-        net: net_policy(offline, |k| std::env::var(k).ok()),
+        console_size: Some(Box::new(|| terminal::size().ok())),
+        net: net_policy(packs.offline, |k| std::env::var(k).ok()),
+        packs,
         view: None,
         stdin: None,
         stdout: None,
@@ -157,12 +184,13 @@ fn console(file: &Path, allow_process: bool, offline: bool) -> Result<u8, Usage>
         opts.processes = Some(grant.processes);
         opts.stdin = Some(grant.stdin);
     }
-    let result = run_player(PLAYER, opts);
+    let result = run_player(opts);
     // The player's errors go out only now: raw mode includes the
     // alternate screen, which would hide them, and a newline does not
-    // return the cursor there.
+    // return the cursor there. They are line-oriented text that is not
+    // gooey's, so the line feed stays and every other control is escaped.
     drop(raw);
-    let _ = std::io::stderr().write_all(&err.contents());
+    let _ = std::io::stderr().write_all(escape::lines(err.contents()).as_bytes());
     Ok(report(result))
 }
 
@@ -175,16 +203,24 @@ fn forget() -> Result<u8, Usage> {
     match engine::forget(&config) {
         Ok(()) => Ok(0),
         Err(e) => {
-            eprintln!("gooey: removing {}: {e}", engine::file(&config).display());
+            // The directory comes from the environment (HOME, XDG_CONFIG_HOME).
+            eprintln!(
+                "gooey: removing {}: {e}",
+                escape::path(&engine::file(&config))
+            );
             Ok(1)
         }
     }
 }
 
-/// `register` (`on`) or `unregister`.
+/// `register` (`on`) or `unregister`. Each of `register`'s messages is
+/// one line of its own text and the paths it names (this executable's,
+/// directories from the environment). register.rs writes each path with
+/// `escape::path`, so a byte that is not UTF-8 shows as `\xNN`; escaping
+/// the whole line covers the rest of it and changes no path again.
 #[cfg(feature = "gui")]
 fn registration(on: bool) -> Result<u8, Usage> {
-    let mut warn = |w: String| eprintln!("gooey: {w}");
+    let mut warn = |w: String| eprintln!("gooey: {}", escape::controls(w));
     let done = if on {
         register::register(&mut warn)
     } else {
@@ -193,7 +229,7 @@ fn registration(on: bool) -> Result<u8, Usage> {
     match done {
         Ok(()) => Ok(0),
         Err(e) => {
-            eprintln!("gooey: {e}");
+            eprintln!("gooey: {}", escape::controls(e));
             Ok(1)
         }
     }
@@ -241,19 +277,24 @@ fn play_error(code: i32, tail: &[u8]) -> String {
 /// document that cannot be opened is the window's error to show.
 #[cfg(feature = "gui")]
 fn absolute(file: &Path) -> Result<std::path::PathBuf, Usage> {
-    std::path::absolute(file).map_err(|e| Usage(format!("cannot open {}: {e}", file.display())))
+    std::path::absolute(file).map_err(|e| Usage(format!("cannot open {}: {e}", escape::path(file))))
 }
 
 /// `--engine web`: the document in a window.
 #[cfg(feature = "gui")]
-fn web(file: &Path, render: Option<Render>, offline: bool) -> Result<u8, Usage> {
+fn web(
+    file: &Path,
+    render: Option<Render>,
+    offline: bool,
+    grants: Vec<Grant>,
+) -> Result<u8, Usage> {
     let gui_args = gooey_web::Gui {
         page: PAGE,
         file: Some(absolute(file)?),
         picker: None,
         preset: None,
     };
-    gui(gui_args, render, offline)
+    gui(gui_args, render, page_policy(offline, grants)?)
 }
 
 /// `--picker`: always through the event loop, so its errors show in the
@@ -268,7 +309,11 @@ fn picker(file: Option<&Path>) -> Result<u8, Usage> {
     let file = file.map(absolute).transpose()?;
     let remembered = engine::config_dir().as_deref().and_then(engine::load);
     // Explorer's command line carries no --offline: GOOEY_OFFLINE does.
-    gui(picker_gui(file, remembered), None, false)
+    gui(
+        picker_gui(file, remembered),
+        None,
+        page_policy(false, Vec::new())?,
+    )
 }
 
 /// The event loop's arguments for `--picker`.
@@ -294,11 +339,12 @@ fn picker_gui(file: Option<std::path::PathBuf>, remembered: Option<Engine>) -> g
 /// document in view mode. Then it ends the process through
 /// [`end_after_run`], with the usage error (exit 2) shown first.
 #[cfg(feature = "gui")]
-fn gui(gui: gooey_web::Gui, render: Option<Render>, offline: bool) -> ! {
+fn gui(gui: gooey_web::Gui, render: Option<Render>, packs: PackPolicy) -> ! {
     use gooey_web::{Engine as Picked, Pick};
     use std::sync::Arc;
 
     let config = engine::config_dir();
+    let granted_to = gui.file.clone();
     let on_pick = move |file: &Path, pick: &Pick| -> wasmtime::Result<bool> {
         if pick.always
             && let Some(config) = &config
@@ -310,7 +356,7 @@ fn gui(gui: gooey_web::Gui, render: Option<Render>, offline: bool) -> ! {
             if let Err(e) = engine::save(config, engine) {
                 say(&format!(
                     "gooey: remembering the engine in {}: {e}",
-                    engine::file(config).display()
+                    escape::path(&engine::file(config))
                 ));
             }
         }
@@ -319,7 +365,10 @@ fn gui(gui: gooey_web::Gui, render: Option<Render>, offline: bool) -> ! {
             Picked::Console => {
                 let exe = std::env::current_exe()?;
                 launch::console(&exe, file).map_err(|e| {
-                    wasmtime::Error::msg(format!("starting a terminal for {}: {e}", file.display()))
+                    wasmtime::Error::msg(format!(
+                        "starting a terminal for {}: {e}",
+                        escape::path(file)
+                    ))
                 })?;
                 Ok(false)
             }
@@ -336,14 +385,17 @@ fn gui(gui: gooey_web::Gui, render: Option<Render>, offline: bool) -> ! {
             env: view_env(),
             dir,
             processes: None,
-            packs: pack_policy(offline, |k| std::env::var(k).ok()),
-            net: net_policy(offline, |k| std::env::var(k).ok()),
+            console_size: None,
+            // One policy for every document of this window, so they share
+            // one trace file, but not the grants.
+            net: net_policy(packs.offline, |k| std::env::var(k).ok()),
+            packs: policy_for(&packs, granted_to.as_deref(), file),
             view: Some(view),
             stdin: Some(terminal::no_input()),
             stdout: Some(terminal::no_output()),
             stderr: Some(stderr),
         };
-        match run_player(PLAYER, opts)? {
+        match run_player(opts)? {
             0 => Ok(0),
             code => Err(wasmtime::Error::msg(play_error(code, &tail.contents()))),
         }
@@ -387,15 +439,16 @@ fn end_after_run(code: u8) -> ! {
 }
 
 /// The exit for what `gooey_web::run` returned: a `gooey_web::Usage` is
-/// exit 2 (through [`Usage`]); any other error is shown and is 1.
+/// exit 2 (through [`Usage`]); any other error is shown and is 1. Neither
+/// is gooey's own text, so both are escaped ([`escape::lines`]).
 #[cfg(feature = "gui")]
 fn gui_exit(result: wasmtime::Result<i32>) -> Result<u8, Usage> {
     match result {
         Ok(code) => Ok(gooey_host::exit_code(code)),
         Err(e) => match e.downcast_ref::<gooey_web::Usage>() {
-            Some(usage) => Err(Usage(usage.to_string())),
+            Some(usage) => Err(Usage(escape::lines(usage.to_string()))),
             None => {
-                say(&format!("gooey: {e:#}"));
+                say(&error_line(&e));
                 Ok(1)
             }
         },
@@ -403,7 +456,12 @@ fn gui_exit(result: wasmtime::Result<i32>) -> Result<u8, Usage> {
 }
 
 #[cfg(not(feature = "gui"))]
-fn web(_file: &Path, _render: Option<Render>, _offline: bool) -> Result<u8, Usage> {
+fn web(
+    _file: &Path,
+    _render: Option<Render>,
+    _offline: bool,
+    _grants: Vec<Grant>,
+) -> Result<u8, Usage> {
     Err(no_gui("--engine web"))
 }
 
@@ -426,12 +484,16 @@ fn check_options(dir: std::path::PathBuf, guest: String, packs: PackPolicy) -> P
         env: Vec::new(),
         dir,
         processes: None,
+        console_size: None,
         packs,
         net: NetPolicy::default(),
         view: None,
         stdin: None,
-        stdout: None,
-        stderr: None,
+        // A check draws nothing; whatever the player writes there is
+        // dropped, not sent raw to this terminal.
+        stdout: Some(terminal::no_output()),
+        // The player's load error reaches this terminal escaped.
+        stderr: Some(terminal::escaped_stderr()),
     }
 }
 
@@ -447,6 +509,43 @@ fn pack_policy(offline: bool, get: impl Fn(&str) -> Option<String>) -> PackPolic
         insecure_registries: remote::insecure_from_env(get("GOOEY_INSECURE_REGISTRIES").as_deref()),
         ..PackPolicy::default()
     }
+}
+
+/// `policy` for `file`. `--allow` was written for the document on the
+/// command line, `granted_to`. A window can be handed others while it is
+/// open (macOS opens a document in the running app), and one of those can
+/// give a package the same `Id`, so it gets no grant.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+fn policy_for(policy: &PackPolicy, granted_to: Option<&Path>, file: &Path) -> PackPolicy {
+    let mut policy = policy.clone();
+    if granted_to != Some(file) {
+        policy.grants.clear();
+    }
+    policy
+}
+
+/// The policy a document runs under: this process's environment, with the
+/// trace [`TRACE_PACKS`] asks for.
+fn page_policy(offline: bool, grants: Vec<Grant>) -> Result<PackPolicy, Usage> {
+    let policy = PackPolicy {
+        grants,
+        ..pack_policy(offline, |k| std::env::var(k).ok())
+    };
+    match std::env::var_os(TRACE_PACKS) {
+        Some(file) => traced(policy, Path::new(&file)),
+        None => Ok(policy),
+    }
+}
+
+/// `policy`, traced to `file`, which is created or emptied.
+fn traced(mut policy: PackPolicy, file: &Path) -> Result<PackPolicy, Usage> {
+    let out = std::fs::File::create(file)
+        .map_err(|e| Usage(format!("{TRACE_PACKS}: {}: {e}", escape::path(file))))?;
+    policy.trace = Some(PackTrace::new(move |event| {
+        // A full disk loses lines, not the page.
+        let _ = writeln!(&out, "{event}");
+    }));
+    Ok(policy)
 }
 
 /// What a page's web requests may reach: nothing offline, and otherwise
@@ -472,18 +571,25 @@ fn pull(reference: &str) -> u8 {
         .and_then(|r| r.pull(&policy, reference));
     match pulled {
         Ok(p) => {
-            println!("{p}");
+            println!("{}", escape::lines(p.to_string()));
             0
         }
         Err(e) => {
-            eprintln!("gooey: {e}");
+            // The server's words and the reference can be in it.
+            eprintln!("gooey: {}", escape::controls(e));
             1
         }
     }
 }
 
+/// Runs the embedded player.
+fn run_player(opts: PlayerOptions) -> gooey_host::Result<i32> {
+    // SAFETY: build.rs compiled PLAYER, and it is part of this executable.
+    unsafe { run_precompiled_player(PLAYER, opts) }
+}
+
 fn play(opts: PlayerOptions) -> u8 {
-    report(run_player(PLAYER, opts))
+    report(run_player(opts))
 }
 
 /// The player's exit code ([`gooey_host::exit_code`]); an error is
@@ -492,10 +598,18 @@ fn report<E: std::fmt::Display>(result: Result<i32, E>) -> u8 {
     match result {
         Ok(code) => gooey_host::exit_code(code),
         Err(e) => {
-            eprintln!("gooey: {e:#}");
+            eprintln!("{}", error_line(&e));
             1
         }
     }
+}
+
+/// `gooey: ` and the error's chain. The chain is not gooey's own text (a
+/// trap's, the guest's, a path's), so its controls are escaped; it can
+/// run over lines (a wasm backtrace), so the line feed stays
+/// ([`escape::lines`]).
+fn error_line(e: &impl std::fmt::Display) -> String {
+    format!("gooey: {}", escape::lines(format!("{e:#}")))
 }
 
 #[cfg(test)]
@@ -512,11 +626,36 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::ffi::OsStringExt;
-            let bad = std::ffi::OsString::from_vec(b"doc\xff.gooey".to_vec());
+            let bad = std::ffi::OsString::from_vec(b"doc\xff\x1b.gooey".to_vec());
             let e = utf8_args([bad]).unwrap_err();
             assert!(e.0.contains("not valid UTF-8"), "{e}");
-            assert!(e.0.contains("doc\u{fffd}.gooey"), "{e}");
+            // The invalid byte and the control are escaped, not printed.
+            assert!(e.0.contains(r"doc\xff\x1b.gooey"), "{e}");
         }
+    }
+
+    /// `--check` gives the player an escaping stderr
+    /// (`terminal::escaped_stderr`) and a sink for stdout; `None` would
+    /// inherit this process's, the player's bytes unescaped.
+    #[test]
+    fn check_does_not_inherit_the_players_output() {
+        let opts = check_options(
+            std::path::PathBuf::from("."),
+            "/a.gooey".into(),
+            PackPolicy::default(),
+        );
+        assert!(opts.stderr.is_some());
+        assert!(opts.stdout.is_some());
+        assert!(opts.stdin.is_none());
+    }
+
+    #[test]
+    fn an_error_line_escapes_controls_but_the_line_feed() {
+        let e = "trap in /a\x1b[2J.gooey\r\nwasm backtrace:\u{9b}";
+        assert_eq!(
+            error_line(&e),
+            "gooey: trap in /a\\x1b[2J.gooey\\x0d\nwasm backtrace:\\u009b"
+        );
     }
 
     #[test]
@@ -607,6 +746,34 @@ mod tests {
                 .find(|(n, _)| *n == k)
                 .map(|(_, v)| v.to_string())
         }
+    }
+
+    #[test]
+    fn a_trace_file_that_cannot_be_made_is_usage() {
+        assert!(PackPolicy::default().trace.is_none());
+        let dir = std::env::temp_dir().join(format!("gooey-trace-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let made = traced(PackPolicy::default(), &dir.join("calls"));
+        let refused = traced(PackPolicy::default(), &dir.join("no\x1bdir").join("calls"));
+        let there = dir.join("calls").is_file();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(made.unwrap().trace.is_some() && there);
+        // The path is the environment's, so its controls are escaped.
+        let Usage(m) = refused.unwrap_err();
+        assert!(m.starts_with("GOOEY_TRACE_PACKS: "), "{m}");
+        assert!(!m.contains('\x1b'), "{m}");
+    }
+
+    #[test]
+    fn a_grant_is_for_the_document_on_the_command_line() {
+        let policy = PackPolicy {
+            grants: vec![Grant::parse("p=env:HOME").unwrap()],
+            ..PackPolicy::default()
+        };
+        let (a, b) = (Path::new("/a.gooey"), Path::new("/b.gooey"));
+        assert_eq!(policy_for(&policy, Some(a), a).grants, policy.grants);
+        assert!(policy_for(&policy, Some(a), b).grants.is_empty());
+        assert!(policy_for(&policy, None, b).grants.is_empty());
     }
 
     #[test]

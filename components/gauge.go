@@ -7,8 +7,8 @@ import (
 )
 
 // Gauge is a labelled horizontal meter for a 0-100 value, colored by the
-// shared threshold ramp. Setting Style overrides the ramp entirely, for
-// a gauge whose color should mean something else.
+// shared threshold ramp. A Style replaces the ramp, for a gauge whose color
+// should mean something else; the zero Style is no style and keeps it.
 //
 // Promoted from cmd/sysmon.
 type Gauge struct {
@@ -26,10 +26,7 @@ func (g *Gauge) Measure(avail gooey.Size) gooey.Size { return meterSize(g.Width,
 func (g *Gauge) Render(f *gooey.Frame) {
 	b := g.Bounds()
 	v := g.value()
-	st := thresholdStyle(v)
-	if g.Style != nil {
-		st = g.Style.Get()
-	}
+	st := styleOr(g.Style, thresholdStyle(v))
 	label := getStr(g.Label)
 	// Nothing to paint into: a Visible component inside a Collapsed
 	// ancestor is arranged to nothing, and writing a row at b.Y

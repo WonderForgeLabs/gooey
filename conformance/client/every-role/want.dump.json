@@ -1,0 +1,195 @@
+[
+  {
+    "id": "r",
+    "name": "",
+    "role": "stack",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:title",
+    "name": "Order 42",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:group",
+    "name": "Details",
+    "role": "group",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:group/0",
+    "name": "",
+    "role": "stack",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:group/0/0",
+    "name": "left",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:group/0/1",
+    "name": "right",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:grid",
+    "name": "",
+    "role": "grid",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:grid/0",
+    "name": "a",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:grid/1",
+    "name": "b",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:tabs",
+    "name": "",
+    "role": "tabs",
+    "states": {},
+    "value": {
+      "intValue": "0"
+    }
+  },
+  {
+    "id": "r/n:tabs/0",
+    "name": "One",
+    "role": "tab",
+    "states": {
+      "selected": true
+    },
+    "value": null
+  },
+  {
+    "id": "r/n:tabs/0/0",
+    "name": "first",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:tabs/1",
+    "name": "Two",
+    "role": "tab",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:tabs/1/0",
+    "name": "second",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:agree",
+    "name": "I agree",
+    "role": "check",
+    "states": {},
+    "value": {
+      "boolValue": false
+    }
+  },
+  {
+    "id": "r/n:size",
+    "name": "",
+    "role": "choice",
+    "states": {},
+    "value": {
+      "intValue": "1"
+    }
+  },
+  {
+    "id": "r/n:who",
+    "name": "",
+    "role": "field",
+    "states": {},
+    "value": {
+      "stringValue": "ann"
+    }
+  },
+  {
+    "id": "r/n:logo",
+    "name": "",
+    "role": "image",
+    "states": {},
+    "value": {
+      "anyJson": "eyJtZWRpYVR5cGUiOiJpbWFnZS9wbmciLCJuYW1lIjoibG9nby5wbmcifQ=="
+    }
+  },
+  {
+    "id": "r/n:load",
+    "name": "",
+    "role": "progress",
+    "states": {},
+    "value": {
+      "intValue": "40"
+    }
+  },
+  {
+    "id": "r/n:rows",
+    "name": "",
+    "role": "list",
+    "states": {},
+    "value": {
+      "intValue": "0"
+    }
+  },
+  {
+    "id": "r/n:rows/k:a",
+    "name": "",
+    "role": "item",
+    "states": {
+      "selected": true
+    },
+    "value": null
+  },
+  {
+    "id": "r/n:rows/k:a/0",
+    "name": "Alpha",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:rows/k:b",
+    "name": "",
+    "role": "item",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:rows/k:b/0",
+    "name": "Beta",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:go",
+    "name": "Approve",
+    "role": "button",
+    "states": {},
+    "value": null
+  }
+]

@@ -1,0 +1,5 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack>
+  <Segmented Name="size" Options="S|M|L" Selected="{{.Size}}"/>
+  </VStack>
+</Gooey>

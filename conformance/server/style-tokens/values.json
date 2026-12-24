@@ -1,0 +1,5 @@
+{"State": "success", "Used": 40, "On": true, "Rows": [
+  {"ID": "web", "Name": "web", "State": "success"},
+  {"ID": "mail", "Name": "mail", "State": "fault"},
+  {"ID": "docs", "Name": "docs", "State": ""}
+]}

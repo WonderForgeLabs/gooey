@@ -121,16 +121,16 @@ graph TD
 - The core runs as a component for `gooey`: the player (`hosts/player`),
   built by componentize-go and exporting `wasi:cli/run`. The Preview 1
   path still serves every other demo under `gooey-host`.
-- The whole Go workspace needs Go 1.27.1 or later. componentize-go needs
-  it for the player, and the player is in the workspace, so `go.work`
-  says `go 1.27.1` and the Dockerfile builds on `golang:1.27-bookworm`
-  (the owner, 2026-12-21: "we can upgrade go"). Every build in the
-  workspace, the root module's included, needs that Go or a toolchain
-  download: with an older Go and `GOTOOLCHAIN=local`, it stops with
-  "go.work requires go >= 1.27.1" (measured 2026-12-21: `go build .` at
-  the root with go1.26.9). The root module's own `go` directive
-  does not change, so a module outside this tree that requires it does
-  not need the newer Go.
+- The player needs Go 1.27.1 or later, because componentize-go does, and
+  it is in the workspace, so the whole workspace needs at least that (the
+  owner, 2026-12-21: "we can upgrade go"). `main` has since gone further
+  for its own reasons (#691): `go.work` and every module that requires
+  gooey, the player and the root one included, say `go 1.27.5`. Go refuses a
+  `go` line lower than a required module's, so the player cannot keep
+  1.27.1 (#526). For the same reason, a module outside this
+  tree that requires gooey needs Go 1.27.5 too, or a toolchain download.
+  With an older Go and `GOTOOLCHAIN=local` a build here stops with
+  "go.work requires go >= …" and the version `go.work` names.
 - A demo that needs the network, `$HOME` or a captured process waits for
   the matching host import.
 - The Windows `gooey.exe` is built for `x86_64-pc-windows-msvc` with <!-- symbols: not-go gooey.exe -->

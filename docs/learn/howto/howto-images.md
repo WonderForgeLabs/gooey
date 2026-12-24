@@ -26,9 +26,17 @@ instead" rather than "draw nothing".
 ## Detect what the terminal supports
 
 Capability detection is a handshake, not configuration. `term.Screen.Detect()`
-sends a Kitty graphics query, a cell-size query (XTWINOPS 16), and DA1 —
+sends a Kitty graphics query, a cell-size query (XTWINOPS 16), a color
+capability query (XTGETTCAP), a terminal name query (XTVERSION), and DA1 —
 terminals answer DA1 unconditionally, so it acts as the terminator and
 anything that arrived before it is parsed.
+
+Inside tmux the probe does not trust DA1's sixel attribute. tmux reports
+sixel when it was built with it, whether or not the terminal under it can
+show sixel, and the XTVERSION reply is how `Detect` knows it is in tmux.
+So `caps.Sixel` is false in every tmux client, including one that does
+support sixel. To use sixel there, pin it:
+`gooey.WithGraphics(graphics.Sixel{})`, or `go run ./cmd/pixels --mode=sixel`.
 
 ```go
 caps, err := screen.Detect()

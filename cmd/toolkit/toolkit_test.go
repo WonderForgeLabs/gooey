@@ -267,7 +267,7 @@ func TestDemoEveryTabPaints(t *testing.T) {
 	} {
 		tab.Set(i)
 		c.Frame()
-		screen := screenOf(c, 22)
+		screen := render.BufferText(c.Cells())
 		for _, s := range want {
 			if !strings.Contains(screen, s) {
 				t.Errorf("tab %d (%s) does not show %q:\n%s", i, tabNames[i], s, screen)
@@ -309,7 +309,7 @@ func TestDemoStatusRowKeepsItsSectionsApart(t *testing.T) {
 	c := gooey.NewComposer(root, 96, 22)
 	c.Frame()
 
-	row := strings.Split(screenOf(c, 22), "\n")[20]
+	row := strings.Split(render.BufferText(c.Cells()), "\n")[20]
 	i := strings.Index(row, longest)
 	if i < 0 {
 		t.Fatalf("the status row does not show %q:\n%s", longest, row)
@@ -342,7 +342,7 @@ func TestDemoValidationMarkerDoesNotCoverSubmit(t *testing.T) {
 
 	tag.Set("toolongtag") // MaxLen=8: the marker floats
 	c.Frame()
-	screen := screenOf(c, 22)
+	screen := render.BufferText(c.Cells())
 	if !strings.Contains(screen, "at most 8") {
 		t.Fatalf("the ValidationMarker is not showing at all:\n%s", screen)
 	}
@@ -369,7 +369,7 @@ func TestDemoTabSwitchLeavesNoScar(t *testing.T) {
 	for i := range tabNames {
 		tab.Set(i)
 		c.Frame()
-		got := screenOf(c, 22)
+		got := render.BufferText(c.Cells())
 
 		// The same tab, composed from nothing — no history to smear.
 		clean := demoCtx()
@@ -380,7 +380,7 @@ func TestDemoTabSwitchLeavesNoScar(t *testing.T) {
 		tabProp(t, clean).Set(i)
 		cc := gooey.NewComposer(cleanRoot, 96, 22)
 		cc.Frame()
-		if want := screenOf(cc, 22); got != want {
+		if want := render.BufferText(cc.Cells()); got != want {
 			t.Fatalf("switching to tab %d (%s) left the previous page showing.\ngot:\n%s\nwant:\n%s",
 				i, tabNames[i], got, want)
 		}
@@ -407,18 +407,18 @@ func TestDemoPresetPopupOpensAndRestores(t *testing.T) {
 	// list covered rather than about which component wears the ring.
 	c.Focus().SetFocus(pick)
 	c.Frame()
-	before := screenOf(c, 22)
+	before := render.BufferText(c.Cells())
 
 	pick.Open()
 	c.Frame()
-	if got := screenOf(c, 22); !strings.Contains(got, "orchid") {
+	if got := render.BufferText(c.Cells()); !strings.Contains(got, "orchid") {
 		t.Fatalf("the open popup does not show its list:\n%s", got)
 	}
 	if !pick.HandleKey(input.Named(input.KeyEsc)) {
 		t.Fatal("esc did not dismiss the popup")
 	}
 	c.Frame()
-	if got := screenOf(c, 22); got != before {
+	if got := render.BufferText(c.Cells()); got != before {
 		t.Fatalf("dismissing the popup left a scar.\nbefore:\n%s\nafter:\n%s", before, got)
 	}
 }
@@ -432,15 +432,7 @@ func TestDemoComposes(t *testing.T) {
 	}
 	c := gooey.NewComposer(root, 96, 22)
 	c.Frame()
-	var sb strings.Builder
-	cells := c.Cells()
-	for y := 0; y < 22; y++ {
-		for x := 0; x < 96; x++ {
-			sb.WriteRune(cells.At(x, y).Rune)
-		}
-		sb.WriteByte('\n')
-	}
-	screen := sb.String()
+	screen := render.BufferText(c.Cells())
 	for _, want := range []string{"toolkit — every component in the kit", "build ", "job running", "Fetch", "start", "Deploy", "ready", "q: quit", " Job ", " Notify "} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("the composed screen does not show %q", want)
@@ -482,18 +474,18 @@ func TestDemoOverlaysDropAndRestore(t *testing.T) {
 	// markers; before the tabs it was an unfocused page.)
 	c.Focus().SetFocus(bar)
 	c.Frame()
-	before := screenOf(c, 22)
+	before := render.BufferText(c.Cells())
 
 	c.HandleKey(input.Named(input.KeyEnter))
 	c.Frame()
-	open := screenOf(c, 22)
+	open := render.BufferText(c.Cells())
 	if !strings.Contains(open, "Start") || !strings.Contains(open, "ctrl+s") {
 		t.Fatalf("the open menu does not show its items and gesture hints:\n%s", open)
 	}
 
 	c.HandleKey(input.Named(input.KeyEsc))
 	c.Frame()
-	if got := screenOf(c, 22); got != before {
+	if got := render.BufferText(c.Cells()); got != before {
 		t.Fatalf("dismissing the menu did not restore the screen.\nbefore:\n%s\nafter:\n%s", before, got)
 	}
 
@@ -501,14 +493,14 @@ func TestDemoOverlaysDropAndRestore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tst := toasts.Show("job deployed")
+	tst := toasts.Show("世界 deployed")
 	c.Frame()
-	if got := screenOf(c, 22); !strings.Contains(got, " job deployed ") {
+	if got := render.BufferText(c.Cells()); !strings.Contains(got, " 世界 deployed ") {
 		t.Fatalf("the toast is not on screen:\n%s", got)
 	}
 	toasts.Dismiss(tst)
 	c.Frame()
-	if got := screenOf(c, 22); got != before {
+	if got := render.BufferText(c.Cells()); got != before {
 		t.Fatal("dismissing the toast left a scar on the screen")
 	}
 }
@@ -541,33 +533,21 @@ func TestDemoTooltipShowsAndRestores(t *testing.T) {
 	}
 	c := gooey.NewComposer(root, 96, 22)
 	c.Frame()
-	before := screenOf(c, 22)
+	before := render.BufferText(c.Cells())
 
 	b := toastBtn.Bounds()
 	c.HandleMouse(input.MouseEvent{Kind: input.MouseMove, X: b.X + 1, Y: b.Y})
 	c.Frame()
-	shown := screenOf(c, 22)
+	shown := render.BufferText(c.Cells())
 	if !strings.Contains(shown, " pop the status as a toast ") || !strings.Contains(shown, "ctrl+t") {
 		t.Fatalf("the tooltip (with its gesture hint) is not on screen:\n%s", shown)
 	}
 
 	c.HandleMouse(input.MouseEvent{Kind: input.MouseMove, X: 0, Y: 21})
 	c.Frame()
-	if got := screenOf(c, 22); got != before {
+	if got := render.BufferText(c.Cells()); got != before {
 		t.Fatalf("dismissing the tooltip did not restore the screen.\nbefore:\n%s\nafter:\n%s", before, got)
 	}
-}
-
-func screenOf(c *gooey.Composer, rows int) string {
-	var sb strings.Builder
-	cells := c.Cells()
-	for y := 0; y < rows; y++ {
-		for x := 0; x < 96; x++ {
-			sb.WriteRune(cells.At(x, y).Rune)
-		}
-		sb.WriteByte('\n')
-	}
-	return sb.String()
 }
 
 // The disabled member is the conditional-command demonstration, so it

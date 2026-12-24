@@ -4,7 +4,8 @@
 //! (`docs/specs/2026-12-21-gooey-packs-wasm.md` §7).
 //!
 //! A pack links only [`RUNTIME_IMPORTS`], over a context that grants
-//! nothing, and runs under fuel, an epoch deadline and a store limiter.
+//! nothing, and the capabilities its package was granted
+//! ([`crate::grants`]), and runs under fuel, an epoch deadline and a store limiter.
 //! Its results are read through raw types, so their sizes are checked
 //! before anything is copied out of its memory.
 
@@ -18,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use wasmtime::component::{
-    Component, ComponentExportIndex, ComponentType, HasData, InstancePre, Lift, Linker, Resource,
-    ResourceTable, TypedFunc, WasmList, WasmStr,
+    Component, ComponentExportIndex, ComponentType, HasData, HasSelf, InstancePre, Lift, Linker,
+    Resource, ResourceTable, TypedFunc, WasmList, WasmStr,
 };
 use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap};
 use wasmtime_wasi::cli::{WasiCli, WasiCliView as _};
@@ -31,8 +32,11 @@ use wasmtime_wasi::random::WasiRandom;
 use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use wasmtime_wasi_io::bytes::Bytes;
 
+use crate::events::Events;
+use crate::grants::{Capability, DEFAULT_POLICY, Gate, Grant, Package};
 use crate::player::gooey::host::packs::{
-    ArgShape, CallError, CallFailure, DigestMismatch, FunctionInfo, Host, LoadError, Value,
+    ArgShape, CallError, CallFailure, DigestMismatch, FinishedCall, FunctionInfo, Host, LoadError,
+    Value,
 };
 use crate::player::gooey::pack::types::{Color, Positions};
 use crate::process::host_dir;
@@ -53,6 +57,17 @@ mod pack {
     });
 }
 
+/// The bindings of the capabilities a pack may import
+/// (`hosts/wit/capabilities.wit`).
+mod capable {
+    wasmtime::component::bindgen!({
+        path: "../../wit",
+        world: "gooey:host/capable-pack@0.1.0",
+        with: { "gooey:pack/types": crate::player::gooey::pack::types },
+    });
+}
+use capable::gooey::host::{environment, files};
+
 /// What one pack may use. Each limit is per pack and per run unless it
 /// says otherwise.
 #[derive(Clone, Debug)]
@@ -63,8 +78,14 @@ pub struct PackLimits {
     pub start_fuel: u64,
     /// Wall-clock backstop for a start, describe, check or call.
     pub call_deadline: Duration,
+    /// Fuel for one event call. It holds up no page, so it gets more.
+    pub event_fuel: u64,
+    /// The time one event call may take, waiting included.
+    pub event_time: Duration,
+    /// How many event calls of one pack may run at once.
+    pub events: usize,
     /// Total wall time one pack may spend in starts, describes, checks
-    /// and calls in a run (Ruling 6).
+    /// and calls in a run, event calls aside (Ruling 6).
     pub call_time: Duration,
     /// The total of all linear memories in one instance's store.
     pub memory_bytes: usize,
@@ -104,6 +125,9 @@ impl Default for PackLimits {
             call_fuel: 100_000_000,
             start_fuel: 100_000_000,
             call_deadline: Duration::from_secs(2),
+            event_fuel: 2_000_000_000,
+            event_time: Duration::from_secs(60),
+            events: 8,
             call_time: Duration::from_secs(10),
             memory_bytes: 64 << 20,
             instances: 64,
@@ -125,14 +149,20 @@ impl Default for PackLimits {
     }
 }
 
-/// Milestone 1's v0 grant (Ruling 4): WASM packs with the runtime
-/// imports only, or none. Milestone 2's grants are OPA decisions, not
-/// fields here.
+/// What the host lets a document's WASM packs do. By default a pack loads
+/// and reaches nothing but its own memory.
 #[derive(Clone, Debug)]
 pub struct PackPolicy {
     /// `false` refuses every load with `load-error::refused`.
     pub wasm: bool,
     pub limits: PackLimits,
+    /// The capabilities given to packages. Only who starts the host adds
+    /// one: nothing in a document does.
+    pub grants: Vec<Grant>,
+    /// The Open Policy Agent policy that decides from the grants what a
+    /// pack may do, compiled to WebAssembly. It is not asked about a
+    /// resource longer than 4096 bytes: the host refuses that one itself.
+    pub decider: Arc<[u8]>,
     /// `false` refuses every `gooey://` source with `load-error::refused`
     /// (`docs/specs/2026-12-22-gooey-pack-registry.md`).
     pub remote: bool,
@@ -145,6 +175,66 @@ pub struct PackPolicy {
     /// The pack cache's root; `None` asks
     /// [`crate::remote::default_cache_dir`].
     pub cache_dir: Option<PathBuf>,
+    /// Told of every crossing into a pack; `None` tells no one.
+    pub trace: Option<PackTrace>,
+}
+
+/// Where [`PackEvent`]s go. It runs inside the host call, most often on
+/// the player's thread, so a slow one slows the page; a `grant` decided
+/// during an event call comes on that call's thread.
+#[derive(Clone)]
+pub struct PackTrace(Arc<dyn Fn(&PackEvent) + Send + Sync>);
+
+impl PackTrace {
+    pub(crate) fn tell(&self, event: &PackEvent) {
+        (self.0)(event);
+    }
+
+    pub fn new(f: impl Fn(&PackEvent) + Send + Sync + 'static) -> PackTrace {
+        PackTrace(Arc::new(f))
+    }
+}
+
+impl std::fmt::Debug for PackTrace {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("PackTrace")
+    }
+}
+
+/// One `gooey:host/packs` call the player made, after it was answered, or
+/// one decision on what a pack may do.
+/// Its `Display` is one line: every text in it is quoted with its
+/// controls escaped, so a pack cannot forge a line.
+#[derive(Clone, Debug)]
+pub struct PackEvent {
+    /// `load`, `check`, `call`, `event` (a call for an event, told when
+    /// it ends) or `grant`.
+    pub op: &'static str,
+    /// The package's document `Id`.
+    pub id: String,
+    /// `load`: the source and digest. `check`, `call` and `event`: the
+    /// function and its arguments. `grant`: the capability and the resource.
+    pub request: String,
+    /// The answer, as `Debug` prints it; for `grant`, `allowed` or
+    /// `refused`.
+    pub answer: String,
+    /// The fuel wasmtime counted for the pack's own code in this check,
+    /// call or event. `None` when no pack code ran, or it was given up on.
+    pub fuel: Option<u64>,
+}
+
+impl std::fmt::Display for PackEvent {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "{} {:?} {} -> {}",
+            self.op, self.id, self.request, self.answer
+        )?;
+        match self.fuel {
+            Some(n) => write!(f, " fuel={n}"),
+            None => Ok(()),
+        }
+    }
 }
 
 impl Default for PackPolicy {
@@ -152,10 +242,13 @@ impl Default for PackPolicy {
         PackPolicy {
             wasm: true,
             limits: PackLimits::default(),
+            grants: Vec::new(),
+            decider: DEFAULT_POLICY.into(),
             remote: false,
             offline: false,
             insecure_registries: Vec::new(),
             cache_dir: None,
+            trace: None,
         }
     }
 }
@@ -196,16 +289,26 @@ pub enum ImportProblem<'a> {
     Forbidden(&'a str),
 }
 
-/// Checks a component's imports, in import order, against what a pack
-/// may import (spec §7.2 step 9). A name passes when it is
-/// [`TYPES_IMPORT`] exactly, or a [`RUNTIME_IMPORTS`] entry followed by
-/// `@0.2.` and digits. The first that does not is the answer: a
-/// `gooey:pack/…` import at another version is
+/// Reads a component's imports, in import order, against what a pack may
+/// import (spec §7.2 step 9), and returns the capabilities they need, each
+/// once. A name passes when it is [`TYPES_IMPORT`] exactly, a
+/// [`RUNTIME_IMPORTS`] entry followed by `@0.2.` and digits, or a
+/// capability's interface ([`Capability::of_import`]). The first that does
+/// not is the error: a `gooey:pack/…` import at another version is
 /// [`ImportProblem::OtherContract`], anything else
 /// [`ImportProblem::Forbidden`].
-pub fn check_imports<'a>(imports: impl IntoIterator<Item = &'a str>) -> Option<ImportProblem<'a>> {
+pub fn check_imports<'a>(
+    imports: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<Capability>, ImportProblem<'a>> {
+    let mut needs = Vec::new();
     for name in imports {
         if name == TYPES_IMPORT || is_runtime_import(name) {
+            continue;
+        }
+        if let Some(capability) = Capability::of_import(name) {
+            if !needs.contains(&capability) {
+                needs.push(capability);
+            }
             continue;
         }
         if let Some((_, version)) = name
@@ -213,11 +316,11 @@ pub fn check_imports<'a>(imports: impl IntoIterator<Item = &'a str>) -> Option<I
             .and_then(|rest| rest.split_once('@'))
             && version != "0.1.0"
         {
-            return Some(ImportProblem::OtherContract(version));
+            return Err(ImportProblem::OtherContract(version));
         }
-        return Some(ImportProblem::Forbidden(name));
+        return Err(ImportProblem::Forbidden(name));
     }
-    None
+    Ok(needs)
 }
 
 fn is_runtime_import(name: &str) -> bool {
@@ -241,6 +344,8 @@ pub struct PackHost {
     /// The host directory that is the player's `/`.
     root: PathBuf,
     policy: PackPolicy,
+    /// Decides what each pack may do.
+    gate: Gate,
     engine: Engine,
     linker: Linker<PackState>,
     /// Started at the first load that starts an instance.
@@ -252,6 +357,8 @@ pub struct PackHost {
     compiled: HashSet<String>,
     /// The loaded packs, by document `Id`.
     packs: HashMap<String, Loaded>,
+    /// The event calls that are running.
+    events: Events<Answer>,
     /// The fetches of `gooey://` sources, made at the first one.
     remote: Option<Remote>,
 }
@@ -261,15 +368,22 @@ impl PackHost {
     pub fn new(root: PathBuf, policy: PackPolicy) -> wasmtime::Result<PackHost> {
         let engine = pack_engine()?;
         let linker = pack_linker(&engine)?;
+        let gate = Gate::new(
+            policy.grants.clone(),
+            policy.decider.clone(),
+            policy.trace.clone(),
+        );
         Ok(PackHost {
             root,
             policy,
+            gate,
             engine,
             linker,
             ticker: None,
             components: HashMap::new(),
             compiled: HashSet::new(),
             packs: HashMap::new(),
+            events: Events::new(),
             remote: None,
         })
     }
@@ -342,21 +456,123 @@ impl PackHost {
         Ok(bytes)
     }
 
-    /// The epoch ticks in `call_deadline`, at least one.
+    /// Tells the policy's trace, if it has one, of one answered call.
+    /// `request` is not run without one.
+    fn tell<T: std::fmt::Debug, E: std::fmt::Debug>(
+        &self,
+        op: &'static str,
+        id: &str,
+        request: Option<String>,
+        answer: &Result<T, E>,
+    ) {
+        let (Some(trace), Some(request)) = (&self.policy.trace, request) else {
+            return;
+        };
+        let fuel = match op {
+            "check" | "call" => self.packs.get(id).and_then(|p| p.fuel),
+            _ => None,
+        };
+        trace.tell(&PackEvent {
+            op,
+            id: id.into(),
+            request,
+            answer: format!("{answer:?}"),
+            fuel,
+        });
+    }
+
+    /// The epoch ticks in `call_deadline`.
     fn deadline_ticks(&self) -> u64 {
-        let ticks = self
-            .policy
-            .limits
-            .call_deadline
-            .as_nanos()
-            .div_ceil(TICK.as_nanos());
-        u64::try_from(ticks).unwrap_or(u64::MAX).max(1)
+        ticks(self.policy.limits.call_deadline)
     }
 }
 
+/// The epoch ticks in `time`, at least one.
+fn ticks(time: Duration) -> u64 {
+    let ticks = time.as_nanos().div_ceil(TICK.as_nanos());
+    u64::try_from(ticks).unwrap_or(u64::MAX).max(1)
+}
+
 impl Host for PackHost {
-    /// Spec §7.2's steps, in order; each failure is spec §6.2's host row.
     fn load(
+        &mut self,
+        id: String,
+        source: String,
+        digest: String,
+    ) -> Result<Vec<FunctionInfo>, LoadError> {
+        let request = self
+            .policy
+            .trace
+            .is_some()
+            .then(|| format!("{source:?} {digest:?}"));
+        let answer = self.load_pack(id.clone(), source, digest);
+        self.tell("load", &id, request, &answer);
+        answer
+    }
+
+    fn check(&mut self, id: String, name: String, args: Vec<ArgShape>) -> Result<(), CallFailure> {
+        let request = self
+            .policy
+            .trace
+            .is_some()
+            .then(|| format!("{name:?} {args:?}"));
+        let answer = self.check_pack(&id, name, args);
+        self.tell("check", &id, request, &answer);
+        answer
+    }
+
+    fn call(&mut self, id: String, name: String, args: Vec<Value>) -> Result<Value, CallFailure> {
+        let request = self
+            .policy
+            .trace
+            .is_some()
+            .then(|| format!("{name:?} {args:?}"));
+        let answer = self.call_pack(&id, name, args);
+        self.tell("call", &id, request, &answer);
+        answer
+    }
+
+    fn start(&mut self, id: String, name: String, args: Vec<Value>) -> Result<u64, CallFailure> {
+        let request = match self.policy.trace {
+            Some(_) => format!("{name:?} {args:?}"),
+            None => String::new(),
+        };
+        let started = self.start_event(&id, name, args, request.clone());
+        if started.is_err() {
+            self.tell("event", &id, Some(request), &started);
+        }
+        started
+    }
+
+    fn finished(&mut self) -> Vec<FinishedCall> {
+        let done = self.events.finished();
+        done.into_iter()
+            .map(|done| {
+                let (answer, fuel) = done.answer.unwrap_or((Err(CallFailure::TimedOut), None));
+                if let (Err(e), Some(pack)) = (&answer, self.packs.get_mut(&done.id)) {
+                    pack.count(e);
+                }
+                if let Some(trace) = &self.policy.trace {
+                    trace.tell(&PackEvent {
+                        op: "event",
+                        id: done.id,
+                        request: done.request,
+                        answer: format!("{answer:?}"),
+                        fuel,
+                    });
+                }
+                FinishedCall {
+                    call: done.call,
+                    answer,
+                }
+            })
+            .collect()
+    }
+}
+
+impl PackHost {
+    /// Spec §7.2's steps, in order; each failure is spec §6.2's host row.
+    fn load_pack(
         &mut self,
         id: String,
         source: String,
@@ -417,7 +633,7 @@ impl Host for PackHost {
                 let c = Component::from_binary(&self.engine, &bytes).map_err(|e| {
                     LoadError::Invalid(format!("{source} is not a WebAssembly component: {e:#}"))
                 })?;
-                self.components.insert(digest, c.clone());
+                self.components.insert(digest.clone(), c.clone());
                 c
             }
         };
@@ -431,16 +647,40 @@ impl Host for PackHost {
         }
         drop(bytes);
         let ty = component.component_type();
-        match check_imports(ty.imports(&self.engine).map(|(name, _)| name)) {
-            None => {}
-            Some(ImportProblem::OtherContract(v)) => {
+        let needs = match check_imports(ty.imports(&self.engine).map(|(name, _)| name)) {
+            Ok(needs) => needs,
+            Err(ImportProblem::OtherContract(v)) => {
                 return Err(LoadError::Invalid(format!(
                     "{source} is built for gooey:pack@{v}; this host runs gooey:pack@0.1.0"
                 )));
             }
-            Some(ImportProblem::Forbidden(name)) => {
+            Err(ImportProblem::Forbidden(name)) => {
                 return Err(LoadError::ForbiddenImport(name.into()));
             }
+        };
+        // Before the pack is linked or run: one that was not granted what
+        // it imports never starts.
+        let mut asker = Asker {
+            package: Package {
+                id: id.clone(),
+                digest: digest.clone(),
+            },
+            gate: self.gate.clone(),
+            files: None,
+        };
+        for &capability in &needs {
+            if !asker.gate.allows(&asker.package, capability, None) {
+                return Err(LoadError::Refused(format!(
+                    "{source} {}, which this package is not allowed to do; to allow it, start gooey with {}",
+                    capability.does(),
+                    asker.package.flag(capability.spelled()),
+                )));
+            }
+        }
+        if needs.contains(&Capability::Fs) {
+            asker.files = Some(asker.directory().map_err(|e| {
+                LoadError::Refused(format!("{source} {}: {e}", Capability::Fs.does()))
+            })?);
         }
         let pre = self
             .linker
@@ -459,7 +699,8 @@ impl Host for PackHost {
         let engine = &self.engine;
         self.ticker.get_or_insert_with(|| Ticker::start(engine));
         let began = Instant::now();
-        let mut live = Live::start(&pre, &exports, limits, ticks)
+        let state = PackState::new(limits, asker.clone(), None);
+        let mut live = Live::start(&pre, &exports, state, limits, ticks)
             .map_err(|(e, after)| load_failure(&source, &e, &after, limits))?;
         live.prepare(limits, ticks)
             .map_err(|e| load_failure(&source, &e, &live.aftermath(), limits))?;
@@ -480,22 +721,29 @@ impl Host for PackHost {
         let mut loaded = Loaded {
             pre,
             exports,
+            asker,
             live: None,
             failures: 0,
             time,
+            fuel: None,
         };
         loaded.keep(live, limits);
         self.packs.insert(id, loaded);
         Ok(functions)
     }
 
-    fn check(&mut self, id: String, name: String, args: Vec<ArgShape>) -> Result<(), CallFailure> {
+    fn check_pack(
+        &mut self,
+        id: &str,
+        name: String,
+        args: Vec<ArgShape>,
+    ) -> Result<(), CallFailure> {
         let ticks = self.deadline_ticks();
         let limits = &self.policy.limits;
-        let Some(pack) = self.packs.get_mut(&id) else {
-            return Err(CallFailure::NotLoaded(id));
+        let Some(pack) = self.packs.get_mut(id) else {
+            return Err(CallFailure::NotLoaded(id.into()));
         };
-        pack.run(&id, limits, ticks, |live| {
+        pack.run(id, limits, ticks, |live| {
             let (result,) = live.check.call(&mut live.store, (name, args))?;
             Ok(match result {
                 Ok(()) => Ok(()),
@@ -504,20 +752,88 @@ impl Host for PackHost {
         })
     }
 
-    fn call(&mut self, id: String, name: String, args: Vec<Value>) -> Result<Value, CallFailure> {
+    fn call_pack(
+        &mut self,
+        id: &str,
+        name: String,
+        args: Vec<Value>,
+    ) -> Result<Value, CallFailure> {
         let ticks = self.deadline_ticks();
         let limits = &self.policy.limits;
-        let Some(pack) = self.packs.get_mut(&id) else {
-            return Err(CallFailure::NotLoaded(id));
+        let Some(pack) = self.packs.get_mut(id) else {
+            return Err(CallFailure::NotLoaded(id.into()));
         };
-        pack.run(&id, limits, ticks, |live| {
-            let (result,) = live.call.call(&mut live.store, (name, args))?;
-            match result {
-                Ok(v) => value(v, &live.store, limits),
-                Err(e) => Ok(Err(CallFailure::Pack(call_error(&e, &live.store, limits)?))),
-            }
-        })
+        pack.run(id, limits, ticks, |live| live.call(name, args, limits))
     }
+
+    /// Runs a function on an instance and a thread of its own, so it may
+    /// wait while the page goes on and other calls run.
+    fn start_event(
+        &mut self,
+        id: &str,
+        name: String,
+        args: Vec<Value>,
+        request: String,
+    ) -> Result<u64, CallFailure> {
+        let limits = &self.policy.limits;
+        let Some(pack) = self.packs.get(id) else {
+            return Err(CallFailure::NotLoaded(id.into()));
+        };
+        pack.enabled(id, limits)?;
+        let running = self.events.running(id);
+        if running >= limits.events {
+            return Err(CallFailure::Busy(format!(
+                "package \"{id}\" has {running} calls running, the most it may have at once"
+            )));
+        }
+        let (pre, exports, asker) = (pack.pre.clone(), pack.exports, pack.asker.clone());
+        let limits = limits.clone();
+        let time = limits.event_time;
+        // The call's own deadline comes first; this one is for a thread
+        // that is stuck where the deadline cannot reach it.
+        self.events
+            .start(id.into(), request, time + EVENT_GRACE, move || {
+                event_call(&pre, &exports, &asker, &limits, name, args)
+            })
+            .map_err(|e| CallFailure::Busy(format!("cannot start a thread for the call: {e}")))
+    }
+}
+
+/// An event call's answer, and the fuel it used.
+type Answer = (Result<Value, CallFailure>, Option<u64>);
+
+/// How long past its time an event call has to end by itself.
+const EVENT_GRACE: Duration = Duration::from_secs(2);
+
+/// One event call, start to end, on an instance of its own.
+fn event_call(
+    pre: &InstancePre<PackState>,
+    exports: &Exports,
+    asker: &Asker,
+    limits: &PackLimits,
+    name: String,
+    args: Vec<Value>,
+) -> Answer {
+    let due = Instant::now() + limits.event_time;
+    let mut live = match Live::start(
+        pre,
+        exports,
+        PackState::new(limits, asker.clone(), Some(due)),
+        limits,
+        ticks(limits.event_time),
+    ) {
+        Ok(live) => live,
+        Err((e, after)) => return (Err(call_failure(&e, &after, limits)), None),
+    };
+    live.store.data().stderr.clear();
+    let out = live
+        .store
+        .set_fuel(limits.event_fuel)
+        .and_then(|()| live.call(name, args, limits));
+    let left = live.store.get_fuel().ok();
+    let fuel = left.map(|left| limits.event_fuel.saturating_sub(left));
+    let answer = out.unwrap_or_else(|e| Err(call_failure(&e, &live.aftermath(), limits)));
+    (answer, fuel)
 }
 
 /// The text of a load error that `read_pack` gives.
@@ -588,6 +904,10 @@ impl Place<'_> {
     }
 }
 
+/// How often [`read_pack`] looks at a cache entry that another file
+/// replaces while it opens it.
+const CACHE_LOOKS: usize = 8;
+
 /// Spec §7.2 steps 5 and 6: `path` resolved under the canonical root, a
 /// regular file, read once and no further than `limit` bytes.
 pub(crate) fn read_pack(
@@ -595,6 +915,18 @@ pub(crate) fn read_pack(
     path: &Path,
     place: Place<'_>,
     limit: u64,
+) -> Result<Vec<u8>, LoadError> {
+    read_pack_between(root, path, place, limit, || {})
+}
+
+/// [`read_pack`], with `between` run after each check and before the open
+/// it is for: the tests change the file there.
+fn read_pack_between(
+    root: &Path,
+    path: &Path,
+    place: Place<'_>,
+    limit: u64,
+    mut between: impl FnMut(),
 ) -> Result<Vec<u8>, LoadError> {
     let name = place.file();
     let io = |e: std::io::Error| match e.kind() {
@@ -611,31 +943,46 @@ pub(crate) fn read_pack(
     };
 
     let root = root.canonicalize().map_err(io)?;
-    let path = path.canonicalize().map_err(io)?;
-    if !path.starts_with(&root) {
-        return Err(LoadError::Refused(place.outside()));
-    }
-    let meta = std::fs::metadata(&path).map_err(io)?;
-    if !meta.is_file() {
-        return Err(not_regular());
-    }
-    if meta.len() > limit {
-        return Err(too_large(meta.len()));
-    }
-    let file = open_pack(&root, &path).map_err(io)?;
-    // What was opened is what is read: a file swapped in after the check
-    // above is checked again here, and must be the file checked, which
-    // is inside the root.
-    let opened = file.metadata().map_err(io)?;
-    if !opened.is_file() {
-        return Err(not_regular());
-    }
-    if !same_file(&meta, &opened) {
-        return Err(io(std::io::Error::other(
-            "the file changed between its check and its open",
-        )));
-    }
-    let meta = opened;
+    // Two hosts that fetch one digest at once each rename their own copy
+    // over the entry, so for a cache entry a replaced file is ordinary and
+    // the new one is looked at from the start. In a document's directory
+    // it is an error at once.
+    let looks = match place {
+        Place::Document(_) => 1,
+        Place::Cache(_) => CACHE_LOOKS,
+    };
+    let mut look = 0;
+    let (file, meta) = loop {
+        let path = path.canonicalize().map_err(io)?;
+        if !path.starts_with(&root) {
+            return Err(LoadError::Refused(place.outside()));
+        }
+        let meta = std::fs::metadata(&path).map_err(io)?;
+        if !meta.is_file() {
+            return Err(not_regular());
+        }
+        if meta.len() > limit {
+            return Err(too_large(meta.len()));
+        }
+        between();
+        let file = open_pack(&root, &path).map_err(io)?;
+        // What was opened is what is read: a file swapped in after the
+        // check above is checked again here, and must be the file checked,
+        // which is inside the root.
+        let opened = file.metadata().map_err(io)?;
+        if !opened.is_file() {
+            return Err(not_regular());
+        }
+        if same_file(&meta, &opened) {
+            break (file, opened);
+        }
+        look += 1;
+        if look == looks {
+            return Err(io(std::io::Error::other(
+                "the file changed between its check and its open",
+            )));
+        }
+    };
     let mut bytes = Vec::new();
     file.take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
@@ -746,39 +1093,57 @@ fn pack_linker(engine: &Engine) -> wasmtime::Result<Linker<PackState>> {
     wasmtime_wasi_io::bindings::wasi::io::error::add_to_linker::<T, HasIo>(l, |s| &mut s.table)?;
     sync::io::poll::add_to_linker::<T, HasIo>(l, |s| &mut s.table)?;
     sync::io::streams::add_to_linker::<T, HasIo>(l, |s| &mut s.table)?;
-    clocks::monotonic_clock::add_to_linker::<T, PackClock>(l, |s| ClockView(s.clocks()))?;
+    clocks::monotonic_clock::add_to_linker::<T, PackClock>(l, |s| ClockView {
+        due: s.due,
+        clocks: s.clocks(),
+    })?;
     clocks::wall_clock::add_to_linker::<T, WasiClocks>(l, T::clocks)?;
     sync::filesystem::types::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
     filesystem::preopens::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
     random::random::add_to_linker::<T, WasiRandom>(l, |s| s.ctx.random())?;
+    // Capabilities: linked here for every pack, and reached only by one
+    // that `load` let past its grants.
+    environment::add_to_linker::<T, HasSelf<T>>(l, |s| s)?;
+    files::add_to_linker::<T, HasSelf<T>>(l, |s| s)?;
     Ok(linker)
 }
 
-/// `wasi:clocks/monotonic-clock`'s host: the real clock, with
-/// subscriptions that are ready at once (spec §7.3).
+/// `wasi:clocks/monotonic-clock`'s host: the real clock. In a call the page
+/// waits for, its subscriptions are ready at once (spec §7.3); in an event
+/// call they wait, no longer than the call may run.
 struct PackClock;
 
 impl HasData for PackClock {
     type Data<'a> = ClockView<'a>;
 }
 
-struct ClockView<'a>(WasiClocksCtxView<'a>);
+struct ClockView<'a> {
+    /// When this event call must end; `None` for any other call.
+    due: Option<Instant>,
+    clocks: WasiClocksCtxView<'a>,
+}
 
 impl clocks::monotonic_clock::Host for ClockView<'_> {
     fn now(&mut self) -> wasmtime::Result<u64> {
-        clocks::monotonic_clock::Host::now(&mut self.0)
+        clocks::monotonic_clock::Host::now(&mut self.clocks)
     }
 
     fn resolution(&mut self) -> wasmtime::Result<u64> {
-        clocks::monotonic_clock::Host::resolution(&mut self.0)
+        clocks::monotonic_clock::Host::resolution(&mut self.clocks)
     }
 
-    fn subscribe_instant(&mut self, _when: u64) -> wasmtime::Result<Resource<DynPollable>> {
-        ready_now(self.0.table)
+    fn subscribe_instant(&mut self, when: u64) -> wasmtime::Result<Resource<DynPollable>> {
+        let now = self.now()?;
+        self.subscribe_duration(when.saturating_sub(now))
     }
 
-    fn subscribe_duration(&mut self, _when: u64) -> wasmtime::Result<Resource<DynPollable>> {
-        ready_now(self.0.table)
+    fn subscribe_duration(&mut self, when: u64) -> wasmtime::Result<Resource<DynPollable>> {
+        let Some(due) = self.due else {
+            return ready_now(self.clocks.table);
+        };
+        let left = due.saturating_duration_since(Instant::now());
+        let when = when.min(u64::try_from(left.as_nanos()).unwrap_or(u64::MAX));
+        clocks::monotonic_clock::Host::subscribe_duration(&mut self.clocks, when)
     }
 }
 
@@ -926,15 +1291,64 @@ struct PackState {
     table: ResourceTable,
     limiter: Limiter,
     stderr: StderrSink,
+    asker: Asker,
+    /// When this event call must end. `None` in an instance whose calls
+    /// the page waits for, where nothing may wait.
+    due: Option<Instant>,
+    /// `files.root`'s answer.
+    files: Result<String, String>,
+}
+
+/// Whose instance a store holds, and who decides what it may do.
+#[derive(Clone)]
+struct Asker {
+    package: Package,
+    gate: Gate,
+    /// The directory a pack with [`Capability::Fs`] reads: as its grant
+    /// writes it, and what that was at the load.
+    files: Option<(String, PathBuf)>,
+}
+
+impl Asker {
+    /// The one directory the package was granted, which must be there.
+    fn directory(&self) -> Result<(String, PathBuf), String> {
+        let mut dirs = self.gate.granted(&self.package, Capability::Fs);
+        if dirs.len() != 1 {
+            return Err(format!(
+                "it is allowed {} directories, and may have one",
+                dirs.len()
+            ));
+        }
+        let dir = dirs.remove(0);
+        let cannot = |e: std::io::Error| format!("the directory it is allowed, {dir:?}: {e}");
+        let path = Path::new(&dir).canonicalize().map_err(cannot)?;
+        if !path.is_dir() {
+            return Err(cannot(std::io::ErrorKind::NotADirectory.into()));
+        }
+        Ok((dir, path))
+    }
 }
 
 impl PackState {
     /// A context that grants nothing (spec §7.3): no arguments, no
     /// environment, no preopened directory, an empty stdin, stdout
-    /// discarded, the real clocks and random source, and no network.
-    fn new(limits: &PackLimits) -> PackState {
+    /// discarded, the real clocks and random source, and no network. An
+    /// event call's, for a pack that may read files, has their directory,
+    /// read-only, as `/`.
+    fn new(limits: &PackLimits, asker: Asker, due: Option<Instant>) -> PackState {
         let mut wasi = WasiCtxBuilder::new();
         wasi.max_random_size(limits.random_bytes);
+        let mut files = Err("files can be read only from an event, such as a Click".into());
+        if let (Some(_), Some((dir, path))) = (due, &asker.files) {
+            files = if !asker.gate.allows(&asker.package, Capability::Fs, Some(dir)) {
+                Err("this package is not allowed to read files".into())
+            } else {
+                match crate::preopen(&mut wasi, path) {
+                    Ok(()) => Ok("/".into()),
+                    Err(e) => Err(format!("{e:#}")),
+                }
+            };
+        }
         PackState {
             ctx: wasi.build(),
             table: ResourceTable::new(),
@@ -949,7 +1363,38 @@ impl PackState {
                 refused_table: false,
             },
             stderr: StderrSink::new(limits.stderr_bytes),
+            asker,
+            due,
+            files,
         }
+    }
+}
+
+/// `gooey:host/environment`. Each name is decided, whatever the load was
+/// told: the grant names variables, not the environment.
+impl environment::Host for PackState {
+    fn get(&mut self, name: String) -> Result<Option<String>, String> {
+        let Asker { package, gate, .. } = &self.asker;
+        if !gate.allows(package, Capability::Env, Some(&name)) {
+            let shown = cut(&name, 128);
+            let granted = gate.granted(package, Capability::Env).join(", ");
+            return Err(format!(
+                "{shown:?} is not a variable this package is allowed to read; allowed: {granted}"
+            ));
+        }
+        Ok(std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    fn names(&mut self) -> Vec<String> {
+        let Asker { package, gate, .. } = &self.asker;
+        gate.granted(package, Capability::Env)
+    }
+}
+
+/// `gooey:host/files`.
+impl files::Host for PackState {
+    fn root(&mut self) -> Result<String, String> {
+        self.files.clone()
     }
 }
 
@@ -1092,6 +1537,7 @@ enum RawCallError {
 struct Loaded {
     pre: InstancePre<PackState>,
     exports: Exports,
+    asker: Asker,
     /// `None` after a failure, when the next check or call starts a new
     /// one, and once the pack is past its call time (`keep`).
     live: Option<Live>,
@@ -1099,6 +1545,8 @@ struct Loaded {
     failures: u32,
     /// Wall time in starts, describes, checks and calls this run.
     time: Duration,
+    /// The fuel the last check or call used; `None` when it ran no code.
+    fuel: Option<u64>,
 }
 
 impl Loaded {
@@ -1113,12 +1561,8 @@ impl Loaded {
         ticks: u64,
         f: impl FnOnce(&mut Live) -> wasmtime::Result<Result<R, CallFailure>>,
     ) -> Result<R, CallFailure> {
-        if self.failures >= limits.failures {
-            return Err(CallFailure::Disabled(format!(
-                "package \"{id}\" failed {} times and is disabled for this run",
-                self.failures
-            )));
-        }
+        self.fuel = None;
+        self.enabled(id, limits)?;
         if self.time > limits.call_time {
             return Err(CallFailure::Disabled(format!(
                 "package \"{id}\" used more than {:?} of call time and is disabled for this run",
@@ -1128,7 +1572,10 @@ impl Loaded {
         let began = Instant::now();
         let live = match self.live.take() {
             Some(live) => Ok(live),
-            None => Live::start(&self.pre, &self.exports, limits, ticks),
+            None => {
+                let state = PackState::new(limits, self.asker.clone(), None);
+                Live::start(&self.pre, &self.exports, state, limits, ticks)
+            }
         };
         let mut live = match live {
             Ok(live) => live,
@@ -1142,6 +1589,11 @@ impl Loaded {
         live.store.data_mut().limiter.forget_refusals();
         let out = live.prepare(limits, ticks).and_then(|()| f(&mut live));
         self.time += began.elapsed();
+        self.fuel = live
+            .store
+            .get_fuel()
+            .ok()
+            .map(|left| limits.call_fuel.saturating_sub(left));
         match out {
             Ok(r) => {
                 self.keep(live, limits);
@@ -1160,13 +1612,34 @@ impl Loaded {
         }
     }
 
-    /// Counts `failure` toward `failures`, except a result that was too
-    /// large, and passes it on.
+    /// Counts `failure` toward `failures` and passes it on.
     fn failed(&mut self, failure: CallFailure) -> CallFailure {
-        if !matches!(failure, CallFailure::ResultTooLarge(_)) {
+        self.count(&failure);
+        failure
+    }
+
+    /// Counts a call that broke a limit or trapped toward `failures`.
+    fn count(&mut self, failure: &CallFailure) {
+        if matches!(
+            failure,
+            CallFailure::Trapped(_)
+                | CallFailure::OutOfFuel
+                | CallFailure::OutOfMemory
+                | CallFailure::TimedOut
+        ) {
             self.failures += 1;
         }
-        failure
+    }
+
+    /// Refuses a pack that failed too often to run again.
+    fn enabled(&self, id: &str, limits: &PackLimits) -> Result<(), CallFailure> {
+        if self.failures < limits.failures {
+            return Ok(());
+        }
+        Err(CallFailure::Disabled(format!(
+            "package \"{id}\" failed {} times and is disabled for this run",
+            self.failures
+        )))
     }
 }
 
@@ -1189,10 +1662,11 @@ impl Live {
     fn start(
         pre: &InstancePre<PackState>,
         exports: &Exports,
+        state: PackState,
         limits: &PackLimits,
         ticks: u64,
     ) -> Result<Live, (wasmtime::Error, Aftermath)> {
-        let mut store = Store::new(pre.engine(), PackState::new(limits));
+        let mut store = Store::new(pre.engine(), state);
         store.limiter(|s| &mut s.limiter);
         store.set_hostcall_fuel(hostcall_fuel(limits));
         store.set_epoch_deadline(ticks);
@@ -1222,6 +1696,20 @@ impl Live {
         self.store.set_fuel(limits.call_fuel)?;
         self.store.set_epoch_deadline(ticks);
         Ok(())
+    }
+
+    /// Runs `call`. `Ok(Err(…))` is a failure the instance survives.
+    fn call(
+        &mut self,
+        name: String,
+        args: Vec<Value>,
+        limits: &PackLimits,
+    ) -> wasmtime::Result<Result<Value, CallFailure>> {
+        let (result,) = self.call.call(&mut self.store, (name, args))?;
+        match result {
+            Ok(v) => value(v, &self.store, limits),
+            Err(e) => Ok(Err(CallFailure::Pack(call_error(&e, &self.store, limits)?))),
+        }
     }
 
     fn aftermath(&self) -> Aftermath {
@@ -1688,6 +2176,37 @@ mod tests {
         open_pack(&root, &root.join("real/p.wasm")).unwrap();
     }
 
+    /// Another host's fetch renames its copy over a cache entry while this
+    /// one opens it: the new copy is read. A document's file replaced
+    /// there is still an error, and an entry that never holds still is
+    /// one in the end.
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_entry_replaced_while_it_opens_is_read_again() {
+        let dir = Scratch::new("replaced");
+        let root = dir.0.canonicalize().unwrap();
+        let path = root.join("p.wasm");
+        let read = |place, times: usize| {
+            std::fs::write(&path, b"old").unwrap();
+            let mut left = times;
+            read_pack_between(&root, &path, place, 100, || {
+                if left > 0 {
+                    left -= 1;
+                    std::fs::write(root.join("part"), b"new").unwrap();
+                    std::fs::rename(root.join("part"), &path).unwrap();
+                }
+            })
+        };
+        let refused = |r: Result<Vec<u8>, LoadError>| match r {
+            Err(LoadError::Invalid(m)) => assert!(m.contains("the file changed"), "{m}"),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(read(Place::Cache("p"), 1).unwrap(), b"new");
+        assert_eq!(read(Place::Cache("p"), CACHE_LOOKS - 1).unwrap(), b"new");
+        refused(read(Place::Cache("p"), CACHE_LOOKS));
+        refused(read(Place::Document("p"), 1));
+    }
+
     #[test]
     fn check_imports_names_the_first_ungranted_interface() {
         assert_eq!(
@@ -1696,7 +2215,7 @@ mod tests {
                 "wasi:sockets/tcp@0.2.12",
                 "gooey:host/process@0.1.0",
             ]),
-            Some(ImportProblem::Forbidden("wasi:sockets/tcp@0.2.12"))
+            Err(ImportProblem::Forbidden("wasi:sockets/tcp@0.2.12"))
         );
         let granted: Vec<String> = RUNTIME_IMPORTS
             .iter()
@@ -1704,11 +2223,11 @@ mod tests {
             .collect();
         assert_eq!(
             check_imports(std::iter::once(TYPES_IMPORT).chain(granted.iter().map(String::as_str))),
-            None
+            Ok(vec![])
         );
         assert_eq!(
             check_imports(["gooey:pack/types@0.2.0"]),
-            Some(ImportProblem::OtherContract("0.2.0"))
+            Err(ImportProblem::OtherContract("0.2.0"))
         );
         for name in [
             "gooey:pack/functions@0.1.0",
@@ -1717,7 +2236,31 @@ mod tests {
             "wasi:cli/stdout@0.2.",
             "wasi:cli/stdout@0.2.x",
         ] {
-            assert_eq!(check_imports([name]), Some(ImportProblem::Forbidden(name)));
+            assert_eq!(check_imports([name]), Err(ImportProblem::Forbidden(name)));
+        }
+    }
+
+    #[test]
+    fn check_imports_names_the_capabilities_needed() {
+        assert_eq!(
+            check_imports([
+                TYPES_IMPORT,
+                "gooey:host/environment@0.1.0",
+                "wasi:cli/stdout@0.2.12",
+                "gooey:host/environment@0.1.0",
+            ]),
+            Ok(vec![Capability::Env])
+        );
+        // The player's own imports are not a pack's to have.
+        for name in [
+            "gooey:host/packs@0.1.0",
+            "gooey:host/process@0.1.0",
+            "gooey:host/environment@0.2.0",
+        ] {
+            assert_eq!(
+                check_imports(["gooey:host/environment@0.1.0", name]),
+                Err(ImportProblem::Forbidden(name))
+            );
         }
     }
 

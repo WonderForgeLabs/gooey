@@ -58,7 +58,8 @@ surfaces) is designed but not implemented
 - `Style="name"` looks the name up through the markup's own
   `<Gooey.Resources>` scopes (`<Style Key=…>` with `<Setter>`s, nearest
   wins) and then `Context.Styles`; an unknown name is a load error, and
-  `Style="{{.X}}"` binds a `*prop.Property[render.Style]` instead. What is
+  `Style="{{.X}}"` binds a `*prop.Property[render.Style]` instead, or a
+  string that holds a style's name. What is
   missing is selection: no selectors and no implicit `TargetType` matching
   yet ([#54](https://github.com/WonderForgeLabs/gooey/issues/54)), and no
   per-element style overrides in markup (except `Text Bold`). See the

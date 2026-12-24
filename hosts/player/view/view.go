@@ -15,8 +15,10 @@ import (
 	"io"
 	"io/fs"
 	"maps"
+	"math"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -25,6 +27,7 @@ import (
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/control"
+	"github.com/WonderForgeLabs/gooey/hosts/player/internal/escape"
 	"github.com/WonderForgeLabs/gooey/hosts/player/load"
 	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
 	"github.com/WonderForgeLabs/gooey/input"
@@ -150,7 +153,10 @@ func tree(bridge *control.Bridge, app Host, mctx *markup.Context, title, render 
 		m.Screen = d.screen(c)
 		return nil
 	})
-	return m, err
+	if err != nil {
+		return Message{}, err // a round given up on may still be writing m
+	}
+	return m, nil
 }
 
 // mirror is the node for c and its subtree, depth levels below the root.
@@ -178,7 +184,8 @@ func mirror(c gooey.Component, id string, names map[gooey.Component]string, fm *
 		}
 	}
 	if v, ok := n.Value.(string); ok && s.Role == gooey.RoleField && s.Hints["kind"] == "password" {
-		// The clear text never leaves the player. One bullet per rune
+		// The clear text is never in the tree; the screen holds what the
+		// component painted, which has to be bullets too. One per rune
 		// keeps caret and selection, which count runes, in place.
 		n.Value = strings.Repeat("•", utf8.RuneCountInString(v))
 	}
@@ -216,10 +223,16 @@ type editor interface {
 }
 
 // scalar keeps the Value types the message carries (string, number,
-// bool) and drops the rest.
+// bool) and drops the rest, NaN and the infinities among them: JSON has
+// no text for those, and one would keep every tree from the view.
 func scalar(v any) any {
-	switch v.(type) {
-	case string, bool, int, int64, float64:
+	switch v := v.(type) {
+	case float64:
+		if math.IsNaN(v) || math.IsInf(v, 0) {
+			return nil
+		}
+		return v
+	case string, bool, int, int64:
 		return v
 	}
 	return nil
@@ -512,11 +525,14 @@ var errOut io.Writer = os.Stderr
 // App with Quit, as its quit key does, and the events taken with it are
 // not applied: each waits on the UI goroutine, which would hold the close
 // back. A tree read that fails is written to stderr once for each new
-// error. render is the page's markup.PageSettings.Render. Loop returns
-// when ctx is done or the app has quit.
+// error, and so is a hint JSON cannot hold, which the tree goes without;
+// controls in either are escaped (escape.Controls), as the text can be a
+// document's. render is the page's markup.PageSettings.Render. Loop
+// returns when ctx is done or the app has quit; end ctx only once the
+// app's run loop is over (control.Bridge.Until).
 func Loop(ctx context.Context, app Host, mctx *markup.Context, title, render string, publish func(tree string), take func() []string) {
 	svc := control.NewService(app, mctx)
-	bridge := control.NewBridge(app.Post, 0)
+	bridge := control.NewBridge(app.Post, 0).Until(ctx.Done())
 	tick := time.NewTicker(pace)
 	defer tick.Stop()
 	var last []byte
@@ -536,16 +552,26 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title, render str
 			case errors.Is(err, ErrClose):
 				app.Quit()
 				return
+			case ctx.Err() != nil:
+				return
 			case err != nil:
 				fmt.Fprintln(errOut, "gooey:", err) // a *DroppedError: no text of the event
 			}
 		}
 		m, err := tree(bridge, app, mctx, title, render, d)
+		if ctx.Err() != nil {
+			return
+		}
+		problem := ""
 		switch {
 		case err == nil:
-			lastErr = ""
-			if key, err := json.Marshal(m); err != nil {
-				fmt.Fprintln(errOut, "gooey: view:", err)
+			key, err := json.Marshal(m)
+			if err != nil {
+				problem = "leaving out " + strings.Join(dropHints(m.Root), "; ")
+				key, err = json.Marshal(m)
+			}
+			if err != nil {
+				problem = err.Error()
 			} else if !bytes.Equal(key, last) {
 				last = key
 				rev++
@@ -553,10 +579,15 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title, render str
 				tree, _ := json.Marshal(m) // marshalled once above
 				publish(string(tree))
 			}
-		case !errors.Is(err, errNoTree) && err.Error() != lastErr:
-			lastErr = err.Error()
-			fmt.Fprintln(errOut, "gooey: view: reading the tree:", err)
+		case !errors.Is(err, errNoTree):
+			problem = "reading the tree: " + err.Error()
+		default:
+			problem = lastErr // no tree yet says nothing about the last error
 		}
+		if problem != "" && problem != lastErr {
+			fmt.Fprintln(errOut, "gooey: view:", escape.Controls(problem))
+		}
+		lastErr = problem
 		select {
 		case <-ctx.Done():
 			return
@@ -565,6 +596,27 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title, render str
 		case <-tick.C:
 		}
 	}
+}
+
+// dropHints takes the hints JSON cannot hold (a func, a channel, a map
+// with keys JSON has no text for) out of n and its subtree, and returns
+// what it took, one line a hint. A component of an app's own can report
+// any value, and one such hint would otherwise keep every later tree from
+// the view. The component's own map is left as it is.
+func dropHints(n *Node) []string {
+	var dropped []string
+	for _, k := range slices.Sorted(maps.Keys(n.Hints)) {
+		if _, err := json.Marshal(n.Hints[k]); err != nil {
+			hints := maps.Clone(n.Hints)
+			delete(hints, k)
+			n.Hints = hints
+			dropped = append(dropped, fmt.Sprintf("hint %q of %s (%s): %v", k, n.ID, n.Role, err))
+		}
+	}
+	for _, c := range n.Children {
+		dropped = append(dropped, dropHints(c)...)
+	}
+	return dropped
 }
 
 // Link is a view's side of gooey:host/view: where the view loop
@@ -613,8 +665,13 @@ func Run(fsys fs.FS, name string, host packs.Host, link *Link, opts ...gooey.Opt
 	mctx.Dispatcher = app.Dispatcher()
 	if link != nil {
 		ctx, stop := context.WithCancel(context.Background())
-		defer stop()
-		go Loop(ctx, app, mctx, path.Base(name), render, link.Publish, link.Take)
+		looped := make(chan struct{})
+		// Joined, so nothing calls the link after Run has returned.
+		defer func() { stop(); <-looped }()
+		go func() {
+			defer close(looped)
+			Loop(ctx, app, mctx, path.Base(name), render, link.Publish, link.Take)
+		}()
 	}
 	return app.Run(context.Background())
 }

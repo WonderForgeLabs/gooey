@@ -29,7 +29,7 @@ func attachedEditor(t *testing.T) (*editor, *markup.Context) {
 	return ed, vm
 }
 
-// TestRemoteModePatchesTheIslandNotThePage — the editor owns one named
+// TestRemoteModePatchesTheIsland — the editor owns one named
 // element and never writes outside it. That is the subtree-ownership
 // rule applied to this client, and it is what makes a failed edit unable
 // to damage anything the editor does not own.
@@ -222,7 +222,7 @@ func TestSwappedInvalidatesEveryAddress(t *testing.T) {
 	}
 }
 
-// TestWelcomeSeedsTheSizeAndSizeIsReadPerUse — Welcome carries the size
+// TestWelcomeSeedsTheSize — Welcome carries the size
 // ONCE, at attach. An editor that caches it as ground truth is wrong
 // from the first resize onward, so the size lives behind the mutex and
 // is read through Size().

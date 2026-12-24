@@ -82,3 +82,12 @@ Results marshal back to the UI goroutine through the document's
 `Dispatcher` (required at load time). See the
 [handler-namespaces reference](../../docs/markup-reference.md#handler-namespaces)
 and the design record `docs/specs/2026-08-10-fs-pack.md`.
+
+## As a WASM pack
+
+`hosts/packs/fs` is the reads (`Read`, `List`, `Stat`, `Glob`) as a
+WebAssembly component, over the same core as this provider (`fscore`).
+There the directory is not in the program but on the command line of the
+person who runs the page:
+`gooey --allow gooey.dev/packs/fs=fs:docs page.gooey`
+([hosts/README.md](../../hosts/README.md) "WASM packs").

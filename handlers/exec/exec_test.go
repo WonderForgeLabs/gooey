@@ -17,6 +17,7 @@ import (
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // helper is the fixture binary, built once by TestMain — portable
@@ -342,7 +343,7 @@ func TestEndOfOptionsMarker(t *testing.T) {
 // bound Text repaints, with nothing in the provider knowing it exists.
 func TestResultRepaintsTheBoundText(t *testing.T) {
 	register(t, []exechandlers.Command{
-		{Name: "greet", Path: helper, Args: []string{"raw", "PAYLOAD"}},
+		{Name: "greet", Path: helper, Args: []string{"raw", "世界 PAYLOAD"}},
 	})
 	h := build(t, page("{{sys:Run `greet` | into .Out}}"), nil)
 	h.comp.Frame() // paint everything once
@@ -351,7 +352,7 @@ func TestResultRepaintsTheBoundText(t *testing.T) {
 	if painted != 1 {
 		t.Fatalf("repainted %d components, want exactly the bound Text", painted)
 	}
-	if out := frameString(frame, 60, 6); !strings.Contains(out, "PAYLOAD") {
+	if out := render.BufferText(frame.Cells); !strings.Contains(out, "世界 PAYLOAD") {
 		t.Fatalf("result never reached the screen:\n%s", out)
 	}
 }
@@ -487,15 +488,4 @@ func TestRegistrationErrors(t *testing.T) {
 			}
 		})
 	}
-}
-
-func frameString(f *gooey.Frame, cols, rows int) string {
-	var sb strings.Builder
-	for y := 0; y < rows; y++ {
-		for x := 0; x < cols; x++ {
-			sb.WriteRune(f.Cells.At(x, y).Rune)
-		}
-		sb.WriteByte('\n')
-	}
-	return sb.String()
 }

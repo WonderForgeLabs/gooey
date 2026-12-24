@@ -145,7 +145,7 @@ mod linux {
             if !known {
                 note(format!(
                     "$TERMINAL ({}) is not a terminal gooey knows how to pass a file to; skipped",
-                    Path::new(t).display()
+                    gooey_host::escape::path(Path::new(t))
                 ));
             }
             known
@@ -324,7 +324,7 @@ mod imp {
             p.to_str().map(str::to_owned).ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::InvalidInput,
-                    format!("{} is not valid UTF-8", p.display()),
+                    format!("{} is not valid UTF-8", gooey_host::escape::path(p)),
                 )
             })
         };
@@ -634,6 +634,17 @@ mod tests {
                 assert!(argv.is_some());
                 assert!(notes.is_empty(), "{notes:?}");
             }
+            std::fs::remove_dir_all(&d).unwrap();
+        }
+
+        /// The note, which gooey prints, escapes `$TERMINAL`'s controls.
+        #[test]
+        fn a_skipped_terminal_is_named_escaped() {
+            let d = bin("escaped", &["xterm"]);
+            let (_, notes) = argv_noted(Some("kitty\x1b]0;pwn\x07"), &d);
+            assert_eq!(notes.len(), 1, "{notes:?}");
+            assert!(notes[0].contains(r"(kitty\x1b]0;pwn\x07)"), "{notes:?}");
+            assert!(!notes[0].contains(['\x1b', '\x07']), "{notes:?}");
             std::fs::remove_dir_all(&d).unwrap();
         }
 

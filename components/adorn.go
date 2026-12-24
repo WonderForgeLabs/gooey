@@ -60,27 +60,15 @@ type PersistentAdornment interface {
 }
 
 // AdornmentLayer hosts adornments above the whole page: the app declares
-// it anywhere spanning the page FOR PAINT, and adorners are added and
+// it anywhere spanning the page, and adorners are added and
 // removed at runtime through the Dynamic re-sync a list uses. The layer
 // paints nothing and declares no background, so a page that never shows
 // an adornment pays nothing for hosting the layer.
 //
-// "THE SAME HOSTING SHAPE AS ToastHost" is what this said, and it is
-// the half that is not true. ToastHost really has no layout-order
-// dependency; this layer re-anchors during its own Arrange, and layout
-// still walks children in DOCUMENT ORDER because the overlay lift moves
-// paint only. So a layer declared before the content it adorns drops a
-// custom adornment that is neither a PersistentAdornment nor a
-// gooey.PointerFollower — orphaned on its first arrange, permanently,
-// with no error and no fault. Tooltip and ValidationMarker are exempt
-// by construction, which is why every doc scoped to those two is right
-// to say the position is free.
-//
-// docs/markup-reference.md carries the same caveat for the markup
-// surface and TestAnAdornmentLayerDeclaredBeforeItsAnchorLosesTheAdornment
-// pins the drop. This godoc is what a Go author writing a custom adorner
-// reads, and it licensed the order that loses their adornment; found in
-// review of #456.
+// The position among its siblings decides nothing. Paint is lifted, and
+// placement waits until the whole tree has bounds (gooey.LateArranger).
+// Until #514 the layer placed adornments in its own Arrange, so one
+// declared before the content it adorns lost them.
 //
 // "AS THE LAST CHILD OF ITS ROOT, BECAUSE DOCUMENT ORDER IS Z-ORDER" is
 // what this used to say, and both halves stopped being true: #437 lifted
@@ -138,6 +126,7 @@ type PersistentAdornment interface {
 type AdornmentLayer struct {
 	gooey.Base
 	adorns    []Adornment
+	kids      []gooey.Component // see ToastHost.kids
 	structure func()
 	mgr       *gooey.FocusManager
 }
@@ -168,11 +157,13 @@ func (l *AdornmentLayer) SetStructureHook(fn func()) { l.structure = fn }
 func (l *AdornmentLayer) SetFocusManager(m *gooey.FocusManager) { l.mgr = m }
 
 func (l *AdornmentLayer) ChildComponents() []gooey.Component {
-	kids := make([]gooey.Component, len(l.adorns))
-	for i, a := range l.adorns {
-		kids[i] = a
+	if l.kids == nil && len(l.adorns) > 0 {
+		l.kids = make([]gooey.Component, len(l.adorns))
+		for i, a := range l.adorns {
+			l.kids[i] = a
+		}
 	}
-	return kids
+	return l.kids
 }
 
 // Adornments is what the layer is currently showing, in z-order.
@@ -192,6 +183,7 @@ func (l *AdornmentLayer) Adornments() []Adornment { return l.adorns }
 // reaches the tree; it appears on the next frame, positioned by Place.
 func (l *AdornmentLayer) Add(a Adornment) {
 	l.adorns = append(l.adorns, a)
+	l.kids = nil
 	if l.structure != nil {
 		l.structure()
 	}
@@ -203,6 +195,7 @@ func (l *AdornmentLayer) Remove(a Adornment) {
 	for i, x := range l.adorns {
 		if x == a {
 			l.adorns = append(l.adorns[:i], l.adorns[i+1:]...)
+			l.kids = nil
 			// THE RETENTION WINDOW THIS CLOSES IS ONE LAYOUT PASS, and
 			// saying so is the correction. This read "Arrange runs
 			// unconditionally — but that is an accident of scheduling
@@ -285,13 +278,22 @@ func (l *AdornmentLayer) Measure(avail gooey.Size) gooey.Size {
 	return avail
 }
 
-// Arrange places every adornment where its Place asks, against its
-// anchor's CURRENT bounds — and drops the ones whose anchor is gone.
-// Dropping here raises the structure hook mid-layout, which is exactly
-// the seam a Dynamic container uses: the re-sync runs after layout and
-// clears the vacated cells this same frame.
+// Arrange leaves the adornments to ArrangeLate: an anchor declared after
+// the layer has no bounds for this frame yet.
 func (l *AdornmentLayer) Arrange(b gooey.Rect) {
 	l.Base.Arrange(b)
+	if len(l.adorns) > 0 {
+		gooey.DeferArrange(l)
+	}
+}
+
+// ArrangeLate places every adornment where its Place asks, against its
+// anchor's CURRENT bounds — and drops the ones whose anchor is gone.
+// Dropping here raises the structure hook during layout, which is exactly
+// the seam a Dynamic container uses: the re-sync runs after layout and
+// clears the vacated cells this same frame.
+func (l *AdornmentLayer) ArrangeLate() {
+	b := l.Bounds()
 	var root gooey.Component
 	if l.mgr != nil {
 		root = l.mgr.Root()
@@ -349,8 +351,11 @@ func (l *AdornmentLayer) Arrange(b gooey.Rect) {
 	}
 	l.adorns = live
 	clear(l.adorns[len(l.adorns):cap(l.adorns)])
-	if dropped && l.structure != nil {
-		l.structure()
+	if dropped {
+		l.kids = nil
+		if l.structure != nil {
+			l.structure()
+		}
 	}
 }
 
@@ -422,19 +427,20 @@ func (l *AdornmentLayer) PassesCellsThrough() {}
 // is the right one; a guard over this package's own types is the half
 // that can be enforced here.
 //
-// And the duration is the half that is worse here than for a toast.
-// toast.go weighs its swallowing as "three seconds of that button being
-// unclickable". A PersistentAdornment (above) is up for exactly as long
-// as its anchor is invalid — a validation marker beside a TextBox stays
-// while the user tries to fix the field it is covering. There is no
-// timer to wait out.
+// And the duration is what makes it worse here than it was for a toast.
+// A toast's swallowing — which #481 recorded and gooey.PointerSparse has
+// since removed — lasted three seconds of an unclickable button. A
+// PersistentAdornment (above) is up for exactly as long as its anchor is
+// invalid — a validation marker beside a TextBox stays while the user
+// tries to fix the field it is covering. There is no timer to wait out.
 //
 // Named in review of #478, which read this method's three lines as the
 // same claim ToastHost makes at length and asked why only one of them
-// carries the consequence. The remedy is the same one #481 holds for
-// Toast: transparency belongs on the thing that owns the cells, and if
-// it is ever made a default rather than an opt-in it has to be made so
-// in one place for both.
+// carries the consequence. The remedy is the one #481 reached for
+// Toast: transparency belongs on the thing that owns the cells. A Toast
+// now declares gooey.PointerSparse, so its inert area passes the pointer
+// and its buttons still take it; an adornment can declare the same
+// marker, and nothing here makes it a default for either.
 func (l *AdornmentLayer) HitTestTransparent() bool { return true }
 
 // attachAdornment is the attach half both AdornmentLayer customers share:

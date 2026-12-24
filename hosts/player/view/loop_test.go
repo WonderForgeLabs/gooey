@@ -3,12 +3,16 @@ package view
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
+	"math"
 	"os"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
@@ -188,9 +192,132 @@ func TestATreeReadErrorIsWrittenOnce(t *testing.T) {
 	}
 }
 
-// secret is a TextBox that reports the password kind, as the first
-// component to do so will.
+// A tree read error's text is escaped on stderr: it can carry a
+// document's text, and stderr reaches a terminal outside the renderer.
+func TestATreeReadErrorIsWrittenEscaped(t *testing.T) {
+	out := &lockedBuffer{}
+	errOut = out
+	t.Cleanup(func() { errOut = os.Stderr })
+	h := newFakeHost(func(fn func()) { fn() }, func() *gooey.Composer { panic("x\x1b]0;pwn\x07\r\u009b\xff") })
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		Loop(ctx, h, nil, "t", "", func(string) {}, func() []string { return nil })
+	}()
+	time.Sleep(20 * pace)
+	cancel()
+	<-ended
+	got := out.String()
+	if !strings.Contains(got, `x\x1b]0;pwn\x07\x0d\u009b\xff`) || strings.ContainsAny(got, "\x1b\x07\r\u009b") {
+		t.Fatalf("the error is not escaped: %q", got)
+	}
+}
+
+// hinted is a component of an app's own whose hints JSON cannot all hold.
+type hinted struct {
+	components.TextBox
+	hints map[string]any
+	value any
+}
+
+func (h *hinted) Semantics() gooey.Semantics {
+	sem := h.TextBox.Semantics()
+	sem.Hints = h.hints
+	if h.value != nil {
+		sem.Value = h.value
+	}
+	return sem
+}
+
+// A hint JSON cannot hold is left out and written once. The tree still
+// reaches the view, with the component's other hints, and the component's
+// own map is left as it is.
+func TestAHintJSONCannotHoldIsLeftOut(t *testing.T) {
+	out := &lockedBuffer{}
+	errOut = out
+	t.Cleanup(func() { errOut = os.Stderr })
+	hints := map[string]any{"ok": "yes", "bad": func() {}, "worse": make(chan int)}
+	c := gooey.NewComposer(&hinted{hints: hints}, cols, rows)
+	h := newFakeHost(func(fn func()) { fn() }, func() *gooey.Composer { return c })
+	ctx, cancel := context.WithCancel(context.Background())
+	var trees []string
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		Loop(ctx, h, nil, "t", "", func(tree string) { trees = append(trees, tree) }, func() []string { return nil })
+	}()
+	time.Sleep(20 * pace)
+	cancel()
+	<-ended
+	if len(trees) != 1 {
+		t.Fatalf("%d trees published, want 1; stderr:\n%s", len(trees), out.String())
+	}
+	if !strings.Contains(trees[0], `"hints":{"ok":"yes"}`) {
+		t.Errorf("the tree does not hold the good hint alone:\n%s", trees[0])
+	}
+	if n := strings.Count(out.String(), "gooey: view:"); n != 1 {
+		t.Errorf("written %d times, want 1:\n%s", n, out.String())
+	}
+	for _, want := range []string{`"bad"`, `"worse"`} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("stderr does not name the hint %s:\n%s", want, out.String())
+		}
+	}
+	if len(hints) != 3 {
+		t.Errorf("the component's own hints were changed: %v", hints)
+	}
+}
+
+// A number JSON has no text for is left out of the tree, not in its way.
+func TestANumberJSONCannotHoldIsLeftOut(t *testing.T) {
+	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		n := mirror(&hinted{value: v}, "r", nil, gooey.NewFocusManager(&hinted{}), 0)
+		if n.Value != nil {
+			t.Errorf("%v is in the tree as %v", v, n.Value)
+		}
+		if _, err := json.Marshal(n); err != nil {
+			t.Errorf("%v: %v", v, err)
+		}
+	}
+	if n := mirror(&hinted{value: 0.5}, "r", nil, gooey.NewFocusManager(&hinted{}), 0); n.Value != 0.5 {
+		t.Errorf("0.5 is in the tree as %v", n.Value)
+	}
+}
+
+// Loop waiting on a UI goroutine that will not answer ends when its
+// context does, not when the bridge's timeout runs out.
+func TestLoopEndsWithItsContextInsideARound(t *testing.T) {
+	posted := make(chan struct{}, 1)
+	h := newFakeHost(func(func()) {
+		select {
+		case posted <- struct{}{}:
+		default:
+		}
+	}, func() *gooey.Composer { return nil })
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		Loop(ctx, h, nil, "t", "", func(string) {}, func() []string { return nil })
+	}()
+	<-posted
+	cancel()
+	select {
+	case <-ended:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Loop is still waiting on its round 2s after its context ended")
+	}
+}
+
+// secret is a TextBox that reports the password kind and paints bullets,
+// as the first component to do so will.
 type secret struct{ *components.TextBox }
+
+func (s secret) Render(f *gooey.Frame) {
+	b := s.Bounds()
+	f.Cells.SetString(b.X, b.Y, strings.Repeat("•", utf8.RuneCountInString(s.Text.Get())), render.Style{})
+}
 
 func (s secret) Semantics() gooey.Semantics {
 	sem := s.TextBox.Semantics()
@@ -214,6 +341,24 @@ func TestPasswordValueIsMasked(t *testing.T) {
 	}
 	if n.Caret == nil || *n.Caret != 3 || n.Selection == nil || *n.Selection != [2]int{3, 4} {
 		t.Fatalf("caret %v selection %v, want 3 and [3 4]", n.Caret, n.Selection)
+	}
+	// Nor is the text anywhere else in the message, the screen included.
+	c := gooey.NewComposer(secret{tb}, cols, rows)
+	c.Frame()
+	h := newFakeHost(func(fn func()) { fn() }, func() *gooey.Composer { return c })
+	m, err := tree(control.NewBridge(h.Post, 0), h, nil, "t", "", &drawer{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if painted := fmt.Sprint(m.Screen.Rows); strings.Count(painted, "•") != 6 {
+		t.Errorf("the screen does not hold six bullets: %s", painted)
+	}
+	if strings.Contains(string(msg), "llo") {
+		t.Errorf("the message holds the clear text:\n%s", msg)
 	}
 	// A text field is not masked.
 	if n := mirror(tb, "r", nil, gooey.NewFocusManager(tb), 0); n.Value != "hé llo" {
