@@ -146,6 +146,7 @@ fn console(file: &Path, allow_process: bool, offline: bool) -> Result<u8, Usage>
         env,
         dir,
         processes,
+        console_size: Some(Box::new(|| terminal::size().ok())),
         packs,
         view: None,
         stdin,
@@ -355,6 +356,7 @@ fn gui(gui: gooey_web::Gui, render: Option<Render>, packs: PackPolicy) -> ! {
             env: view_env(),
             dir,
             processes: None,
+            console_size: None,
             // One policy for every document of this window, so they share
             // one trace file.
             packs: packs.clone(),
@@ -447,6 +449,7 @@ fn check_options(dir: std::path::PathBuf, guest: String, packs: PackPolicy) -> P
         env: Vec::new(),
         dir,
         processes: None,
+        console_size: None,
         packs,
         view: None,
         stdin: None,

@@ -29,9 +29,20 @@ interface view {
   take-input: func() -> list<string>;
 }
 
+/// The console the host runs the app in.
+interface terminal {
+  record dimensions { cols: u16, rows: u16 }
+  /// The console's size now. None when the app has no console (the Web
+  /// engine's window, a check) or the console cannot answer; the app then
+  /// keeps the size it has. WASI sends no notice of a resize, so the
+  /// player asks again every so often.
+  size: func() -> option<dimensions>;
+}
+
 world player {
   import packs;
   import process;
+  import terminal;
   import view;
   export wasi:cli/run@0.2.12;
 }

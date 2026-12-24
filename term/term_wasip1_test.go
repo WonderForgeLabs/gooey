@@ -57,3 +57,33 @@ func TestDetectSendsNoQueries(t *testing.T) {
 		t.Errorf("cell = %dx%d, want the default %dx%d", caps.CellW, caps.CellH, DefaultCellW, DefaultCellH)
 	}
 }
+
+// A registered size source answers a Screen's size, on every ask, and
+// COLUMNS and LINES answer only when it cannot.
+func TestSizeSourceComesBeforeTheDeclaredSize(t *testing.T) {
+	t.Setenv("COLUMNS", "80")
+	t.Setenv("LINES", "24")
+	t.Cleanup(func() { SetSizeSource(nil) })
+	s := FromFiles(os.Stdin, os.Stdout)
+	want := func(cols, rows int, when string) {
+		t.Helper()
+		if c, r, ok := s.SizeOK(); !ok || c != cols || r != rows {
+			t.Errorf("%s: SizeOK() = %d, %d, %v, want %d, %d, true", when, c, r, ok, cols, rows)
+		}
+	}
+	want(80, 24, "no source")
+	c, r, ok := 100, 30, true
+	SetSizeSource(func() (int, int, bool) { return c, r, ok })
+	want(100, 30, "a source")
+	c, r = 60, 20
+	want(60, 20, "after a resize")
+	ok = false
+	want(80, 24, "a source with no answer")
+	c, r, ok = 0, 0, true
+	want(80, 24, "a source that answers 0x0")
+	SetSizeSource(nil)
+	want(80, 24, "the source removed")
+	if SizeSource() != nil {
+		t.Error("SizeSource() is not nil after SetSizeSource(nil)")
+	}
+}

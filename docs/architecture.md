@@ -1414,7 +1414,9 @@ SIGINT or SIGTERM is a real signal: it runs the `WithShutdown` hook
 returns a `*SignalError` that `gooey.Exit` turns into exit code 128+n.
 SIGWINCH re-queries the size and calls `Composer.Resize` (new buffer,
 whole tree dirtied — layout already runs every frame, so the tree
-re-measures itself). SIGTSTP does the classic restore/reset/re-raise
+re-measures itself). WASI has no signals: there the App asks the host for
+the size every 100 ms instead, when the host gave the module a way to ask
+(`term.SetSizeSource`, `signals_wasip1.go`). SIGTSTP does the classic restore/reset/re-raise
 dance and declines the stop where POSIX will not honor it (an orphaned
 process group). A panic under `Run` restores the terminal *first* and
 then re-panics, so the stack trace prints onto a cooked screen.

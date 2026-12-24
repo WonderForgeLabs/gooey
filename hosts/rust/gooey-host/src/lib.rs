@@ -27,7 +27,7 @@ use wasmtime_wasi::p1::{self, WasiP1Ctx};
 use wasmtime_wasi::{FsPerms, I32Exit, WasiCtxBuilder};
 
 pub use packs::{PackLimits, PackPolicy};
-pub use player::{PlayerOptions, run_player, run_precompiled_player};
+pub use player::{ConsoleSize, PlayerOptions, run_player, run_precompiled_player};
 pub use process::Handoff;
 pub use view::View;
 /// What [`run_player`] returns, for a binary that does not depend on

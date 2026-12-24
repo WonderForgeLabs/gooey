@@ -33,8 +33,8 @@ executable, not a file `gooey` writes and reads back. The compiler stays in
 `gooey` is one standalone binary. It embeds the player, a Go component
 (`hosts/player`) that exports `wasi:cli/run`, and runs it on the
 `wasmtime` crate. The host protocol is the WIT world `gooey:host` in
-`hosts/wit` (world `player`: it imports `process` and `packs`). The WASI WIT it
-`hosts/wit` (world `player`: it imports `process` and `view`). The WASI WIT it
+`hosts/wit` (world `player`: it imports `packs`, `process`, `terminal` and
+`view`). The WASI WIT it
 depends on is wasmtime-wasi's, in `hosts/wit/deps`.
 
 - `gooey [--allow-process] FILE` runs the document. `--allow-process`
@@ -61,6 +61,9 @@ depends on is wasmtime-wasi's, in `hosts/wit/deps`.
   `net` namespaces are granted. The player has no network, so a `net`
   call fails when it runs, with the namespace's `ERROR: …` result; the
   document still loads.
+- A console run follows the terminal's size. WASI has no resize notice,
+  so the running app asks the host for the size ten times a second
+  (`terminal.size`) and lays the page out again when it changed.
 - The player's environment is `COLUMNS`, `LINES`, `TERM`, and those of
   the colour variables that `term/color.go` `colorDepthFrom` reads and
   that are set (`gooey-host` `terminal::color_env`): the value where it
@@ -351,7 +354,11 @@ the program that launches the module does that part:
 - **Raw mode.** The host puts the terminal in raw mode (no echo, no line
   buffering) before the module starts. `term` does not try on `wasip1`.
 - **Size.** The host passes it in `COLUMNS` and `LINES`. WASI has no
-  resize notice, so a resize while the app runs is not seen yet.
+  resize notice, so a module sees a resize only when its host gives it
+  something to ask: the module registers that with `term.SetSizeSource`,
+  as `gooey`'s player does over `gooey:host/terminal`. A Preview 1 module
+  under `gooey-host` has no such import, and keeps the size it started
+  with.
 - **Cleanup.** When the app ends, the host turns off mouse tracking,
   bracketed paste, the alternate screen and the hidden cursor, then
   restores the terminal. An app that is killed never runs its own
@@ -388,8 +395,7 @@ every goroutine until a key arrived.
   keypad-mode sequences at start and exit; they are harmless to Gooey.
 
 The Rust host is where the rest of Gooey's own imports (the
-network, `$HOME`, a process whose output is captured) and terminal resize
-land (#634).
+network, `$HOME`, a process whose output is captured) land (#633).
 
 ## Which demos run
 
