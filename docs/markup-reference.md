@@ -48,11 +48,12 @@ The "exactly one child" rule counts *visual* children. `<x:Property>` declaratio
 
 ### `<Gooey>` attributes
 
-`<Gooey>` accepts one attribute of its own, and anything else on the root is a **load error** rather than a silent no-op — the same rule every other element follows.
+`<Gooey>` accepts two attributes of its own, and anything else on the root is a **load error** rather than a silent no-op — the same rule every other element follows.
 
 | attribute | values | meaning |
 |---|---|---|
 | `Graphics` | `kitty`, `sixel`, `iterm2`, `halfblock` | Force the pixel protocol. Omit it — the default — to let the terminal's capabilities decide. |
+| `Render` | `cells`, `desktop` | How a window (`gooey --engine web`) draws the page. `cells`, the default, is what a terminal shows. `desktop` draws the buttons, checkboxes, choices, text boxes, frames and progress bars as a desktop's, and the text in a desktop font, each at the place gooey laid it out. |
 
 ```xml
 <Gooey xmlns="wonderforge.io/gooey/2026" Graphics="sixel">
@@ -62,7 +63,9 @@ An unrecognised value fails at load rather than falling back, because falling ba
 
 The setting lives in the **document** because it is a property of the artwork the page carries, not of the machine it runs on. A page built around a detailed SVG wants real pixels wherever it goes, while capability detection answers for whoever launched the process — which is the wrong terminal whenever the app was started from a script, a recording pty, or a supervisor.
 
-Hosts read it with `markup.ReadPageSettings`, which parses the root and no further: it builds nothing and binds nothing, so the answer is available before there is a component tree to ask.
+`Render` changes how a page looks in a window and nothing else: the layout is still in cells, the keys and the mouse do what they do in a terminal, and a terminal ignores the attribute. A control that a menu or a toast partly covers, and any part `desktop` has no drawing for, is shown as its cells. Text keeps the column it starts in, not the width of each letter, so a page that lines letters up under each other, such as character art, should stay with `cells`. It is read when the page opens, so a change to it shows the next time. `gooey --engine web --render cells page.gooey` (or `desktop`) overrides it for one run.
+
+Hosts read both with `markup.ReadPageSettings`, which parses the root and no further: it builds nothing and binds nothing, so the answer is available before there is a component tree to ask.
 
 ### Per-protocol files: `Context.Variant`
 

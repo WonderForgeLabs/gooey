@@ -13,6 +13,27 @@ pub enum Engine {
     Web,
 }
 
+/// How a window draws the document, in place of the document's own
+/// `<Gooey Render="…">`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Render {
+    /// As a terminal shows it.
+    Cells,
+    /// With a desktop's controls and text.
+    Desktop,
+}
+
+impl Render {
+    /// The attribute's value, and the player's `--render`.
+    #[cfg_attr(not(feature = "gui"), allow(dead_code))]
+    pub fn name(self) -> &'static str {
+        match self {
+            Render::Cells => "cells",
+            Render::Desktop => "desktop",
+        }
+    }
+}
+
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
 pub enum Cmd {
@@ -20,6 +41,8 @@ pub enum Cmd {
         file: PathBuf,
         allow_process: bool,
         engine: Engine,
+        /// `None`: as the document says. Only with [`Engine::Web`].
+        render: Option<Render>,
         offline: bool,
     },
     /// The file manager's command: the remembered engine, or the picker.
@@ -56,6 +79,7 @@ impl fmt::Display for Usage {
 
 pub const USAGE: &str =
     "usage: gooey [--engine console|web] [--allow-process] [--offline] FILE.gooey
+       gooey --render cells|desktop [--offline] FILE.gooey
        gooey --picker [FILE.gooey]
        gooey --check [--offline] FILE.gooey
        gooey pull gooey://HOST[:PORT]/NAME:TAG
@@ -105,7 +129,8 @@ fn in_app_bundle(exe: &Path) -> bool {
 /// `gooey -- register` runs a document named `register`. `--picker` with
 /// no file is valid only when `macos` is true: only macOS hands the
 /// document over after the start. `--allow-process` applies to the
-/// console engine only: a window run has no processes.
+/// console engine only: a window run has no processes. `--render` applies
+/// to a window only, and with no `--engine` it asks for one.
 pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
     if let Some((first, rest)) = argv.split_first() {
         match first.as_str() {
@@ -135,6 +160,7 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
     let mut picker = false;
     let mut allow_process = false;
     let mut engine: Option<Engine> = None;
+    let mut render: Option<Render> = None;
     let mut file: Option<PathBuf> = None;
     let mut only_files = false;
     let mut args = argv.iter();
@@ -168,8 +194,28 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
                     None => return Err(usage("--engine needs console or web")),
                 });
             }
+            "--render" => {
+                if render.is_some() {
+                    return Err(usage("--render is given more than once"));
+                }
+                render = Some(match args.next().map(String::as_str) {
+                    Some("cells") => Render::Cells,
+                    Some("desktop") => Render::Desktop,
+                    Some(other) => {
+                        return Err(usage(format!(
+                            "unknown render {other}; a window draws cells or desktop"
+                        )));
+                    }
+                    None => return Err(usage("--render needs cells or desktop")),
+                });
+            }
             _ => return Err(usage(format!("unknown option {a}"))),
         }
+    }
+    if render.is_some() && (check || picker || engine == Some(Engine::Console)) {
+        return Err(usage(
+            "--render says how a window draws a document, so it goes with --engine web only",
+        ));
     }
     if check && picker {
         return Err(usage("--check and --picker do not go together"));
@@ -197,6 +243,9 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             "--picker grants nothing, so --allow-process does not apply",
         ));
     }
+    if render.is_some() {
+        engine = Some(Engine::Web);
+    }
     if engine == Some(Engine::Web) && allow_process {
         return Err(usage(
             "--allow-process applies to the console engine only, not to --engine web",
@@ -220,6 +269,7 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             file,
             allow_process,
             engine: engine.unwrap_or(Engine::Console),
+            render,
             offline,
         }
     })
@@ -291,6 +341,7 @@ mod tests {
             file: file.into(),
             allow_process,
             engine: Engine::Console,
+            render: None,
             offline: false,
         })
     }
@@ -325,6 +376,7 @@ mod tests {
             file: "a.gooey".into(),
             allow_process: false,
             engine: Engine::Web,
+            render: None,
             offline: false,
         });
         assert_eq!(p(&["--engine", "web", "a.gooey"]), web);
@@ -339,9 +391,44 @@ mod tests {
                 file: "a.gooey".into(),
                 allow_process: true,
                 engine: Engine::Console,
+                render: None,
                 offline: false,
             })
         );
+    }
+
+    #[test]
+    fn render_is_for_a_window() {
+        let web = |render| {
+            Ok(Cmd::Run {
+                file: "a.gooey".into(),
+                allow_process: false,
+                engine: Engine::Web,
+                render: Some(render),
+                offline: false,
+            })
+        };
+        assert_eq!(p(&["--render", "cells", "a.gooey"]), web(Render::Cells));
+        assert_eq!(
+            p(&["--engine", "web", "a.gooey", "--render", "desktop"]),
+            web(Render::Desktop)
+        );
+        for argv in [
+            &["--render", "cells", "--engine", "console", "a.gooey"][..],
+            &["--check", "--render", "cells", "a.gooey"],
+            &["--picker", "--render", "cells", "a.gooey"],
+        ] {
+            let e = p(argv).unwrap_err();
+            assert!(e.0.contains("goes with --engine web only"), "{argv:?}: {e}");
+        }
+        let e = p(&["--render", "cells", "--allow-process", "a.gooey"]).unwrap_err();
+        assert!(e.0.contains("console engine only"), "{e}");
+        let e = p(&["--render", "pixels", "a.gooey"]).unwrap_err();
+        assert!(e.0.contains("unknown render pixels"), "{e}");
+        let e = p(&["a.gooey", "--render"]).unwrap_err();
+        assert!(e.0.contains("--render needs"), "{e}");
+        let e = p(&["--render", "cells", "--render", "desktop", "a.gooey"]).unwrap_err();
+        assert!(e.0.contains("more than once"), "{e}");
     }
 
     #[test]
@@ -522,6 +609,7 @@ mod tests {
                 file: "a.gooey".into(),
                 allow_process: false,
                 engine: Engine::Console,
+                render: None,
                 offline: true
             })
         );
