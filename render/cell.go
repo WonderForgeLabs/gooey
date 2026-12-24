@@ -174,11 +174,12 @@ type Buffer struct {
 	// last TakeBlended.
 	blended bool
 	// seq grows at each Tick and PaintOver, and tick is what it was at the
-	// last Tick.
-	seq, tick uint32
+	// last Tick. They are 64 bits wide because old stamps are compared by
+	// order, and a 32-bit count that wraps would make them new again.
+	seq, tick uint64
 	// written is what seq was at each cell's last write; it is nil until
 	// TrackWrites.
-	written []uint32
+	written []uint64
 	over    Over
 }
 
@@ -187,7 +188,7 @@ type Buffer struct {
 type Over struct {
 	on     bool
 	ground Color
-	since  uint32
+	since  uint64
 }
 
 // TakeBlended reports whether anything written since the last call had a
@@ -220,7 +221,7 @@ func (b *Buffer) Resume(was Over) { b.over = was }
 // TrackWrites starts recording when each cell is written.
 func (b *Buffer) TrackWrites() {
 	if b.written == nil {
-		b.written = make([]uint32, len(b.Cells))
+		b.written = make([]uint64, len(b.Cells))
 	}
 }
 
