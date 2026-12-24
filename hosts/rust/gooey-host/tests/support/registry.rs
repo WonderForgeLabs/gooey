@@ -32,6 +32,9 @@ pub struct Reply {
     pub chunked: bool,
     /// Send only this many bytes of the body, then close.
     pub cut_after: Option<usize>,
+    /// What the server answers instead when the request's `Authorization`
+    /// is exactly the first member.
+    pub authorized: Option<(String, Box<Reply>)>,
 }
 
 impl Reply {
@@ -44,6 +47,7 @@ impl Reply {
             delay: Duration::ZERO,
             chunked: false,
             cut_after: None,
+            authorized: None,
         }
     }
 
@@ -81,6 +85,13 @@ impl Reply {
     /// connection closes.
     pub fn cut_after(mut self, n: usize) -> Reply {
         self.cut_after = Some(n);
+        self
+    }
+
+    /// Answers `reply` instead to a request that carries exactly this
+    /// `Authorization`.
+    pub fn authorized(mut self, authorization: &str, reply: Reply) -> Reply {
+        self.authorized = Some((authorization.to_string(), Box::new(reply)));
         self
     }
 }
@@ -189,6 +200,17 @@ fn serve(stream: TcpStream, routes: &[(String, Reply)], seen: &Mutex<Vec<Seen>>)
         .iter()
         .find(|(path, _)| *path == request.path)
         .map_or(&not_found, |(_, reply)| reply);
+    let reply = match &reply.authorized {
+        Some((want, instead))
+            if request
+                .headers
+                .iter()
+                .any(|(name, value)| name == "authorization" && value == want) =>
+        {
+            instead
+        }
+        _ => reply,
+    };
     let head = request.method == "HEAD";
     seen.lock().unwrap().push(request);
     if !reply.delay.is_zero() {

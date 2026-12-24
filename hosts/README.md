@@ -339,6 +339,10 @@ the pin:
   (comma-separated `host[:port]`, an IPv6 host in brackets and matched
   by address; an entry with no port matches every port). A redirect must stay on the `Source`'s scheme, host and port, at
   most 5 times. A load error names the `Source`.
+- **GitHub's registry** works too, for a public package:
+  `gooey://ghcr.io/OWNER/NAME`. It gives any guest a token and sends the
+  bytes from `pkg-containers.githubusercontent.com`; `gooey` allows both
+  for `ghcr.io` only (`gooey-host` `PackPolicy::public_registries`).
 - **`--offline`**, or `GOOEY_OFFLINE` set to a value that is not empty
   and not `0`, reads the cache only. A miss is a load error:
   `<source>: <digest> is not in the pack cache, and gooey is offline`.
@@ -349,7 +353,7 @@ the pin:
   or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%`
   on Windows. Each load checks the entry's digest again, so `gooey`
   fetches a corrupted entry again and does not run it.
-- **No credentials.** `gooey` sends none. A 401 or 403 is a load error:
+- **No credentials.** `gooey` sends none of yours. A 401 or 403 is a load error:
   `<source>: the server asks for credentials; gooey sends none`.
 - **An embedder** opts in: `gooey-host` `PackPolicy::remote` is `false`
   by default, and the `gooey` binary sets it. `gooey-host` reads no
