@@ -153,7 +153,7 @@ func startWith(t *testing.T, dir, name string, values map[string]any) *running {
 	looped := make(chan struct{})
 	go func() {
 		defer close(looped)
-		Loop(ctx, app, mctx, name, func(tree string) { r.trees <- tree }, r.take)
+		Loop(ctx, app, mctx, name, "", func(tree string) { r.trees <- tree }, r.take)
 	}()
 	t.Cleanup(func() {
 		cancel()

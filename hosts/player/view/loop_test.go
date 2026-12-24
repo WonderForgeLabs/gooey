@@ -148,7 +148,7 @@ func TestCloseInABatchSkipsTheEventsBeforeIt(t *testing.T) {
 	start := time.Now()
 	go func() {
 		defer close(ended)
-		Loop(context.Background(), h, nil, "t", func(string) {}, take)
+		Loop(context.Background(), h, nil, "t", "", func(string) {}, take)
 	}()
 	select {
 	case <-ended:
@@ -178,7 +178,7 @@ func TestATreeReadErrorIsWrittenOnce(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		Loop(ctx, h, nil, "t", func(string) {}, func() []string { return nil })
+		Loop(ctx, h, nil, "t", "", func(string) {}, func() []string { return nil })
 	}()
 	time.Sleep(20 * pace)
 	cancel()

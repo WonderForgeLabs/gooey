@@ -52,7 +52,10 @@ type Message struct {
 	Cols  int    `json:"cols"`
 	Rows  int    `json:"rows"`
 	Title string `json:"title"`
-	Root  *Node  `json:"root"`
+	// Render is markup.RenderDesktop when the page draws the tree's
+	// controls as a desktop's, over the cells; else it is empty.
+	Render string `json:"render,omitempty"`
+	Root   *Node  `json:"root"`
 	// Screen is what the page draws.
 	Screen *Screen `json:"screen"`
 }
@@ -75,7 +78,12 @@ type Node struct {
 	Caret     *int           `json:"caret,omitempty"`
 	Selection *[2]int        `json:"selection,omitempty"`
 	Style     *Style         `json:"style,omitempty"`
-	Children  []*Node        `json:"children,omitempty"`
+	// Covered, set only on a control or a frame and only for
+	// markup.RenderDesktop, is true where something drawn later lies over
+	// the element or part of it is outside what holds it: the page leaves
+	// that element as its cells.
+	Covered  bool    `json:"covered,omitempty"`
+	Children []*Node `json:"children,omitempty"`
 }
 
 // States is gooey.States in the message's spelling.
@@ -115,11 +123,14 @@ var errNoTree = errors.New("view: the app has no tree yet")
 // messages it publishes. mctx is the context the app was built against;
 // its Named elements give the nodes their names.
 func Tree(bridge *control.Bridge, app Host, mctx *markup.Context, title string) (Message, error) {
-	return tree(bridge, app, mctx, title, &drawer{})
+	return tree(bridge, app, mctx, title, "", &drawer{})
 }
 
-func tree(bridge *control.Bridge, app Host, mctx *markup.Context, title string, d *drawer) (Message, error) {
+func tree(bridge *control.Bridge, app Host, mctx *markup.Context, title, render string, d *drawer) (Message, error) {
 	m := Message{Title: title}
+	if render == markup.RenderDesktop {
+		m.Render = render
+	}
 	err := bridge.Do(func() error {
 		c := app.Composer()
 		if c == nil || c.Root() == nil {
@@ -133,6 +144,9 @@ func tree(bridge *control.Bridge, app Host, mctx *markup.Context, title string, 
 		}
 		m.Cols, m.Rows = app.Size()
 		m.Root = mirror(c.Root(), "r", names, c.Focus(), 0)
+		if m.Render != "" {
+			desktop(c.Root(), m.Root)
+		}
 		m.Screen = d.screen(c)
 		return nil
 	})
@@ -498,8 +512,9 @@ var errOut io.Writer = os.Stderr
 // App with Quit, as its quit key does, and the events taken with it are
 // not applied: each waits on the UI goroutine, which would hold the close
 // back. A tree read that fails is written to stderr once for each new
-// error. Loop returns when ctx is done or the app has quit.
-func Loop(ctx context.Context, app Host, mctx *markup.Context, title string, publish func(tree string), take func() []string) {
+// error. render is the page's markup.PageSettings.Render. Loop returns
+// when ctx is done or the app has quit.
+func Loop(ctx context.Context, app Host, mctx *markup.Context, title, render string, publish func(tree string), take func() []string) {
 	svc := control.NewService(app, mctx)
 	bridge := control.NewBridge(app.Post, 0)
 	tick := time.NewTicker(pace)
@@ -525,7 +540,7 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title string, pub
 				fmt.Fprintln(errOut, "gooey:", err) // a *DroppedError: no text of the event
 			}
 		}
-		m, err := tree(bridge, app, mctx, title, d)
+		m, err := tree(bridge, app, mctx, title, render, d)
 		switch {
 		case err == nil:
 			lastErr = ""
@@ -557,6 +572,9 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title string, pub
 type Link struct {
 	Publish func(tree string)
 	Take    func() []string
+	// Render, when set, is used in place of the document's own
+	// markup.PageSettings.Render.
+	Render string
 }
 
 // Run is the player's run of a document: it loads name from fsys
@@ -578,8 +596,16 @@ func Run(fsys fs.FS, name string, host packs.Host, link *Link, opts ...gooey.Opt
 	if err != nil {
 		return err
 	}
+	render := ""
 	if link != nil {
-		opts = append(opts, Options()...)
+		s, err := markup.ReadPageSettings(fsys, name)
+		if err != nil {
+			return err
+		}
+		if render = s.Render; link.Render != "" {
+			render = link.Render
+		}
+		opts = append(opts, options(render)...)
 	}
 	app := gooey.NewApp(content, opts...)
 	// The App drains its own Dispatcher, so handler results go through
@@ -588,7 +614,7 @@ func Run(fsys fs.FS, name string, host packs.Host, link *Link, opts ...gooey.Opt
 	if link != nil {
 		ctx, stop := context.WithCancel(context.Background())
 		defer stop()
-		go Loop(ctx, app, mctx, path.Base(name), link.Publish, link.Take)
+		go Loop(ctx, app, mctx, path.Base(name), render, link.Publish, link.Take)
 	}
 	return app.Run(context.Background())
 }

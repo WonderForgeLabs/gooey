@@ -155,6 +155,111 @@ test("the parts are there for a screen reader", () => {
   assert.ok(parts.textContent!.includes("Settings"));
 });
 
+// The desktop look: the same cells, with controls over them.
+const desk = (root: TreeNode, rows: Span[][], styles: Style[] = []): TreeMessage => ({ ...msg(root, { rows, styles }), render: "desktop" });
+const page = (...children: TreeNode[]): TreeNode => ({ role: "stack", bounds: b(0, 0, 80, 24), children });
+const over = (doc: Document, cls: string) => [...doc.querySelectorAll(`#desk .${cls}`)] as HTMLElement[];
+
+test("in the desktop look each control lies over its own cells", () => {
+  const { g, doc } = setup();
+  const rows = [
+    [at(2, "[ Go ]"), at(10, "[x] rush"), at(20, "(\u25cf\u00b7\u00b7) wifi")],
+    [at(0, " S "), at(3, "\u2502"), at(4, " M ", 1), at(7, "\u2502"), at(8, " L ")],
+    [at(0, "name Ann"), at(8, "\u2588")],
+    [at(0, "\u2588\u2588\u2588\u2588\u2591\u2591\u2591\u2591\u2591\u2591"), at(11, "40%")],
+    [at(0, "\u256d\u2500 Box \u2500\u2500\u256e")],
+    [at(0, "\u2502"), at(9, "\u2502")],
+    [at(0, "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f")],
+  ];
+  g.tree(desk(page(
+    { role: "button", label: "Go", focused: true, bounds: b(2, 0, 6, 1) },
+    { role: "check", label: "rush", states: { checked: true }, hints: { switch: false }, bounds: b(10, 0, 8, 1) },
+    { role: "check", label: "wifi", value: false, hints: { switch: true }, bounds: b(20, 0, 10, 1) },
+    { role: "choice", value: 1, hints: { options: ["S", "M", "L"], spans: [[0, 3], [4, 3], [8, 3]] }, bounds: b(0, 1, 11, 1) },
+    { role: "field", value: "Ann", focused: true, caret: 3, hints: { kind: "text", prompt: 5 }, bounds: b(0, 2, 14, 1) },
+    { role: "progress", value: 40, bounds: b(0, 3, 15, 1) },
+    { role: "group", label: "Box", bounds: b(0, 4, 10, 3) },
+  ), rows, [{ bold: true, reverse: true }]));
+  assert.ok(doc.querySelector("#app")!.classList.contains("desktop"));
+  const [button] = over(doc, "face");
+  assert.equal(button!.textContent, "Go");
+  assert.ok(button!.classList.contains("ring"));
+  assert.equal(button!.style.left, `${2 * CW + 1}px`);
+  assert.equal(button!.style.width, `${6 * CW - 2}px`);
+  assert.equal(button!.style.height, "22px", "a desktop row is a third taller");
+  assert.ok(over(doc, "box")[0]!.classList.contains("on"));
+  assert.ok(!over(doc, "pill")[0]!.classList.contains("on"));
+  assert.deepEqual(over(doc, "opt").map((o) => [o.textContent, o.classList.contains("on")]), [["S", false], ["M", true], ["L", false]]);
+  const [field] = over(doc, "field");
+  assert.equal(field!.textContent!.trimEnd(), "Ann");
+  assert.equal(field!.style.left, `${5 * CW}px`, "the box starts after its prompt");
+  assert.equal((field!.querySelector(".caret") as HTMLElement).style.left, `${3 * CW - 1}px`);
+  assert.equal((over(doc, "track")[0]!.firstElementChild as HTMLElement).style.width, "40%");
+  assert.equal(over(doc, "frame").length, 1);
+  assert.deepEqual(over(doc, "t").map((t) => t.textContent), ["rush", "wifi", "name", "40%", "Box"]);
+  // Under them the cells are all there, and none of their text is seen.
+  rows.forEach((runs, y) => assert.equal(rowText(doc, y), runs.map((r) => r.t).join("")));
+  for (const s of doc.querySelectorAll(".row > *")) assert.equal((s as HTMLElement).style.color, "transparent", s.textContent!);
+});
+
+test("in the desktop look a part that is not what its cells say stays cells", () => {
+  const { g, doc } = setup();
+  g.tree(desk(page(
+    { role: "button", label: "Go", bounds: b(0, 0, 6, 1) },
+    { role: "button", label: "Go", covered: true, bounds: b(0, 1, 6, 1) },
+    { role: "check", label: "rush", states: { checked: true }, bounds: b(0, 2, 8, 1) },
+    { role: "progress", value: 90, bounds: b(0, 3, 10, 1) },
+    { role: "group", label: "Box", bounds: b(0, 4, 5, 2) },
+    { role: "field", value: "abc", bounds: b(0, 6, 9, 1) },
+  ), [
+    [at(0, "[ Stop ]")], [at(0, "[ Go ]")], [at(0, "[ ] rush")], [at(0, "\u2588\u2588\u2591\u2591\u2591\u2591\u2591\u2591\u2591\u2591")],
+    [at(0, "\u256d\u2500\u2500\u2500\u256e")], [at(0, "\u2570\u2500menu")], [at(0, "a menu")],
+  ]));
+  for (const cls of ["face", "box", "track", "frame", "field"]) assert.equal(over(doc, cls).length, 0, cls);
+  assert.deepEqual(over(doc, "t").map((t) => t.textContent), ["[ Stop", "]", "[ Go ]", "[ ] rush", "menu", "a menu"]);
+  // A frame's line that is left is as tall as its row.
+  assert.match((doc.querySelectorAll(".row")[4]!.children[0] as HTMLElement).style.transform, /^scaleY\(1\.33/);
+});
+
+test("in the desktop look words keep their columns", () => {
+  const { g, doc } = setup();
+  g.tree(desk(page(
+    { role: "text", label: "milk    $6.50", bounds: b(0, 0, 13, 1) },
+    { role: "text", label: "a", bounds: b(0, 1, 2, 1) }, { role: "text", label: "b", bounds: b(2, 1, 2, 1) },
+    { role: "text", label: "$5 now", bounds: b(0, 2, 6, 1) },
+  ), [[at(0, "milk    $6.50")], [at(0, "a b")], [at(0, "$5"), at(3, "now", 1)]], [{ fg: "#ff0000", bold: true }]));
+  const t = over(doc, "t");
+  assert.deepEqual(t.map((e) => e.textContent), ["milk", "$6.50", "a", "b", "$5 now"]);
+  // The number ends where its cells end, so prices line up.
+  assert.ok(t[1]!.classList.contains("end"));
+  assert.equal(parseFloat(t[1]!.style.left) + parseFloat(t[1]!.style.width), 13 * CW);
+  assert.ok(!t[4]!.classList.contains("end"));
+  assert.equal(t[3]!.style.left, `${2 * CW}px`);
+  const red = t[4]!.querySelector(".fit")!.lastElementChild as HTMLElement;
+  assert.equal(red.style.color, "#ff0000");
+  assert.equal(red.textContent, "now");
+});
+
+test("the desktop look keeps what did not change, and can be left", () => {
+  const { window, g, doc, posted, mouse } = setup();
+  const root = (label: string) => page({ role: "button", label: "Go", bounds: b(0, 0, 6, 1) }, { role: "text", label, bounds: b(0, 1, 5, 1) });
+  g.tree(desk(root("one"), [[at(0, "[ Go ]")], [at(0, "one")]]));
+  const kept = over(doc, "face")[0];
+  g.tree(desk(root("two"), [[at(0, "[ Go ]")], [at(0, "two")]]));
+  assert.equal(over(doc, "face")[0], kept);
+  assert.equal(over(doc, "t")[0]!.textContent, "two");
+  // A click is at the cell the app has there: the rows are 24 pixels high.
+  posted.length = 0;
+  mouse("mousedown", 1, 0, { clientY: 30 });
+  assert.deepEqual(posted, [{ mouse: { kind: "press", x: 1, y: 1, button: "left" } }]);
+  Object.assign(window, { innerWidth: 100 * CW, innerHeight: 720 });
+  g.tree(desk(root("two"), [[at(0, "[ Go ]")], [at(0, "two")]]));
+  assert.deepEqual(posted.at(-1), { resize: { cols: 100, rows: 30 } });
+  g.tree(msg(root("two"), { rows: [[at(0, "[ Go ]")], [at(0, "two")]] }));
+  assert.equal(doc.querySelector("#desk")!.children.length, 0);
+  assert.equal((doc.querySelectorAll(".row")[0]!.children[0] as HTMLElement).style.color, "var(--term-ink)");
+});
+
 test("the mouse is reported at its cell", () => {
   const { g, posted, mouse, doc } = setup();
   mouse("mousedown", 1, 1);

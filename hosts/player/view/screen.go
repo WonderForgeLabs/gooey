@@ -9,6 +9,7 @@ import (
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/graphics"
+	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/render"
 	"github.com/WonderForgeLabs/gooey/term"
 )
@@ -52,11 +53,22 @@ type Picture struct {
 // them at this size, and the page scales them to its own cell.
 const cellW, cellH = 10, 20
 
+// The height of that cell where the page draws a desktop's controls: its
+// rows are taller there (hosts/web/src/main.ts, measure).
+const desktopCellH = 27
+
 // Options make an App draw for the page: 24-bit color, and pictures kept as
 // pictures (they are half blocks to a terminal that draws none).
-func Options() []gooey.Option {
+func Options() []gooey.Option { return options("") }
+
+// options is Options for a page drawn as render says.
+func options(mode string) []gooey.Option {
+	h := cellH
+	if mode == markup.RenderDesktop {
+		h = desktopCellH
+	}
 	return []gooey.Option{
-		gooey.WithCaps(term.Caps{Color: render.TrueColor, CellW: cellW, CellH: cellH}),
+		gooey.WithCaps(term.Caps{Color: render.TrueColor, CellW: cellW, CellH: h}),
 		gooey.WithGraphics(plane{}),
 	}
 }
@@ -205,7 +217,7 @@ func pngURL(p graphics.Placement) string {
 	if size.X <= 0 || size.Y <= 0 {
 		return ""
 	}
-	if w, h := p.Cols*cellW*2, p.Rows*cellH*2; size.X > w || size.Y > h {
+	if w, h := p.Cols*cellW*2, p.Rows*desktopCellH*2; size.X > w || size.Y > h {
 		img = graphics.Scale(img, min(size.X, w), min(size.Y, h))
 	}
 	var b bytes.Buffer
