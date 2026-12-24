@@ -717,6 +717,10 @@ impl Place<'_> {
     }
 }
 
+/// How often [`read_pack`] looks at a cache entry that another file
+/// replaces while it opens it.
+const CACHE_LOOKS: usize = 8;
+
 /// Spec §7.2 steps 5 and 6: `path` resolved under the canonical root, a
 /// regular file, read once and no further than `limit` bytes.
 pub(crate) fn read_pack(
@@ -724,6 +728,18 @@ pub(crate) fn read_pack(
     path: &Path,
     place: Place<'_>,
     limit: u64,
+) -> Result<Vec<u8>, LoadError> {
+    read_pack_between(root, path, place, limit, || {})
+}
+
+/// [`read_pack`], with `between` run after each check and before the open
+/// it is for: the tests change the file there.
+fn read_pack_between(
+    root: &Path,
+    path: &Path,
+    place: Place<'_>,
+    limit: u64,
+    mut between: impl FnMut(),
 ) -> Result<Vec<u8>, LoadError> {
     let name = place.file();
     let io = |e: std::io::Error| match e.kind() {
@@ -740,31 +756,46 @@ pub(crate) fn read_pack(
     };
 
     let root = root.canonicalize().map_err(io)?;
-    let path = path.canonicalize().map_err(io)?;
-    if !path.starts_with(&root) {
-        return Err(LoadError::Refused(place.outside()));
-    }
-    let meta = std::fs::metadata(&path).map_err(io)?;
-    if !meta.is_file() {
-        return Err(not_regular());
-    }
-    if meta.len() > limit {
-        return Err(too_large(meta.len()));
-    }
-    let file = open_pack(&root, &path).map_err(io)?;
-    // What was opened is what is read: a file swapped in after the check
-    // above is checked again here, and must be the file checked, which
-    // is inside the root.
-    let opened = file.metadata().map_err(io)?;
-    if !opened.is_file() {
-        return Err(not_regular());
-    }
-    if !same_file(&meta, &opened) {
-        return Err(io(std::io::Error::other(
-            "the file changed between its check and its open",
-        )));
-    }
-    let meta = opened;
+    // Two hosts that fetch one digest at once each rename their own copy
+    // over the entry, so for a cache entry a replaced file is ordinary and
+    // the new one is looked at from the start. In a document's directory
+    // it is an error at once.
+    let looks = match place {
+        Place::Document(_) => 1,
+        Place::Cache(_) => CACHE_LOOKS,
+    };
+    let mut look = 0;
+    let (file, meta) = loop {
+        let path = path.canonicalize().map_err(io)?;
+        if !path.starts_with(&root) {
+            return Err(LoadError::Refused(place.outside()));
+        }
+        let meta = std::fs::metadata(&path).map_err(io)?;
+        if !meta.is_file() {
+            return Err(not_regular());
+        }
+        if meta.len() > limit {
+            return Err(too_large(meta.len()));
+        }
+        between();
+        let file = open_pack(&root, &path).map_err(io)?;
+        // What was opened is what is read: a file swapped in after the
+        // check above is checked again here, and must be the file checked,
+        // which is inside the root.
+        let opened = file.metadata().map_err(io)?;
+        if !opened.is_file() {
+            return Err(not_regular());
+        }
+        if same_file(&meta, &opened) {
+            break (file, opened);
+        }
+        look += 1;
+        if look == looks {
+            return Err(io(std::io::Error::other(
+                "the file changed between its check and its open",
+            )));
+        }
+    };
     let mut bytes = Vec::new();
     file.take(limit.saturating_add(1))
         .read_to_end(&mut bytes)
@@ -1823,6 +1854,37 @@ mod tests {
         std::fs::create_dir_all(root.join("real")).unwrap();
         std::fs::write(root.join("real/p.wasm"), b"x").unwrap();
         open_pack(&root, &root.join("real/p.wasm")).unwrap();
+    }
+
+    /// Another host's fetch renames its copy over a cache entry while this
+    /// one opens it: the new copy is read. A document's file replaced
+    /// there is still an error, and an entry that never holds still is
+    /// one in the end.
+    #[cfg(unix)]
+    #[test]
+    fn a_cache_entry_replaced_while_it_opens_is_read_again() {
+        let dir = Scratch::new("replaced");
+        let root = dir.0.canonicalize().unwrap();
+        let path = root.join("p.wasm");
+        let read = |place, times: usize| {
+            std::fs::write(&path, b"old").unwrap();
+            let mut left = times;
+            read_pack_between(&root, &path, place, 100, || {
+                if left > 0 {
+                    left -= 1;
+                    std::fs::write(root.join("part"), b"new").unwrap();
+                    std::fs::rename(root.join("part"), &path).unwrap();
+                }
+            })
+        };
+        let refused = |r: Result<Vec<u8>, LoadError>| match r {
+            Err(LoadError::Invalid(m)) => assert!(m.contains("the file changed"), "{m}"),
+            other => panic!("{other:?}"),
+        };
+        assert_eq!(read(Place::Cache("p"), 1).unwrap(), b"new");
+        assert_eq!(read(Place::Cache("p"), CACHE_LOOKS - 1).unwrap(), b"new");
+        refused(read(Place::Cache("p"), CACHE_LOOKS));
+        refused(read(Place::Document("p"), 1));
     }
 
     #[test]
