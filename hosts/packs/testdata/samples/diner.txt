@@ -1,18 +1,18 @@
-Open all night
 
-╭─ the order ──────────────────────╮   ╭─ the bill ───────────────────────╮
-│ for      table 6                 │   │ TABLE 6                          │
-│ coffees  2                       │   │ coffee x 2   $6.50               │
-│ [ ] milkshake       6.50         │   │ pancake stack  $11.00            │
-│ [x] pancake stack  11.00         │   │ slice of pie    $5.25            │
-│ [ ] eggs and hash  12.75         │   │ ----------------------           │
-│ [x] slice of pie    5.25         │   │ food      $22.75                 │
-│ tip %    18                      │   │ with tip  $26.84                 │
-│ people   2                       │   │ each pays $13.42                 │
-╰──────────────────────────────────╯   ╰──────────────────────────────────╯
+  Open all night
 
-tab: move · space: tick · ctrl+c quits
+  ╭─ the order ──────────────────────╮   ╭─ the bill ───────────────────────╮
+  │ for      table 6                 │   │ TABLE 6                          │
+  │ coffees  2                       │   │ coffee x 2   $6.50               │
+  │ [ ] milkshake       6.50         │   │ pancake stack  $11.00            │
+  │ [x] pancake stack  11.00         │   │ slice of pie    $5.25            │
+  │ [ ] eggs and hash  12.75         │   │ ----------------------           │
+  │ [x] slice of pie    5.25         │   │ food      $22.75                 │
+  │ tip %    18                      │   │ with tip  $26.84                 │
+  │ people   2                       │   │ each pays $13.42                 │
+  ╰──────────────────────────────────╯   ╰──────────────────────────────────╯
 
+  tab: move · space: tick · ctrl+c quits
 
 
 

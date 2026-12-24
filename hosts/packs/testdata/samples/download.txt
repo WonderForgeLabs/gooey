@@ -1,18 +1,18 @@
-Count the days
 
-╭─ yyyy-mm-dd ───────────────────────────────╮
-│ from  2026-12-24                           │
-│ to    2027-07-04                           │
-╰────────────────────────────────────────────╯
+  Count the days
 
-╭─ what that means ──────────────────────────╮
-│ Thursday, December 24, 2026                │
-│ Sunday, July 4, 2027                       │
-│ days between: 192                          │
-╰────────────────────────────────────────────╯
+  ╭─ yyyy-mm-dd ───────────────────────────────╮
+  │ from  2026-12-24                           │
+  │ to    2027-07-04                           │
+  ╰────────────────────────────────────────────╯
 
-the dates module came from a server · tab: next field · ctrl+c quits
+  ╭─ what that means ──────────────────────────╮
+  │ Thursday, December 24, 2026                │
+  │ Sunday, July 4, 2027                       │
+  │ days between: 192                          │
+  ╰────────────────────────────────────────────╯
 
+  the dates module came from a server · tab: next field · ctrl+c quits
 
 
 

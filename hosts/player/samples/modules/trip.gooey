@@ -27,31 +27,33 @@
   <x:Property Name="Bed"    Type="string" Default="910"/>
   <x:Property Name="Eat"    Type="string" Default="420"/>
 
-  <VStack Margin="2,1" Gap="1">
-    <Text Style="title">Off to {{.Where}}</Text>
-    <HStack Gap="3">
-      <Border Title="plan" Style="panel" Width="32">
-        <VStack Margin="1,0">
-          <TextBox Prompt="where    " Text="{{.Where}}"/>
-          <TextBox Prompt="leave    " Text="{{.Go}}"/>
-          <TextBox Prompt="return   " Text="{{.Back}}"/>
-          <TextBox Prompt="flights  " Text="{{.Flight}}"/>
-          <TextBox Prompt="hotel    " Text="{{.Bed}}"/>
-          <TextBox Prompt="eating   " Text="{{.Eat}}"/>
-        </VStack>
-      </Border>
-      <Border Title="what that means" Style="panel" Width="46">
-        <VStack Margin="1,0">
-          <Text>out   {{dates:Long .Go}}</Text>
-          <Text>home  {{dates:Long .Back}}</Text>
-          <Text Bold="true">nights away: {{dates:Between .Go .Back}}</Text>
-          <Text Style="warm">flights {{chart:Bar .Flight `2000` `24`}}</Text>
-          <Text Style="warm">hotel   {{chart:Bar .Bed `2000` `24`}}</Text>
-          <Text Style="warm">eating  {{chart:Bar .Eat `2000` `24`}}</Text>
-        </VStack>
-      </Border>
-    </HStack>
-    <Text>all in {{math:Cost `$` `1` .Flight `1` .Bed `1` .Eat}} · book by {{dates:Later .Go `-60`}}</Text>
-    <Text Style="dim">tab: next field · dates are yyyy-mm-dd · ctrl+c quits</Text>
+  <VStack>
+    <VStack Margin="2,1" Gap="1">
+      <Text Style="title">Off to {{.Where}}</Text>
+      <HStack Gap="3">
+        <Border Title="plan" Style="panel" Width="32">
+          <VStack Margin="1,0">
+            <TextBox Prompt="where    " Text="{{.Where}}"/>
+            <TextBox Prompt="leave    " Text="{{.Go}}"/>
+            <TextBox Prompt="return   " Text="{{.Back}}"/>
+            <TextBox Prompt="flights  " Text="{{.Flight}}"/>
+            <TextBox Prompt="hotel    " Text="{{.Bed}}"/>
+            <TextBox Prompt="eating   " Text="{{.Eat}}"/>
+          </VStack>
+        </Border>
+        <Border Title="what that means" Style="panel" Width="46">
+          <VStack Margin="1,0">
+            <Text>out   {{dates:Long .Go}}</Text>
+            <Text>home  {{dates:Long .Back}}</Text>
+            <Text Bold="true">nights away: {{dates:Between .Go .Back}}</Text>
+            <Text Style="warm">flights {{chart:Bar .Flight `2000` `24`}}</Text>
+            <Text Style="warm">hotel   {{chart:Bar .Bed `2000` `24`}}</Text>
+            <Text Style="warm">eating  {{chart:Bar .Eat `2000` `24`}}</Text>
+          </VStack>
+        </Border>
+      </HStack>
+      <Text>all in {{math:Cost `$` `1` .Flight `1` .Bed `1` .Eat}} · book by {{dates:Later .Go `-60`}}</Text>
+      <Text Style="dim">tab: next field · dates are yyyy-mm-dd · ctrl+c quits</Text>
+    </VStack>
   </VStack>
 </Gooey>
