@@ -310,8 +310,8 @@ func TestServeServerRoundTrip(t *testing.T) {
 }
 
 // WithOnChange hears of each act that moved the revision, with the
-// session's values after it and the new revision, and with none of the
-// server's locks held: the hook can call the server back. An act that
+// session's values after it and the new revision, and the hook can call
+// Get. An act that
 // changes nothing, and a refused act, call it not at all.
 func TestServeServerOnChangeGetsTheValuesOfEachRevision(t *testing.T) {
 	type change struct {
@@ -355,6 +355,95 @@ func TestServeServerOnChangeGetsTheValuesOfEachRevision(t *testing.T) {
 	}
 	if len(changes) != 1 {
 		t.Errorf("the hook ran for an act that moved no revision: %+v", changes[1:])
+	}
+}
+
+// waitCtx tells when a call starts to wait on its context.
+type waitCtx struct {
+	context.Context
+	waiting func()
+}
+
+func (c waitCtx) Done() <-chan struct{} {
+	c.waiting()
+	return c.Context.Done()
+}
+
+// Two acts race on one session, and the first one's hook is slow. The
+// second act must wait for it, or a host that stores each hook call ends
+// with the older values. While it waits, a Get still answers, because the
+// hook may call it, and an act whose context ends leaves without a change
+// (#615).
+func TestServeServerOnChangeCallsComeInRevisionOrder(t *testing.T) {
+	type call struct {
+		who      any
+		revision int64
+	}
+	calls, release := make(chan call, 3), make(chan struct{})
+	h := newServeHarness(t, nil, nil, WithOnChange(func(_ context.Context, _ string, values map[string]any, revision int64) {
+		calls <- call{values["Who"], revision}
+		<-release
+	}))
+	unblock := sync.OnceFunc(func() { close(release) })
+	defer unblock()
+	o := h.open(t)
+	who := nodeID(t, o.snap.Node, "who")
+	base, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// act runs on the server directly, so that the server sees waitCtx.
+	act := func(ctx context.Context, v string) (waiting chan struct{}, done chan error) {
+		waiting, done = make(chan struct{}), make(chan error, 1)
+		wctx := waitCtx{ctx, sync.OnceFunc(func() { close(waiting) })}
+		go func() {
+			_, err := h.srv.Act(wctx, &servev1.ActRequest{SessionId: o.id, Act: setValueAct(o.snap.Revision, who, v)})
+			done <- err
+		}()
+		return waiting, done
+	}
+	mustWait := func(waiting chan struct{}) {
+		t.Helper()
+		select {
+		case <-waiting:
+		case c := <-calls:
+			t.Fatalf("the hook ran for %+v while an earlier call had not returned", c)
+		case <-base.Done():
+			t.Fatal("the act does not wait on its context while an earlier hook runs")
+		}
+	}
+
+	_, annDone := act(base, "ann")
+	ann := <-calls
+
+	goneCtx, giveUp := context.WithCancel(base)
+	waiting, goneDone := act(goneCtx, "gone")
+	mustWait(waiting)
+	giveUp()
+	select {
+	case err := <-goneDone:
+		if status.Code(err) != codes.Canceled {
+			t.Errorf("an act whose client left while it waited gave %v, want CANCELLED", err)
+		}
+	case <-base.Done():
+		t.Fatal("an act whose client left still waits for the hook")
+	}
+
+	waiting, bobDone := act(base, "bob")
+	mustWait(waiting)
+	getCtx, cancelGet := context.WithTimeout(base, 5*time.Second)
+	defer cancelGet()
+	if _, err := h.client.Get(getCtx, &servev1.GetRequest{SessionId: o.id}); err != nil {
+		t.Fatalf("a Get while a hook runs and an act waits: %v", err)
+	}
+
+	unblock()
+	for _, done := range []chan error{annDone, bobDone} {
+		if err := <-done; err != nil {
+			t.Error(err)
+		}
+	}
+	if bob, want := <-calls, (call{"bob", ann.revision + 1}); ann.who != "ann" || bob != want {
+		t.Errorf("the hook heard %+v then %+v, want ann then %+v", ann, bob, want)
 	}
 }
 
