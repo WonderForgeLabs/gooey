@@ -12,7 +12,7 @@ go run ./cmd/browser
 
 Every demo also builds for WASI (`GOOS=wasip1 GOARCH=wasm`) and runs under the Rust host, `gooey-host`, except the few that need a process, the network or `$HOME`. [hosts/README.md](../hosts/README.md) says how to run one and which ones stop at start, with the date it was measured.
 
-[hosts/demo](../hosts/demo/README.md) shows WASM packs: a page whose results all come from WebAssembly modules, a second page (`gooey-demo reach`, or `run.sh reach`) whose packs read a folder, fetch an address and run a command, each only as far as it was allowed, and a script that checks both.
+[hosts/demo](../hosts/demo/README.md) shows WASM packs: a page whose results all come from WebAssembly modules, and a script that checks that they do (`prove.py`). A second page (`gooey-demo reach`, or `run.sh reach`) has packs that read a folder, fetch an address and run a command, each only as far as it was allowed, and `live.py GOOEY_DEMO reach` checks that.
 
 ## probe / pixels
 
