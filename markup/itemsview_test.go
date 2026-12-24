@@ -68,24 +68,20 @@ func TestPropertyElementBuildsATemplate(t *testing.T) {
 }
 
 func lineOf(b *render.Buffer, y, w int) string {
-	var sb strings.Builder
-	for x := 0; x < w; x++ {
-		sb.WriteRune(b.At(x, y).Rune)
-	}
-	return strings.TrimRight(sb.String(), " ")
+	return strings.TrimRight(render.SpanText(b, 0, y, w), " ")
 }
 
 // The template is a FACTORY: one captured subtree, many instances, each
 // bound to its own item.
 func TestTemplateInstantiatesPerItem(t *testing.T) {
-	p := postSource(post{"a", "1"}, post{"b", "2"}, post{"c", "3"})
+	p := postSource(post{"世界", "1"}, post{"abcd", "2"}, post{"c", "3"})
 	w, err := Build([]byte(listPage), listCtx(p, nil))
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := gooey.NewComposer(w, 30, 3)
 	f, _ := c.Frame()
-	for i, want := range []string{"a 1", "b 2", "c 3"} {
+	for i, want := range []string{"世界 1", "abcd 2", "c 3"} {
 		if got := lineOf(f.Cells, i, 30); got != want {
 			t.Fatalf("row %d = %q, want %q", i, got, want)
 		}

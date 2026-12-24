@@ -144,15 +144,7 @@ func (s *Screen) Text() string {
 
 // Row is one line of the model, trailing blanks trimmed.
 func (s *Screen) Row(y int) string {
-	var sb strings.Builder
-	for x := 0; x < s.Buf.W; x++ {
-		r := s.Buf.At(x, y).Rune
-		if r == 0 {
-			r = ' '
-		}
-		sb.WriteRune(r)
-	}
-	return strings.TrimRight(sb.String(), " ")
+	return strings.TrimRight(RowText(s.Buf, y), " ")
 }
 
 // Contains reports whether any single row contains want. Text() joins

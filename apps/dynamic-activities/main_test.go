@@ -212,18 +212,8 @@ func statusPage(t *testing.T, cols, rows int) (*gooey.Composer, *markup.Context)
 // this into a test of the wrong line.
 func statusRow(t *testing.T, c *gooey.Composer) string {
 	t.Helper()
-	cells := c.Cells()
-	cols, rows := c.Size()
-	for y := range rows {
-		var b strings.Builder
-		for x := range cols {
-			r := cells.At(x, y).Rune
-			if r == 0 {
-				r = ' '
-			}
-			b.WriteRune(r)
-		}
-		if line := b.String(); strings.Contains(line, "temporal 127.0.0.1:7233") {
+	for y := range c.Cells().H {
+		if line := render.RowText(c.Cells(), y); strings.Contains(line, "temporal 127.0.0.1:7233") {
 			return line
 		}
 	}

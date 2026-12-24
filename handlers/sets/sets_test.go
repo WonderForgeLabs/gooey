@@ -12,14 +12,6 @@ import (
 	"github.com/WonderForgeLabs/gooey/render"
 )
 
-func row(b *render.Buffer, y int) string {
-	var sb strings.Builder
-	for x := 0; x < b.W; x++ {
-		sb.WriteRune(b.At(x, y).Rune)
-	}
-	return sb.String()
-}
-
 func grant(t *testing.T) {
 	t.Helper()
 	markup.RegisterValues(sethandlers.URI, sethandlers.New())
@@ -46,7 +38,7 @@ func paint(t *testing.T, body string, vals map[string]any, w int) string {
 	}
 	comp := gooey.NewComposer(c, w, 1)
 	comp.Frame()
-	return strings.TrimRight(row(comp.Cells(), 0), " ")
+	return strings.TrimRight(render.RowText(comp.Cells(), 0), " ")
 }
 
 func TestFunctions(t *testing.T) {
@@ -69,6 +61,7 @@ func TestFunctions(t *testing.T) {
 		{"When on", "{{sets:When .On `Pointer` `Hover`}}", "Pointer Hover"},
 		{"When off", "{{sets:When .Off `Pointer` `Hover`}}", ""},
 		{"Group", "{{sets:Group `Mouse`}}", "Pointer Hover"},
+		{"beside wide text", "世界 {{sets:Group `Mouse`}}|", "世界 Pointer Hover|"},
 		{"Has yes", "{{sets:Has .Base `Pointer`}}", "true"},
 		{"Has no", "{{sets:Has .Base `Hover`}}", "false"},
 	}
@@ -166,7 +159,7 @@ func TestASetIsRecomputedWhenAnArgumentChanges(t *testing.T) {
 	}
 	comp := gooey.NewComposer(c, 40, 1)
 	comp.Frame()
-	if got := strings.TrimRight(row(comp.Cells(), 0), " "); got != "Hover" {
+	if got := strings.TrimRight(render.RowText(comp.Cells(), 0), " "); got != "Hover" {
 		t.Fatalf("initial = %q, want %q", got, "Hover")
 	}
 
@@ -176,7 +169,7 @@ func TestASetIsRecomputedWhenAnArgumentChanges(t *testing.T) {
 		t.Errorf("changing an argument repainted %d components, want 1: the Text that "+
 			"displays the set, and nothing else", painted)
 	}
-	if got := strings.TrimRight(row(comp.Cells(), 0), " "); got != "Pointer Hover" {
+	if got := strings.TrimRight(render.RowText(comp.Cells(), 0), " "); got != "Pointer Hover" {
 		t.Errorf("after the Set = %q, want %q", got, "Pointer Hover")
 	}
 }
@@ -230,7 +223,7 @@ func TestWhenRecordsItsSetsAsDependenciesEvenWhileOff(t *testing.T) {
 	// And the value, which is right either way but has to be right.
 	flag.Set(true)
 	comp.Frame()
-	if got := strings.TrimRight(row(comp.Cells(), 0), " "); got != "Pointer" {
+	if got := strings.TrimRight(render.RowText(comp.Cells(), 0), " "); got != "Pointer" {
 		t.Errorf("after turning the condition on the set is %q, want %q", got, "Pointer")
 	}
 }

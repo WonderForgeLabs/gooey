@@ -219,6 +219,7 @@ func (e *emitter) run(dst []byte, b *Buffer, x0, x1, y int, depth ColorDepth) []
 		}
 		if c.Cluster == "" && c.Rune >= 0x20 && c.Rune < 0x7f {
 			// The common cell, printable ASCII: no control to look for.
+			// rune read on purpose: the test above allows no continuation.
 			dst = append(dst, byte(c.Rune))
 		} else if t := c.Text(); !hasControl(t) {
 			dst = append(dst, t...)

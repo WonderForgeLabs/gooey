@@ -224,6 +224,7 @@ func TestSpanTextReadsAWideGlyphInTheMiddleOfASpan(t *testing.T) {
 	// rather than asserted about. This is the body every one of those
 	// helpers had.
 	var old []rune
+	// rune read on purpose: the wrong answer to compare with.
 	for x := 0; x < 8; x++ {
 		old = append(old, b.At(x, 0).Rune)
 	}

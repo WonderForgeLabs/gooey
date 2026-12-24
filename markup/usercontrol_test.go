@@ -14,14 +14,7 @@ import (
 func renderToString(t *testing.T, w gooey.Component, cols, rows int) string {
 	t.Helper()
 	f := gooey.Compose(w, term.Caps{Cols: cols, Rows: rows, CellW: 10, CellH: 20}, nil)
-	var sb strings.Builder
-	for y := 0; y < rows; y++ {
-		for x := 0; x < cols; x++ {
-			sb.WriteRune(f.Cells.At(x, y).Rune)
-		}
-		sb.WriteRune('\n')
-	}
-	return sb.String()
+	return render.BufferText(f.Cells)
 }
 
 func TestMarkupOnlyUserControl(t *testing.T) {

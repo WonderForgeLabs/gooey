@@ -48,7 +48,7 @@ func demoCtx(fsys fstest.MapFS) *markup.Context {
 			// here too or the damage count below models the wrong page.
 			"Status": prop.NewComputed(func() string {
 				c := accent.Get()
-				return fmt.Sprintf("depth truecolor   picked #%02X%02X%02X", c.R, c.G, c.B)
+				return fmt.Sprintf("depth truecolor   picked #%02X%02X%02X 世界", c.R, c.G, c.B)
 			}),
 			"Quit": gooey.Command(func() {}),
 		},
@@ -70,18 +70,10 @@ func TestPageComposes(t *testing.T) {
 	}
 	c := gooey.NewComposer(root, 96, 22)
 	c.Frame()
-	var sb strings.Builder
-	cells := c.Cells()
-	for y := 0; y < 22; y++ {
-		for x := 0; x < 96; x++ {
-			sb.WriteRune(cells.At(x, y).Rune)
-		}
-		sb.WriteByte('\n')
-	}
-	screen := sb.String()
+	screen := render.BufferText(c.Cells())
 	for _, want := range []string{
 		"gooey — color", "tier simulation", "truecolor",
-		"overlapping cascade", "depth truecolor",
+		"overlapping cascade", "depth truecolor", "#FFAA3C 世界",
 	} {
 		if !strings.Contains(screen, want) {
 			t.Errorf("the composed screen does not show %q:\n%s", want, screen)
@@ -91,7 +83,7 @@ func TestPageComposes(t *testing.T) {
 	// The last card is placed at Canvas.Left=62 inside a Canvas the Border
 	// indents by one, so its lower row is screen row 8 across columns
 	// 63..72 — cells no other card reaches.
-	if got := cells.At(70, 8).Rune; got != '█' {
+	if got := c.Cells().At(70, 8).Rune; got != '█' {
 		t.Errorf("the fifth swatch is not on screen: cell (70,8) is %q\nrow: %q", got, strings.Split(screen, "\n")[8])
 	}
 }

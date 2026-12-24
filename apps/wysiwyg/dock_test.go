@@ -176,6 +176,7 @@ func TestRowTextReturnsTheWholeSpan(t *testing.T) {
 	// one has to get the trailing blanks right by hand and says so
 	// nowhere. Raised in review of #502.
 	var runeRead strings.Builder
+	// rune read on purpose: the wrong answer to compare with.
 	for x := 0; x < 8; x++ {
 		runeRead.WriteRune(f.Cells.At(x, 0).Rune)
 	}

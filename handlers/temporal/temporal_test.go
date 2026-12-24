@@ -12,6 +12,7 @@ import (
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
+	gooeyrender "github.com/WonderForgeLabs/gooey/render"
 	"go.temporal.io/sdk/client"
 )
 
@@ -218,7 +219,7 @@ func TestFailuresLandInTheTarget(t *testing.T) {
 // The result reaches the screen through the ordinary graph — one component
 // repaints, the one that read the property.
 func TestResultRepaintsOnlyTheBoundComponent(t *testing.T) {
-	h := build(t, page, &fakeStarter{result: "slugged"})
+	h := build(t, page, &fakeStarter{result: "世界 slugged"})
 	h.comp.Frame()
 	h.clickAndSettle()
 
@@ -226,15 +227,9 @@ func TestResultRepaintsOnlyTheBoundComponent(t *testing.T) {
 	if painted != 1 {
 		t.Fatalf("repainted %d components, want exactly the bound Text", painted)
 	}
-	var sb strings.Builder
-	for y := 0; y < 6; y++ {
-		for x := 0; x < 60; x++ {
-			sb.WriteRune(frame.Cells.At(x, y).Rune)
-		}
-		sb.WriteByte('\n')
-	}
-	if !strings.Contains(sb.String(), "slugged") {
-		t.Fatalf("result never reached the screen:\n%s", sb.String())
+	screen := gooeyrender.BufferText(frame.Cells)
+	if !strings.Contains(screen, "世界 slugged") {
+		t.Fatalf("result never reached the screen:\n%s", screen)
 	}
 }
 
