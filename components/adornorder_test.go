@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/term"
 )
 
 // orderAnchor is an ordinary bounded leaf: the thing an adornment is
@@ -58,21 +59,6 @@ func (r *orderPage) Arrange(b gooey.Rect) {
 	}
 }
 
-// adornOrderRun composes one page and returns what became of the
-// adornment after three frames. Three, not one: the question is whether
-// a later frame recovers the placement, and one frame cannot tell a
-// permanent drop from a frame's lag.
-func adornOrderRun(t *testing.T, layerFirst bool) (gooey.Rect, int) {
-	t.Helper()
-	anchor := &orderAnchor{}
-	ad := &orderAdorn{anchor: anchor}
-	c := adornOrderPage(t, layerFirst, anchor, ad)
-	c.Frame()
-	c.Frame()
-	c.Frame()
-	return ad.Bounds(), ad.orphans
-}
-
 // adornOrderPage builds the page and hands the composer back unframed,
 // so a caller that needs an event between frames — the follower arm
 // below needs a motion report before the pointer exists — can put one
@@ -106,78 +92,59 @@ type followAdorn struct{ orderAdorn }
 
 func (p *followAdorn) FollowsPointer() bool { return true }
 
-// TestAnAdornmentLayerDeclaredBeforeItsAnchorLosesTheAdornment is the
-// test docs/markup-reference.md's hosting rule had no pin for, and the
-// reason that rule changed from "anywhere in the tree" to "after the
-// content it adorns". Raised in review of #456.
+// TestALayerPlacesAnAdornmentFromEitherSideOfItsAnchor is #514. The layer
+// used to read its anchors' bounds in its own Arrange. Declared first, it
+// read bounds that did not exist yet, took the anchor for one that had left
+// the tree, and dropped the adornment for good.
 //
-// THE LIFT IS PAINT-ONLY, and that is the whole of it. Composer.orderPaint
-// moves an overlay's paint to the end; layout still walks
-// ChildComponents in document order. AdornmentLayer.Arrange re-anchors by
-// reading each anchor's CURRENT bounds, so a layer arranged before its
-// anchors reads bounds that do not exist yet — and anchorBounds reports a
-// zero rect as `!ok`, the same answer it gives for an anchor that has
-// left the tree. The adornment is orphaned and removed from l.adorns, so
-// no later frame brings it back.
-//
-// BOTH ARMS ARE THE MEASUREMENT. The first arm alone would be a test of
-// nothing: an adornment can fail to place for a dozen reasons, and only
-// the second arm — same components, same page, same frames, opposite
-// declaration order — shows that the ORDER is what decided it.
-//
-// This passes against the defect on the common path, which is why no
-// existing test caught it: a Tooltip adds its adornment on hover, by
-// which time the anchor has been arranged many times. It bites the case
-// nobody writes a test for — an adornment added before the first frame.
-func TestAnAdornmentLayerDeclaredBeforeItsAnchorLosesTheAdornment(t *testing.T) {
-	after, dropped := adornOrderRun(t, true)
-	if dropped == 0 {
-		t.Errorf("the layer declared BEFORE its anchor kept the adornment "+
-			"(bounds %+v). If the layer now tolerates an anchor that has no "+
-			"bounds yet, docs/markup-reference.md's hosting rule can go back "+
-			"to \"anywhere in the tree\" and this arm should be deleted rather "+
-			"than relaxed", after)
-	}
-	if after != (gooey.Rect{}) {
-		t.Errorf("the orphaned adornment still holds bounds %+v; it was dropped "+
-			"from the layer, so nothing arranges it again", after)
-	}
-
-	// THE DISCRIMINATOR. Same tree, reversed.
-	placed, kept := adornOrderRun(t, false)
-	if kept != 0 {
-		t.Fatalf("the layer declared AFTER its anchor orphaned the adornment "+
-			"%d times too, so declaration order is not what the arm above "+
-			"measured and this test proves nothing about it", kept)
-	}
-	if placed.W == 0 || placed.H == 0 {
-		t.Fatalf("the layer declared AFTER its anchor placed the adornment at "+
-			"%+v, which has no area — the control arm does not work, so the "+
-			"arm above is not evidence about ordering", placed)
-	}
-	if placed.Y != 1 {
-		t.Errorf("the adornment asks for the row below its anchor and landed at "+
-			"%+v; the anchor occupies row 0", placed)
+// ONE FRAME, because nothing schedules a second: an app that is idle after
+// its first frame shows what that frame placed. The move is the same
+// question for a layer that already holds bounds from an earlier frame.
+func TestALayerPlacesAnAdornmentFromEitherSideOfItsAnchor(t *testing.T) {
+	for _, layerFirst := range []bool{true, false} {
+		anchor := &orderAnchor{}
+		ad := &orderAdorn{anchor: anchor}
+		c := adornOrderPage(t, layerFirst, anchor, ad)
+		c.Frame()
+		if got, want := ad.Bounds(), (gooey.Rect{X: 0, Y: 1, W: 3, H: 1}); got != want || ad.orphans != 0 {
+			t.Fatalf("layer first=%v: after one frame the adornment is at %+v with %d "+
+				"orphanings, want %+v and none", layerFirst, got, ad.orphans, want)
+		}
+		gooey.LayoutOf(anchor).Margin.L = 2
+		c.InvalidateStructure()
+		c.Frame()
+		if got, want := ad.Bounds(), (gooey.Rect{X: 2, Y: 1, W: 3, H: 1}); got != want {
+			t.Errorf("layer first=%v: on the frame its anchor moved the adornment is at "+
+				"%+v, want %+v", layerFirst, got, want)
+		}
 	}
 }
 
-// TestAPersistentAdornmentSurvivesALayerDeclaredFirst is the first of
-// the two exemptions the test above does NOT measure, and the reason
-// docs/markup-reference.md's hosting rule names the case it applies to
-// rather than stating it of adornments generally. Raised in review of
-// #456.
-//
-// Arrange's second path (components/adorn.go:243) keeps a
-// PersistentAdornment whose anchor is in the tree but has no bounds
-// yet, parking it at the anchor's origin for the frame and placing it
-// properly on the next one. An anchor that has never been arranged is
-// exactly that case, so the layer-first ordering the arm above measures
-// as fatal is, for a persistent adornment, a one-frame delay.
-//
-// This is the arm ValidationMarker needs. Its markerPopup is the repo's
-// only PersistentAdornment, and nothing went red if the persist branch
-// stopped being taken: the branch's own tests hide a bounded anchor
-// rather than an unarranged one, which reaches it by a different door.
+// TestALayerDeclaredFirstStillDropsAnAdornmentWhoseAnchorLeft keeps the
+// other half: waiting for the whole tree must not turn "gone" into "late".
+func TestALayerDeclaredFirstStillDropsAnAdornmentWhoseAnchorLeft(t *testing.T) {
+	ad := &orderAdorn{anchor: &orderAnchor{}} // never in the tree
+	c := adornOrderPage(t, true, &orderAnchor{}, ad)
+	c.Frame()
+	if ad.orphans != 1 {
+		t.Errorf("an adornment whose anchor is not in the tree was orphaned %d times, want 1", ad.orphans)
+	}
+}
+
+// TestComposeAlsoPlacesLate: the one-shot path has its own call to layout.
+func TestComposeAlsoPlacesLate(t *testing.T) {
+	anchor := &orderAnchor{}
+	ad := &orderAdorn{anchor: anchor}
+	layer := &AdornmentLayer{}
+	layer.Add(ad)
+	gooey.Compose(&orderPage{kids: []gooey.Component{layer, anchor}}, term.Caps{Cols: 30, Rows: 6}, nil)
+	if got, want := ad.Bounds(), (gooey.Rect{X: 0, Y: 1, W: 3, H: 1}); got != want {
+		t.Errorf("Compose placed the adornment at %+v, want %+v", got, want)
+	}
+}
+
+// TestAPersistentAdornmentSurvivesALayerDeclaredFirst is the same page
+// with the shape ValidationMarker's popup has.
 func TestAPersistentAdornmentSurvivesALayerDeclaredFirst(t *testing.T) {
 	anchor := &orderAnchor{}
 	ad := &persistAdorn{orderAdorn{anchor: anchor}}
@@ -193,17 +160,12 @@ func TestAPersistentAdornmentSurvivesALayerDeclaredFirst(t *testing.T) {
 			ad.orphans)
 	}
 	if got, want := ad.Bounds(), (gooey.Rect{X: 0, Y: 1, W: 3, H: 1}); got != want {
-		t.Errorf("the persistent adornment settled at %+v, want %+v — the "+
-			"first frame parks it at the anchor's origin, and the frames "+
-			"after it place it against real bounds", got, want)
+		t.Errorf("the persistent adornment settled at %+v, want %+v", got, want)
 	}
 }
 
-// TestAPointerFollowerIsUnaffectedByDeclarationOrder is the second
-// exemption. A follower has no anchor, so none of the questions the
-// order decides — has the anchor been arranged, is it still reachable —
-// is one the layer asks about it (components/adorn.go:227, the first
-// branch, before Anchor is consulted). Raised in review of #456.
+// TestAPointerFollowerIsUnaffectedByDeclarationOrder: a follower has no
+// anchor, so the layer never asks whether it has been arranged.
 //
 // The motion report is not scenery: without a pointer seen, a follower
 // is arranged to a zero rect on every frame, which is the same rect a
