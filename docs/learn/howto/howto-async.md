@@ -74,7 +74,7 @@ fetch := gooey.Command(func() {
 })
 
 for running {
-	if needsFrame { /* Frame + Flush */ }
+	for needsFrame { needsFrame = false; /* Frame + Flush */ }
 	select {
 	case r := <-results:
 		if r.err != nil {

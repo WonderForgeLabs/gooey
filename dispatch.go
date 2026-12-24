@@ -16,7 +16,7 @@ import "sync"
 // The loop selects on Wake and calls Drain:
 //
 //	for running {
-//	    if needsFrame { … }
+//	    for needsFrame { needsFrame = false; … } // Frame can ask again
 //	    select {
 //	    case <-disp.Wake():
 //	        disp.Drain()

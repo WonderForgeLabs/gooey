@@ -313,10 +313,10 @@ func main() {
 	}
 
 	for !quit {
-		if needsFrame {
+		for needsFrame {
+			needsFrame = false // before Frame, which can ask for another
 			comp.Frame()
 			comp.Flush(screen.File())
-			needsFrame = false
 		}
 		select {
 		case <-reloads:

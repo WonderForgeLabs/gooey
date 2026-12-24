@@ -96,10 +96,10 @@ func main() {
 	go term.DecodeEvents(screen, events)
 
 	for {
-		if needsFrame {
+		for needsFrame {
+			needsFrame = false // before Frame, which can ask for another
 			comp.Frame()
 			comp.Flush(screen.File())
-			needsFrame = false
 		}
 		ev := <-events
 		if ev.IsKey() {
@@ -193,10 +193,10 @@ That is what `gooey.App` uses, and one more reason new apps start there.
 
 ```go
 for {
-	if needsFrame {
+	for needsFrame {
+		needsFrame = false // before Frame, which can ask for another
 		comp.Frame()
 		comp.Flush(screen.File())
-		needsFrame = false
 	}
 	ev := <-events
 	...
@@ -204,7 +204,10 @@ for {
 }
 ```
 
-The loop body: render if dirty, then block on input. `comp.Frame()`
+The loop body: render until nothing asks for a frame, then block on
+input. A request that comes while `Frame` runs is for the next frame (a
+validation message added during a re-sync is one), so the flag is cleared
+before `Frame` and the loop looks at it again. `comp.Frame()`
 runs layout (Measure/Arrange — unconditional, cheap at terminal scale)
 and re-paints only the components whose paint nodes are dirty into a
 persistent cell buffer; it returns the frame and how many components
@@ -375,10 +378,10 @@ func main() {
 	go term.DecodeEvents(screen, events)
 
 	for {
-		if needsFrame {
+		for needsFrame {
+			needsFrame = false // before Frame, which can ask for another
 			comp.Frame()
 			comp.Flush(screen.File())
-			needsFrame = false
 		}
 		select {
 		case f := <-posts:
