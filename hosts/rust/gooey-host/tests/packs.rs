@@ -106,7 +106,7 @@ fn raw_pack(functions: usize) -> Vec<u8> {
 /// JavaScript packs do: each lives until the export's `post-return`, which
 /// then overwrites it. `check` answers with an error instead of trapping, and
 /// it exports `signatures`, which types `G`.
-fn freeing_pack(functions: usize) -> Vec<u8> {
+fn freeing_pack(functions: usize) -> String {
     // The answers' bytes, kept out of reach at 8192 and copied down for each.
     let fresh = "(memory.copy (i32.const 0) (i32.const 8192) (i32.const 1024))";
     let mut wat = RAW_PACK.replace("FUNCTIONS", &functions.to_string());
@@ -115,9 +115,9 @@ fn freeing_pack(functions: usize) -> Vec<u8> {
         ("(data (i32.const 64)", "(data (i32.const 8256)".to_string()),
         (
             "(data (i32.const 96)",
-            // At 200 the entry: "G" at 65, two kinds at 220, a float.
-            r#"(data (i32.const 8392) "\41\00\00\00\01\00\00\00\dc\00\00\00\02\00\00\00\03")
-            (data (i32.const 8412) "\01\06")
+            // At 200 the entry: "G" at 222, two kinds at 220, a float.
+            r#"(data (i32.const 8392) "\de\00\00\00\01\00\00\00\dc\00\00\00\02\00\00\00\03")
+            (data (i32.const 8412) "\01\06G")
             (data (i32.const 8288)"#
                 .to_string(),
         ),
@@ -174,7 +174,7 @@ fn freeing_pack(functions: usize) -> Vec<u8> {
         assert!(wat.contains(was), "RAW_PACK has no {was}");
         wat = wat.replace(was, &now);
     }
-    wat::parse_str(&wat).expect("the freeing pack's WAT")
+    wat
 }
 
 /// [`raw_pack`]'s component. It imports only the type-only
@@ -1165,7 +1165,10 @@ fn a_describe_past_the_hostcall_fuel_is_invalid() {
 
 #[test]
 fn an_answer_is_read_before_the_pack_frees_it() {
-    let mut s = setup_bytes(&freeing_pack(2), PackPolicy::default());
+    let mut s = setup_bytes(
+        &wat::parse_str(freeing_pack(2)).unwrap(),
+        PackPolicy::default(),
+    );
     let fns = s.load("raw").unwrap();
     same(
         fns,
@@ -1193,6 +1196,20 @@ fn an_answer_is_read_before_the_pack_frees_it() {
             Err(CallFailure::Pack(CallError::BadArguments("ok".into()))),
         );
     }
+}
+
+#[test]
+fn a_signature_with_a_string_that_is_not_utf8_is_invalid() {
+    let wat = freeing_pack(2);
+    assert!(wat.contains(r"\01\06G"));
+    let wat = wat.replace(r"\01\06G", r"\01\06\ff");
+    let mut s = setup_bytes(&wat::parse_str(&wat).unwrap(), PackPolicy::default());
+    same(
+        s.load("raw"),
+        Err(LoadError::Invalid(
+            "p.wasm: signatures: a string is not UTF-8".into(),
+        )),
+    );
 }
 
 #[test]
