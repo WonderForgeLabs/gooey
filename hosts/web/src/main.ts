@@ -135,6 +135,15 @@ button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); out
 const isLine = (c: number): boolean => c >= 0x2500 && c < 0x2580;
 const isBlock = (c: number): boolean => c >= 0x2580 && c < 0x25a0;
 
+// The width and height in the head of a PNG in a data: URL.
+function pngSize(src: string): [number, number] | null {
+  const head = src.slice("data:image/png;base64,".length, 22 + 32);
+  if (head.length < 32) return null;
+  const b = atob(head);
+  const at = (i: number): number => [0, 1, 2, 3].reduce((n, k) => n * 256 + b.charCodeAt(i + k), 0);
+  return at(16) > 0 && at(20) > 0 ? [at(16), at(20)] : null;
+}
+
 const NAMED: Record<string, string> = {
   Tab: "tab", Enter: "enter", Escape: "esc", Backspace: "backspace", Delete: "delete",
   ArrowUp: "up", ArrowDown: "down", ArrowLeft: "left", ArrowRight: "right",
@@ -352,6 +361,11 @@ export function mount(win: Window & typeof globalThis): void {
       // The page loads nothing: a picture is in the message.
       if (e.getAttribute("src") !== p.src && p.src.startsWith("data:image/png;base64,")) e.setAttribute("src", p.src);
       place(e, p.bounds);
+      // Desktop rows are taller. A picture that was the shape of its cells
+      // keeps its shape in them; any other fills them, as it does in cells.
+      const size = desktop ? pngSize(p.src) : null;
+      const shape = size ? size[0] / size[1] / ((p.bounds.w * 10) / (p.bounds.h * 20)) : 0;
+      e.style.objectFit = Math.abs(shape - 1) < 0.08 ? "contain" : "";
     });
   }
 
@@ -527,7 +541,7 @@ export function mount(win: Window & typeof globalThis): void {
         }
         if (caret >= 0 && n.focused) {
           const c = el("div", "caret");
-          c.style.left = px(caret * cw + 2);
+          c.style.left = px(caret * cw + 1);
           c.style.top = "3px";
           c.style.height = px(ch - 10);
           e.append(c);
@@ -600,16 +614,37 @@ export function mount(win: Window & typeof globalThis): void {
 
     // The rest of the text: groups of words, each from its own column on.
     g.forEach((row, y) => {
+      // How long the marks from x on are where they are a leader or a rule,
+      // the same one over and over: they fill their cells, so they stay
+      // cells. Else 0.
+      const marks = (x: number): number => {
+        let n = 0;
+        for (let c = row[x]; c && words(c); c = row[x + ++n]) if (/[\p{L}\p{N}]/u.test(c.t)) return 0;
+        return /(.)\1\1/u.test(textAt(g, x, y, n)) ? n : 0;
+      };
       for (let x = 0; x < msg.cols; x++) {
         const c = row[x];
         if (!c || !words(c)) continue;
-        const bg = colors(c.as ?? c.st).bg;
+        const rule = marks(x);
+        if (rule) { x += rule - 1; continue; }
+        let bg = colors(c.as ?? c.st).bg;
         let end = x + 1;
+        // A new ground starts a new group, but inside a word only after it.
+        let turned = false;
         for (let i = x + 1; i < msg.cols && !edges.has(id(i, y)); i++) {
           const next = row[i];
-          if (next && colors(next.as ?? next.st).bg !== bg) break;
-          if (!next && bg) break;
-          if (next && words(next)) { end = i + 1; continue; }
+          const on = next ? colors(next.as ?? next.st).bg : "";
+          if (on !== bg) {
+            if (!next || !words(next) || end !== i) break;
+            bg = on;
+            turned = true;
+          }
+          if (turned && !(next && words(next))) break;
+          if (next && words(next)) {
+            if (end < i && marks(i)) break;
+            end = i + 1;
+            continue;
+          }
           if (next && next.t !== " " || i > end) break;
         }
         // Marks with no letter or digit among them are a drawing or a rule:

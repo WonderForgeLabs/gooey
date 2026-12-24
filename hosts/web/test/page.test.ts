@@ -193,7 +193,7 @@ test("in the desktop look each control lies over its own cells", () => {
   const [field] = over(doc, "field");
   assert.equal(field!.textContent!.trimEnd(), "Ann");
   assert.equal(field!.style.left, `${5 * CW}px`, "the box starts after its prompt");
-  assert.equal((field!.querySelector(".caret") as HTMLElement).style.left, `${3 * CW + 2}px`);
+  assert.equal((field!.querySelector(".caret") as HTMLElement).style.left, `${3 * CW + 1}px`);
   assert.equal((over(doc, "track")[0]!.firstElementChild as HTMLElement).style.width, "40%");
   assert.equal(over(doc, "frame").length, 1);
   assert.deepEqual(over(doc, "t").map((t) => t.textContent), ["Box", "rush", "wifi", "name", "40%"]);
@@ -238,6 +238,35 @@ test("in the desktop look words keep their columns", () => {
   const red = t[4]!.querySelector(".fit")!.lastElementChild as HTMLElement;
   assert.equal(red.style.color, "#ff0000");
   assert.equal(red.textContent, "now");
+});
+
+test("in the desktop look dots that lead to a word stay cells", () => {
+  const { g, doc } = setup();
+  g.tree(desk(page({ role: "text", label: "", bounds: b(0, 0, 40, 1) }), [[at(0, "tea \u00b7\u00b7\u00b7\u00b7 2 \u00b7 hot --- x")]]));
+  assert.deepEqual(over(doc, "t").map((e) => [e.textContent, e.style.left]), [["tea", "0px"], ["2 \u00b7 hot", `${9 * CW}px`], ["x", `${21 * CW}px`]]);
+});
+
+test("in the desktop look a picture in the shape of its cells keeps it", () => {
+  const { g, doc } = setup();
+  const png = (w: number, h: number) => {
+    const head = Buffer.alloc(33);
+    head.writeUInt32BE(w, 16);
+    head.writeUInt32BE(h, 20);
+    return `data:image/png;base64,${head.toString("base64")}`;
+  };
+  const images = [{ bounds: b(0, 0, 16, 8), src: png(320, 320) }, { bounds: b(0, 9, 60, 10), src: png(710, 260) }];
+  g.tree({ ...msg(empty, { images }), render: "desktop" });
+  const fit = () => [...doc.querySelectorAll("img")].map((i) => (i as unknown as HTMLElement).style.objectFit);
+  assert.deepEqual(fit(), ["contain", ""]);
+  g.tree(msg(empty, { images }));
+  assert.deepEqual(fit(), ["", ""]);
+});
+
+test("in the desktop look a word stays whole where its ground changes", () => {
+  const { g, doc } = setup();
+  g.tree(desk(page({ role: "text", label: "a line of tabs", bounds: b(0, 0, 14, 1) }),
+    [[at(0, "a li", 1), at(4, "ne of", 2), at(9, " tabs", 3)]], [{ bg: "#000080" }, { bg: "#808080" }, { bg: "#008000" }]));
+  assert.deepEqual(over(doc, "t").map((e) => [e.textContent, e.style.left]), [["a line", "0px"], ["of", `${7 * CW}px`], ["tabs", `${10 * CW}px`]]);
 });
 
 test("the desktop look keeps what did not change, and can be left", () => {

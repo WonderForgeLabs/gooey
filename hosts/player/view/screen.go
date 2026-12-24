@@ -209,16 +209,17 @@ func plain(t string) bool {
 		r[0] >= 0x2500 && r[0] < 0x2580)
 }
 
-// pngURL is p's image as a data: URL, no larger than twice the cells it
-// covers, or "" when it cannot be encoded.
+// pngURL is p's image as a data: URL, or "" when it cannot be encoded. One
+// with more than two pixels for each of its cells' both ways is made
+// smaller, in its own shape.
 func pngURL(p graphics.Placement) string {
 	img := p.Img
 	size := img.Bounds().Size()
 	if size.X <= 0 || size.Y <= 0 {
 		return ""
 	}
-	if w, h := p.Cols*cellW*2, p.Rows*desktopCellH*2; size.X > w || size.Y > h {
-		img = graphics.Scale(img, min(size.X, w), min(size.Y, h))
+	if by := max(float64(p.Cols*cellW*2)/float64(size.X), float64(p.Rows*desktopCellH*2)/float64(size.Y)); by < 1 {
+		img = graphics.Scale(img, max(1, int(float64(size.X)*by+0.5)), max(1, int(float64(size.Y)*by+0.5)))
 	}
 	var b bytes.Buffer
 	if err := png.Encode(&b, img); err != nil {
