@@ -88,6 +88,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -616,9 +617,9 @@ type dockHost struct {
 func (h *dockHost) SetFocusManager(fm *gooey.FocusManager) { h.mgr = fm }
 
 func (h *dockHost) ChildComponents() []gooey.Component {
-	// Kept between calls: the hit walk asks on every motion event. Panes
-	// are only ever added, so the length says whether it is current.
-	if len(h.kids) != len(h.dock.panes) {
+	// Kept between calls: the hit walk asks on every motion event.
+	same := func(kid gooey.Component, p *dockPane) bool { return kid == gooey.Component(p) }
+	if !slices.EqualFunc(h.kids, h.dock.panes, same) {
 		h.kids = make([]gooey.Component, len(h.dock.panes))
 		for i, p := range h.dock.panes {
 			h.kids[i] = p

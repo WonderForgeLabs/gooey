@@ -25,4 +25,8 @@ func TestTheChildSliceIsKeptAndFollowsAChange(t *testing.T) {
 	if got := w.ChildComponents(); !slices.Equal(got, []gooey.Component{a, b}) {
 		t.Errorf("after a pane was added: the children are %v", got)
 	}
+	w.dock.panes[0], w.dock.panes[1] = b, a
+	if got := w.ChildComponents(); !slices.Equal(got, []gooey.Component{b, a}) {
+		t.Errorf("after two panes changed places: the children are %v", got)
+	}
 }
