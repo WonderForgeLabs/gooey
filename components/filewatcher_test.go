@@ -2,6 +2,7 @@ package components
 
 import (
 	"bytes"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -624,20 +625,8 @@ func TestDrainUntilPostsReportsOnlyPostsWhoseClosuresRan(t *testing.T) {
 // it. An order that needs the instant forced cannot be pinned by a
 // fixture that waits for it.
 //
-// Measured, and the scope is the three fixtures that route real posts
-// through countingPost.Post:
-//
-//	TestFileWatcherEnabledFalseDropsTheHitAndDoesNotReplay
-//	TestFileWatcherDoesNotFireOverAnUnchangedFile
-//	TestDrainUntilPostsReportsOnlyPostsWhoseClosuresRan
-//
-// With the increment moved first those three stay green and this test
-// goes red, which is the whole of its argument. They are the whole
-// scope because no other FIXTURE constructs a countingPost — the fourth
-// construction in the file is this test's own, and drainBudget's table
-// never builds one while the composer fixtures cannot wrap the post
-// they care about (#518) — so a green set stated as globs claims
-// coverage from tests the mutation cannot reach.
+// With the increment moved first, every other fixture that counts posts
+// stays green and this test goes red, which is the whole of its argument.
 //
 // THE SAMPLE IS TAKEN AT ENQUEUE TIME, from inside the func Post
 // delegates to, which is the one instant between the two statements. The
@@ -928,8 +917,9 @@ func TestFileWatcherDoesNotFireOverAnUnchangedFile(t *testing.T) {
 	write(t, dir, "a.txt", "one", t1)
 	d := gooey.NewDispatcher()
 	hits := 0
+	looks := &countingFS{FS: os.DirFS(dir)}
 	w := &FileWatcher{
-		FS:       os.DirFS(dir),
+		FS:       looks,
 		Paths:    Strs([]string{"a.txt"}),
 		Interval: time.Millisecond,
 		Changed:  gooey.Command(func() { hits++ }),
@@ -937,6 +927,7 @@ func TestFileWatcherDoesNotFireOverAnUnchangedFile(t *testing.T) {
 	c := &countingPost{post: d.Post}
 	stop := w.Start(c.Post)
 	defer stop()
+	looks.n.Store(0) // the baseline is not a poll
 
 	// COUNTED FOR THE SAME REASON, and here it is the assertion's floor
 	// rather than its correctness: this is a NEGATIVE claim, so a window
@@ -945,18 +936,9 @@ func TestFileWatcherDoesNotFireOverAnUnchangedFile(t *testing.T) {
 	// does not happen immediately — which a mis-seeded baseline passes
 	// as readily as a correct one. n is the coverage, not a margin.
 	//
-	// FORTY POSTS IS FORTY CYCLES STARTED, which is as close as the
-	// counter's units and this claim's come anywhere: by the adjacency
-	// rule in countingPost's doc what is bounded is 39 completed scans —
-	// the overclaim is the scan after the last post, not that post's
-	// closure, which drainUntilPosts' extra drain has run. And
-	// even that holds only while the idle path posts once, which nothing
-	// pins — FileWatcher.Start's no-hit arm continues without a fire post
-	// (filewatcher.go), so a second per-cycle post there would halve this
-	// assertion's coverage with no test going red. It still fails CLOSED
-	// and says "poll posts", so it is a coverage risk rather than a false
-	// claim; recorded rather than pinned because the seam that would give
-	// a deterministic pin is #518's.
+	// FORTY POSTS IS 39 COMPLETED SCANS, by the adjacency rule in
+	// countingPost's doc, and only while an idle cycle posts once. looks
+	// checks that: it counts the scans themselves.
 	//
 	// AND THE WINDOW IT REPLACES WAS ALREADY TOO SHORT ON AN IDLE
 	// MACHINE, which is worth recording because the rest of this PR
@@ -974,45 +956,75 @@ func TestFileWatcherDoesNotFireOverAnUnchangedFile(t *testing.T) {
 		t.Fatalf("a watcher fired %d times over %d poll posts of an unchanged file",
 			hits, posts)
 	}
+	if n := looks.n.Load(); n < posts-1 {
+		t.Errorf("%d posts came with %d scans, want at least %d: an idle poll "+
+			"posts more than once, so counting posts overstates how often the "+
+			"watcher looked", posts, n, posts-1)
+	}
+}
+
+// countingFS counts how often a file is looked at. For a watcher over one
+// file that is the number of scans.
+type countingFS struct {
+	fs.FS
+	n atomic.Int64
+}
+
+func (c *countingFS) Stat(name string) (fs.FileInfo, error) {
+	c.n.Add(1)
+	return fs.Stat(c.FS, name)
 }
 
 // Lifetime belongs to the Composer, like every other Startable: a tree
 // built but never composed does not poll, and Close is what keeps a
 // replaced tree from watching on behalf of a viewmodel nobody is
 // showing.
+//
+// After Close, the claim is that NOTHING arrives, and a sleep cannot make it:
+// on a loaded machine no watcher may get to run in it. So a second watcher is
+// the clock. It polls at the same rate, and the claim is made after it was
+// seen to poll.
 func TestComposerStartsAndStopsAnAttachedFileWatcher(t *testing.T) {
 	dir := t.TempDir()
 	write(t, dir, "a.txt", "one", t1)
 	d := gooey.NewDispatcher()
 	hits := 0
+	looks := &countingFS{FS: os.DirFS(dir)}
 	root := &VStack{Children: []gooey.Component{&Text{Content: Str("x")}}}
 	root.Attach(&FileWatcher{
-		FS:       os.DirFS(dir),
+		FS:       looks,
 		Paths:    Strs([]string{"a.txt"}),
 		Interval: time.Millisecond,
 		Changed:  gooey.Command(func() { hits++ }),
 	})
 
 	comp := gooey.NewComposer(root, 20, 3)
-	write(t, dir, "a.txt", "two", t2)
-	time.Sleep(10 * time.Millisecond)
-	if n := d.Pending(); n != 0 {
-		t.Fatalf("the watcher polled before Start (%d posts) — starting is the composition's job", n)
+	// Start scans at once, so a watcher that was started has looked already.
+	if n := looks.n.Load(); n != 0 {
+		t.Fatalf("the watcher looked %d times before Start — starting is the composition's job", n)
 	}
 
 	comp.Start(d)
-	write(t, dir, "a.txt", "three", t3)
+	write(t, dir, "a.txt", "two", t2)
 	waitFor(t, "a hit after Start", func() bool {
 		d.Drain()
 		return hits > 0
 	})
 
 	comp.Close()
-	time.Sleep(10 * time.Millisecond)
-	d.Drain()
+	d.Drain() // what was posted before Close
 	before := hits
-	write(t, dir, "a.txt", "four", t3.Add(time.Second))
-	time.Sleep(30 * time.Millisecond)
+	write(t, dir, "a.txt", "three", t3)
+	clock := &FileWatcher{
+		FS:       os.DirFS(dir),
+		Paths:    Strs([]string{"a.txt"}),
+		Interval: time.Millisecond,
+		Changed:  gooey.Command(func() {}),
+	}
+	clockLoop := gooey.NewDispatcher()
+	ticks := &countingPost{post: clockLoop.Post}
+	defer clock.Start(ticks.Post)()
+	drainUntilPosts(t, clockLoop, ticks, 20, clock.Interval)
 	if n := d.Pending(); n != 0 {
 		t.Errorf("%d posts arrived after Close — the watcher outlived its composition", n)
 	}
