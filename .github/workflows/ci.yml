@@ -1079,7 +1079,10 @@ jobs:
           dir="$RUNNER_TEMP/zig"
           mkdir -p "$dir"
           if [ ! -f "$dir/zig.tar.xz" ]; then
-            curl -fsSL -o "$dir/zig.tar.xz" \
+            # A transfer under 10 KB/s for a minute is given up and tried
+            # again; a slow one that still moves is left alone.
+            curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 \
+              --speed-limit 10240 --speed-time 60 -o "$dir/zig.tar.xz" \
               "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
           fi
           echo "$ZIG_SHA256  $dir/zig.tar.xz" | sha256sum -c -
