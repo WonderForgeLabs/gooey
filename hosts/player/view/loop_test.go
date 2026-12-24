@@ -152,7 +152,7 @@ func TestCloseInABatchSkipsTheEventsBeforeIt(t *testing.T) {
 	start := time.Now()
 	go func() {
 		defer close(ended)
-		Loop(context.Background(), h, nil, "t", func(string) {}, take)
+		Loop(context.Background(), h, nil, "t", "", func(string) {}, take)
 	}()
 	select {
 	case <-ended:
@@ -182,7 +182,7 @@ func TestATreeReadErrorIsWrittenOnce(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		Loop(ctx, h, nil, "t", func(string) {}, func() []string { return nil })
+		Loop(ctx, h, nil, "t", "", func(string) {}, func() []string { return nil })
 	}()
 	time.Sleep(20 * pace)
 	cancel()
@@ -223,7 +223,7 @@ func TestAHintJSONCannotHoldIsLeftOut(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		Loop(ctx, h, nil, "t", func(tree string) { trees = append(trees, tree) }, func() []string { return nil })
+		Loop(ctx, h, nil, "t", "", func(tree string) { trees = append(trees, tree) }, func() []string { return nil })
 	}()
 	time.Sleep(20 * pace)
 	cancel()
@@ -277,7 +277,7 @@ func TestLoopEndsWithItsContextInsideARound(t *testing.T) {
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
-		Loop(ctx, h, nil, "t", func(string) {}, func() []string { return nil })
+		Loop(ctx, h, nil, "t", "", func(string) {}, func() []string { return nil })
 	}()
 	<-posted
 	cancel()
@@ -324,7 +324,7 @@ func TestPasswordValueIsMasked(t *testing.T) {
 	c := gooey.NewComposer(secret{tb}, cols, rows)
 	c.Frame()
 	h := newFakeHost(func(fn func()) { fn() }, func() *gooey.Composer { return c })
-	m, err := tree(control.NewBridge(h.Post, 0), h, nil, "t", &drawer{})
+	m, err := tree(control.NewBridge(h.Post, 0), h, nil, "t", "", &drawer{})
 	if err != nil {
 		t.Fatal(err)
 	}
