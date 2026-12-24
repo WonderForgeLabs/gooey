@@ -12,6 +12,8 @@ Add-Type @'
 using System;
 using System.Runtime.InteropServices;
 public static class Win {
+  [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(IntPtr cls, string title);
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int n);
 }
@@ -50,12 +52,14 @@ try { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null; Start-Sl
 catch { Say "the desktop keeps its size: $_" }
 
 $p = Start-Process $exe -PassThru -ArgumentList '--engine', 'web', "`"$Kit\stocks.gooey`""
-for ($i = 0; $i -lt 60 -and $p.MainWindowHandle -eq 0; $i++) { Start-Sleep -Seconds 1; $p.Refresh() }
-$h = $p.MainWindowHandle
-if ($h -eq 0) { Say 'FAIL  no window'; Shot 'stocks-desktop'; exit 1 }
-[void](Wait-Text $h 'Get prices' 30)
+# By its title: the process's main window can be its console's instead.
+$h = [IntPtr]::Zero
+for ($i = 0; $i -lt 60 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $h = [Win]::FindWindow([IntPtr]::Zero, 'stocks.gooey') }
+if ($h -eq [IntPtr]::Zero) { Say 'FAIL  no window'; Shot 'stocks-desktop'; exit 1 }
+if ((Wait-Text $h 'Get prices' 30) -notmatch 'Get prices') { Say "the window's text did not show" }
 [void][Win]::SetForegroundWindow($h)
 Start-Sleep -Seconds 1
+Say "the window has the keys: $([Win]::GetForegroundWindow() -eq $h)"
 [System.Windows.Forms.SendKeys]::SendWait('{ENTER}') # Get prices has the focus
 $t = Wait-Text $h 'Prices from' 30
 $ok = $t -match 'Prices from'
