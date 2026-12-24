@@ -147,7 +147,10 @@ granted.
 The pack is `hosts/packs/fs`, over the same core as the native
 `handlers/fs` (`handlers/fs/fscore`): `Read`, `List`, `Stat` and `Glob`,
 with the same results, less that bytes which are not UTF-8 are read as
-U+FFFD. `Write` and `Append` stay native.
+U+FFFD, and that `List`, `Stat` and `Glob` give `json`, so a page can put
+a directory straight into the rows of a list
+(``{{fs:List `.` | into .Files}}``, packs spec §4). `Write` and `Append`
+stay native.
 
 ### 4.3 `net`: `wasi:http/outgoing-handler`
 

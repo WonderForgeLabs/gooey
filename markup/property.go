@@ -178,7 +178,7 @@ var propKinds = map[string]propKind{
 	"bool":     kindOf(strconv.ParseBool),
 	"float":    kindOf(func(s string) (float64, error) { return strconv.ParseFloat(s, 64) }),
 	"duration": kindOf(time.ParseDuration),
-	"color":    kindOf(parseHexColor),
+	"color":    kindOf(ParseColor),
 
 	// A style crosses as the viewmodel's own *prop.Property[render.Style]
 	// — the handle that makes a style REACTIVE. Bind-only because the
@@ -245,8 +245,8 @@ func kindNames() []string {
 	return names
 }
 
-// parseHexColor reads the one color literal markup has: #rgb or #rrggbb.
-func parseHexColor(s string) (render.Color, error) {
+// ParseColor reads the one color literal markup has: #rgb or #rrggbb.
+func ParseColor(s string) (render.Color, error) {
 	h := strings.TrimPrefix(strings.TrimSpace(s), "#")
 	if len(h) == 3 {
 		h = string([]byte{h[0], h[0], h[1], h[1], h[2], h[2]})

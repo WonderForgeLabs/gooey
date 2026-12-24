@@ -192,7 +192,7 @@ type styleField struct {
 func colorField(assign func(*render.Style, render.Color)) styleField {
 	return styleField{
 		literal: func(lit string) (styleSetter, error) {
-			c, err := parseHexColor(lit)
+			c, err := ParseColor(lit)
 			if err != nil {
 				return nil, err
 			}

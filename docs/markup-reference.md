@@ -1025,7 +1025,7 @@ The exception that is worth stating in prose is the load-time cycle ancestry, be
 
 The map's keys are what the template's bindings resolve against; its values become property handles the view Sets as the item changes. `string`, `bool`, `int`, `float64`, `render.Style`, `render.Color`, `[]int` and `image.Image` become live handles; anything else crosses as a fixed literal for the life of the row (useful for a `gooey.Command`, not for anything that changes).
 
-A list that arrives as data, a `*prop.Property[[]map[string]any]` such as a `records` handle, needs no projection: `components.RecordsSource(rows)` makes each record map the row's values as they are.
+A list that arrives as data, a `*prop.Property[[]map[string]any]` such as a `records` handle, needs no projection: bind it as `Items` as it is, and each record map is its row's values. A viewmodel that wants the source itself calls `components.RecordsSource(rows)`.
 
 A picture may be projected either way, and both follow the record when rows are reused — the reuse bug behind that rule is [#217](https://github.com/WonderForgeLabs/gooey/issues/217), fixed in [PR #274](https://github.com/WonderForgeLabs/gooey/pull/274). Project the `image.Image` itself for a picture the record already holds; project a `*prop.Property[image.Image]` — `components.Img(...)`, or a handle the app keeps — when the app wants to fill it in **after** the row exists, as an async thumbnail does. A handle the app owns and Sets later reaches the row without the collection re-projecting at all.
 
@@ -1399,6 +1399,18 @@ markup.RegisterHandlers(temporalhandlers.URI, temporalhandlers.New(client, "gooe
 - `prefix` resolves through the document's own xmlns table. Namespaces are **per document** — an Include or UserControl declares its own and cannot inherit the page's, so a control's capabilities never depend on who included it.
 - Arguments are the DSL's usual atoms: `` `backtick literal` `` (a constant string) and `.Path` (a property handle). Bound arguments are read **at invoke time**, not at load — the same lvalue semantics as every other binding, so re-pointing `.Url` changes what the next press fetches.
 - `| into .Target` names the `*prop.Property[string]` the result is written to. It is the only pipeline stage v1 defines — grammar v2 (`| err`, `| progress`, multiple targets, retry and timeout) is epic [#38](https://github.com/WonderForgeLabs/gooey/issues/38) — and it is **optional**: a function with no result to deliver is simply written without one — ``{{wf:Signal `approve`}}`` sends the signal and drops the receipt, because delivering to an absent target is a no-op (`markup.Target.Deliver`). Functions that do produce a result still work without the stage; the result is discarded.
+- A provider that implements `markup.TypedProvider` also takes arguments and targets of other types; a WASM pack's functions do, when the pack says what they take and give. A target that is not a string cannot show a failure, so the page declares a string property beside it with `Error` after its name, and without one the page does not load. A failure is written there and the target keeps what it had:
+
+  ```xml
+  <x:Property Name="Files" Type="records"/>
+  <x:Property Name="FilesError" Type="string"/>
+  …
+  <Button Content="list" Click="{{fs:List `.` | into .Files}}"/>
+  <Text>{{.FilesError}}</Text>
+  <ItemsView Items="{{.Files}}"><ItemsView.ItemTemplate>
+    <Text>{{.name}}: {{.size}}</Text>
+  </ItemsView.ItemTemplate></ItemsView>
+  ```
 
 The expression produces a `gooey.Command`, so it works anywhere a command does — including `<KeyBinding Command="…">`. A handler expression on an Include's attribute is resolved in the *parent* (the document that declared the prefix) and crosses the boundary as an ordinary command value.
 
@@ -1816,7 +1828,7 @@ A control file can declare its own property surface. Declarations are direct chi
 
 Literal syntax per type is the obvious one: `strconv` for `int`/`bool`/`float`, `time.ParseDuration` for `duration` (`600ms`), `#rgb`/`#rrggbb` for `color`. `any` is the escape hatch for app types that have no markup literal; it accepts whatever handle the parent holds, unchecked, and takes no `Default`.
 
-The **bind-only** kinds refuse a literal for one shared reason: `Declarations()` is a pure function of the control's bytes — it doubles as the wire schema — so it has no page context to resolve one against. A `style` literal is a name looked up in `Context.Styles`, an `image` literal is a path resolved against the instantiating page's `fs.FS`, a `series` literal would let a declared property accept text the `<Sparkline Values>` it feeds refuses, and a `records` value (`[]map[string]any`, a list of rows of field name to value) is data a host supplies, with no text form. `components.RecordsSource` wraps a `records` handle as the `Items` of an `<ItemsView>`. Half a literal — one checked on whichever page happens to omit the attribute — is worse than none, and passing the handle loses nothing. They take no `Default`; the zero handle is the empty state.
+The **bind-only** kinds refuse a literal for one shared reason: `Declarations()` is a pure function of the control's bytes — it doubles as the wire schema — so it has no page context to resolve one against. A `style` literal is a name looked up in `Context.Styles`, an `image` literal is a path resolved against the instantiating page's `fs.FS`, a `series` literal would let a declared property accept text the `<Sparkline Values>` it feeds refuses, and a `records` value (`[]map[string]any`, a list of rows of field name to value) is data a host supplies, with no text form. An `<ItemsView>` takes a `records` handle as its `Items`. Half a literal — one checked on whichever page happens to omit the attribute — is worse than none, and passing the handle loses nothing. They take no `Default`; the zero handle is the empty state.
 
 ### What happens at the instantiation site
 

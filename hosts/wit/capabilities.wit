@@ -59,4 +59,5 @@ world capable-pack {
   /// HTTP requests: the capability `net`.
   import wasi:http/outgoing-handler@0.2.12;
   include gooey:pack/pack@0.1.0;
+  export gooey:pack/signatures@0.1.0;
 }

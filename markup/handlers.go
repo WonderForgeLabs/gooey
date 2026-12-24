@@ -46,6 +46,17 @@ type HandlerFunc func(c *Call) (gooey.Command, error)
 
 func (f HandlerFunc) NewCommand(c *Call) (gooey.Command, error) { return f(c) }
 
+// TypedProvider is a HandlerProvider or ValueProvider that takes values of
+// every type a page can hold, and not only text. For one, a call loads
+// with an argument no binding can render (a list of records, say), which
+// it reads from Arg.Raw, and with an `into` target of any type, which it
+// sets through Target.Raw and Target.Post. It must refuse by name, at
+// load, a type it cannot use. For any other provider both are load errors.
+type TypedProvider interface {
+	// TypedCalls does nothing: it marks the provider.
+	TypedCalls()
+}
+
 // Call is one parsed handler expression handed to a provider.
 type Call struct {
 	// Prefix and URI are the namespace it was invoked through.
@@ -93,7 +104,9 @@ func (a Arg) IsLiteral() bool { return a.isLit }
 // bound arguments read their property, so call this on the UI goroutine.
 //
 // It is total: argument types are validated when the expression is
-// built, so an Arg that exists can always produce a string.
+// built, so an Arg that exists can always produce a string. The one Arg
+// that has none is a TypedProvider's, of a type text cannot show: it is
+// "" here, and Renders reports it.
 //
 // The rendering is textSource's, not this file's — the same function
 // {{.Path}} in a Text uses. That is deliberate: a float64 handed to a
@@ -110,25 +123,50 @@ func (a Arg) String() string {
 	return ""
 }
 
+// Renders reports whether the argument has a text form, which String
+// gives. Only a TypedProvider is handed one that has not.
+func (a Arg) Renders() bool { return a.isLit || a.read != nil }
+
 // Target is a handler's result destination: a property handle resolved
 // at build time from `| into .Path`.
 type Target struct {
 	path string
-	p    *prop.Property[string]
+	raw  any
+	p    *prop.Property[string] // raw, when it is one
+	errs *prop.Property[string] // for a raw that is not
 	d    *gooey.Dispatcher
 }
 
 // Valid reports whether an `into` target was declared.
-func (t Target) Valid() bool { return t.p != nil }
+func (t Target) Valid() bool { return t.raw != nil }
 
 // Path is the source path of the target, for error messages.
 func (t Target) Path() string { return t.path }
+
+// Raw is the target's handle: a *prop.Property[string], or for a
+// TypedProvider whatever the path names.
+func (t Target) Raw() any { return t.raw }
+
+// Errors is where a TypedProvider says why a target that is not text was
+// not set, since that target cannot show it: the string property named
+// like the target with "Error" after it, which the page must declare. It
+// is nil for a text target, which shows its own error.
+func (t Target) Errors() *prop.Property[string] { return t.errs }
+
+// Post runs set on the UI goroutine, where a TypedProvider sets the
+// target. It is safe to call from any goroutine.
+func (t Target) Post(set func()) {
+	if t.d != nil {
+		t.d.Post(set)
+	}
+}
 
 // Deliver Sets the target property with the handler's result. It is
 // safe to call from any goroutine: the Set is queued on the Dispatcher
 // and runs on the UI loop, which is what keeps async handlers inside
 // the UI-goroutine confinement rule. Delivering to an absent target is
-// a no-op, so providers need not branch on Valid.
+// a no-op, so providers need not branch on Valid. It is for a text
+// target; a TypedProvider sets any other with Post.
 func (t Target) Deliver(s string) {
 	if t.p == nil || t.d == nil {
 		return
@@ -233,9 +271,10 @@ func (ctx *Context) handlerCommand(x *handlerExpr) (gooey.Command, error) {
 		return nil, fmt.Errorf("markup: {{%s:%s …}} needs a Dispatcher: handler results are Set on the UI goroutine, so Context.Dispatcher must be set", x.Prefix, x.Fn)
 	}
 
+	_, typed := p.(TypedProvider)
 	args := make([]Arg, len(x.Args))
 	for i, a := range x.Args {
-		arg, err := ctx.resolveArg(a)
+		arg, err := ctx.resolveArg(a, typed)
 		if err != nil {
 			return nil, fmt.Errorf("markup: {{%s:%s …}} argument %d: %w", x.Prefix, x.Fn, i+1, err)
 		}
@@ -249,10 +288,20 @@ func (ctx *Context) handlerCommand(x *handlerExpr) (gooey.Command, error) {
 			return nil, fmt.Errorf("markup: {{%s:%s … | into .%s}}: %w", x.Prefix, x.Fn, x.Into, err)
 		}
 		h, ok := v.(*prop.Property[string])
-		if !ok {
+		target = Target{path: x.Into, raw: v, p: h, d: ctx.Dispatcher}
+		switch {
+		case ok:
+		case !typed:
 			return nil, fmt.Errorf("markup: {{%s:%s … | into .%s}}: target is %T; need *prop.Property[string]", x.Prefix, x.Fn, x.Into, v)
+		default:
+			// A property that is not text has no way to say that a call
+			// failed, and a failure nobody sees looks like a slow one.
+			ev, _ := resolve(ctx.Values, x.Into+"Error")
+			if target.errs, ok = ev.(*prop.Property[string]); !ok {
+				return nil, fmt.Errorf(`markup: {{%s:%s … | into .%s}}: .%s is %T, which cannot show an error; add a string property %sError beside it for one`,
+					x.Prefix, x.Fn, x.Into, x.Into, v, x.Into)
+			}
 		}
-		target = Target{path: x.Into, p: h, d: ctx.Dispatcher}
 	}
 
 	cmd, err := p.NewCommand(&Call{
@@ -282,7 +331,10 @@ func (ctx *Context) handlerCommand(x *handlerExpr) (gooey.Command, error) {
 // prop:Add needs a number) still type-switch on Arg.Raw and reject what
 // they cannot use — at load time, by name. Widening what Arg can render
 // does not widen what an operation accepts.
-func (ctx *Context) resolveArg(t token) (Arg, error) {
+//
+// typed is for a TypedProvider's call, whose argument may be of a type
+// with no text form.
+func (ctx *Context) resolveArg(t token, typed bool) (Arg, error) {
 	if t.kind == tokLiteral {
 		return Arg{lit: t.text, isLit: true}, nil
 	}
@@ -291,7 +343,7 @@ func (ctx *Context) resolveArg(t token) (Arg, error) {
 		return Arg{}, err
 	}
 	read, ok := textSource(v)
-	if !ok {
+	if !ok && !typed {
 		return Arg{}, fmt.Errorf(".%s is %T; a handler argument must be a value a binding can render — the same vocabulary {{.%s}} in a Text accepts", t.text, v, t.text)
 	}
 	return Arg{Path: t.text, Raw: v, read: read}, nil

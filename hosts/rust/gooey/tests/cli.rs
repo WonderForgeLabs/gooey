@@ -343,8 +343,15 @@ fn a_resize_lays_the_page_out_again() {
 
 /// A directory with the pack `pack` and a page holding `body`, which
 /// reaches it by the prefix `p`: its Id is `acme/p`. `None` (with a note)
-/// when `GOOEY_PACKS_DIR` is unset; with `CI` set, that fails instead.
+/// when `GOOEY_PACKS_DIR` is unset; with `CI` set, that fails instead. The
+/// page has one property, the string `Note`.
 fn pack_page(name: &str, pack: &str, body: &str) -> Option<(Scratch, String)> {
+    let note = r#"<x:Property Name="Note" Type="string" Default="nothing yet"/>"#;
+    pack_page_with(name, pack, note, body)
+}
+
+/// [`pack_page`] with the properties `declared`.
+fn pack_page_with(name: &str, pack: &str, declared: &str, body: &str) -> Option<(Scratch, String)> {
     use sha2::Digest;
     let Some(packs) = std::env::var_os("GOOEY_PACKS_DIR") else {
         assert!(std::env::var_os("CI").is_none(), "GOOEY_PACKS_DIR is unset");
@@ -363,7 +370,7 @@ fn pack_page(name: &str, pack: &str, body: &str) -> Option<(Scratch, String)> {
   <Gooey.Packages>
     <Package Id="acme/p" Mode="wasm" Source="p.wasm" Digest="sha256:{digest}"/>
   </Gooey.Packages>
-  <x:Property Name="Note" Type="string" Default="nothing yet"/>
+  {declared}
   <VStack>{body}</VStack>
 </Gooey>"#
     );
@@ -458,6 +465,43 @@ fn clicked(page: &str, allow: &str, wanted: &str) {
     let _ = run.child.kill();
     let _ = run.child.wait();
     assert!(up && shown, "{:?}", run.dump());
+}
+
+/// A pack's list goes into a page's own `records` property and shows as
+/// rows, a number and a truth among them, and a failure shows beside it.
+#[cfg(unix)]
+#[test]
+fn a_packs_list_fills_the_rows_of_a_page() {
+    let Some((dir, page)) = pack_page_with(
+        "fs-rows",
+        "fs",
+        r#"<x:Property Name="Rows" Type="records"/><x:Property Name="RowsError" Type="string"/>"#,
+        r#"<Button Content="list" Click="{{p:List `docs` | into .Rows}}"/>
+  <Text>rows: {{.RowsError}}.</Text>
+  <ItemsView Items="{{.Rows}}" Height="3"><ItemsView.ItemTemplate>
+    <Text>{{.name}} has {{.size}}, {{.dir}}</Text>
+  </ItemsView.ItemTemplate></ItemsView>"#,
+    ) else {
+        return;
+    };
+    let docs = dir.0.join("docs");
+    std::fs::create_dir(&docs).unwrap();
+    std::fs::write(docs.join("a.txt"), "12345").unwrap();
+    let allow = format!("acme/p=fs:{}", dir.0.display());
+    let mut run = OnPty::spawn_with(&["--allow", &allow, &page], &[]);
+    let up = run.wait_for(0, b"rows: .");
+    std::io::Write::write_all(&mut run.keys, b" ").unwrap();
+    let listed = run.wait_for(0, b"a.txt has 5, false");
+    std::fs::remove_dir_all(&docs).unwrap();
+    std::io::Write::write_all(&mut run.keys, b" ").unwrap();
+    let failed = run.wait_for(0, b"ERROR: p:List: ");
+    let _ = run.child.kill();
+    let _ = run.child.wait();
+    assert!(
+        up && listed && failed,
+        "{up} {listed} {failed} {:?}",
+        run.dump()
+    );
 }
 
 #[cfg(unix)]
