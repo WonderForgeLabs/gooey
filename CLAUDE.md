@@ -80,7 +80,11 @@ discovery below still finds exactly the tree's own modules and needs no
 `.github/workflows/vendor-freshness.yml` runs `go work vendor` on every PR
 touching a `go.mod`, `go.sum`, `go.work`, `go.work.sum` or `vendor/`, and on
 every push to main, and fails if running it changed anything — which is the
-invariant itself rather than a proxy for it. Until it existed the rule was
+invariant itself rather than a proxy for it. The same job runs `go mod tidy
+-diff` in every module with the workspace off, on Go changes too: the
+workspace hides a missing require or a stale `go` line from every build in
+here, and it breaks everybody outside
+([#526](https://github.com/WonderForgeLabs/gooey/issues/526)). Until the job existed the rule was
 convention, and Dependabot broke it three times in one morning
 ([#449](https://github.com/WonderForgeLabs/gooey/issues/449)–[#451](https://github.com/WonderForgeLabs/gooey/issues/451)):
 it edits a require and never vendors, so `go` refused with `inconsistent
