@@ -403,14 +403,14 @@ pub struct Usage(pub String);   // Display + Error
 pub struct Ask {
     pub file: String,
     pub lines: Vec<String>,
-    pub allow: Box<dyn FnOnce()>,
+    pub allow: Box<dyn FnOnce() + Send>,
 }
 pub fn run(
     gui: Gui,
     on_pick: impl FnMut(&Path, &Pick) -> Result<bool> + 'static,
-    // What the document wants, asked before `play`
+    // What the document wants, asked before `play`, on a thread of its own
     // (docs/specs/2026-12-24-gooey-pack-grants.md §5).
-    ask: impl FnMut(&Path) -> Result<Option<Ask>> + 'static,
+    ask: impl Fn(&Path) -> Result<Option<Ask>> + Send + 'static,
     play: impl Fn(&Path, Arc<dyn View>) -> Result<i32> + Send + Sync + 'static,
 ) -> Result<i32>;
 ```

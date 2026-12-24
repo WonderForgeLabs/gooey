@@ -153,10 +153,10 @@ fn one(dir: &Path, want: &Want) -> Result<(Grant, String), String> {
             // Relative to the page, not to wherever a double click starts
             // gooey, and with every link followed: what is shown is what
             // is read.
-            let full = dir
-                .join(&grant.scope[0])
+            let full = dir.join(&grant.scope[0]);
+            let full = full
                 .canonicalize()
-                .map_err(|e| e.to_string())?;
+                .map_err(|e| format!("{}: {e}", shown(&full.to_string_lossy())))?;
             if !full.is_dir() {
                 return Err("it is not a folder".into());
             }
@@ -401,7 +401,7 @@ mod tests {
             ("env:HOME is fine, press Allow", "is not a variable's name"),
             ("env", "env needs the names"),
             ("everything", "want env:NAME, fs:DIR"),
-            ("fs:nowhere", ""),
+            ("fs:nowhere", "nowhere: "),
             ("net:https://a.example/path", "net needs the addresses"),
             ("exec:x=./here.sh", "by its whole path"),
             (&"env:A".repeat(300), "longer than 1024 bytes"),

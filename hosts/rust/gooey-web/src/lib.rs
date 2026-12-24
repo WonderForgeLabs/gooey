@@ -68,8 +68,9 @@ pub struct Gui {
 /// caller started a console). An `Err` is shown with `window.gooey.error`,
 /// and closing the window returns that `Err`.
 ///
-/// Before the app window runs the document, `ask(file)` says what the
-/// document wants of this computer. `Ok(None)` runs it. `Ok(Some(ask))`
+/// Before the app window runs the document, `ask(file)`, on a thread of its
+/// own, says what the document wants of this computer; the page shows
+/// "Loading…" meanwhile. `Ok(None)` runs it. `Ok(Some(ask))`
 /// shows the question with `window.gooey.ask`, before anything of the
 /// document runs: an "Allow" calls `ask.allow` and runs it; a "Don't
 /// allow", or closing the window, returns `Ok(1)`. An `Err` is shown with
@@ -95,7 +96,7 @@ pub struct Gui {
 pub fn run(
     gui: Gui,
     on_pick: impl FnMut(&Path, &Pick) -> Result<bool> + 'static,
-    ask: impl FnMut(&Path) -> Result<Option<Ask>> + 'static,
+    ask: impl Fn(&Path) -> Result<Option<Ask>> + Send + 'static,
     play: impl Fn(&Path, Arc<dyn View>) -> Result<i32> + Send + Sync + 'static,
 ) -> Result<i32> {
     if gui.file.is_none() && !cfg!(target_os = "macos") {
@@ -115,7 +116,7 @@ pub struct Ask {
     /// What it wants to do, one thing each, after "It wants to".
     pub lines: Vec<String>,
     /// Called once, on the main thread, when the person allows it.
-    pub allow: Box<dyn FnOnce()>,
+    pub allow: Box<dyn FnOnce() + Send>,
 }
 
 /// An engine the picker offers.
