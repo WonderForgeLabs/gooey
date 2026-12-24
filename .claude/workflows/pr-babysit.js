@@ -63,7 +63,7 @@ phase('Assess')
 
 const PR_SCHEMA = {
   type: 'object',
-  required: ['pr', 'draft', 'draftReason', 'labels', 'baseRef', 'headSha', 'verdictSha', 'reviewRun', 'mergeable', 'checksGreen', 'failingChecks', 'verdictRendered', 'verdictSummary', 'openFindings', 'infraFailures', 'realFailures'],
+  required: ['pr', 'draft', 'draftReason', 'labels', 'baseRef', 'headSha', 'verdictSha', 'reviewRun', 'autoMerge', 'mergeable', 'checksGreen', 'failingChecks', 'verdictRendered', 'verdictSummary', 'openFindings', 'infraFailures', 'realFailures'],
   properties: {
     pr: { type: 'integer' },
     draft: { type: 'boolean' },
@@ -73,6 +73,7 @@ const PR_SCHEMA = {
     headSha: { type: 'string', description: "full 40-character SHA of the PR's head commit" },
     verdictSha: { type: 'string', description: 'full 40-character head SHA of the review run that wrote the verdict; empty when no verdict is rendered or its commit is unknown' },
     reviewRun: { type: 'string', enum: ['queued', 'in_progress', 'completed', 'none'], description: 'state of the newest review / pr-review run for headSha; none when no run exists for that commit' },
+    autoMerge: { type: 'boolean', description: 'auto-merge is on now' },
     mergeable: { type: 'string' },
     checksGreen: { type: 'boolean', description: 'code lanes only — review lanes are assessed separately' },
     failingChecks: { type: 'array', items: { type: 'string' } },
@@ -99,7 +100,7 @@ const assessments = await parallel(PRS.map((n) => () => agent(`${RULES}
 
 Assess **PR #${n}** and report its true state.
 
-Gather: draft status (and the "Draft reason:" line of the body, if any), labels, base branch, head SHA, the newest review / pr-review run for that SHA and its state, mergeable state, every check with its conclusion, and all three comment surfaces.
+Gather: draft status (and the "Draft reason:" line of the body, if any), labels, base branch, head SHA, the newest review / pr-review run for that SHA and its state, whether auto-merge is on, mergeable state, every check with its conclusion, and all three comment surfaces.
 
 **Classify every failure as INFRA or REAL — this is the field that decides what happens next:**
 
@@ -160,7 +161,7 @@ Decide the next move for each PR, and how long to wait before looking again.
 ASSESSMENTS (attempt ${ATTEMPT}):
 ${JSON.stringify(ok, null, 2)}${dropped.length ? `\n\nNOT ASSESSED — the agent for these PRs failed: ${dropped.join(', ')}. Do NOT mark them DONE; set state=ASK and say they were not assessed.` : ''}
 
-Per PR, set **state**:
+Per PR, set **state**. One case comes before the rest: autoMerge is true and verdictRendered is false. GitHub keeps auto-merge on after a push and does not wait for the review, so that PR can merge unreviewed. It is FIX, and its nextAction is to turn auto-merge off (gh pr merge <n> --disable-auto) until the review has passed.
 - **DONE** — code checks green, a verdict RENDERED for the head commit (verdictSha equals headSha), and every finding fixed or explicitly declined. All three. Green alone is not DONE. Its nextAction is to turn on auto-merge (gh pr merge <n> --auto --squash), unless the PR is on hold (labels has do-not-merge or do not merge, or the owner said so) or its baseRef is not main; then say what it waits for instead.
 - **FIX** — there are realFailures or open findings, or the review is over without a verdict: verdictRendered is false and reviewRun is completed or none. Waiting never fixes that one, so its nextAction is to re-run review / pr-review, or to recover the verdict from the edit history. Name the single next action.
 - **WAIT** — only infra failures, checks still running, or no verdict for the head commit yet while reviewRun is queued or in_progress. Nothing to do but wait.

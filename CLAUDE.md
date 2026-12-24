@@ -19,6 +19,9 @@ rules whose violation is *silent*, and the commands that catch it.
   `[pr-review-summary]` comment gives a verdict on the current commit, and no finding is open. A green
   `pr-review` check alone is not a pass; the run can post nothing and still exit 0. Do not turn it on
   for a stacked PR whose base is not `main`; the skill below says how a stack lands.
+- GitHub keeps auto-merge on after a push, so a fix pushed then can merge before its review. Turn it
+  off before you push (`gh pr merge <n> --disable-auto`), and on again when the review has passed for
+  the new commit.
 - Shepherd each PR you open until it merges (skill `project-ops:shepherding-prs`): fix red checks
   and all review feedback.
 - A PR that the owner holds, in words or with a `do-not-merge` or `do not merge` label, stays
