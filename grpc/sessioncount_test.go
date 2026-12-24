@@ -309,7 +309,11 @@ func TestOnSessionsNeverDeliversACountOutOfOrder(t *testing.T) {
 	wg.Add(2)
 	go func() { defer wg.Done(); b.add(s1) }()
 
-	<-entered
+	select {
+	case <-entered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("the first add never told the host 1, so there is no delivery to cross")
+	}
 	go func() { defer wg.Done(); b.add(s2) }()
 	for b.count() != 2 {
 		runtime.Gosched()
