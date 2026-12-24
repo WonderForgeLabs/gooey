@@ -464,8 +464,31 @@ func TestTheDepthCapStillStopsATreeWithNoRepeat(t *testing.T) {
 	} {
 		TakeLayoutFault()
 		run()
-		if f := TakeLayoutFault(); f == nil || f.Phase != phase || f.Depth != MaxLayoutDepth+1 {
-			t.Errorf("%s: fault %+v, want one at depth %d", phase, f, MaxLayoutDepth+1)
+		f := TakeLayoutFault()
+		if f == nil || f.Phase != phase || f.Depth != MaxLayoutDepth+1 {
+			t.Fatalf("%s: fault %+v, want one at depth %d", phase, f, MaxLayoutDepth+1)
+		}
+		if msg := f.Error(); strings.Contains(msg, "cycle") || !strings.Contains(msg, "no component repeats") {
+			t.Errorf("%s: the message sends the reader to a cycle that is not there: %s", phase, msg)
+		}
+	}
+}
+
+// TestALayoutFaultSaysWhatItCosts: the message is where a user reads about a
+// fault, so it must not promise more than the walk keeps.
+func TestALayoutFaultSaysWhatItCosts(t *testing.T) {
+	for _, tc := range []struct {
+		f    LayoutFault
+		want string
+	}{
+		{LayoutFault{Phase: "Measure"}, "keeps the first result"},
+		{LayoutFault{Phase: "Arrange", Depth: 513}, "keeps the first result"},
+		{LayoutFault{Phase: "HitTest", Depth: 513}, "or a cycle"},
+		{LayoutFault{Phase: "HitTest", Depth: 513}, "hits nothing"},
+		{LayoutFault{Phase: "Compose"}, "one paint node"},
+	} {
+		if msg := tc.f.Error(); !strings.Contains(msg, tc.want) {
+			t.Errorf("%s: %q is not in the message: %s", tc.f.Phase, tc.want, msg)
 		}
 	}
 }

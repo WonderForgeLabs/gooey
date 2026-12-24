@@ -567,7 +567,7 @@ func (f *Frame) Placements() []graphics.Placement { return f.placements }
 // it Compose had nowhere to put a fault, which is why it used to leave
 // one in the package global for somebody else to find.
 //
-// Non-nil means some subtree was too deep to walk and was left unlaid.
+// Non-nil means some subtree repeats or is too deep, and was not walked.
 // The frame is still valid, just missing that part.
 func (f *Frame) LayoutFault() *LayoutFault { return f.fault }
 

@@ -191,8 +191,8 @@ const MaxLayoutDepth = 512
 // LayoutFault is what the framework records instead of dying when a tree
 // cannot be walked. It is a report, not a panic: the walk stops, the
 // subtree below is left alone, and everything above it lays out and
-// paints normally — a localized hole rather than a dead process. Read it
-// with Composer.LayoutFault or App.LayoutFault.
+// paints — a localized hole rather than a dead process, at the price that
+// layoutPath states. Read it with Composer.LayoutFault or App.LayoutFault.
 //
 // A crash is the one failure this framework cannot report through its own
 // error path: a stack overflow is fatal, unrecoverable, and skips
@@ -224,11 +224,19 @@ type LayoutFault struct {
 }
 
 func (f *LayoutFault) Error() string {
-	if f.Depth == 0 {
-		return fmt.Sprintf("gooey: the %s walk stopped at %T: this component appears more than once in the tree — a cycle, or one instance placed under two parents. Every component gets exactly one paint node, so the second placement cannot be composed and its subtree was skipped.", f.Phase, f.At)
+	why := "this component appears more than once in the tree — a cycle, or one instance placed under two parents."
+	if f.Depth > 0 {
+		why = fmt.Sprintf("the component tree is deeper than MaxLayoutDepth (%d), at depth %d, and no component repeats on the way down.", MaxLayoutDepth, f.Depth)
 	}
-	return fmt.Sprintf("gooey: %s stopped at depth %d in %T: the component tree is deeper than MaxLayoutDepth (%d), which in practice means a cycle — a container that is its own descendant. That subtree was not laid out; the rest of the tree is unaffected.",
-		f.Phase, f.Depth, f.At, MaxLayoutDepth)
+	effect := "Every component gets exactly one paint node, so its subtree was skipped here."
+	switch f.Phase {
+	case "Measure", "Arrange":
+		effect = "Its subtree was not laid out here. Until this is fixed, a component beside it that is measured or arranged twice in one pass keeps the first result."
+	case "HitTest":
+		why = fmt.Sprintf("the component tree is deeper than MaxLayoutDepth (%d), at depth %d: too deep, or a cycle.", MaxLayoutDepth, f.Depth)
+		effect = "The whole walk was given up, so the pointer hits nothing."
+	}
+	return fmt.Sprintf("gooey: the %s walk stopped at %T: %s %s", f.Phase, f.At, why, effect)
 }
 
 // layoutPath is the chain of MeasureChild and ArrangeChild calls that are

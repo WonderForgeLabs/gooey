@@ -1095,9 +1095,9 @@ func (c *Composer) stopAll() {
 // paint node goes dirty.
 func (c *Composer) OnInvalidate(fn func()) { c.invalid = fn }
 
-// LayoutFault reports the deepest-tree breach seen by any layout pass so
-// far, or nil. Non-nil means some subtree was too deep to walk and was
-// left unlaid — the frame is still valid, just missing that part.
+// LayoutFault reports the first fault that any walk recorded, or nil.
+// Non-nil means some subtree repeats or is too deep, and was not walked —
+// the frame is still valid, just missing that part. See gooey.LayoutFault.
 func (c *Composer) LayoutFault() *LayoutFault { return c.fault }
 
 // Frame lays out, repaints dirty components only, and reports how many
