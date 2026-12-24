@@ -1,15 +1,15 @@
 <!-- A month's budget. The sums and the bars come from two modules that are
-     not in gooey: it downloads math and chart when the page opens, checks
-     each against its Digest, and keeps them for the next time. -->
+     not in gooey: math.wasm and chart.wasm, beside this page. gooey checks
+     each against its Digest when the page opens. -->
 <Gooey xmlns="wonderforge.io/gooey/2026"
        xmlns:x="wonderforge.io/gooey/x"
        xmlns:math="gooey.dev/packs/math"
        xmlns:chart="gooey.dev/packs/chart">
   <Gooey.Packages>
     <Package Id="gooey.dev/packs/math" Mode="wasm"
-             Source="gooey://127.0.0.1:5000/packs/math" Digest="@math@"/>
+             Source="math.wasm" Digest="@math@"/>
     <Package Id="gooey.dev/packs/chart" Mode="wasm"
-             Source="gooey://127.0.0.1:5000/packs/chart" Digest="@chart@"/>
+             Source="chart.wasm" Digest="@chart@"/>
   </Gooey.Packages>
   <Gooey.Resources>
     <Style Key="title" Fg="#7ad7a8" Bold="true"/>

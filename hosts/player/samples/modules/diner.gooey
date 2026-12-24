@@ -6,9 +6,9 @@
        xmlns:str="gooey.dev/packs/str">
   <Gooey.Packages>
     <Package Id="gooey.dev/packs/math" Mode="wasm"
-             Source="gooey://127.0.0.1:5000/packs/math" Digest="@math@"/>
+             Source="math.wasm" Digest="@math@"/>
     <Package Id="gooey.dev/packs/str" Mode="wasm"
-             Source="gooey://127.0.0.1:5000/packs/str" Digest="@str@"/>
+             Source="str.wasm" Digest="@str@"/>
   </Gooey.Packages>
   <Gooey.Resources>
     <Style Key="title" Fg="#ff6f61" Bold="true"/>

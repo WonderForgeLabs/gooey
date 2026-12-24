@@ -1,8 +1,10 @@
 # windows-modules.ps1 -Kit DIR -Evidence DIR: DIR holds gooey.exe,
-# gooey-registry.exe, modules\ and the pages that download from it. It opens
-# the pages with no server, with the server, with a wrong Digest, with a
-# server whose module was changed, and from the cache with the server gone;
-# it fails when a page opens that must not, or does not when it must.
+# gooey-registry.exe, modules\, the pages and the module files beside them. It
+# opens the pages with no server and nothing downloaded, with a module file
+# that was changed, and the one page that downloads: with no server, with the
+# server, from the cache with the server gone, and from a server whose module
+# was changed. It fails when a page opens that must not, or does not when it
+# must.
 param(
   [Parameter(Mandatory)][string]$Kit,
   [Parameter(Mandatory)][string]$Evidence
@@ -89,86 +91,114 @@ function Web-Text([string]$pattern, [int]$seconds) {
   if ($p) { [void][Win]::ShowWindow($p.MainWindowHandle, 5); [void][Win]::SetForegroundWindow($p.MainWindowHandle); Start-Sleep -Seconds 1 }
   return $text
 }
+# Changes the last byte of a file.
+function Flip([string]$file) {
+  Set-ItemProperty $file IsReadOnly $false
+  $bytes = [System.IO.File]::ReadAllBytes($file)
+  $bytes[$bytes.Length - 1] = $bytes[$bytes.Length - 1] -bxor 1
+  [System.IO.File]::WriteAllBytes($file, $bytes)
+}
+function Open-Web([string]$page, [string]$pattern) {
+  Start-Process $exe -ArgumentList '--engine', 'web', "`"$(Page $page)`""
+  $t = Web-Text $pattern 60
+  Say "  $page in a window: $t"
+  return $t
+}
+# A page in a window, then in a console with some keys pressed.
+function Draw([string]$page) {
+  $t = Open-Web $page $see[$page]
+  Check "$page.gooey shows its modules' answers in a window" ($t -match $see[$page])
+  Shot "$page-web"
+  Stop-Gooey
+  Start-Process conhost.exe -ArgumentList "`"$exe`" `"$(Page $page)`""
+  Start-Sleep -Seconds 6
+  foreach ($k in $keys[$page]) { [System.Windows.Forms.SendKeys]::SendWait($k) }
+  Start-Sleep -Seconds 2
+  Check "$page.gooey runs in a console" ($null -ne (Get-Process gooey -ErrorAction SilentlyContinue))
+  Shot "$page-console"
+  Stop-Gooey
+}
 
 try {
   Say "gooey.exe sha256 $((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower())"
   Say "gooey-registry.exe sha256 $((Get-FileHash (Join-Path $Kit 'gooey-registry.exe') -Algorithm SHA256).Hash.ToLower())"
   Clear-Cache
 
-  Say '--- no server, nothing downloaded yet'
-  $r = Gooey '--check', (Page 'budget')
-  Check 'with no server a page says what it cannot reach' ($r.code -eq 1 -and $r.text -match 'cannot reach 127\.0\.0\.1:5000')
-  $r = Gooey '--offline', '--check', (Page 'budget')
+  Say '--- no server, nothing downloaded: the pages use the modules beside them'
+  foreach ($page in $pages) {
+    $r = Gooey '--check', (Page $page)
+    Check "$page.gooey opens with no server" ($r.code -eq 0)
+    $r = Gooey '--offline', '--check', (Page $page)
+    Check "$page.gooey opens offline" ($r.code -eq 0)
+  }
+  $r = Gooey '--check', (Page 'tampered')
+  Check 'a module that is not what its Digest says is refused' ($r.code -eq 1 -and $r.text -match 'cipher\.wasm.*sha256:0{64}')
+  $r = Gooey '--check', (Page 'download')
+  Check 'the download page says what it cannot reach' ($r.code -eq 1 -and $r.text -match 'cannot reach 127\.0\.0\.1:5000')
+  $r = Gooey '--offline', '--check', (Page 'download')
   Check 'offline with nothing downloaded it says so' ($r.code -eq 1 -and $r.text -match 'is not in the pack cache, and gooey is offline')
   Check 'nothing was saved' ((Cached).Count -eq 0)
 
-  Say '--- the server is on'
-  Start-Server (Join-Path $Kit 'modules')
-  $r = Gooey '--check', (Page 'tampered')
-  Check 'a wrong Digest is refused' ($r.code -eq 1)
-  Check 'and nothing was saved' ((Cached).Count -eq 0)
-  foreach ($page in $pages) {
-    $r = Gooey '--check', (Page $page)
-    Check "$page.gooey downloads its modules" ($r.code -eq 0)
-  }
-  $files = Cached
-  Say "downloaded: $(($files | ForEach-Object { "$($_.Name.Substring(0, 12))... $($_.Length) bytes" }) -join ', ')"
-  Check 'five modules were downloaded' ($files.Count -eq 5)
-  $wrong = @($files | Where-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() -ne $_.Name })
-  Check 'each file is what its digest says' ($files.Count -gt 0 -and $wrong.Count -eq 0)
-  $math = (Select-String -Path (Join-Path $Kit 'modules\digests.txt') -Pattern '^(sha256:[0-9a-f]{64})\s+math\.wasm').Matches[0].Groups[1].Value
-  $r = Gooey 'pull', 'gooey://127.0.0.1:5000/packs/math:v1'
-  Check 'gooey pull prints the line a page needs' ($r.text -eq "Source=`"gooey://127.0.0.1:5000/packs/math`" Digest=`"$math`"")
+  Say '--- a copy of the kit whose math module was changed by one byte, then removed'
+  $copy = Join-Path $env:RUNNER_TEMP 'copy'
+  if (Test-Path $copy) { Remove-Item -Recurse -Force $copy }
+  New-Item -ItemType Directory $copy | Out-Null
+  Copy-Item (Join-Path $Kit '*.gooey'), (Join-Path $Kit '*.wasm') $copy
+  $file = Join-Path $copy 'math.wasm'
+  Flip $file
+  $r = Gooey '--check', (Join-Path $copy 'budget.gooey')
+  Check 'budget.gooey refuses the changed module' ($r.code -eq 1 -and $r.text -match 'math\.wasm has digest')
+  Remove-Item $file
+  $r = Gooey '--check', (Join-Path $copy 'budget.gooey')
+  Check 'and says so when the module is not there' ($r.code -eq 1 -and $r.text -match 'math\.wasm')
 
-  Say '--- the pages, drawn; Web first, from an empty cache'
-  Clear-Cache
+  Say '--- the pages, drawn, with no server and nothing downloaded'
   $see = @{
     budget = 'left over \$550\.00'; diner = 'each pays \$13\.42'
-    trip = 'nights away: 7'; secret = 'Phhw ph dw qrrq'
-  }
-  foreach ($page in $pages) {
-    Start-Process $exe -ArgumentList '--engine', 'web', "`"$(Page $page)`""
-    $t = Web-Text $see[$page] 60
-    Say "  $page in a window: $t"
-    Check "$page.gooey shows its modules' answers in a window" ($t -match $see[$page])
-    Shot "$page-web"
-    Stop-Gooey
+    trip = 'nights away: 7'; secret = 'Phhw ph dw qrrq'; download = 'days between: 192'
   }
   $keys = @{
     budget = @('{END}0'); diner = @('{TAB}{TAB} {TAB}{TAB} ')
-    trip = @('{TAB}{TAB}{END}{BACKSPACE}{BACKSPACE}26'); secret = @('{END} tomorrow')
+    trip = @('{TAB}{TAB}{END}{BACKSPACE}{BACKSPACE}26'); secret = @('{END} tomorrow'); download = @('{TAB}{END}{BACKSPACE}5')
   }
-  foreach ($page in $pages) {
-    Start-Process conhost.exe -ArgumentList "`"$exe`" `"$(Page $page)`""
-    Start-Sleep -Seconds 6
-    foreach ($k in $keys[$page]) { [System.Windows.Forms.SendKeys]::SendWait($k) }
-    Start-Sleep -Seconds 2
-    Check "$page.gooey runs in a console" ($null -ne (Get-Process gooey -ErrorAction SilentlyContinue))
-    Shot "$page-console"
-    Stop-Gooey
-  }
+  foreach ($page in $pages) { Draw $page }
+  $t = Open-Web 'download' 'cannot reach'
+  Check 'the download page says what it cannot reach in a window' ($t -match 'cannot reach 127\.0\.0\.1:5000')
+  Shot 'download-no-server-web'
+  Stop-Gooey
+  Check 'and still nothing was saved' ((Cached).Count -eq 0)
 
-  Say '--- the server is gone, the modules are here'
+  Say '--- the server is on'
+  Start-Server (Join-Path $Kit 'modules')
+  $r = Gooey '--check', (Page 'download')
+  Check 'download.gooey downloads its module' ($r.code -eq 0)
+  $files = Cached
+  Say "downloaded: $(($files | ForEach-Object { "$($_.Name.Substring(0, 12))... $($_.Length) bytes" }) -join ', ')"
+  Check 'one module was downloaded' ($files.Count -eq 1)
+  $wrong = @($files | Where-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() -ne $_.Name })
+  Check 'the file is what its digest says' ($files.Count -gt 0 -and $wrong.Count -eq 0)
+  $math = (Select-String -Path (Join-Path $Kit 'modules\digests.txt') -Pattern '^(sha256:[0-9a-f]{64})\s+math\.wasm').Matches[0].Groups[1].Value
+  $r = Gooey 'pull', 'gooey://127.0.0.1:5000/packs/math:v1'
+  Check 'gooey pull prints the line a page needs' ($r.text -eq "Source=`"gooey://127.0.0.1:5000/packs/math`" Digest=`"$math`"")
+  Clear-Cache
+  Draw 'download'
+
+  Say '--- the server is gone, the module is here'
   Stop-Server
-  foreach ($page in $pages) {
-    $r = Gooey '--offline', '--check', (Page $page)
-    Check "$page.gooey opens offline from what was downloaded" ($r.code -eq 0)
-  }
-  $r = Gooey '--check', (Page 'budget')
+  $r = Gooey '--offline', '--check', (Page 'download')
+  Check 'download.gooey opens offline from what was downloaded' ($r.code -eq 0)
+  $r = Gooey '--check', (Page 'download')
   Check 'and without --offline' ($r.code -eq 0)
 
-  Say '--- a server whose cipher module was changed by one byte'
+  Say '--- a server whose dates module was changed by one byte'
   Clear-Cache
   $bad = Join-Path $env:RUNNER_TEMP 'changed'
+  if (Test-Path $bad) { Remove-Item -Recurse -Force $bad }
   Copy-Item -Recurse (Join-Path $Kit 'modules') $bad
-  $digest = (Select-String -Path (Join-Path $bad 'digests.txt') -Pattern '^sha256:([0-9a-f]{64})\s+cipher\.wasm').Matches[0].Groups[1].Value
-  $blob = Join-Path $bad "packs\cipher\blobs\sha256\$digest"
-  Set-ItemProperty $blob IsReadOnly $false
-  $bytes = [System.IO.File]::ReadAllBytes($blob)
-  $bytes[$bytes.Length - 1] = $bytes[$bytes.Length - 1] -bxor 1
-  [System.IO.File]::WriteAllBytes($blob, $bytes)
+  $digest = (Select-String -Path (Join-Path $bad 'digests.txt') -Pattern '^sha256:([0-9a-f]{64})\s+dates\.wasm').Matches[0].Groups[1].Value
+  Flip (Join-Path $bad "packs\dates\blobs\sha256\$digest")
   Start-Server $bad
-  $r = Gooey '--check', (Page 'secret')
+  $r = Gooey '--check', (Page 'download')
   Check 'a changed module is refused' ($r.code -eq 1)
   Check 'and not saved' ((Cached).Count -eq 0)
 } finally {

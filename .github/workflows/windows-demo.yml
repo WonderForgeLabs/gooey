@@ -96,6 +96,7 @@ jobs:
               --oci-layout "$kit/modules/packs/$name:v1" \
               "$file:application/vnd.gooey.pack.v1+wasm")
             sed -i "s/@$name@/$digest/" "$kit"/*.gooey
+            if grep -q "Source=\"$file\"" "$kit"/*.gooey; then cp "$RUNNER_TEMP/packs/$file" "$kit/"; fi
           done < "$RUNNER_TEMP/packs/digests.txt"
           if grep -n 'Digest="@' "$kit"/*.gooey; then exit 1; fi
           cp "$RUNNER_TEMP/packs/digests.txt" "$kit/modules/"
@@ -280,24 +281,29 @@ jobs:
 
   # Beside the steps above, on a machine of its own, with the exe as built.
   compare:
-    name: "Compare the window with the console: ${{ matrix.pages }}${{ matrix.look && ' (desktop look)' || '' }}"
+    name: "Compare the window with the console: ${{ matrix.pages }}${{ matrix.look && ' (desktop look)' || '' }}${{ matrix.kit && ' (earlier kit)' || '' }}"
     needs: exe
     strategy:
       fail-fast: false
       matrix:
         # The pages that call a service are together, so its calls stay few.
         include:
-          - { part: 1, pages: 'quest,pizza' }
+          - { part: 1, pages: 'quest,pizza,download' }
           - { part: 2, pages: 'files,colors,pictures,budget' }
           - { part: 3, pages: 'web,stocks,stocks-error' }
           - { part: 4, pages: 'signup,diner,trip,secret,hello' }
           - { part: 5, pages: 'the earlier exe' }
           - { part: 6, pages: 'Windows Terminal' }
           - { part: 7, pages: 'the stock page on a desktop' }
-          - { part: 11, look: desktop, pages: 'quest,pizza' }
+          - { part: 11, look: desktop, pages: 'quest,pizza,download' }
           - { part: 12, look: desktop, pages: 'files,colors,pictures,budget' }
           - { part: 13, look: desktop, pages: 'web,stocks,stocks-error' }
           - { part: 14, look: desktop, pages: 'signup,diner,trip,secret,hello' }
+          # The new pages with the exe of an earlier run, which is the one
+          # installed: they must work there without a new exe.
+          - { part: 8, kit: '51637245533', pages: 'budget,diner,trip,secret' }
+          - { part: 18, kit: '51637245533', look: desktop, pages: 'budget,diner,trip,secret' }
+          - { part: 9, kit: '51637245533', pages: 'the modules' }
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -313,10 +319,36 @@ jobs:
           name: gooey-windows-x64
           path: ${{ runner.temp }}/gooey
 
+      - name: Put the new pages in the earlier kit
+        if: matrix.kit
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ matrix.kit }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Remove-Item -Recurse -Force "$env:RUNNER_TEMP\gooey"
+          gh run download $env:RUN --repo $env:GITHUB_REPOSITORY --name gooey-windows-x64 --dir "$env:RUNNER_TEMP\gooey"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          .github\scripts\windows-pages-kit.ps1 -Kit "$env:RUNNER_TEMP\gooey" -Pages hosts\player\samples\modules -Out "$env:RUNNER_TEMP\pages"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: matrix.part == 9
+        with:
+          name: gooey-pages
+          path: ${{ runner.temp }}/pages
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: The new pages' modules in the earlier kit
+        if: matrix.part == 9
+        shell: powershell
+        run: .github\scripts\windows-modules.ps1 -Kit "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\evidence\modules-earlier-kit"
+
       # Every page in both engines, driven alike and compared cell by cell
       # (parity.mjs), with the runner's own Node and C# compiler.
       - name: Compare every page in the window with the console
-        if: matrix.part < 6 || matrix.look
+        if: matrix.part < 6 || matrix.part == 8 || matrix.look
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -342,7 +374,11 @@ jobs:
           New-Item -Force $policy | Out-Null
           New-ItemProperty -Force $policy -Name 'gooey.exe' -Value '--remote-debugging-port=9333' | Out-Null
           $kit = "$env:RUNNER_TEMP\gooey"
-          $server = Start-Process "$kit\gooey-registry.exe" -ArgumentList '-addr', '127.0.0.1:5000', "`"$kit\modules`"" -PassThru -WindowStyle Hidden
+          # Only the download page needs the server. The parts without that
+          # page run with none, and every part starts with nothing downloaded.
+          $server = $null
+          if ($env:PARITY_PAGES -match 'download') { $server = Start-Process "$kit\gooey-registry.exe" -ArgumentList '-addr', '127.0.0.1:5000', "`"$kit\modules`"" -PassThru -WindowStyle Hidden }
+          "module server: $([bool]$server)"
           $exe = "$kit\gooey.exe"; [string[]]$old = @(if ($env:LOOK) { "--$env:LOOK" })
           if ($env:PART -eq '5') {
             # The same checks on the exe before this work, whose window was
@@ -354,7 +390,7 @@ jobs:
           Get-FileHash $exe
           & $node .github\scripts\parity\parity.mjs $exe $kit "$env:RUNNER_TEMP\conio.exe" "$env:RUNNER_TEMP\evidence\parity-$env:PART" @old
           $code = $LASTEXITCODE
-          Stop-Process -Id $server.Id
+          if ($server) { Stop-Process -Id $server.Id }
           if ($env:PART -eq '5') {
             if (-not $code) { Write-Error 'the comparison passes the exe that is known to be wrong'; exit 1 }
             exit 0
@@ -362,7 +398,7 @@ jobs:
           exit $code
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always() && (matrix.part < 6 || matrix.look)
+        if: always() && (matrix.part < 6 || matrix.part == 8 || matrix.part == 9 || matrix.look)
         with:
           name: evidence-compare-${{ matrix.part }}
           path: ${{ runner.temp }}/evidence

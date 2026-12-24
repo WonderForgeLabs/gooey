@@ -1,4 +1,4 @@
-<!-- A trip planner over three downloaded modules: dates counts the nights,
+<!-- A trip planner over the three modules beside it: dates counts the nights,
      math prices them and chart draws the spending. -->
 <Gooey xmlns="wonderforge.io/gooey/2026"
        xmlns:x="wonderforge.io/gooey/x"
@@ -7,11 +7,11 @@
        xmlns:chart="gooey.dev/packs/chart">
   <Gooey.Packages>
     <Package Id="gooey.dev/packs/dates" Mode="wasm"
-             Source="gooey://127.0.0.1:5000/packs/dates" Digest="@dates@"/>
+             Source="dates.wasm" Digest="@dates@"/>
     <Package Id="gooey.dev/packs/math" Mode="wasm"
-             Source="gooey://127.0.0.1:5000/packs/math" Digest="@math@"/>
+             Source="math.wasm" Digest="@math@"/>
     <Package Id="gooey.dev/packs/chart" Mode="wasm"
-             Source="gooey://127.0.0.1:5000/packs/chart" Digest="@chart@"/>
+             Source="chart.wasm" Digest="@chart@"/>
   </Gooey.Packages>
   <Gooey.Resources>
     <Style Key="title" Fg="#ffd166" Bold="true"/>

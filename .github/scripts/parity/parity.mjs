@@ -92,6 +92,7 @@ const PLANS = {
   diner: [S({}, { has: ["TABLE 6", "pancake stack  $11.00"], lacks: ["milkshake       $6.50"] }), S(click("milkshake"), { has: ["milkshake       $6.50"] })],
   trip: [S({}, { has: ["nights away: 7"] })],
   secret: [S({}, { has: ["Phhw ph dw qrrq"] })],
+  download: [S({}, { has: ["days between: 192", "Sunday, July 4, 2027"] })],
   web: [
     S({}, { has: ["press fetch"] }),
     S(click("fetch"), { has: ["module github.com/WonderForgeLabs/gooey"], slow: true }),

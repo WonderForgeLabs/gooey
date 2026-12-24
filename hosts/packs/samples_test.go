@@ -53,7 +53,11 @@ func TestTheModuleSamplesBuild(t *testing.T) {
 			for i, d := range pkgs {
 				loaded[d.ID] = d
 				name := strings.TrimPrefix(d.ID, "gooey.dev/packs/")
-				if want := "gooey://127.0.0.1:5000/packs/" + name; d.Source != want {
+				want := name + ".wasm" // beside the page, so it opens with no server
+				if filepath.Base(page) == "download.gooey" {
+					want = "gooey://127.0.0.1:5000/packs/" + name
+				}
+				if d.Source != want {
 					t.Errorf("%s comes from %s, want %s", d.ID, d.Source, want)
 				}
 				if d.Digest == stamped && names[i][1] != name {
