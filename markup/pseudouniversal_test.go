@@ -2908,6 +2908,28 @@ func TestTheDesignerOffersNoUniversalRowWhereTheLoaderHonoursOne(t *testing.T) {
 	if checked == 0 {
 		t.Fatal("universalAttrs holds only Name, so nothing was checked")
 	}
+
+	// AND THE PARENT'S ATTACHED PROPERTIES, the other half that the comment
+	// states. <Deck> grants none, so this one grants Deck.Row.
+	granting := hostDeckCtx()
+	granting.Elements["Deck"].Grants = Grant{Attached: []AttrSpec{
+		{Name: "Deck.Row", Kind: KindInt, Binds: BindsLiteral}}}
+	if _, err := Build([]byte(`<Gooey><Deck><Panel Label="a" Deck.Row="2">`+
+		`<Text>x</Text></Panel></Deck></Gooey>`), granting); err != nil {
+		t.Errorf("the loader refuses Deck.Row on <Panel>, which closes this half "+
+			"of the gap: correct Grant.AttrsFor's comment: %v", err)
+	}
+	deck, _ = granting.spec("Deck")
+	if len(deck.Grants.AttachedAttrs()) != 1 {
+		t.Fatal("the fixture's <Deck> does not grant Deck.Row, so the check " +
+			"below says nothing")
+	}
+	for _, a := range deck.Grants.AttrsFor(panel) {
+		if a.Name == "Deck.Row" {
+			t.Error("the grid now offers Deck.Row, which the loader accepts. That " +
+				"closes this half of the gap: correct Grant.AttrsFor's comment")
+		}
+	}
 }
 
 // TestTheDesignerOffersNoNameRowWhereTheLoaderHonoursOne is the identity
