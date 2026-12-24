@@ -98,7 +98,8 @@ pub const USAGE: &str =
 GRANT lets one WASM package do one thing. PACKAGE is its Id in the document, or
 its digest.
        PACKAGE=env:NAME[,NAME...]   read those environment variables
-       PACKAGE=fs:DIR               read the files under DIR";
+       PACKAGE=fs:DIR               read the files under DIR
+       PACKAGE=net:https://HOST[,...]   send HTTP requests to those addresses";
 
 fn usage(msg: impl Into<String>) -> Usage {
     Usage(format!("{}\n{USAGE}", msg.into()))
@@ -202,7 +203,11 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
                         escape::controls(e)
                     ))
                 })?),
-                None => return Err(usage("--allow needs PACKAGE=env:NAME or PACKAGE=fs:DIR")),
+                None => {
+                    return Err(usage(
+                        "--allow needs PACKAGE=env:NAME, PACKAGE=fs:DIR or PACKAGE=net:https://HOST",
+                    ));
+                }
             },
             "--offline" => offline = true,
             "--engine" => {
@@ -402,7 +407,7 @@ mod tests {
         for (bad, why) in [
             (
                 &["--allow"][..],
-                "--allow needs PACKAGE=env:NAME or PACKAGE=fs:DIR",
+                "--allow needs PACKAGE=env:NAME, PACKAGE=fs:DIR or PACKAGE=net:https://HOST",
             ),
             (
                 &["--allow", "a=env", "p.gooey"],

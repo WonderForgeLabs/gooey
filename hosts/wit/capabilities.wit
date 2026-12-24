@@ -31,5 +31,7 @@ interface files {
 world capable-pack {
   import environment;
   import files;
+  /// HTTP requests: the capability `net`.
+  import wasi:http/outgoing-handler@0.2.12;
   include gooey:pack/pack@0.1.0;
 }

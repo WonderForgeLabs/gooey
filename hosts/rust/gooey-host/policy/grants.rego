@@ -8,9 +8,10 @@
 #
 # input.package     the package's Id in the document
 # input.digest      the digest of the pack's file, "sha256:<hex>"
-# input.capability  "env" or "fs"
+# input.capability  "env", "fs" or "net"
 # input.resource    what the pack asks for: for env, the variable's name;
-#                   for fs, the directory as the grant writes it
+#                   for fs, the directory as the grant writes it; for net,
+#                   the request's origin, "https://host[:port]"
 # data.grants       [{"package", "capability", "scope": [resource, ...]}];
 #                   an empty scope is the whole capability
 package gooey.packs

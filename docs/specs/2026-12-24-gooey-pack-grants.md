@@ -1,7 +1,7 @@
 # What a WASM pack may reach
 
-- **Status:** contract for the grants, and for the capabilities `env` and
-  `fs`. `net` and `exec` add a section each when they land.
+- **Status:** contract for the grants, and for the capabilities `env`,
+  `fs` and `net`. `exec` adds a section when it lands.
 - **Builds on:** `docs/specs/2026-12-21-gooey-packs-wasm.md` (the packs
   spec) §1 Rulings 1 and 4, §7 and §11.
 
@@ -38,6 +38,7 @@
 ```
 gooey --allow PACKAGE=env:NAME[,NAME…] page.gooey
 gooey --allow PACKAGE=fs:DIR page.gooey
+gooey --allow PACKAGE=net:ORIGIN[,ORIGIN…] page.gooey
 ```
 
 `--allow` may be repeated, and works with a run and with `--check`.
@@ -66,8 +67,8 @@ committed file is not what it writes.
 |---|---|
 | `input.package` | the package's `Id` |
 | `input.digest` | its file's digest, `sha256:<hex>` |
-| `input.capability` | `env` or `fs` |
-| `input.resource` | what is asked for: the variable's name, or the directory as the grant writes it; `null` at load, which asks whether there is any grant |
+| `input.capability` | `env`, `fs` or `net` |
+| `input.resource` | what is asked for: the variable's name, the directory as the grant writes it, or the origin a request goes to; `null` at load, which asks whether there is any grant |
 | `data.grants` | `[{package, capability, scope}]`; an empty `scope` is the whole capability |
 
 The entrypoint is `gooey/packs/allow`, a boolean. A policy that needs a
@@ -141,6 +142,37 @@ The pack is `hosts/packs/fs`, over the same core as the native
 `handlers/fs` (`handlers/fs/fscore`): `Read`, `List`, `Stat` and `Glob`,
 with the same results, less that bytes which are not UTF-8 are read as
 U+FFFD. `Write` and `Append` stay native.
+
+### 4.3 `net`: `wasi:http/outgoing-handler`
+
+The standard interface, so a pack in any language can use its own WASI HTTP
+client. The host's sender is wasmtime-wasi-http's, with the TLS
+configuration of the pack registry's fetches (rustls on ring, the
+platform's certificate verifier).
+
+- **A resource is an origin**, `scheme://host[:port]`, http or https, with
+  the host in lower case and a default port left out. A grant that is more
+  than an origin (a path, a query, a user name) is a usage error, not a
+  wider or narrower grant than it reads.
+- **Every request is decided**, by the origin the host is about to connect
+  to. The address connected to is taken from that same origin, so no second
+  parser can read the pack's text another way. The host follows no
+  redirect. A pack that follows one makes a new request, which is decided
+  like any other.
+- A name is granted, not the machine behind it: `https://a.example` reaches
+  whatever `a.example` resolves to at that moment.
+- A refused request is wasi:http's `HTTP-request-denied`.
+- **Only an event call sends one** (packs spec §7.5). In any other call
+  every request is refused.
+- No timeout a pack asks for outlasts its call.
+- The host uses no proxy settings and keeps no cookies or connections
+  between requests.
+
+The pack is `hosts/packs/net`, over the same core as the native
+`handlers/net` (`handlers/net/netcore`): `Get`, with the same results, less
+that bytes which are not UTF-8 are read as U+FFFD and that the text of a
+failed connection is the host's. `hosts/packs/wasihttp` is the
+`http.RoundTripper` it needs: Go's own transport opens sockets.
 
 ## 5. Left open
 

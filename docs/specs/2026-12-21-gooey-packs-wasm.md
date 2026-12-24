@@ -1074,7 +1074,7 @@ formats them as `hosts/player/build.sh` does, and builds each pack from
 its own directory (`hosts/packs/<pack>`), so there with `-d ../../wit`,
 and with `GOFLAGS` extended by `-trimpath -buildvcs=false`.
 `digests.txt` has one line per pack a document declares (`str.wasm`,
-`sets.wasm`, `env.wasm`, `fs.wasm`; not the tests' `fixture.wasm`, whose digest the tests
+`sets.wasm`, `env.wasm`, `fs.wasm`, `net.wasm`; not the tests' `fixture.wasm`, whose digest the tests
 compute), `sha256:<hex>  <file>`.
 
 ### 8.4 The player's side
@@ -1246,11 +1246,9 @@ functions are listed in the plan's Task 0; the tests name its prefix
 
 - **Capability imports, behind the interceptor (#637).** In milestone 1
   WASM calls pass no interceptor; #637 adds it at the player's provider.
-  `env` is done, over `gooey:host/environment`
-  (docs/specs/2026-12-24-gooey-pack-grants.md), and so is `fs`, over
-  `wasi:filesystem` with the granted
-  roots as preopens, `net` `wasi:http/outgoing-handler` with the host's
-  origin rules, `exec` `gooey:host/process`. `RUNTIME_IMPORTS` stays the
+  `env`, `fs` and `net` are done
+  (docs/specs/2026-12-24-gooey-pack-grants.md §4); `exec` needs an import
+  that runs a program and captures its output. `RUNTIME_IMPORTS` stays the
   runtime set; a grant adds named interfaces per package.
 - **Grants are OPA decisions** (Ruling 4): done, as
   docs/specs/2026-12-24-gooey-pack-grants.md. Environment profiles are

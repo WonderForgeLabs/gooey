@@ -1,5 +1,5 @@
 #!/bin/sh
-# Builds the WASM packs, $OUT/{str,sets,env,fs,fixture}.wasm, and $OUT/digests.txt
+# Builds the WASM packs, $OUT/{str,sets,env,fs,net,fixture}.wasm, and $OUT/digests.txt
 # (OUT defaults to target, relative to this directory), from this module
 # and the world gooey:host/capable-pack in ../wit: gooey:pack's contract
 # and every capability a pack can import, of which a component carries
@@ -14,7 +14,7 @@ set -eu
 cd "$(dirname "$0")"
 out=${OUT:-target}
 world=gooey:host/capable-pack@0.1.0
-declared="str sets env fs"
+declared="str sets env fs net"
 packs="$declared fixture"
 
 # Before anything is deleted: a missing tool fails here, by name, and

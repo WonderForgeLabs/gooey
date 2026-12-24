@@ -30,10 +30,12 @@ use wasmtime_wasi::p2::bindings::{cli, clocks, filesystem, random, sync};
 use wasmtime_wasi::p2::{DynOutputStream, DynPollable, OutputStream, Pollable, StreamResult};
 use wasmtime_wasi::random::WasiRandom;
 use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
+use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView};
 use wasmtime_wasi_io::bytes::Bytes;
 
 use crate::events::Events;
 use crate::grants::{Capability, DEFAULT_POLICY, Gate, Grant, Package};
+use crate::outbound::Outbound;
 use crate::player::gooey::host::packs::{
     ArgShape, CallError, CallFailure, DigestMismatch, FinishedCall, FunctionInfo, Host, LoadError,
     Value,
@@ -1073,6 +1075,7 @@ fn pack_linker(engine: &Engine) -> wasmtime::Result<Linker<PackState>> {
     // that `load` let past its grants.
     environment::add_to_linker::<T, HasSelf<T>>(l, |s| s)?;
     files::add_to_linker::<T, HasSelf<T>>(l, |s| s)?;
+    wasmtime_wasi_http::p2::add_only_http_to_linker_sync(l)?;
     Ok(linker)
 }
 
@@ -1265,6 +1268,18 @@ struct PackState {
     due: Option<Instant>,
     /// `files.root`'s answer.
     files: Result<String, String>,
+    http: WasiHttpCtx,
+    outbound: Outbound,
+}
+
+impl WasiHttpView for PackState {
+    fn http(&mut self) -> WasiHttpCtxView<'_> {
+        WasiHttpCtxView {
+            hooks: &mut self.outbound,
+            table: &mut self.table,
+            ctx: &mut self.http,
+        }
+    }
 }
 
 /// Whose instance a store holds, and who decides what it may do.
@@ -1331,6 +1346,12 @@ impl PackState {
                 refused_table: false,
             },
             stderr: StderrSink::new(limits.stderr_bytes),
+            http: WasiHttpCtx::new(),
+            outbound: Outbound {
+                package: asker.package.clone(),
+                gate: asker.gate.clone(),
+                due,
+            },
             asker,
             due,
             files,

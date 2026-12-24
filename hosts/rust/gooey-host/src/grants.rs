@@ -28,17 +28,21 @@ pub enum Capability {
     /// Reading the files under one directory (`gooey:host/files`). The
     /// resource is the directory, as the grant writes it.
     Fs,
+    /// Sending HTTP requests (`wasi:http`). A resource is an origin,
+    /// `https://host[:port]`.
+    Net,
 }
 
 impl Capability {
     /// Every capability, in the order messages list them.
-    pub const ALL: &[Capability] = &[Capability::Env, Capability::Fs];
+    pub const ALL: &[Capability] = &[Capability::Env, Capability::Fs, Capability::Net];
 
     /// Its name in a grant and in the policy's input.
     pub fn name(self) -> &'static str {
         match self {
             Capability::Env => "env",
             Capability::Fs => "fs",
+            Capability::Net => "net",
         }
     }
 
@@ -47,7 +51,12 @@ impl Capability {
         match interface {
             "gooey:host/environment@0.1.0" => Some(Capability::Env),
             "gooey:host/files@0.1.0" => Some(Capability::Fs),
-            _ => None,
+            _ => {
+                let (name, patch) = interface.split_once("@0.2.")?;
+                let http = matches!(name, "wasi:http/types" | "wasi:http/outgoing-handler");
+                let version = !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit());
+                (http && version).then_some(Capability::Net)
+            }
         }
     }
 
@@ -57,6 +66,7 @@ impl Capability {
         match self {
             Capability::Env => "reads environment variables",
             Capability::Fs => "reads files",
+            Capability::Net => "sends HTTP requests",
         }
     }
 
@@ -65,6 +75,7 @@ impl Capability {
         match self {
             Capability::Env => "env:NAME",
             Capability::Fs => "fs:DIR",
+            Capability::Net => "net:https://HOST",
         }
     }
 }
@@ -81,8 +92,8 @@ pub struct Grant {
 }
 
 impl Grant {
-    /// Reads `ID=env:NAME[,NAME…]` or `ID=fs:DIR`. The error says what is
-    /// wrong with it.
+    /// Reads `ID=env:NAME[,NAME…]`, `ID=fs:DIR` or
+    /// `ID=net:ORIGIN[,ORIGIN…]`. The error says what is wrong with it.
     pub fn parse(s: &str) -> std::result::Result<Grant, String> {
         // The Id ends at the first `=` a capability follows: an Id may be
         // a URL that holds an `=`, and so may a directory.
@@ -102,6 +113,10 @@ impl Grant {
         let scope: Vec<String> = match capability {
             Capability::Env => scope.split(',').map(str::to_owned).collect(),
             Capability::Fs => vec![scope.into()],
+            Capability::Net => scope
+                .split(',')
+                .map(|text| crate::outbound::origin(text).unwrap_or_default())
+                .collect(),
         };
         if scope.iter().any(String::is_empty) {
             return Err(match capability {
@@ -111,6 +126,7 @@ impl Grant {
                     "env needs the names of the variables to allow, as in env:HOME,USER"
                 }
                 Capability::Fs => "fs needs the directory to allow, as in fs:docs",
+                Capability::Net => "net needs the addresses to allow, each a scheme and a host, as in net:https://api.example.com",
             }
             .into());
         }
@@ -405,6 +421,8 @@ mod tests {
             Grant::parse("https://x/p?v=1=env:A").unwrap().package,
             "https://x/p?v=1"
         );
+        let net = Grant::parse("p=net:https://A.example:443,http://b.example:8080").unwrap();
+        assert_eq!(net.scope, ["https://a.example", "http://b.example:8080"]);
         // A directory may hold a comma, a colon or an `=`.
         let dir = Grant::parse(r"p=fs:C:\a=b,c").unwrap();
         assert_eq!(
@@ -415,13 +433,19 @@ mod tests {
             ("env:HOME", "want PACKAGE="),
             ("=env:HOME", "want PACKAGE="),
             ("p=", "want PACKAGE="),
-            ("p=disk:x", "one of env:NAME, fs:DIR"),
+            ("p=disk:x", "one of env:NAME, fs:DIR, net:https://HOST"),
             ("p=environment:x", "want PACKAGE="),
             ("p=env", "env needs the names"),
             ("p=env:", "env needs the names"),
             ("p=env:A,,B", "env needs the names"),
             ("p=fs", "fs needs the directory"),
             ("p=fs:", "fs needs the directory"),
+            ("p=net", "net needs the addresses"),
+            ("p=net:api.example.com", "net needs the addresses"),
+            (
+                "p=net:https://a.example,https://b.example/v1",
+                "net needs the addresses",
+            ),
         ] {
             let e = Grant::parse(bad).unwrap_err();
             assert!(e.contains(why), "{bad}: {e}");

@@ -1073,6 +1073,7 @@ jobs:
             ${{ runner.temp }}/packs/sets.wasm
             ${{ runner.temp }}/packs/env.wasm
             ${{ runner.temp }}/packs/fs.wasm
+            ${{ runner.temp }}/packs/net.wasm
             ${{ runner.temp }}/packs/digests.txt
           if-no-files-found: error
 
