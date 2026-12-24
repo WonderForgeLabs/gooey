@@ -21,17 +21,19 @@ import (
 	nethost "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_net"
 	process "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_process"
 	viewhost "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_view"
+	"github.com/WonderForgeLabs/gooey/markup"
 	witTypes "go.bytecodealliance.org/pkg/wit/types"
 )
 
-const usage = "usage: player [--check | --view | --snapshot COLSxROWS] /<file>"
+const usage = "usage: player [--check | --view [--render=cells|desktop] | --snapshot COLSxROWS] /<file>"
 
 // Run takes os.Args as [player, "/<file>"], [player, "--check",
 // "/<file>"], [player, "--view", "/<file>"] or [player, "--snapshot",
 // "<COLS>x<ROWS>", "/<file>"], where the path is in the player's file
 // system (the host preopens the document's directory as /). It runs the
 // document (view.Run), with --check only loads it, with --view runs it
-// with a view loop on gooey:host/view when the host has a view attached,
+// with a view loop on gooey:host/view when the host has a view attached
+// (a --render after --view is used in place of the document's own Render),
 // and with --snapshot prints its first frame on stdout (load.Snapshot).
 // Every mode loads the document's WASM packages through the host's
 // gooey:host/packs (witHost). It returns Err, the exit code 1, after
@@ -53,7 +55,14 @@ func Run() witTypes.Result[witTypes.Unit, witTypes.Unit] {
 }
 
 func run(args []string) error {
-	var mode, size string
+	var mode, size, render string
+	if len(args) == 3 && args[0] == "--view" {
+		v, ok := strings.CutPrefix(args[1], "--render=")
+		if !ok || v != markup.RenderCells && v != markup.RenderDesktop {
+			return errors.New(usage)
+		}
+		render, args = v, []string{args[0], args[2]}
+	}
 	switch {
 	case len(args) == 2 && (args[0] == "--check" || args[0] == "--view"):
 		mode, args = args[0], args[1:]
@@ -87,7 +96,7 @@ func run(args []string) error {
 	}
 	var link *view.Link
 	if mode == "--view" && viewhost.Attached() {
-		link = &view.Link{Publish: viewhost.Publish, Take: viewhost.TakeInput}
+		link = &view.Link{Publish: viewhost.Publish, Take: viewhost.TakeInput, Render: render}
 	}
 	// nil after a close or the App's quit (exit 0); a *gooey.SignalError
 	// after a signal (exitCode); a document that fails to load is an

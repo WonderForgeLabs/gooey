@@ -11,13 +11,13 @@ name: Windows demo
 
 on:
   push:
-    branches: [demo/windows-build]
+    branches: [demo/render-mode]
 
 permissions:
   contents: read
 
 concurrency:
-  group: windows-demo
+  group: windows-demo-render
   cancel-in-progress: true
 
 jobs:
@@ -279,7 +279,7 @@ jobs:
 
   # Beside the steps above, on a machine of its own, with the exe as built.
   compare:
-    name: "Compare the window with the console: ${{ matrix.pages }}"
+    name: "Compare the window with the console: ${{ matrix.pages }}${{ matrix.look && ' (desktop look)' || '' }}"
     needs: exe
     strategy:
       fail-fast: false
@@ -293,6 +293,10 @@ jobs:
           - { part: 5, pages: 'the earlier exe' }
           - { part: 6, pages: 'Windows Terminal' }
           - { part: 7, pages: 'the stock page on a desktop' }
+          - { part: 11, look: desktop, pages: 'quest,pizza' }
+          - { part: 12, look: desktop, pages: 'files,colors,pictures,budget' }
+          - { part: 13, look: desktop, pages: 'web,stocks,stocks-error' }
+          - { part: 14, look: desktop, pages: 'signup,diner,trip,secret,hello' }
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -311,11 +315,12 @@ jobs:
       # Every page in both engines, driven alike and compared cell by cell
       # (parity.mjs), with the runner's own Node and C# compiler.
       - name: Compare every page in the window with the console
-        if: matrix.part < 6
+        if: matrix.part < 6 || matrix.look
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
           PART: ${{ matrix.part }}
+          LOOK: ${{ matrix.look }}
           PARITY_PAGES: ${{ matrix.part == 5 && 'quest,pizza,files' || matrix.pages }}
         run: |
           $ErrorActionPreference = 'Stop'
@@ -337,7 +342,7 @@ jobs:
           New-ItemProperty -Force $policy -Name 'gooey.exe' -Value '--remote-debugging-port=9333' | Out-Null
           $kit = "$env:RUNNER_TEMP\gooey"
           $server = Start-Process "$kit\gooey-registry.exe" -ArgumentList '-addr', '127.0.0.1:5000', "`"$kit\modules`"" -PassThru -WindowStyle Hidden
-          $exe = "$kit\gooey.exe"; $old = @()
+          $exe = "$kit\gooey.exe"; [string[]]$old = @(if ($env:LOOK) { "--$env:LOOK" })
           if ($env:PART -eq '5') {
             # The same checks on the exe before this work, whose window was
             # wrong: they must find that, or they check nothing.
@@ -356,7 +361,7 @@ jobs:
           exit $code
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always() && matrix.part < 6
+        if: always() && (matrix.part < 6 || matrix.look)
         with:
           name: evidence-compare-${{ matrix.part }}
           path: ${{ runner.temp }}/evidence
@@ -379,7 +384,7 @@ jobs:
         run: .github\scripts\windows-desktop-picture.ps1 -Kit "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\sixel\desktop"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always() && matrix.part > 5
+        if: always() && (matrix.part == 6 || matrix.part == 7)
         with:
           name: evidence-screen-${{ matrix.part }}
           path: ${{ runner.temp }}/sixel
@@ -402,16 +407,22 @@ jobs:
           pattern: evidence*
           merge-multiple: true
           path: evidence
-      - name: Push to demo/windows-evidence
-        env:
-          TOKEN: ${{ github.token }}
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+          path: repo
+      - name: Save it on this temporary branch
         run: |
           set -euo pipefail
-          cd evidence
-          echo "commit $GITHUB_SHA, run $GITHUB_RUN_ID" > run.txt
-          git init -q -b demo/windows-evidence
+          cd repo
+          rm -rf evidence/windows
+          mkdir -p evidence
+          mv ../evidence evidence/windows
+          echo "commit $GITHUB_SHA, run $GITHUB_RUN_ID" > evidence/windows/run.txt
+          echo '* -filter -diff -merge -text' > evidence/.gitattributes # plain files, not LFS
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add .
-          git commit -q -m "Evidence of the Windows demo, run $GITHUB_RUN_ID"
-          git push -q --force "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:demo/windows-evidence
+          git add -Af evidence
+          git commit -q -m "Evidence of the Windows run $GITHUB_RUN_ID"
+          git pull -q --rebase origin "$GITHUB_REF_NAME"
+          git push -q origin "HEAD:$GITHUB_REF_NAME"

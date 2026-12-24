@@ -189,7 +189,7 @@ func exchange(body string) string {
 
 func demoNote(body string) string {
 	if b, err := read(body); err == nil && b.demo {
-		return "Each press of Practice moves the made-up prices on six hours."
+		return "Each press of Practice moves them on six hours."
 	}
 	return ""
 }

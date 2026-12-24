@@ -3,6 +3,7 @@ package gooey
 import (
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"testing"
@@ -486,5 +487,39 @@ func TestTheDivergencePinExcludesItselfAndNothingElse(t *testing.T) {
 				"file that DEFINES the test, and anything wider silently shrinks "+
 				"the list the failure message derives", p)
 		}
+	}
+}
+
+// TestPaintOrderIsTheOrderPainted. PaintOrder is for a reader outside this
+// package (the player's view asks it what covers what), so it is held to
+// the two things that reader relies on: back to front as the cells came
+// out, and the layer inherited by what an overlay holds.
+func TestPaintOrderIsTheOrderPainted(t *testing.T) {
+	nested := &overlayStripe{stripe{ch: 'n'}}
+	high := &rankedBox{stripe: stripe{ch: 'H', rank: 2}, kids: []Component{nested}}
+	low := &rankedStripe{stripe{ch: 'L', rank: 1}}
+	page := &stripe{ch: 'p'}
+	root := &twoKids{kids: []Component{high, low, page}}
+	c := NewComposer(root, 12, 3)
+	t.Cleanup(c.Close)
+	f, _ := c.Frame()
+
+	type step struct {
+		c    Component
+		over bool
+	}
+	var got []step
+	for w, over := range c.PaintOrder() {
+		got = append(got, step{w, over})
+	}
+	want := []step{{root, false}, {page, false}, {low, true}, {high, true}, {nested, true}}
+	if !slices.Equal(got, want) {
+		t.Errorf("PaintOrder gave %v, want %v", got, want)
+	}
+	if row := rankRow(t, f); !strings.HasPrefix(row, "n") {
+		t.Errorf("the last component in PaintOrder is not the one on top: row %q", row)
+	}
+	for range c.PaintOrder() {
+		break // a reader may stop early
 	}
 }

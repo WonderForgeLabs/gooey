@@ -161,7 +161,7 @@ if ($p) {
   # 4. It is running, not a picture. The name field has the focus and its
   # caret is at the start.
   [System.Windows.Forms.SendKeys]::SendWait('windows ')
-  $t = Wait-Text $p 'WINDOWS' 30
+  $t = Wait-Text $p 'WINDOWS WORLD' 30 # all of it: the keys arrive one by one
   Say "after typing: $($t -join ' | ')"
   Check 'typing changes the greeting' (($t -join "`n") -match 'hello, WINDOWS WORLD')
   Shot '4-typed'

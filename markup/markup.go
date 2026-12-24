@@ -386,13 +386,19 @@ type PageSettings struct {
 	// terminal whenever the app was started from a script, a recording
 	// pty, or a supervisor.
 	Graphics string
+
+	// Render is how a window draws the page: RenderCells, the cells a
+	// terminal would show, or RenderDesktop, with the page's controls and
+	// text as a desktop's at the places those cells have. Empty means
+	// RenderCells. A terminal has one way to draw and ignores it.
+	Render string
 }
 
 // gooeyAttrs are the attributes <Gooey> itself accepts. Anything else on
 // the root is a load error rather than a silent no-op, for the same
 // reason it is on every other element: an attribute that does nothing
 // looks exactly like one that works.
-var gooeyAttrs = map[string]bool{"Graphics": true}
+var gooeyAttrs = map[string]bool{"Graphics": true, "Render": true}
 
 // graphicsModes is the closed set Graphics accepts. Keep it in step with
 // the encoders a host can install; an unknown value fails at load rather
@@ -401,6 +407,14 @@ var gooeyAttrs = map[string]bool{"Graphics": true}
 var graphicsModes = map[string]bool{
 	"kitty": true, "sixel": true, "iterm2": true, "halfblock": true,
 }
+
+// The values of PageSettings.Render.
+const (
+	RenderCells   = "cells"
+	RenderDesktop = "desktop"
+)
+
+var renderModes = map[string]bool{RenderCells: true, RenderDesktop: true}
 
 // ReadPageSettings parses a document far enough to read its <Gooey>
 // attributes and no further. It builds nothing, binds nothing, and needs
@@ -455,6 +469,11 @@ func readGooeyAttrs(attrs map[string]string) (PageSettings, error) {
 				return s, fmt.Errorf("markup: <Gooey Graphics=%q>: unknown mode; want %s", v, quotedKeys(graphicsModes))
 			}
 			s.Graphics = v
+		case "Render":
+			if !renderModes[v] {
+				return s, fmt.Errorf("markup: <Gooey Render=%q>: unknown mode; want %s", v, quotedKeys(renderModes))
+			}
+			s.Render = v
 		}
 	}
 	return s, nil

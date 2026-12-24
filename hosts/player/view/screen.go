@@ -9,6 +9,7 @@ import (
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/graphics"
+	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/render"
 	"github.com/WonderForgeLabs/gooey/term"
 )
@@ -52,11 +53,22 @@ type Picture struct {
 // them at this size, and the page scales them to its own cell.
 const cellW, cellH = 10, 20
 
+// The height of that cell where the page draws a desktop's controls: its
+// rows are taller there (hosts/web/src/main.ts, measure).
+const desktopCellH = 27
+
 // Options make an App draw for the page: 24-bit color, and pictures kept as
 // pictures (they are half blocks to a terminal that draws none).
-func Options() []gooey.Option {
+func Options() []gooey.Option { return options("") }
+
+// options is Options for a page drawn as render says.
+func options(mode string) []gooey.Option {
+	h := cellH
+	if mode == markup.RenderDesktop {
+		h = desktopCellH
+	}
 	return []gooey.Option{
-		gooey.WithCaps(term.Caps{Color: render.TrueColor, CellW: cellW, CellH: cellH}),
+		gooey.WithCaps(term.Caps{Color: render.TrueColor, CellW: cellW, CellH: h}),
 		gooey.WithGraphics(plane{}),
 	}
 }
@@ -71,7 +83,9 @@ func (plane) Encode(*[]byte, image.Image, int, int, int, int) error { return nil
 
 // drawer reads screens, and keeps the pictures it encoded for the last one.
 type drawer struct {
-	kept []encoded
+	desktop bool // the page draws a desktop's controls (markup.RenderDesktop)
+	kept    []encoded
+	top     []int32 // desktop's scratch: the last piece on each cell
 }
 
 type encoded struct {
@@ -109,7 +123,7 @@ func (d *drawer) screen(c *gooey.Composer) *Screen {
 			}
 		}
 		if e.src == "" {
-			e.src = pngURL(p)
+			e.src = pngURL(p, d.desktop)
 		}
 		if e.src != "" {
 			kept = append(kept, e)
@@ -197,15 +211,21 @@ func plain(t string) bool {
 		r[0] >= 0x2500 && r[0] < 0x2580)
 }
 
-// pngURL is p's image as a data: URL, no larger than twice the cells it
-// covers, or "" when it cannot be encoded.
-func pngURL(p graphics.Placement) string {
+// pngURL is p's image as a data: URL, or "" when it cannot be encoded. It is
+// no larger than twice the cells it covers. For a desktop page, which shows
+// some pictures in their own shape and not in their cells', a larger one is
+// made smaller in its own shape, until one side fits.
+func pngURL(p graphics.Placement, desktop bool) string {
 	img := p.Img
 	size := img.Bounds().Size()
 	if size.X <= 0 || size.Y <= 0 {
 		return ""
 	}
-	if w, h := p.Cols*cellW*2, p.Rows*cellH*2; size.X > w || size.Y > h {
+	if desktop {
+		if by := max(float64(p.Cols*cellW*2)/float64(size.X), float64(p.Rows*desktopCellH*2)/float64(size.Y)); by < 1 {
+			img = graphics.Scale(img, max(1, int(float64(size.X)*by+0.5)), max(1, int(float64(size.Y)*by+0.5)))
+		}
+	} else if w, h := p.Cols*cellW*2, p.Rows*cellH*2; size.X > w || size.Y > h {
 		img = graphics.Scale(img, min(size.X, w), min(size.Y, h))
 	}
 	var b bytes.Buffer

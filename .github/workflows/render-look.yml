@@ -1,0 +1,119 @@
+# Pictures of the desktop look (`<Gooey Render="desktop">`), drawn by the
+# Edge on GitHub's Windows image from the messages the player makes. It is
+# quicker than a gooey.exe, and runs only on pushes to its own temporary
+# branch, where it also saves the pictures.
+name: Desktop look
+
+on:
+  push:
+    branches: [demo/render-mode]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: render-look
+  cancel-in-progress: true
+
+jobs:
+  page:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+          persist-credentials: false
+      - name: Install Node and pnpm
+        env:
+          NODE_VERSION: 24.22.3
+          NODE_SHA256: 4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
+          PNPM_VERSION: 12.6.0
+          PNPM_SHA256: 3f4c66f668d0e84219679982d095b30da68325e1fac9284e7f5dc1584bd3d13e
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/tools"
+          mkdir -p "$dir/node" "$dir/pnpm"
+          curl -fsSL -o "$dir/node.tar.xz" "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"
+          echo "$NODE_SHA256  $dir/node.tar.xz" | sha256sum -c -
+          tar -xJf "$dir/node.tar.xz" -C "$dir/node" --strip-components=1
+          curl -fsSL -o "$dir/pnpm.tar.gz" "https://github.com/pnpm/pnpm/releases/download/v${PNPM_VERSION}/pnpm-linux-x64.tar.gz"
+          echo "$PNPM_SHA256  $dir/pnpm.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/pnpm.tar.gz" -C "$dir/pnpm"
+          { echo "$dir/pnpm"; echo "$dir/node/bin"; } >> "$GITHUB_PATH"
+      - name: The messages
+        env:
+          GOTOOLCHAIN: go1.27.5
+        run: |
+          mkdir -p "$RUNNER_TEMP/look"
+          cd hosts/packs && DUMP="$RUNNER_TEMP/look" go test ./stocks -run TestDump
+      - name: Test the page
+        run: |
+          set -o pipefail
+          (cd hosts/web && pnpm test 2>&1 | tee "$RUNNER_TEMP/look/page-test.txt") && ok=1 || ok=
+          cp hosts/web/dist/page.html "$RUNNER_TEMP/look/"
+          test -n "$ok" || echo "::error::the page's tests fail"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: look
+          path: ${{ runner.temp }}/look
+          retention-days: 3
+
+  look:
+    needs: page
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: look
+          path: look
+      - name: Draw them
+        shell: pwsh
+        run: |
+          $edge = "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"
+          New-Item -ItemType Directory pictures, html | Out-Null
+          Copy-Item look\page-test.txt pictures\
+          $page = Get-Content look\page.html -Raw
+          foreach ($m in Get-ChildItem look\*.json) {
+            $json = (Get-Content $m -Raw).Replace('</', '<\/')
+            $size = if ($m.BaseName -eq 'stocks-max') { '1904,1040' } else { '1000,720' }
+            # The policy allows one script; here two more are wanted.
+            $html = $page -replace '<meta http-equiv="Content-Security-Policy"[^>]*>', '<script>window.ipc={postMessage(){}}</script>'
+            $html = $html.Replace('</body>', "<script>gooey.tree($json)</script></body>")
+            Set-Content "html\$($m.BaseName).html" $html -Encoding utf8
+            $url = 'file:///' + ("$PWD\html\$($m.BaseName).html" -replace '\\', '/')
+            Start-Process -Wait $edge -ArgumentList '--headless=new', '--disable-gpu', '--hide-scrollbars', "--window-size=$size", '--virtual-time-budget=1500', "--user-data-dir=$PWD\profile", "--screenshot=$PWD\pictures\$($m.BaseName).png", $url
+          }
+          Get-ChildItem pictures
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: pictures
+          path: pictures
+          retention-days: 3
+
+  save:
+    needs: look
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+      - run: rm -rf evidence/look
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: pictures
+          path: evidence/look
+      - run: |
+          set -euo pipefail
+          echo "commit $GITHUB_SHA, run $GITHUB_RUN_ID" > evidence/look/run.txt
+          echo '* -filter -diff -merge -text' > evidence/.gitattributes # plain files, not LFS
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -Af evidence
+          git commit -q -m "Pictures of the desktop look, run $GITHUB_RUN_ID"
+          git pull -q --rebase origin "$GITHUB_REF_NAME"
+          git push -q origin "HEAD:$GITHUB_REF_NAME"
