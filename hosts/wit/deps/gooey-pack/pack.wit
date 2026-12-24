@@ -1,0 +1,61 @@
+// First-party: Gooey's pack contract. The other directories under deps/
+// are copies of wasmtime-wasi's WIT; this one is not a copy.
+package gooey:pack@0.1.0;
+
+/// The values that cross between a document and a pack: the WIT image of
+/// Gooey's typed values (gooey.control.v1 TypedValue).
+interface types {
+  /// A terminal colour: an RGB, or unset (the terminal's default).
+  record color { set: bool, red: u8, green: u8, blue: u8 }
+
+  variant value {
+    text(string),
+    int(s64),
+    boolean(bool),
+    float(f64),
+    /// Nanoseconds.
+    duration(s64),
+    color(color),
+    /// A UTF-8 JSON document: how lists, records and maps cross.
+    json(string),
+    /// An encoded image file's bytes (PNG, JPEG, GIF, BMP, ICO).
+    image(list<u8>),
+  }
+
+  /// One argument as the document wrote it, before anything runs.
+  variant arg-shape {
+    /// A backtick literal: its text.
+    literal(string),
+    /// A bound .Path: the path, without the dot.
+    bound(string),
+  }
+
+  /// Where markup may call a function.
+  flags positions { value, event }
+
+  record function-info { name: string, positions: positions }
+
+  /// Why a pack produced no value. The message is shown as written.
+  variant call-error {
+    unknown-function(string),
+    bad-arguments(string),
+    failed(string),
+  }
+}
+
+/// What every pack exports.
+interface functions {
+  use types.{value, arg-shape, function-info, call-error};
+
+  /// The functions this pack defines, in its inventory order.
+  describe: func() -> list<function-info>;
+  /// The load-time checks for one call site: arity, literal-only
+  /// arguments, literal values. Runs once per site, when the page loads.
+  check: func(name: string, args: list<arg-shape>) -> result<_, call-error>;
+  /// Runs a function on its arguments' current values.
+  call: func(name: string, args: list<value>) -> result<value, call-error>;
+}
+
+world pack {
+  export functions;
+}

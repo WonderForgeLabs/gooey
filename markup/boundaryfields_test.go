@@ -56,6 +56,10 @@ import (
 // field to Context and this test fails until you say which side of the
 // boundary it is on.
 
+// packageSentinel is the Id both page fixtures put in
+// Context.LoadedPackages; the probes look for it in the child.
+const packageSentinel = "probe.dev/packs/sentinel"
+
 // boundaryPartition is the CONTRACT, and the only hand-maintained thing
 // here. Each field is inherit or isolate, with the reason, and the test
 // checks the claim behaviourally rather than taking it.
@@ -77,6 +81,10 @@ var boundaryPartition = map[string]struct {
 		"the reference paragraph is derived from this row, so the wording " +
 		"corrected on Context.Dir had to reach here too"},
 	"Variant": {true, "the pixel protocol is a property of the app, not of one file"},
+	"LoadedPackages": {false, "only the PAGE's build reads it, to check the page's own " +
+		"<Gooey.Packages> (docs/specs/2026-12-21-gooey-packs-wasm.md §6.1); a " +
+		"control may not declare packages, and it reaches a page-declared " +
+		"package through its own xmlns: and the process-wide registries"},
 	"catalogNoIncludes": {false, "RESET, and structurally rather than by " +
 		"choice: a control is a DOCUMENT, so it goes through " +
 		"document.build, which clears the memo on the way in and restores " +
@@ -162,6 +170,9 @@ var rowPartition = map[string]struct {
 	"Dir": {true, "Dir is the PAGE's host-side anchor, and a row does not " +
 		"change which page it is in"},
 	"Variant": {true, "the pixel protocol is a property of the app"},
+	"LoadedPackages": {false, "only the PAGE's build reads it, and a row is not a " +
+		"page build: a row reaches a package's functions through the " +
+		"process-wide registries, never through this map"},
 	"catalogNoIncludes": {false, "RESET, because it is DERIVED STATE and not " +
 		"a registration. Every other true in this table is something an " +
 		"author registered and a row must still see; this is a memo of an " +
@@ -749,7 +760,9 @@ func TestEveryInheritedRegistrationReachesAControl(t *testing.T) {
 		Includes: ctlFS,
 		Dir:      "/tmp/anchor",
 		Variant:  "sixel",
-		Sealed:   true,
+		// SET, so the arm has a page value to find or miss.
+		LoadedPackages: map[string]PackageDecl{packageSentinel: {ID: packageSentinel, Mode: "wasm"}},
+		Sealed:         true,
 		// NON-ZERO, because the rowDepth arm is an equality and two
 		// zeroes satisfy one. The page is not actually inside three
 		// templates; the value is a sentinel, and the claim being
@@ -924,6 +937,8 @@ func TestEveryInheritedRegistrationReachesAControl(t *testing.T) {
 			crossed = child.Dir == page.Dir
 		case "Variant":
 			crossed = child.Variant == page.Variant
+		case "LoadedPackages":
+			_, crossed = child.LoadedPackages[packageSentinel]
 		case "Sealed":
 			crossed = child.Sealed
 		case "Values":
@@ -1267,6 +1282,8 @@ func TestEveryInheritedRegistrationReachesATemplateRow(t *testing.T) {
 		Variant:  "sixel",
 		Sealed:   true,
 		Includes: ctlFS,
+		// SET, so the arm has a page value to find or miss.
+		LoadedPackages: map[string]PackageDecl{packageSentinel: {ID: packageSentinel, Mode: "wasm"}},
 		// A SENTINEL, for the reason the control fixture's copy gives:
 		// the row arm asserts an INCREMENT, and 0 -> 1 is satisfied by
 		// a counter that was reset and then advanced.
@@ -1377,6 +1394,8 @@ func TestEveryInheritedRegistrationReachesATemplateRow(t *testing.T) {
 			crossed = row.Dir == page.Dir
 		case "Variant":
 			crossed = row.Variant == page.Variant
+		case "LoadedPackages":
+			_, crossed = row.LoadedPackages[packageSentinel]
 		case "Sealed":
 			crossed = row.Sealed
 		case "rowDepth":
