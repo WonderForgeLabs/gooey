@@ -826,7 +826,9 @@ In order, each step's failure being the §6.2 host row:
    (§6.2's unreadable row). Then it requires the opened file to be a
    regular file and, on unix, the one step 5 checked (the same device
    and inode; else `invalid("<source>: the file changed between its
-   check and its open")`, the same row). On Windows the file is opened
+   check and its open")`, the same row). A cache entry that changed is
+   looked at again from step 5, up to 8 times in all: two hosts that
+   fetch one digest at once each rename their copy over it. On Windows the file is opened
    by its canonical path: a link swapped in between step 5 and the open
    is followed, and neither the walk nor the same-file check runs; the
    digest pin still bounds what such a swap can load. Then it reads the
