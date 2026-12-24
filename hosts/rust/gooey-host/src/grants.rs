@@ -69,7 +69,7 @@ pub struct Grant {
     /// (`sha256:<hex>`), which holds whatever `Id` a document gives it.
     pub package: String,
     pub capability: Capability,
-    /// The resources it may use. Empty is every one.
+    /// The resources it may use, each named: an empty scope is none.
     pub scope: Vec<String>,
 }
 
@@ -141,7 +141,10 @@ struct State {
     grants: Vec<Grant>,
     wasm: Arc<[u8]>,
     /// Compiled at the first question, so a run whose packs reach nothing
-    /// does not pay for it.
+    /// does not pay for it, and once: a question that fails costs a new
+    /// instance and not a new compile.
+    module: Option<Module>,
+    /// The instance the next question goes to.
     policy: Option<Policy>,
     trace: Option<PackTrace>,
 }
@@ -151,6 +154,7 @@ impl Gate {
         Gate(Arc::new(Mutex::new(State {
             grants,
             wasm,
+            module: None,
             policy: None,
             trace,
         })))
@@ -202,8 +206,15 @@ impl Gate {
     }
 }
 
+/// The longest resource the policy is asked about. A pack writes it, and
+/// no variable's name or path is longer.
+const RESOURCE_BYTES: usize = 4096;
+
 impl State {
     fn ask(&mut self, package: &Package, what: Capability, resource: Option<&str>) -> Result<bool> {
+        if let Some(n) = resource.map(str::len).filter(|n| *n > RESOURCE_BYTES) {
+            bail!("it asks about {n} bytes, and may about {RESOURCE_BYTES}");
+        }
         if self.policy.is_none() {
             let grants: Vec<_> = self
                 .grants
@@ -216,7 +227,11 @@ impl State {
                     })
                 })
                 .collect();
-            self.policy = Some(Policy::new(&self.wasm, &json!({ "grants": grants }))?);
+            let module = match &mut self.module {
+                Some(module) => module,
+                none => none.insert(compile(&self.wasm)?),
+            };
+            self.policy = Some(Policy::new(module, &json!({ "grants": grants }))?);
         }
         let answer = self.policy.as_mut().expect("made above").ask(&json!({
             "package": package.id,
@@ -255,17 +270,20 @@ struct Policy {
     heap: i32,
 }
 
+fn compile(wasm: &[u8]) -> Result<Module> {
+    let mut config = Config::new();
+    config.consume_fuel(true).wasm_backtrace_max_frames(None);
+    Module::from_binary(&Engine::new(&config)?, wasm).context("the grant policy")
+}
+
 impl Policy {
-    fn new(wasm: &[u8], data: &serde_json::Value) -> Result<Policy> {
-        let mut config = Config::new();
-        config.consume_fuel(true).wasm_backtrace_max_frames(None);
-        let engine = Engine::new(&config)?;
-        let module = Module::from_binary(&engine, wasm).context("the grant policy")?;
-        let mut store = Store::new(&engine, ());
+    fn new(module: &Module, data: &serde_json::Value) -> Result<Policy> {
+        let engine = module.engine();
+        let mut store = Store::new(engine, ());
         store.set_fuel(FUEL)?;
         let memory = Memory::new(&mut store, MemoryType::new(2, Some(PAGES))?)?;
 
-        let mut linker = Linker::new(&engine);
+        let mut linker = Linker::new(engine);
         linker.define(&store, "env", "memory", memory)?;
         linker.func_wrap("env", "opa_abort", |mut c: Caller<'_, ()>, at: i32| {
             let text = match c.get_export("memory") {
@@ -300,7 +318,7 @@ impl Policy {
             "opa_builtin4",
             |_: i32, _: i32, _: i32, _: i32, _: i32, _: i32| Err::<i32, _>(builtin()),
         )?;
-        let instance = linker.instantiate(&mut store, &module)?;
+        let instance = linker.instantiate(&mut store, module)?;
 
         let eval = instance.get_typed_func(&mut store, "opa_eval")?;
         let malloc = instance.get_typed_func::<i32, i32>(&mut store, "opa_malloc")?;
@@ -442,17 +460,45 @@ mod tests {
         assert!(!g.allows(&package("a"), Capability::Env, None));
         assert!(!g.allows(&package("a"), Capability::Env, Some("HOME")));
         assert!(g.granted(&package("a"), Capability::Env).is_empty());
+        // Nor is a grant of nothing, which `parse` never makes.
+        let nothing = Grant {
+            package: "a".into(),
+            capability: Capability::Env,
+            scope: vec![],
+        };
+        let g = Gate::new(vec![nothing], DEFAULT_POLICY.into(), None);
+        assert!(!g.allows(&package("a"), Capability::Env, None));
+        assert!(!g.allows(&package("a"), Capability::Env, Some("HOME")));
     }
 
     /// Many questions run in one instance, and none leaks into the next.
     #[test]
     fn a_long_question_does_not_change_the_next_answer() {
         let g = gate(DEFAULT_POLICY, &["a=env:HOME"]);
-        let long = "X".repeat(1 << 20);
-        for _ in 0..50 {
-            assert!(!g.allows(&package("a"), Capability::Env, Some(&long)));
-            assert!(g.allows(&package("a"), Capability::Env, Some("HOME")));
+        for long in [RESOURCE_BYTES, 1 << 20] {
+            let long = "X".repeat(long);
+            for _ in 0..50 {
+                assert!(!g.allows(&package("a"), Capability::Env, Some(&long)));
+                assert!(g.allows(&package("a"), Capability::Env, Some("HOME")));
+            }
         }
+        // One longer than any name is refused and not asked, whoever has it.
+        let long = "X".repeat(RESOURCE_BYTES + 1);
+        let g = gate(DEFAULT_POLICY, &[&format!("a=env:{long}")]);
+        assert!(!g.allows(&package("a"), Capability::Env, Some(&long)));
+    }
+
+    /// The pack writes the question, so one the policy fails on must not
+    /// cost a compile each time.
+    #[test]
+    fn a_failed_question_does_not_compile_the_policy_again() {
+        let g = gate(DEFAULT_POLICY, &["a=env:HOME"]);
+        assert!(g.allows(&package("a"), Capability::Env, Some("HOME")));
+        let compiled = |g: &Gate| g.0.lock().unwrap().module.as_ref().unwrap().image_range();
+        let first = compiled(&g);
+        g.0.lock().unwrap().policy = None; // as a failed question leaves it
+        assert!(g.allows(&package("a"), Capability::Env, Some("HOME")));
+        assert_eq!(compiled(&g), first);
     }
 
     /// The decision is the policy's: with one that answers otherwise, a
