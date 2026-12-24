@@ -630,7 +630,7 @@ func TestResourceLoadErrors(t *testing.T) {
 		{
 			"another property element on the root",
 			`<Gooey.Styles><Style Key="a" Bold="true"/></Gooey.Styles><Text>a</Text>`,
-			"the root's only slot is <Gooey.Resources>",
+			"the root's slots are <Gooey.Resources> and <Gooey.Packages>",
 		},
 		{
 			"resource with no Type",

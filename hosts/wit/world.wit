@@ -16,6 +16,7 @@ interface process {
 }
 
 world player {
+  import packs;
   import process;
   export wasi:cli/run@0.2.12;
 }

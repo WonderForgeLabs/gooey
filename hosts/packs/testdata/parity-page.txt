@@ -1,0 +1,8 @@
+upper: WÖRLD
+pad: [wörld   ]
+truncate: wör…
+default: wörld
+concat: Focus Alpha Numeric Punct Space Nav Hover
+when: Pointer Hover
+has: true
+

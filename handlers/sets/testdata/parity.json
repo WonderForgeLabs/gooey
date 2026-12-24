@@ -1,0 +1,17 @@
+{"cases": [
+  {"name": "Concat unions in canonical order", "fn": "Concat", "args": [{"literal": "Hover Nav"}, {"bound": "A", "text": "Nav,Text"}], "want": "Focus Alpha Numeric Punct Space Nav Hover"},
+  {"name": "Concat of an empty set is empty", "fn": "Concat", "args": [{"bound": "A", "text": ""}], "want": ""},
+  {"name": "Without removes from a group", "fn": "Without", "args": [{"literal": "All"}, {"literal": "Start"}], "want": "Focus Alpha Numeric Punct Space Nav Edit Escape Chords Bindings Mnemonics Pointer Hover"},
+  {"name": "When false is empty", "fn": "When", "args": [{"bound": "C", "text": "false"}, {"literal": "Pointer"}], "want": ""},
+  {"name": "When true is its sets", "fn": "When", "args": [{"bound": "C", "text": "true"}, {"literal": "Pointer"}, {"literal": "Hover"}], "want": "Pointer Hover"},
+  {"name": "Group expands a group", "fn": "Group", "args": [{"literal": "Text"}], "want": "Focus Alpha Numeric Punct Space"},
+  {"name": "Group of an unknown bound name is empty", "fn": "Group", "args": [{"bound": "G", "text": "Nope"}], "want": ""},
+  {"name": "Has finds a member", "fn": "Has", "args": [{"bound": "A", "text": "Hover Nav"}, {"literal": "Nav"}], "want": "true"},
+  {"name": "Has misses a non-member", "fn": "Has", "args": [{"literal": "Text"}, {"literal": "Nope"}], "want": "false"},
+  {"name": "Group of an unknown literal is a load error", "fn": "Group", "args": [{"literal": "Nope"}], "load_error": "unknown group \"Nope\"; the groups are: All, Keys, Mouse, None, Text"},
+  {"name": "Concat needs a set", "fn": "Concat", "args": [], "load_error": "Concat takes at least one set, got 0"},
+  {"name": "Without needs a set to remove", "fn": "Without", "args": [{"literal": "All"}], "load_error": "Without takes a set and at least one set to remove, got 1 argument(s)"},
+  {"name": "When needs a set", "fn": "When", "args": [{"bound": "C", "text": "true"}], "load_error": "When takes a condition and at least one set, got 1 argument(s)"},
+  {"name": "Has takes two arguments", "fn": "Has", "args": [{"literal": "Nav"}], "load_error": "Has takes 2 arguments (the set and a name), got 1"},
+  {"name": "An unknown function names the inventory", "fn": "Nope", "args": [], "load_error": "unknown function \"Nope\"; sets provides: Concat, Without, When, Group, Has"}
+]}
