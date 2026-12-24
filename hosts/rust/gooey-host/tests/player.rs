@@ -7,7 +7,8 @@ use std::time::{Duration, Instant};
 use gooey_host::player::gooey::host::process::{Host, RunError};
 use gooey_host::player_config;
 use gooey_host::process::ProcessHost;
-use gooey_host::{Handoff, PackPolicy, PlayerOptions, run_player, run_precompiled_player};
+use gooey_host::{Grant, Handoff, PackPolicy, PlayerOptions, run_player, run_precompiled_player};
+use sha2::{Digest, Sha256};
 
 /// The player component that `hosts/player/build.sh` builds, or `None`
 /// (with a note) when `GOOEY_PLAYER_WASM` does not name one. Under CI
@@ -533,7 +534,8 @@ fn has_label(node: &serde_json::Value, label: &str) -> bool {
 
 /// Runs the hello sample in view mode. See [`view_mode_of`].
 fn view_mode(wasm: Vec<u8>, view: Arc<TestView>) -> mpsc::Receiver<i32> {
-    view_mode_of(wasm, view, samples(), "hello.gooey", None)
+    let packs = PackPolicy::default();
+    view_mode_of(wasm, view, samples(), "hello.gooey", packs, None)
 }
 
 /// Runs `file` in `dir` in view mode, as `gooey --engine web` runs it
@@ -548,6 +550,7 @@ fn view_mode_of(
     view: Arc<TestView>,
     dir: PathBuf,
     file: &str,
+    packs: PackPolicy,
     stderr: Option<Box<dyn wasmtime_wasi::cli::StdoutStream + Sync>>,
 ) -> mpsc::Receiver<i32> {
     let opts = PlayerOptions {
@@ -562,7 +565,7 @@ fn view_mode_of(
         processes: None,
         console_size: None,
         view: Some(view),
-        packs: PackPolicy::default(),
+        packs,
         stdin: Some(gooey_host::terminal::no_input()),
         stdout: Some(gooey_host::terminal::no_output()),
         stderr,
@@ -642,6 +645,7 @@ fn view_mode_load_failure_exits_one() {
         view.clone(),
         dir.clone(),
         "bad.gooey",
+        PackPolicy::default(),
         Some(Box::new(err.clone())),
     );
     let code = player
@@ -652,4 +656,96 @@ fn view_mode_load_failure_exits_one() {
     assert_eq!(code, 1, "stderr: {text}");
     assert!(text.contains("Nope"), "stderr names no reason: {text:?}");
     assert!(view.trees.lock().unwrap().is_empty());
+}
+
+/// The middle of the button labelled `label`, in cells.
+fn button(node: &serde_json::Value, label: &str) -> Option<(i64, i64)> {
+    if node["role"] == "button" && node["label"] == label {
+        let b = &node["bounds"];
+        let at = |start: &str, size: &str| Some(b[start].as_i64()? + b[size].as_i64()? / 2);
+        return Some((at("x", "w")?, at("y", "h")?));
+    }
+    let children = node["children"].as_array()?;
+    children.iter().find_map(|n| button(n, label))
+}
+
+/// The demo's page of packs that reach outside it (`hosts/demo`), as the
+/// window runs it: each button is clicked where it is drawn, and its pack's
+/// result is in the tree the window draws.
+#[cfg(unix)]
+#[test]
+fn the_reach_demo_works_in_a_window() {
+    use std::io::{Read, Write};
+    let Some(wasm) = player() else { return };
+    let Some(built) = std::env::var_os("GOOEY_PACKS_DIR").map(PathBuf::from) else {
+        assert!(std::env::var_os("CI").is_none(), "GOOEY_PACKS_DIR is unset");
+        eprintln!("skipped: GOOEY_PACKS_DIR is unset; build hosts/packs/build.sh and set it");
+        return;
+    };
+    let site = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", site.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in site.incoming() {
+            let mut stream = stream.unwrap();
+            let _ = stream.read(&mut [0; 4096]);
+            let _ =
+                stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 14\r\n\r\nfrom the site\n");
+        }
+    });
+    let dir = temp_dir("view-reach");
+    let source = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../demo/reach.gooey");
+    let mut page = std::fs::read_to_string(source).unwrap();
+    page = page.replace("@URL@", &url);
+    for pack in ["str", "env", "fs", "net", "exec"] {
+        let bytes = std::fs::read(built.join(format!("{pack}.wasm"))).unwrap();
+        let digest: String = Sha256::digest(&bytes)
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect();
+        page = page.replace(
+            &format!("@{}@", pack.to_uppercase()),
+            &format!("sha256:{digest}"),
+        );
+        std::fs::write(dir.join(format!("{pack}.wasm")), bytes).unwrap();
+    }
+    std::fs::write(dir.join("reach.gooey"), page).unwrap();
+    let grants = [
+        "env=env:USER,USERNAME".to_owned(),
+        format!("fs=fs:{}", dir.display()),
+        format!("net=net:{url}"),
+        "exec=exec:who=echo it ran".into(),
+        "exec=exec:slow=echo slowly".into(),
+    ];
+    let packs = PackPolicy {
+        grants: grants
+            .map(|g| Grant::parse(&format!("gooey.dev/packs/{g}")).unwrap())
+            .into(),
+        ..PackPolicy::default()
+    };
+    let view = Arc::new(TestView::default());
+    let player = view_mode_of(wasm, view.clone(), dir.clone(), "reach.gooey", packs, None);
+    let shows = |limit, text: &str| view.wait_for(limit, |t| t["root"].to_string().contains(text));
+    let first = shows(FIRST_TREE, "TYPE HERE WHILE A COMMAND RUNS");
+    let mut missing = Vec::new();
+    for (label, result) in [
+        ("list", "exec.wasm  "), // a row of the folder
+        ("get", "from the site"),
+        ("who", "it ran"),
+        ("slow", "slowly"),
+    ] {
+        let at = first.as_ref().and_then(|t| button(&t["root"], label));
+        let (x, y) = at.unwrap_or_else(|| panic!("no button {label}: {first:?}"));
+        view.send(&format!(r#"{{"click":{{"x":{x},"y":{y}}}}}"#));
+        if shows(LATER_TREE, result).is_none() {
+            missing.push(label);
+        }
+    }
+    let code = closed(&view, &player);
+    std::fs::remove_dir_all(&dir).unwrap();
+    assert!(
+        missing.is_empty(),
+        "nothing came of {missing:?}: {:?}",
+        view.trees.lock().unwrap().last()
+    );
+    assert_eq!(code, 0);
 }

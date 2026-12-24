@@ -308,6 +308,34 @@ fn colorterm_truecolor_reaches_the_player() {
     assert!(drawn, "no 24-bit background:\n{:?}", run.dump());
 }
 
+/// A terminal that says it draws sixel, with cells of 10x20 pixels, gets a
+/// picture in sixel at that size. gooey asks before it starts the player,
+/// which cannot (`gooey_host::terminal::probe`).
+#[cfg(unix)]
+#[test]
+fn a_terminal_that_draws_sixel_gets_the_picture() {
+    use std::io::Write;
+
+    // One pixel.
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90wS\xde\0\0\0\x0cIDATx\x9cc8\xa1\xa1\x01\0\x02\xd4\x01\x19\x05P\x8f\xa4\0\0\0\0IEND\xaeB`\x82";
+    let dir = Scratch::new("sixel");
+    std::fs::write(dir.0.join("dot.png"), PNG).unwrap();
+    let page = dir.0.join("page.gooey");
+    std::fs::write(
+        &page,
+        r#"<Gooey xmlns="wonderforge.io/gooey/2026"><VStack><Image Src="dot.png" Cols="2" Rows="1" HAlign="Start"/></VStack></Gooey>"#,
+    )
+    .unwrap();
+    let mut run = OnPty::spawn(page.to_str().unwrap(), &[]);
+    let asked = run.wait_for(0, b"\x1b[c");
+    run.keys.write_all(b"\x1b[6;20;10t\x1b[?61;4;22c").unwrap();
+    let drawn = run.wait_for(0, b"\x1bP0;1;0q\"1;1;20;20");
+    let _ = run.child.kill();
+    let _ = run.child.wait();
+    assert!(asked, "the terminal was never asked:\n{:?}", run.dump());
+    assert!(drawn, "no 20x20 sixel picture:\n{:?}", run.dump());
+}
+
 /// A resize of the terminal reaches the page while it runs: WASI sends the
 /// player no notice, so it asks the host (`gooey:host/terminal`), and lays
 /// the page out again at the new size.

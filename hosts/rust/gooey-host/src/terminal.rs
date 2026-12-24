@@ -406,6 +406,141 @@ pub fn color_env(get: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> 
     values.chain(presence).collect()
 }
 
+/// How long [`probe`] waits for the terminal to answer. One that answers
+/// does so at once; one that never does costs this once.
+const PROBE_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// The questions: the cell's size in pixels (XTWINOPS 16), the capability
+/// names for 24-bit color (XTGETTCAP), the terminal's name (XTVERSION),
+/// and the device attributes (DA1), which every terminal answers, so its
+/// reply ends the wait. They are the questions of `term/term.go` `Detect`. The kitty
+/// graphics question comes first and only on unix: no Windows terminal
+/// draws that protocol, and an old console prints what it does not know.
+#[cfg(unix)]
+const PROBE: &[u8] =
+    b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[16t\x1bP+q524742;5463\x1b\\\x1b[>q\x1b[c";
+#[cfg(windows)]
+const PROBE: &[u8] = b"\x1b[16t\x1bP+q524742;5463\x1b\\\x1b[>q\x1b[c";
+
+/// Asks the terminal what it draws, and puts the answer into the player's
+/// `env` as the variables `term/term_wasip1.go` reads: the player cannot ask itself,
+/// because WASI gives it no read with a deadline. `GOOEY_GRAPHICS` is
+/// `kitty` or `sixel`, `GOOEY_CELL` the cell in pixels as `WxH`, and
+/// `COLORTERM` is `truecolor` when the terminal says so. Call it in raw
+/// mode, before the player reads its stdin. Keys pressed meanwhile are
+/// lost.
+pub fn probe(env: &mut Vec<(String, String)>) {
+    let mut out = std::io::stdout();
+    if out.write_all(PROBE).and_then(|()| out.flush()).is_err() {
+        return;
+    }
+    let until = std::time::Instant::now() + PROBE_WAIT;
+    let mut reply = Vec::new();
+    while !answered(&reply) && read_until(until, &mut reply) {}
+    #[allow(unused_mut)]
+    let mut answer = probe_env(&String::from_utf8_lossy(&reply));
+    // A Windows console that takes virtual-terminal output draws 24-bit
+    // color, and says so nowhere.
+    #[cfg(windows)]
+    if windows_vt::draws_vt() {
+        answer.push(("COLORTERM".into(), "truecolor".into()));
+    }
+    replace(env, answer);
+}
+
+/// Sets each variable of `new` in `env`, once: Go reads the first of two
+/// entries of one name, which would be the user's and not the answer.
+fn replace(env: &mut Vec<(String, String)>, new: Vec<(String, String)>) {
+    for (k, v) in new {
+        env.retain(|(old, _)| *old != k);
+        env.push((k, v));
+    }
+}
+
+/// Whether `reply` holds a whole DA1 answer: `ESC [ ?`, numbers, `c`.
+fn answered(reply: &[u8]) -> bool {
+    device_attributes(&String::from_utf8_lossy(reply)).is_some()
+}
+
+/// The numbers of the DA1 answer in `reply`.
+fn device_attributes(reply: &str) -> Option<Vec<&str>> {
+    reply.split("\x1b[?").skip(1).find_map(|rest| {
+        let (body, _) = rest.split_once('c')?;
+        body.bytes()
+            .all(|b| b.is_ascii_digit() || b == b';')
+            .then(|| body.split(';').collect())
+    })
+}
+
+/// The variables for the terminal's `reply` to [`PROBE`].
+fn probe_env(reply: &str) -> Vec<(String, String)> {
+    let mut env = Vec::new();
+    if reply.contains("\x1b_G") && reply.contains("i=31") {
+        env.push(("GOOEY_GRAPHICS".into(), "kitty".into()));
+    } else if !reply.contains("\x1bP>|tmux")
+        && device_attributes(reply).is_some_and(|a| a.contains(&"4"))
+    {
+        // tmux answers 4 whatever the terminal it is in can draw
+        // (term/term.go, sixelFrom).
+        env.push(("GOOEY_GRAPHICS".into(), "sixel".into()));
+    }
+    // CSI 6 ; height ; width t
+    let cell = reply.split("\x1b[6;").nth(1).and_then(|rest| {
+        let (h, w) = rest.split_once('t')?.0.split_once(';')?;
+        Some((w.parse::<u16>().ok()?, h.parse::<u16>().ok()?))
+    });
+    if let Some((w, h)) = cell.filter(|&(w, h)| w > 0 && h > 0) {
+        env.push(("GOOEY_CELL".into(), format!("{w}x{h}")));
+    }
+    let upper = reply.to_ascii_uppercase();
+    if upper.contains("\x1bP1+R524742") || upper.contains("\x1bP1+R5463") {
+        env.push(("COLORTERM".into(), "truecolor".into()));
+    }
+    env
+}
+
+/// Reads what is waiting on stdin into `reply`, waiting for it until
+/// `until`. False when nothing came.
+#[cfg(unix)]
+fn read_until(until: std::time::Instant, reply: &mut Vec<u8>) -> bool {
+    let left = until.saturating_duration_since(std::time::Instant::now());
+    let mut poll = libc::pollfd {
+        fd: libc::STDIN_FILENO,
+        events: libc::POLLIN,
+        revents: 0,
+    };
+    // SAFETY: one pollfd, on this process's stdin.
+    if left.is_zero() || unsafe { libc::poll(&mut poll, 1, left.as_millis() as i32 + 1) } <= 0 {
+        return false;
+    }
+    let mut buf = [0u8; 256];
+    // SAFETY: reads into buf, at most its length; poll says it will not wait.
+    let n = unsafe { libc::read(libc::STDIN_FILENO, buf.as_mut_ptr().cast(), buf.len()) };
+    if n <= 0 {
+        return false;
+    }
+    reply.extend_from_slice(&buf[..n as usize]);
+    true
+}
+
+/// As on unix, from the console's input records: a read of the console
+/// waits for a key even when only a mouse or focus record is there.
+#[cfg(windows)]
+fn read_until(until: std::time::Instant, reply: &mut Vec<u8>) -> bool {
+    loop {
+        if let Some(unit) = windows_vt::next_key() {
+            if let Some(c) = char::from_u32(unit.into()) {
+                reply.extend_from_slice(c.encode_utf8(&mut [0; 4]).as_bytes());
+            }
+            return true;
+        }
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+}
+
 /// What a process grant needs: the handoff for
 /// [`PlayerOptions::processes`](crate::PlayerOptions) and the stdin it
 /// pauses, for [`PlayerOptions::stdin`](crate::PlayerOptions).
@@ -429,8 +564,18 @@ impl std::fmt::Display for HandoffUnsupported {
 
 impl std::error::Error for HandoffUnsupported {}
 
+/// Whether [`process_grant`] works here, without starting anything.
+pub fn can_grant_processes() -> Result<(), HandoffUnsupported> {
+    if cfg!(unix) {
+        Ok(())
+    } else {
+        Err(HandoffUnsupported)
+    }
+}
+
 /// Starts the pausable stdin reader and the handoff that pauses it. On
-/// Windows there is no such reader, so a grant is refused there.
+/// Windows there is no such reader, so a grant is refused there. After
+/// [`probe`], whose answer the reader would take.
 #[cfg(unix)]
 pub fn process_grant() -> Result<ProcessGrant, HandoffUnsupported> {
     let (input, stdin) = crate::tty::start();
@@ -484,6 +629,58 @@ mod windows_vt {
         fn GetStdHandle(n: u32) -> *mut core::ffi::c_void;
         fn GetConsoleMode(h: *mut core::ffi::c_void, mode: *mut u32) -> i32;
         fn SetConsoleMode(h: *mut core::ffi::c_void, mode: u32) -> i32;
+        fn GetNumberOfConsoleInputEvents(h: *mut core::ffi::c_void, n: *mut u32) -> i32;
+        fn ReadConsoleInputW(
+            h: *mut core::ffi::c_void,
+            records: *mut Record,
+            len: u32,
+            read: *mut u32,
+        ) -> i32;
+    }
+
+    /// `INPUT_RECORD` with its union read as a `KEY_EVENT_RECORD`, which
+    /// is what `kind` 1 says it is, and which is as large as any member.
+    #[repr(C)]
+    #[derive(Default)]
+    struct Record {
+        kind: u16,
+        down: i32,
+        repeat: u16,
+        key: u16,
+        scan: u16,
+        unit: u16,
+        control: u32,
+    }
+    const _: () = assert!(size_of::<Record>() == 20);
+    const KEY_EVENT: u16 = 1;
+
+    /// The next character waiting in the console's input, or `None`.
+    /// Records that are no character are dropped.
+    pub fn next_key() -> Option<u16> {
+        loop {
+            let mut n = 0u32;
+            let mut r = Record::default();
+            // SAFETY: this process's standard input; n and r outlive the
+            // calls, and one record is read only when one is waiting.
+            let read = unsafe {
+                let h = GetStdHandle(STD_INPUT_HANDLE);
+                GetNumberOfConsoleInputEvents(h, &mut n) != 0
+                    && n > 0
+                    && ReadConsoleInputW(h, &mut r, 1, &mut n) != 0
+                    && n == 1
+            };
+            if !read {
+                return None;
+            }
+            if r.kind == KEY_EVENT && r.down != 0 && r.unit != 0 {
+                return Some(r.unit);
+            }
+        }
+    }
+
+    /// Whether stdout is a console that takes escape sequences.
+    pub fn draws_vt() -> bool {
+        get(STD_OUTPUT_HANDLE).is_some_and(|m| m & ENABLE_VIRTUAL_TERMINAL_PROCESSING != 0)
     }
 
     /// Each standard handle's console mode, or `None` when it is not a
@@ -535,6 +732,42 @@ mod windows_vt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_terminals_answer_becomes_the_players_variables() {
+        let env = |reply: &str| -> Vec<String> {
+            probe_env(reply)
+                .into_iter()
+                .map(|(k, v)| format!("{k}={v}"))
+                .collect()
+        };
+        // Windows Terminal 1.22, then an old console, then kitty.
+        assert_eq!(
+            env("\x1b[6;20;10t\x1b[?61;4;6;7;14;21;22;23;24;28;32;42c"),
+            ["GOOEY_GRAPHICS=sixel", "GOOEY_CELL=10x20"]
+        );
+        assert!(env("\x1b[?1;0c").is_empty());
+        assert_eq!(
+            env("\x1b_Gi=31;OK\x1b\\\x1b[6;36;17t\x1bP1+r524742=38\x1b\\\x1b[?62;c"),
+            [
+                "GOOEY_GRAPHICS=kitty",
+                "GOOEY_CELL=17x36",
+                "COLORTERM=truecolor"
+            ]
+        );
+        // 14 and 24 are not 4, and a refusal is not a yes.
+        assert!(env("\x1bP0+r524742\x1b\\\x1b[?61;14;24c").is_empty());
+        assert!(env("\x1bP>|tmux 3.4\x1b\\\x1b[?1;2;4c").is_empty());
+        assert!(env("").is_empty());
+        // The terminal's answer takes the place of the user's own value.
+        let mut all = color_env(|k| (k == "COLORTERM").then(|| "yes".into()));
+        let answer = probe_env("\x1bP1+r524742=38\x1b\\");
+        replace(&mut all, answer.clone());
+        replace(&mut all, answer.clone());
+        assert_eq!(all, answer);
+        assert!(!answered(b"\x1b[?61;4"));
+        assert!(answered(b"q\x1b[?61;4c"));
+    }
 
     #[test]
     fn no_output_is_a_sink_not_a_terminal() {

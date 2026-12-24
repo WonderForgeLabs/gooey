@@ -677,6 +677,11 @@ wraps each as §5 says):
 | Connect or TLS; `<registry>` is `host[:port]`, an IPv6 host in brackets | `invalid("<source>: cannot reach <registry>: <error>. Check that its server is running, or put the package's file beside the page and name that file in Source")`; `gooey pull` leaves out the last sentence |
 | A redirect to another origin | `refused("<source>: the server redirected to <url>; gooey follows a redirect only to <origin>, the Source's own origin")` |
 | A redirect whose `Location` carries a user name or a password | `refused("<source>: the server redirected to a URL with credentials; gooey sends none")` |
+| The same, for a public registry (`PackPolicy::public_registries`) | the row above, ending `, the Source's own origin, and for a pack's bytes to <download origin>` |
+| A public registry that answers a guest's token request with another status than success, 401 or 403 | `invalid("<source>: the server answered <code> <reason> to a guest's token request")` |
+| One whose answer to it is over 64 KiB | `invalid("<source>: the server's answer to a guest's token request is more than 65536 bytes")` |
+| A `PackPolicy::public_registries` entry that is not of hosts | the cannot-start row, with `the registry of a public registry is "<value>", not host or host:port` (or `the downloads of …`) as its error |
+| A public registry whose answer to a guest's token request holds no token | `invalid("<source>: the server answered a guest's token request without a token")` |
 | A sixth redirect | `invalid("<source>: the server redirected more than 5 times")` |
 | 401 or 403 | `refused("<source>: the server asks for credentials; gooey sends none")` |
 | Any other status that is not success | `invalid("<source>: the server answered <code> <reason> for <digest>")` |
@@ -1107,7 +1112,7 @@ requiring `go.bytecodealliance.org/pkg` as the player does), in
 `go.work` and vendored:
 
 ```
-hosts/packs/build.sh       regenerates wit/ from ../wit; builds $OUT/{str,sets,fixture}.wasm and $OUT/digests.txt
+hosts/packs/build.sh       regenerates wit/ from ../wit; builds $OUT/<pack>.wasm, $OUT/digests.txt and the sample pages
 hosts/packs/wit/           generated bindings (committed, wasip1-tagged), and
 hosts/packs/wit/exports/export_gooey_pack_functions/functions.go   the export body (wasip1): forwards to packrt
 hosts/packs/wit/exports/export_gooey_pack_signatures/signatures.go the same for signatures
@@ -1144,9 +1149,10 @@ func Call(fn string, args []Value) (Value, *Error) // an unlisted fn is UnknownF
 formats them as `hosts/player/build.sh` does, and builds each pack from
 its own directory (`hosts/packs/<pack>`), so there with `-d ../../wit`,
 and with `GOFLAGS` extended by `-trimpath -buildvcs=false`.
-`digests.txt` has one line per pack a document declares (`str.wasm`,
-`sets.wasm`, `env.wasm`, `fs.wasm`, `net.wasm`, `exec.wasm`; not the tests' `fixture.wasm`, whose digest the tests
-compute), `sha256:<hex>  <file>`.
+`digests.txt` has one line per pack a document declares (every pack but
+the tests' `fixture.wasm`, whose digest the tests compute),
+`sha256:<hex>  <file>`. Each page of `hosts/player/samples/modules` is
+copied beside the packs with its `Digest="@<pack>@"` filled in.
 
 ### 8.4 The player's side
 
@@ -1244,7 +1250,8 @@ func Forget()
   `wit/exports/wit_exports`, which trips vet's `unsafeptr` check as the
   imports do (the hand-written `export_gooey_pack_functions` is still
   vetted); upload
-  `gooey-packs` (`str.wasm`, `sets.wasm`, `digests.txt`).
+  `gooey-packs` (the packs but the fixture, `digests.txt` and the sample
+  pages).
 - The Rust pack tests read `GOOEY_PACKS_DIR`. Unset, they skip with a
   printed note; with `CI` set, an unset `GOOEY_PACKS_DIR` fails them.
 - The discovery matrix vets and tests `hosts/packs` natively like any

@@ -44,8 +44,8 @@ use crate::player::gooey::host::packs::{
 use crate::player::gooey::pack::types::{Color, Kind, Positions, Signature};
 use crate::process::host_dir;
 use crate::remote::{
-    Remote, SourceUrl, cache_entry, cache_entry_name, cache_escape, cache_root, remove_entry,
-    rewrite_error,
+    PublicRegistry, Remote, SourceUrl, cache_entry, cache_entry_name, cache_escape, cache_root,
+    remove_entry, rewrite_error,
 };
 use oci_client::Reference;
 
@@ -175,6 +175,9 @@ pub struct PackPolicy {
     /// [`crate::remote::SourceUrl::registry`] writes them; one without a
     /// port matches any port.
     pub insecure_registries: Vec<String>,
+    /// The registries that give any guest a token and send a pack's bytes
+    /// from another host. By default GitHub's; empty for none.
+    pub public_registries: Vec<PublicRegistry>,
     /// The pack cache's root; `None` asks
     /// [`crate::remote::default_cache_dir`].
     pub cache_dir: Option<PathBuf>,
@@ -250,6 +253,7 @@ impl Default for PackPolicy {
             remote: false,
             offline: false,
             insecure_registries: Vec::new(),
+            public_registries: vec![PublicRegistry::github()],
             cache_dir: None,
             trace: None,
         }

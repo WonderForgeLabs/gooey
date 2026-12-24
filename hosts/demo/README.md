@@ -6,6 +6,7 @@ and a script that checks that it does.
 ```sh
 hosts/demo/run.sh            # build, then open the page
 hosts/demo/run.sh sandbox    # the same, with packs that misbehave
+hosts/demo/run.sh reach      # packs that reach outside the page, as far as allowed
 hosts/demo/prove.py          # check it, after a build
 ```
 
@@ -22,6 +23,7 @@ the packs and the pages inside it, so it runs with nothing beside it:
 ```sh
 gooey-demo            # the page
 gooey-demo sandbox    # the page whose packs misbehave
+gooey-demo reach      # the page whose packs reach outside it
 gooey-demo prove      # the checks that need no other program
 gooey-demo files DIR  # write the pages and the packs to DIR
 ```
@@ -42,13 +44,38 @@ your keys -> gooey (Rust, wasmtime) -> player.wasm   Gooey itself: layout, bindi
                     +-> str.wasm, sets.wasm          {{str:Upper .Who}} and the rest
 ```
 
-The three `.wasm` files are the real ones: the player that `gooey` embeds
+The `.wasm` files are the real ones: the player that `gooey` embeds
 and the packs `hosts/packs` builds, with nothing changed for the demo. The
 page declares each pack by its sha256 digest.
 
 `GOOEY_TRACE_PACKS=FILE` makes `gooey` write one line per call into a pack:
 the arguments, the answer, and the fuel wasmtime counted. It holds what is
 typed into the page, so it is off unless set.
+
+## The page that reaches outside
+
+`reach.gooey` has five packs, and four of them ask for something that is
+not the page's:
+
+| Box | It may | Try |
+| --- | --- | --- |
+| `env.wasm` | read `USER` and `USERNAME` | |
+| `fs.wasm` | read the folder the page is in | the folder `..` |
+| `net.wasm` | fetch from one site | an address on another |
+| `exec.wasm` | run `whoami` and one slow command | typing at the top while it runs |
+
+The page cannot allow itself any of it. `gooey-demo reach` does, or
+`run.sh` with `gooey --allow`: opened with neither, the page is refused
+and the message says which argument is missing. `gooey-demo reach URL`
+allows the site of `URL` instead of `api.github.com`.
+
+`live.py GOOEY_DEMO reach` (and `live.ps1 -Reach`) presses each button and
+reads the screen: what is allowed works, what is not is refused, and typing
+goes on while the slow command runs. The web servers it uses are its own
+(`site_for_demo.py`); the one that was not allowed counts its requests, and
+must have none. `the_reach_demo_works_in_a_window`
+(`hosts/rust/gooey-host/tests/player.rs`) clicks the same buttons on the tree
+the window draws, without opening a window.
 
 ## What `prove.py` checks
 
@@ -71,7 +98,8 @@ the player's own `str` and `sets` instead of the packs, 7 of the 19 fail
 ## What it does not show
 
 - **The window.** This is the terminal, and `build.sh` builds `gooey`
-  without its window. `gooey --engine web` shows the same page in one
+  without its window. `gooey --engine web` shows the same page in one, with
+  a switch for native controls, which a terminal has none of
   ([hosts/README.md](../README.md)).
 - **The whole of the player's own code in WASM, function by function.** The
   checkbox check shows that the bytes in `player.wasm` draw the page. It

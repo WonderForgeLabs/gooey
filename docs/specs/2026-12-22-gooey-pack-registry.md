@@ -25,9 +25,10 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
 
 ## Non-goals (this milestone)
 
-- Authentication of any kind. Gooey sends no credentials, ever.
+- Authentication of any kind. Gooey sends no user's credentials, ever. A
+  public registry's guest token (Ruling 5) names no one.
 - Pushing over HTTP. The server is read-only on the network.
-- `oci://` on other registries (ghcr.io), `https://` sources, wasm-pkg
+- `oci://`, `https://` sources, wasm-pkg
   names and `.well-known` discovery, signatures (cosign, Notation): later,
   behind the same resolver.
 - Component packages (controls, includes): later, same path.
@@ -39,7 +40,8 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
 - A network fetch from the player or from a pack. Only the host fetches.
 - A server that accepts writes from the network without auth.
 - A request to a host the document does not name. A redirect off the
-  `Source`'s own origin is a load error, never followed.
+  `Source`'s own origin is a load error, never followed. The one exception
+  is Ruling 5's: GitHub's download host, for a `Source` on `ghcr.io`.
 
 ## Approaches considered
 
@@ -84,6 +86,27 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
   on the `Source`'s own origin: the same scheme, host and port, a default
   port filled in. A redirect to any other origin is a load error. No
   credential is resent: the host adds none.
+- **Public registries (Ruling 5, 2026-12-24; the owner: "Use ghcr?").**
+  GitHub's registry serves a public package to anyone, but in two steps
+  that the rules above refuse: it answers 401 until the client sends a
+  token that it gives any guest, and it redirects a blob request to
+  another host. `PackPolicy::public_registries` lists the registries that
+  get two exceptions, by default `ghcr.io` with the download host
+  `pkg-containers.githubusercontent.com`, and an embedder may empty it:
+  - After a 401 with a `WWW-Authenticate: Bearer` challenge, the host asks
+    the challenge's realm for a token, once per fetch or pull. The realm
+    must be on the `Source`'s own origin. The request carries the
+    challenge's `service` and the scope `repository:<name>:pull`, which the
+    host writes itself, and nothing about the user. The answer is read up
+    to 64 KiB. The token goes to the `Source`'s origin only.
+  - A blob request, and no other, may be redirected to the download host,
+    over the same scheme. The five redirects count as before.
+
+  The digest decides as before: the bytes must equal `Digest`, wherever
+  they came from. A package that is not public ends as a 401 does. The
+  exceptions are per registry, not for any host that sends a challenge,
+  so that a document's `Source` still cannot make `gooey` ask a third host
+  for anything.
 - Bounds: the download stops past `component_bytes` (a
   `Content-Length` over it is refused before reading); 10 s to connect,
   60 s in all; the bytes are hashed as they arrive and must equal
@@ -104,7 +127,8 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
   reads `XDG_CACHE_HOME` and `HOME` on Linux. Its tests set `cache_dir` and
   every other field directly.
 - A 401 or 403 is a load error: "<Source>: the server asks for
-  credentials; gooey sends none".
+  credentials; gooey sends none". For a public registry it is one after
+  the guest token was refused, or did not suffice.
 - Load-error rows (§6.2 host table) for: bad URL form, refused scheme or
   insecure host, connect or TLS failure, HTTP status, too large, digest
   mismatch (the existing row), timeout, offline miss, a fetch that cannot
@@ -115,8 +139,9 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
   `Source` names: any https host, or a loopback or
   `GOOEY_INSECURE_REGISTRIES` host over http. That server may redirect it
   up to 5 times, on the same origin only, so a document reaches only the
-  host it names. Nothing of the answer reaches the document. An embedder
-  that does not want this leaves `PackPolicy::remote` false.
+  host it names (and, for `ghcr.io`, GitHub's download host). Nothing of
+  the answer reaches the document. An embedder that does not want this
+  leaves `PackPolicy::remote` false.
 
 ### `gooey pull`
 
@@ -224,16 +249,18 @@ setting; `new_with_transport` takes a custom transport), and oras-go v2's
    before any cache read or request (Ruling 4, 2026-12-22). The resolved
    host then always equals the `Source`'s, and the transport's origin
    check and the redirect row's `<origin>` name that host.
-6. **No credentials.** `auth()` is never called; a 401 or 403 is the
-   load error above, and no token is fetched from a `WWW-Authenticate`
-   realm. Not calling `auth()` is not enough for that: in `oci-client`
-   0.20, `pull_manifest_raw` stores the `RegistryAuth` it is given, even
-   `Anonymous`, and with one stored, `RequestBuilder::send` answers a
-   401's bearer challenge with a token request (read in its
-   `client/request.rs` and `client/auth.rs`). So the transport turns a
-   401 or 403 into an error before `oci-client` sees the response, and
-   refuses a request that carries `oci-client`'s `NoRedirect` extension
-   (a token request) or that goes to another origin than the source's.
+6. **No credentials.** `auth()` is never called; a 401 or 403 is the load
+   error above, and `oci-client` fetches no token from a
+   `WWW-Authenticate` realm (a public registry's guest token is the
+   transport's own request, Ruling 5). Not calling `auth()` is not enough
+   for that: in `oci-client` 0.20, `pull_manifest_raw` stores the
+   `RegistryAuth` it is given, even `Anonymous`, and with one stored,
+   `RequestBuilder::send` answers a 401's bearer challenge with a token
+   request (read in its `client/request.rs` and `client/auth.rs`). So the
+   transport turns a 401 or 403 into an error before `oci-client` sees the
+   response, and refuses a request that carries `oci-client`'s
+   `NoRedirect` extension (a token request) or that goes to another origin
+   than the source's.
 7. **Digests.** `sha256` only, as milestone 1's markup already requires;
    the server refuses any other algorithm with 400.
 8. **`gooey pull`.** An image index is refused (naming it); exactly one

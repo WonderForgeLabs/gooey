@@ -1,0 +1,59 @@
+<!-- A trip planner over the three modules beside it: dates counts the nights,
+     math prices them and chart draws the spending. -->
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x"
+       xmlns:dates="gooey.dev/packs/dates"
+       xmlns:math="gooey.dev/packs/math"
+       xmlns:chart="gooey.dev/packs/chart">
+  <Gooey.Packages>
+    <Package Id="gooey.dev/packs/dates" Mode="wasm"
+             Source="dates.wasm" Digest="@dates@"/>
+    <Package Id="gooey.dev/packs/math" Mode="wasm"
+             Source="math.wasm" Digest="@math@"/>
+    <Package Id="gooey.dev/packs/chart" Mode="wasm"
+             Source="chart.wasm" Digest="@chart@"/>
+  </Gooey.Packages>
+  <Gooey.Resources>
+    <Style Key="title" Fg="#ffd166" Bold="true"/>
+    <Style Key="panel" Fg="#8aa1ff"/>
+    <Style Key="dim" Fg="#8088a0"/>
+    <Style Key="warm" Fg="#ff9e64"/>
+  </Gooey.Resources>
+
+  <x:Property Name="Where"  Type="string" Default="Lisbon"/>
+  <x:Property Name="Go"     Type="string" Default="2027-03-12"/>
+  <x:Property Name="Back"   Type="string" Default="2027-03-19"/>
+  <x:Property Name="Flight" Type="string" Default="640"/>
+  <x:Property Name="Bed"    Type="string" Default="910"/>
+  <x:Property Name="Eat"    Type="string" Default="420"/>
+
+  <VStack>
+    <VStack Margin="2,1" Gap="1">
+      <Text Style="title">Off to {{.Where}}</Text>
+      <HStack Gap="3">
+        <Border Title="plan" Style="panel" Width="32">
+          <VStack Margin="1,0">
+            <TextBox Prompt="where    " Text="{{.Where}}"/>
+            <TextBox Prompt="leave    " Text="{{.Go}}"/>
+            <TextBox Prompt="return   " Text="{{.Back}}"/>
+            <TextBox Prompt="flights  " Text="{{.Flight}}"/>
+            <TextBox Prompt="hotel    " Text="{{.Bed}}"/>
+            <TextBox Prompt="eating   " Text="{{.Eat}}"/>
+          </VStack>
+        </Border>
+        <Border Title="what that means" Style="panel" Width="46">
+          <VStack Margin="1,0">
+            <Text>out   {{dates:Long .Go}}</Text>
+            <Text>home  {{dates:Long .Back}}</Text>
+            <Text Bold="true">nights away: {{dates:Between .Go .Back}}</Text>
+            <Text Style="warm">flights {{chart:Bar .Flight `2000` `24`}}</Text>
+            <Text Style="warm">hotel   {{chart:Bar .Bed `2000` `24`}}</Text>
+            <Text Style="warm">eating  {{chart:Bar .Eat `2000` `24`}}</Text>
+          </VStack>
+        </Border>
+      </HStack>
+      <Text>all in {{math:Cost `$` `1` .Flight `1` .Bed `1` .Eat}} · book by {{dates:Later .Go `-60`}}</Text>
+      <Text Style="dim">tab: next field · dates are yyyy-mm-dd · ctrl+c quits</Text>
+    </VStack>
+  </VStack>
+</Gooey>
