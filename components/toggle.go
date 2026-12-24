@@ -259,6 +259,8 @@ type Segmented struct {
 	// down at the last segment returns to the first. NIL MEANS ON — see
 	// wraps() for why the field is a pointer and why on is the default.
 	Wrap *bool
+
+	kids []gooey.Component // what ChildComponents last returned
 }
 
 // wraps reports whether the selection cycles at the ends.
@@ -286,9 +288,11 @@ func (s *Segmented) count() int {
 // Child it returns nothing and the control is the leaf it always was.
 func (s *Segmented) ChildComponents() []gooey.Component {
 	if s.Child == nil {
+		s.kids = nil
 		return nil
 	}
-	return []gooey.Component{s.Child}
+	s.kids = oneChild(s.kids, s.Child)
+	return s.kids
 }
 
 func (s *Segmented) disabled() bool { return s.Changed != nil && !s.Changed.CanExecute() }

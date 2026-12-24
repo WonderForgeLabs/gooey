@@ -63,19 +63,20 @@ type picker struct {
 	sel     *prop.Property[int] // the committed choice
 	hi      *prop.Property[int] // the dropdown highlight
 	pop     *components.Popup
+	kids    []gooey.Component
 }
 
 func newPicker(choices []string, sel *prop.Property[int]) *picker {
 	p := &picker{choices: choices, sel: sel, hi: prop.NewSource(0)}
 	p.pop = components.NewPopup(p, p.drawList)
 	p.pop.Modal = true
+	p.kids = []gooey.Component{p.pop.Surface()}
 	return p
 }
 
 // Wiring line 1: hand the surface out as a child — it lifts on its own.
-func (p *picker) ChildComponents() []gooey.Component {
-	return []gooey.Component{p.pop.Surface()}
-}
+// The slice is built once: the framework asks for it on every mouse move.
+func (p *picker) ChildComponents() []gooey.Component { return p.kids }
 
 // Wiring line 2: forward the FocusHost call.
 func (p *picker) SetFocusManager(fm *gooey.FocusManager) { p.pop.SetFocusManager(fm) }

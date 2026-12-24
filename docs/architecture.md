@@ -1239,10 +1239,9 @@ that reports most of them. Corrected in review of #458.
 For the motion reports that DO walk, it allocates whatever
 `ChildComponents` allocates, and
 a container should keep the slice it returns rather than build one per
-call, as `ToastHost` and `AdornmentLayer` do
-([#513](https://github.com/WonderForgeLabs/gooey/issues/513)) and
-`Border` does not yet
-([#725](https://github.com/WonderForgeLabs/gooey/issues/725)). What the
+call, as the shipped ones do
+([#513](https://github.com/WonderForgeLabs/gooey/issues/513),
+[#725](https://github.com/WonderForgeLabs/gooey/issues/725)). What the
 walk gave up is the early exit on a hit: an earlier sibling can out-rank
 a later one, so every subtree whose bounds contain the point is visited.
 Bounds still prune at every node, which is where the work was.
