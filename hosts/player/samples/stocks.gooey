@@ -3,19 +3,25 @@
 
      net:Get asks CoinGecko, over HTTPS and with no key, for eight xStocks:
      tokens that track the shares of Apple, Tesla and so on. They trade day
-     and night, and their prices can differ from the stock exchange's.
+     and night, and their prices can differ from the stock exchange's. A page
+     can't allow itself the network, so you allow this one address when you
+     start gooey: hosts/README.md has the command, and so does the error
+     without it.
 
-     The stocks module reads that answer, keeps the game and draws the
-     charts. A terminal with sixel shows the charts as pictures, the Web
-     window as images, and any other terminal as half blocks. The page needs
-     110 columns by 30 rows, which a new Web window and a new Windows
-     Terminal both have, and its chart grows with a larger one. -->
+     Nothing is asked until Get prices is pressed. Practice needs no network
+     and plays with made-up prices.
+
+     The stocks pack reads the answer, keeps the game and draws the charts. A
+     terminal with sixel shows the charts as pictures, the Web window as
+     images, and any other terminal as half blocks. The page needs 110
+     columns by 30 rows, which a new Web window and a new Windows Terminal
+     both have, and its chart grows with a larger one. -->
 <Gooey xmlns="wonderforge.io/gooey/2026" Render="desktop"
        xmlns:x="wonderforge.io/gooey/x"
-       xmlns:net="gooey.dev/handlers/net"
+       xmlns:net="gooey.dev/packs/net"
        xmlns:stocks="gooey.dev/packs/stocks">
   <Gooey.Packages>
-    <Package Id="gooey.dev/handlers/net" Hosts="api.coingecko.com"/>
+    <Package Id="gooey.dev/packs/net" Mode="wasm" Source="net.wasm" Digest="@net@"/>
     <Package Id="gooey.dev/packs/stocks" Mode="wasm" Source="stocks.wasm" Digest="@stocks@"/>
   </Gooey.Packages>
   <Gooey.Resources>
@@ -47,9 +53,9 @@
       <Text Style="dim">Powered by CoinGecko</Text>
     </HStack>
     <HStack>
+      <Text Style="down">{{stocks:Trouble .Body}}</Text>
       <Text Style="name">{{stocks:Status .Body}} </Text>
       <Text Style="dim">{{stocks:Exchange .Body}}{{stocks:DemoNote .Body}}</Text>
-      <Text Style="down">{{stocks:Trouble .Body}}</Text>
     </HStack>
     <HStack Gap="2">
       <Button Name="get" Content="Get prices" Click="{{net:Get .Url | into .Body}}"/>

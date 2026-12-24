@@ -6,10 +6,11 @@
 //     gooey:pack@0.1.0
 //     wasi:io@0.2.12
 //     wasi:clocks@0.2.12
+//     wasi:random@0.2.12
 //     wasi:filesystem@0.2.12
 //     wasi:sockets@0.2.12
-//     wasi:random@0.2.12
 //     wasi:cli@0.2.12
+//     wasi:http@0.2.12
 //     gooey:host@0.1.0
 
 package gooey_host_packs
@@ -25,6 +26,7 @@ import (
 type Value = gooey_pack_types.Value
 type ArgShape = gooey_pack_types.ArgShape
 type FunctionInfo = gooey_pack_types.FunctionInfo
+type Signature = gooey_pack_types.Signature
 type CallError = gooey_pack_types.CallError
 
 type DigestMismatch struct {
@@ -298,6 +300,36 @@ func Load(id string, source string, digest string) witTypes.Result[[]gooey_pack_
 	}
 	result10 := result9
 	return result10
+
+}
+
+//go:wasmimport gooey:host/packs@0.1.0 signatures
+func wasm_import_signatures(arg0 uintptr, arg1 uint32, arg2 uintptr)
+
+func Signatures(id string) []gooey_pack_types.Signature {
+	pinner := &runtime.Pinner{}
+	defer pinner.Unpin()
+
+	returnArea := uintptr(witRuntime.Allocate(pinner, (2 * 4), 4))
+	utf8 := unsafe.Pointer(unsafe.StringData(id))
+	pinner.Pin(utf8)
+	wasm_import_signatures(uintptr(utf8), uint32(len(id)), returnArea)
+	result0 := make([]gooey_pack_types.Signature, 0, *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 4)))
+	for index := 0; index < int(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 4))); index++ {
+		base := unsafe.Add(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 0)))), index*(5*4))
+		value := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(base), 0))))), *(*uint32)(unsafe.Add(unsafe.Pointer(base), 4)))
+		result := make([]gooey_pack_types.Kind, 0, *(*uint32)(unsafe.Add(unsafe.Pointer(base), (3 * 4))))
+		for index := 0; index < int(*(*uint32)(unsafe.Add(unsafe.Pointer(base), (3 * 4)))); index++ {
+			base := unsafe.Add(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(base), (2 * 4))))), index*1)
+
+			result = append(result, uint8(uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(base), 0)))))
+		}
+
+		result0 = append(result0, gooey_pack_types.Signature{Name: value, Parameters: result, Returns: uint8(uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(base), (4 * 4)))))})
+	}
+
+	result1 := result0
+	return result1
 
 }
 

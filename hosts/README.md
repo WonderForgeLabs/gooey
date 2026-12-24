@@ -15,6 +15,9 @@ export GOOEY_WEB_PAGE=$PWD/hosts/web/dist/page.html
 hosts/rust/target/release/gooey hosts/player/samples/hello.gooey
 ```
 
+`hosts/player/samples/more` has larger pages to open: a form that checks
+itself, an order, a story, a poster and a file reader.
+
 The `gooey` build embeds the player and the page, and fails unless
 `GOOEY_PLAYER_WASM` and `GOOEY_WEB_PAGE` are the absolute paths of
 `player.wasm` and `page.html`. `hosts/web/build.sh` needs Node 24 and
@@ -71,6 +74,13 @@ depends on is wasmtime-wasi's, in `hosts/wit/deps`.
   identifier. So a 24-bit terminal draws in 24-bit colour. When `TERM` is unset, `gooey` passes
   `TERM=xterm-256color`, so the app still picks 256 colours: Windows
   consoles set no `TERM`. `gooey-host` passes `TERM` only when it is set.
+- Before a console run starts, `gooey` asks the terminal what it can draw,
+  for at most half a second (`gooey-host` `terminal::probe`): the player
+  cannot ask, because WASI gives it no read with a deadline. The answer
+  reaches the player as `GOOEY_GRAPHICS` (`kitty` or `sixel`),
+  `GOOEY_CELL` (a cell's pixels, `10x20`) and `COLORTERM`. With a graphics
+  protocol a page's pictures are drawn in pixels, and else in half blocks.
+  Keys pressed before the answer comes are lost.
 - Exit codes: 0 on a normal run; 1 when the document fails to load, the
   player exits non-zero for any reason, or the terminal cannot enter raw
   mode (the error prints after the terminal is restored); 2 for a usage
@@ -110,6 +120,9 @@ refines the runner design, `docs/specs/2026-12-21-gooey-runner-design.md`.
   a sink, and publishes a JSON mirror of its tree (`gooey.view.v0`). The
   page (`hosts/web`, embedded in `gooey`) draws that tree and sends the
   window's keys, clicks and pastes back. Closing the window ends the run.
+  A page with controls has a "Native controls" switch at the window's
+  lower edge, F9 on the keyboard: it changes between the terminal's cells
+  and a desktop's buttons, boxes and fields while the page runs.
   The Web engine needs a desktop. On Linux, when `DISPLAY` and
   `WAYLAND_DISPLAY` are both unset or empty, or GTK cannot reach the
   display, `gooey` says so, names `--engine console` and exits 2.
@@ -224,15 +237,31 @@ one the host registered natively.
   the two builds give the same results; `packrt` turns a core into the
   `gooey:pack/functions@0.1.0` export (`hosts/wit/deps/gooey-pack`).
   `fixture/` is the tests' pack, one function per way a pack can fail.
-- **`build.sh`** builds `str.wasm`, `sets.wasm`, `fixture.wasm` and
-  `env.wasm`, `fs.wasm`, and `digests.txt` (the digests of all but the fixture) into
-  `$OUT` (default `target/`), and regenerates the
+  `math/`, `chart/`, `dates/` and `cipher/` are samples of a pack of your
+  own: each is a pure Go core with its tests and a `main.go` that
+  registers it, and nothing in `gooey` knows them. `stocks/` is a larger
+  one, which also draws pictures.
+- **`build.sh`** builds one `.wasm` per pack, and `digests.txt` (the digests of all but the fixture) into
+  `$OUT` (default `target/`), with the sample pages of
+  `hosts/player/samples/modules` beside them, their digests filled in. It regenerates the
   committed bindings in `hosts/packs/wit` first. It needs what
   `hosts/player/build.sh` needs:
 
   ```sh
   (cd hosts/packs && OUT=$PWD/target ./build.sh)
   cat hosts/packs/target/digests.txt   # the Digest values to declare
+  gooey hosts/packs/target/budget.gooey
+  ```
+
+  The pages are `budget`, `diner`, `trip` and `secret`; `tampered`, which
+  `gooey` refuses because its digest is not its pack's; and `download`,
+  whose pack comes from a server (see Pack registry, below).
+  `stocks` is a play-money game of buying low and selling high over live
+  prices from CoinGecko. No real trade can be placed. It opens only when you
+  allow it that one address:
+
+  ```sh
+  gooey --allow gooey.dev/packs/net=net:https://api.coingecko.com hosts/packs/target/stocks.gooey
   ```
 
 - **What a pack may import:** the type-only `gooey:pack/types@0.1.0`
@@ -256,12 +285,17 @@ one the host registered natively.
   ```sh
   gooey --allow gooey.dev/packs/env=env:USER,TERM page.gooey
   gooey --allow gooey.dev/packs/fs=fs:docs page.gooey
+  gooey --allow gooey.dev/packs/net=net:https://api.example.com page.gooey
+  gooey --allow 'gooey.dev/packs/exec=exec:status=git status --short' page.gooey
   ```
 
   The package is named by its `Id` in the document, or by its `sha256:…`
   digest to allow those bytes only. `env` lets a pack read the
   variables named, and there is no way to allow them all; `fs` lets it read
-  the files under one directory, and change nothing. An Open Policy
+  the files under one directory, and change nothing; `net` lets it send
+  requests to the addresses named, and a server cannot send it on to
+  another; `exec` lets it run the command you wrote, by the name you gave
+  it, and add arguments only if the command ends in `...`. An Open Policy
   Agent policy decides (`gooey-host/policy/grants.rego`), at the load and
   again at each use; `gooey-host/policy/build.sh` compiles it to the
   committed `grants.wasm`.
@@ -334,6 +368,10 @@ the pin:
   (comma-separated `host[:port]`, an IPv6 host in brackets and matched
   by address; an entry with no port matches every port). A redirect must stay on the `Source`'s scheme, host and port, at
   most 5 times. A load error names the `Source`.
+- **GitHub's registry** works too, for a public package:
+  `gooey://ghcr.io/OWNER/NAME`. It gives any guest a token and sends the
+  bytes from `pkg-containers.githubusercontent.com`; `gooey` allows both
+  for `ghcr.io` only (`gooey-host` `PackPolicy::public_registries`).
 - **`--offline`**, or `GOOEY_OFFLINE` set to a value that is not empty
   and not `0`, reads the cache only. A miss is a load error:
   `<source>: <digest> is not in the pack cache, and gooey is offline`.
@@ -344,8 +382,8 @@ the pin:
   or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%`
   on Windows. Each load checks the entry's digest again, so `gooey`
   fetches a corrupted entry again and does not run it.
-- **No credentials.** `gooey` sends none. A 401 or 403 is a load error:
-  `<source>: the server asks for credentials; gooey sends none`.
+- **No credentials.** `gooey` sends none of yours. A 401 or 403 is a load
+  error: `<source>: the server asks for credentials; gooey sends none`.
 - **An embedder** opts in: `gooey-host` `PackPolicy::remote` is `false`
   by default, and the `gooey` binary sets it. `gooey-host` reads no
   `GOOEY_*` variable; the `gooey` binary fills `offline` and

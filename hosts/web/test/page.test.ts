@@ -323,12 +323,79 @@ test("the desktop look keeps what did not change, and can be left", () => {
   posted.length = 0;
   mouse("mousedown", 1, 0, { clientY: 30 });
   assert.deepEqual(posted, [{ mouse: { kind: "press", x: 1, y: 1, button: "left" } }]);
-  Object.assign(window, { innerWidth: 100 * CW + 16, innerHeight: 720 });
+  Object.assign(window, { innerWidth: 100 * CW + 16, innerHeight: 720 + 32 }); // the bar is 32 high
   g.tree(desk(root("two"), [[at(0, "[ Go ]")], [at(0, "two")]]));
   assert.deepEqual(posted.at(-1), { resize: { cols: 100, rows: 30 } });
   g.tree(msg(root("two"), { rows: [[at(0, "[ Go ]")], [at(0, "two")]] }));
   assert.equal(doc.querySelector("#desk")!.children.length, 0);
   assert.equal((doc.querySelectorAll(".row")[0]!.children[0] as HTMLElement).style.color, "var(--term-ink)");
+});
+
+// The switch between the two looks, on the window's own bar.
+test("a page with controls has a switch for the desktop look, and only such a page", () => {
+  const { window, g, doc, posted, key, click } = setup();
+  const app = doc.querySelector("#app")!;
+  const sw = doc.querySelector("#bar [role=switch]") as HTMLElement;
+  const text = page({ role: "group", label: "Box", bounds: b(0, 0, 9, 3) }, { role: "text", label: "hi", bounds: b(0, 0, 2, 1) });
+  const form = page({ role: "stack", bounds: b(0, 0, 9, 9), children: [{ role: "check", label: "rush", bounds: b(0, 0, 8, 1) }] });
+  Object.assign(window, { innerWidth: 80 * CW, innerHeight: 720 });
+  g.tree(msg(text));
+  assert.ok(!app.classList.contains("barred"));
+  assert.deepEqual(posted, [{ resize: { cols: 80, rows: 40 } }]);
+  posted.length = 0;
+  assert.ok(!key({ key: "F9" }).defaultPrevented);
+  click(sw);
+  assert.deepEqual(posted, [], "no switch, by key or mouse");
+
+  // The bar takes its height from the app, and is not over it.
+  g.tree(msg(form));
+  assert.ok(app.classList.contains("barred"));
+  assert.deepEqual(posted, [{ resize: { cols: 80, rows: 38 } }]);
+  assert.equal(sw.getAttribute("aria-checked"), "false");
+  posted.length = 0;
+  assert.ok(key({ key: "F9" }).defaultPrevented);
+  assert.deepEqual(posted, [{ render: "desktop" }]);
+  assert.equal(sw.getAttribute("aria-checked"), "true");
+  assert.ok(!app.classList.contains("desktop"), "the look is the host's to give");
+  key({ key: "F9", repeat: true });
+  // A second press before the answer takes the first back.
+  click(sw);
+  click(sw);
+  assert.deepEqual(posted.slice(1), [{ render: "cells" }, { render: "desktop" }]);
+  posted.length = 0;
+  g.tree({ ...msg(form), render: "desktop" });
+  assert.ok(app.classList.contains("desktop"));
+  assert.deepEqual(posted, [{ resize: { cols: 78, rows: 28 } }]);
+  click(sw);
+  g.tree(msg(form));
+  assert.equal(sw.getAttribute("aria-checked"), "false");
+  // Modified, the key is not the switch's, and it is still not the app's.
+  posted.length = 0;
+  key({ key: "F9", ctrlKey: true });
+  assert.deepEqual(posted, []);
+  g.tree(msg(text));
+  assert.ok(app.classList.contains("barred"), "a page keeps its size when its controls go");
+  (window as unknown as { gooey: { error(e: object): void } }).gooey.error({ message: "x" });
+  assert.ok(!app.classList.contains("barred"));
+});
+
+test("the mouse on the bar is not the app's, but for a drag that began there", () => {
+  const { window, g, doc, posted, mouse } = setup();
+  g.tree(msg(page({ role: "button", label: "Go", bounds: b(0, 0, 6, 1) })));
+  posted.length = 0;
+  const onBar = (type: string, init: object = {}) => {
+    const e = Object.assign(new window.Event(type, { bubbles: true, cancelable: true }), { button: 0, buttons: 0, clientX: 90, clientY: 500, ...init });
+    doc.querySelector("#bar button")!.dispatchEvent(e);
+    return e;
+  };
+  onBar("mousemove");
+  assert.ok(onBar("mousedown").defaultPrevented, "the app keeps the keyboard");
+  onBar("mouseup");
+  assert.deepEqual(posted, []);
+  mouse("mousedown", 1, 0);
+  onBar("mousemove", { buttons: 1 });
+  onBar("mouseup");
+  assert.deepEqual(posted.map((p) => (p as { mouse: { kind: string } }).mouse.kind), ["press", "move", "release"]);
 });
 
 test("the mouse is reported at its cell", () => {

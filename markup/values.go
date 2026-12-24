@@ -190,9 +190,10 @@ func (ctx *Context) valueCall(x *handlerExpr) (ValueProvider, *Call, error) {
 			x.Prefix, x.Fn, x.Into)
 	}
 
+	_, typed := p.(TypedProvider)
 	args := make([]Arg, len(x.Args))
 	for i, a := range x.Args {
-		arg, err := ctx.resolveArg(a)
+		arg, err := ctx.resolveArg(a, typed)
 		if err != nil {
 			return nil, nil, fmt.Errorf("markup: {{%s:%s …}} argument %d: %w", x.Prefix, x.Fn, i+1, err)
 		}

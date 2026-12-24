@@ -2518,6 +2518,17 @@ func textSource(v any) (func() string, bool) {
 	return nil, false
 }
 
+// TextOf is v, a plain value, as {{.Path}} in a Text shows it, for a
+// provider that turns a typed result into text. It reports false for a
+// type a Text cannot show.
+func TextOf(v any) (string, bool) {
+	read, ok := textSource(v)
+	if !ok {
+		return "", false
+	}
+	return read(), true
+}
+
 // bindText turns content with {{.Path}} bindings and {{ns:Func …}}
 // value-namespace calls into a computed string property. Pure-literal
 // content returns (nil, nil). Resolution happens once at build time —

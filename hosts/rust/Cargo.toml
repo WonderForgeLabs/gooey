@@ -38,6 +38,9 @@ tower = { version = "0.5", default-features = false, features = ["util"] }
 wasmparser = { version = "=0.264.0", default-features = false, features = ["std", "component-model"] }
 wasmtime = "52"
 wasmtime-wasi = "52"
+# The packs' outbound requests (gooey-host src/outbound.rs). Its own sender,
+# with remote.rs's TLS configuration; it takes rustls with ring too.
+wasmtime-wasi-http = { version = "52", default-features = false, features = ["p2", "default-send-request"] }
 wasmtime-wasi-io = "52"
 wat = "=1.264.0"
 # The macOS Edit menu (gooey-web src/menu.rs): tao already links these.

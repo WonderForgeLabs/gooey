@@ -1,0 +1,55 @@
+<!-- What a page may reach, and what it may not (hosts/demo/README.md).
+     Each box asks a WASM pack for something outside the page: a variable,
+     a folder, a web address, a program. The page cannot allow any of it.
+     Whoever starts it does: gooey-demo, or run.sh with gooey's allow
+     arguments. -->
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x"
+       xmlns:str="gooey.dev/packs/str"
+       xmlns:env="gooey.dev/packs/env"
+       xmlns:fs="gooey.dev/packs/fs"
+       xmlns:net="gooey.dev/packs/net"
+       xmlns:exec="gooey.dev/packs/exec">
+  <Gooey.Packages>
+    <Package Id="gooey.dev/packs/str"  Mode="wasm" Source="str.wasm"  Digest="@STR@"/>
+    <Package Id="gooey.dev/packs/env"  Mode="wasm" Source="env.wasm"  Digest="@ENV@"/>
+    <Package Id="gooey.dev/packs/fs"   Mode="wasm" Source="fs.wasm"   Digest="@FS@"/>
+    <Package Id="gooey.dev/packs/net"  Mode="wasm" Source="net.wasm"  Digest="@NET@"/>
+    <Package Id="gooey.dev/packs/exec" Mode="wasm" Source="exec.wasm" Digest="@EXEC@"/>
+  </Gooey.Packages>
+  <x:Property Name="Who"        Type="string"  Default="type here while a command runs"/>
+  <x:Property Name="Folder"     Type="string"  Default="."/>
+  <x:Property Name="Files"      Type="records"/>
+  <x:Property Name="FilesError" Type="string"/>
+  <x:Property Name="Address"    Type="string"  Default="@URL@"/>
+  <x:Property Name="Answer"     Type="string"/>
+  <x:Property Name="Ran"        Type="string"/>
+
+  <VStack Margin="1,0">
+    <TextBox Prompt="text: " Text="{{.Who}}"/>
+    <Text>Upper  {{str:Upper .Who}}</Text>
+    <Text>USER   {{env:Get `USER` `(not set)`}}, USERNAME {{env:Get `USERNAME` `(not set)`}}</Text>
+    <Border Title="fs.wasm: one folder, to read">
+      <VStack>
+        <HStack Gap="1"><Button Content="list" Click="{{fs:List .Folder | into .Files}}"/><TextBox Prompt="folder: " Text="{{.Folder}}"/></HStack>
+        <Text>{{str:Truncate .FilesError `76`}}</Text>
+        <ItemsView Items="{{.Files}}" Key="name" Height="3">
+          <ItemsView.ItemTemplate><Text>{{.name}}  {{.size}} bytes</Text></ItemsView.ItemTemplate>
+        </ItemsView>
+      </VStack>
+    </Border>
+    <Border Title="net.wasm: one site">
+      <VStack>
+        <HStack Gap="1"><Button Content="get" Click="{{net:Get .Address | into .Answer}}"/><TextBox Prompt="address: " Text="{{.Address}}"/></HStack>
+        <Text>Answer {{str:Trim .Answer}}</Text>
+      </VStack>
+    </Border>
+    <Border Title="exec.wasm: two commands">
+      <VStack>
+        <HStack Gap="1"><Button Content="who" Click="{{exec:Run `who` | into .Ran}}"/><Button Content="slow" Click="{{exec:Run `slow` | into .Ran}}"/></HStack>
+        <Text>Ran    {{str:Trim .Ran}}</Text>
+      </VStack>
+    </Border>
+    <Text>try the folder .. or another site · tab, space, ctrl+c</Text>
+  </VStack>
+</Gooey>

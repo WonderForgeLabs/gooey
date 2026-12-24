@@ -60,3 +60,11 @@ Results marshal back to the UI goroutine through the document's
 `Dispatcher` (required at load time). See the
 [handler-namespaces reference](../../docs/markup-reference.md#handler-namespaces)
 and the design record `docs/specs/2026-08-10-remote-handlers-design.md`.
+
+## As a WASM pack
+
+`hosts/packs/net` is this namespace as a WebAssembly component, over the
+same core as this provider (`netcore`). There the addresses are not in the
+program but on the command line of the person who runs the page:
+`gooey --allow gooey.dev/packs/net=net:https://api.example.com page.gooey`
+([hosts/README.md](../../hosts/README.md) "WASM packs").

@@ -6,10 +6,11 @@
 //     gooey:pack@0.1.0
 //     wasi:io@0.2.12
 //     wasi:clocks@0.2.12
+//     wasi:random@0.2.12
 //     wasi:filesystem@0.2.12
 //     wasi:sockets@0.2.12
-//     wasi:random@0.2.12
 //     wasi:cli@0.2.12
+//     wasi:http@0.2.12
 //     gooey:host@0.1.0
 
 package gooey_pack_types
@@ -177,6 +178,30 @@ type Positions = uint8
 type FunctionInfo struct {
 	Name      string
 	Positions Positions
+}
+
+const (
+	Kind_Text     uint8 = 0
+	Kind_Int      uint8 = 1
+	Kind_Boolean  uint8 = 2
+	Kind_Float    uint8 = 3
+	Kind_Duration uint8 = 4
+	Kind_Color    uint8 = 5
+	Kind_Json     uint8 = 6
+	Kind_Image    uint8 = 7
+)
+
+// The cases of `value`, in its order.
+type Kind = uint8
+
+// What a function takes and gives.
+type Signature struct {
+	Name string
+	// The kind of each argument. The last is also the kind of every
+	// argument after it.
+	Parameters []Kind
+	// The kind of a result.
+	Returns Kind
 }
 
 const (

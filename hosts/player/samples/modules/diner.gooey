@@ -26,36 +26,38 @@
   <x:Property Name="Tip"    Type="string" Default="18"/>
   <x:Property Name="People" Type="string" Default="2"/>
 
-  <VStack Margin="2,1" Gap="1">
-    <Text Style="title">Open all night</Text>
-    <HStack Gap="3">
-      <Border Title="the order" Style="panel" Width="36">
-        <VStack Margin="1,0">
-          <TextBox Prompt="for      " Text="{{.Table}}"/>
-          <TextBox Prompt="coffees  " Text="{{.Coffee}}"/>
-          <Checkbox Checked="{{.Shake}}" Label="milkshake       6.50"/>
-          <Checkbox Checked="{{.Stack}}" Label="pancake stack  11.00"/>
-          <Checkbox Checked="{{.Eggs}}" Label="eggs and hash  12.75"/>
-          <Checkbox Checked="{{.Pie}}" Label="slice of pie    5.25"/>
-          <TextBox Prompt="tip %    " Text="{{.Tip}}"/>
-          <TextBox Prompt="people   " Text="{{.People}}"/>
-        </VStack>
-      </Border>
-      <Border Title="the bill" Style="panel" Width="36">
-        <VStack Margin="1,0">
-          <Text Style="paper" Bold="true">{{str:Upper .Table}}</Text>
-          <Text Style="paper">coffee x {{.Coffee}}   {{math:Cost `$` .Coffee `3.25`}}</Text>
-          <Text Style="paper" Visibility="{{.Shake}}">milkshake       $6.50</Text>
-          <Text Style="paper" Visibility="{{.Stack}}">pancake stack  $11.00</Text>
-          <Text Style="paper" Visibility="{{.Eggs}}">eggs and hash  $12.75</Text>
-          <Text Style="paper" Visibility="{{.Pie}}">slice of pie    $5.25</Text>
-          <Text Style="dim">----------------------</Text>
-          <Text Style="paper">food      {{math:Cost `$` .Coffee `3.25` .Shake `6.50` .Stack `11` .Eggs `12.75` .Pie `5.25`}}</Text>
-          <Text Style="paper">with tip  {{math:Bill `$` .Tip `1` .Coffee `3.25` .Shake `6.50` .Stack `11` .Eggs `12.75` .Pie `5.25`}}</Text>
-          <Text Style="title">each pays {{math:Bill `$` .Tip .People .Coffee `3.25` .Shake `6.50` .Stack `11` .Eggs `12.75` .Pie `5.25`}}</Text>
-        </VStack>
-      </Border>
-    </HStack>
-    <Text Style="dim">tab: move · space: tick · ctrl+c quits</Text>
+  <VStack>
+    <VStack Margin="2,1" Gap="1">
+      <Text Style="title">Open all night</Text>
+      <HStack Gap="3">
+        <Border Title="the order" Style="panel" Width="36">
+          <VStack Margin="1,0">
+            <TextBox Prompt="for      " Text="{{.Table}}"/>
+            <TextBox Prompt="coffees  " Text="{{.Coffee}}"/>
+            <Checkbox Checked="{{.Shake}}" Label="milkshake       6.50"/>
+            <Checkbox Checked="{{.Stack}}" Label="pancake stack  11.00"/>
+            <Checkbox Checked="{{.Eggs}}" Label="eggs and hash  12.75"/>
+            <Checkbox Checked="{{.Pie}}" Label="slice of pie    5.25"/>
+            <TextBox Prompt="tip %    " Text="{{.Tip}}"/>
+            <TextBox Prompt="people   " Text="{{.People}}"/>
+          </VStack>
+        </Border>
+        <Border Title="the bill" Style="panel" Width="36">
+          <VStack Margin="1,0">
+            <Text Style="paper" Bold="true">{{str:Upper .Table}}</Text>
+            <Text Style="paper">coffee x {{.Coffee}}   {{math:Cost `$` .Coffee `3.25`}}</Text>
+            <Text Style="paper" Visibility="{{.Shake}}">milkshake       $6.50</Text>
+            <Text Style="paper" Visibility="{{.Stack}}">pancake stack  $11.00</Text>
+            <Text Style="paper" Visibility="{{.Eggs}}">eggs and hash  $12.75</Text>
+            <Text Style="paper" Visibility="{{.Pie}}">slice of pie    $5.25</Text>
+            <Text Style="dim">----------------------</Text>
+            <Text Style="paper">food      {{math:Cost `$` .Coffee `3.25` .Shake `6.50` .Stack `11` .Eggs `12.75` .Pie `5.25`}}</Text>
+            <Text Style="paper">with tip  {{math:Bill `$` .Tip `1` .Coffee `3.25` .Shake `6.50` .Stack `11` .Eggs `12.75` .Pie `5.25`}}</Text>
+            <Text Style="title">each pays {{math:Bill `$` .Tip .People .Coffee `3.25` .Shake `6.50` .Stack `11` .Eggs `12.75` .Pie `5.25`}}</Text>
+          </VStack>
+        </Border>
+      </HStack>
+      <Text Style="dim">tab: move · space: tick · ctrl+c quits</Text>
+    </VStack>
   </VStack>
 </Gooey>

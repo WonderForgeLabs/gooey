@@ -8,10 +8,15 @@
 #
 # input.package     the package's Id in the document
 # input.digest      the digest of the pack's file, "sha256:<hex>"
-# input.capability  "env" or "fs"
+# input.capability  "env", "fs", "net" or "exec"
 # input.resource    what the pack asks for: for env, the variable's name;
-#                   for fs, the directory as the grant writes it
-# data.grants       [{"package", "capability", "scope": [resource, ...]}]
+#                   for fs, the directory as the grant writes it; for net,
+#                   the request's origin, "https://host[:port]"; for exec,
+#                   the command's name
+# input.arguments   for exec, what the page adds after the command's own
+#                   arguments; null for the rest
+# data.grants       [{"package", "capability", "scope": [resource, ...]}];
+#                   for exec also "command": {"program", "args", "more"}
 package gooey.packs
 
 import rego.v1

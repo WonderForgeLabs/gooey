@@ -89,7 +89,7 @@ jobs:
           cp hosts/player/samples/modules/* "$kit/"
           cp hosts/player/samples/pictures/pictures.gooey hosts/player/samples/web/web.gooey "$kit/"
           (cd hosts/player && go run ./samples/pictures/gen "$kit")
-          cp hosts/player/samples/stocks.gooey "$RUNNER_TEMP/packs/stocks.wasm" "$kit/"
+          python3 .github/scripts/windows-kit-stocks.py hosts/player/samples/stocks.gooey "$kit/stocks.gooey"
           while read -r digest file; do
             name=${file%.wasm}
             (cd "$RUNNER_TEMP/packs" && "$RUNNER_TEMP/oras/oras" push \
@@ -98,6 +98,12 @@ jobs:
             sed -i "s/@$name@/$digest/" "$kit"/*.gooey
             if grep -q "Source=\"$file\"" "$kit"/*.gooey; then cp "$RUNNER_TEMP/packs/$file" "$kit/"; fi
           done < "$RUNNER_TEMP/packs/digests.txt"
+          # The WASM demo's pages, with the packs they name.
+          cp hosts/demo/page.gooey hosts/demo/sandbox.gooey "$RUNNER_TEMP"/packs/str.wasm "$RUNNER_TEMP"/packs/sets.wasm "$RUNNER_TEMP"/packs/fixture.wasm "$kit/"
+          for name in str sets fixture; do
+            digest=$(sha256sum "$RUNNER_TEMP/packs/$name.wasm" | cut -d' ' -f1)
+            sed -i "s/@$(echo $name | tr a-z A-Z)@/sha256:$digest/" "$kit/page.gooey" "$kit/sandbox.gooey"
+          done
           if grep -n 'Digest="@' "$kit"/*.gooey; then exit 1; fi
           cp "$RUNNER_TEMP/packs/digests.txt" "$kit/modules/"
           CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -trimpath -o "$kit/gooey-registry.exe" ./hosts/registry/cmd/gooey-registry
@@ -240,6 +246,62 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+  # What goes on a PC: the kit less the page that needs a server, and that
+  # server, which Windows blocks on the PC this is for. "kit check" below
+  # opens every page of it as it is.
+  kit:
+    name: Pack the kit
+    needs: exe
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gooey-windows-x64
+          path: ${{ runner.temp }}/kit
+      - run: |
+          set -euo pipefail
+          cp .github/scripts/windows-kit-readme.md "$RUNNER_TEMP/kit/README.md"
+          cd "$RUNNER_TEMP/kit"
+          rm -r gooey-registry.exe serve-modules.cmd download.gooey modules SHA256SUMS
+          if grep -l '127\.0\.0\.1:5000\|localhost:5000' *.gooey; then exit 1; fi
+          find . -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/SHA256SUMS"
+          mv "$RUNNER_TEMP/SHA256SUMS" .
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gooey-windows-kit
+          path: ${{ runner.temp }}/kit
+          if-no-files-found: error
+          retention-days: 7
+
+  kit-check:
+    name: Open every page of the packed kit
+    needs: kit
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gooey-windows-kit
+          path: ${{ runner.temp }}/kit
+      - shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/kit"
+          sha256sum -c --quiet SHA256SUMS
+          failed=0
+          for page in *.gooey; do
+            want=0; if [ "$page" = tampered.gooey ]; then want=1; fi
+            code=0; ./gooey.exe --check "$page" || code=$?
+            echo "$page: exit $code"
+            [ $code = $want ] || failed=1
+          done
+          exit $failed
+
   windows:
     name: Download, register and open on Windows
     needs: exe
@@ -281,29 +343,29 @@ jobs:
 
   # Beside the steps above, on a machine of its own, with the exe as built.
   compare:
-    name: "Compare the window with the console: ${{ matrix.pages }}${{ matrix.look && ' (desktop look)' || '' }}${{ matrix.kit && ' (earlier kit)' || '' }}"
+    name: "Compare the window with the console: ${{ matrix.pages }}${{ matrix.look && format(' ({0})', matrix.look) || '' }}"
     needs: exe
     strategy:
       fail-fast: false
       matrix:
         # The pages that call a service are together, so its calls stay few.
         include:
-          - { part: 1, pages: 'quest,pizza,download' }
+          - { part: 1, pages: 'quest,pizza,download,page' }
           - { part: 2, pages: 'files,colors,pictures,budget' }
           - { part: 3, pages: 'web,stocks,stocks-error' }
-          - { part: 4, pages: 'signup,diner,trip,secret,hello' }
+          - { part: 4, pages: 'signup,diner,trip,secret,hello,sandbox' }
           - { part: 5, pages: 'the earlier exe' }
           - { part: 6, pages: 'Windows Terminal' }
           - { part: 7, pages: 'the stock page on a desktop' }
-          - { part: 11, look: desktop, pages: 'quest,pizza,download' }
+          - { part: 11, look: desktop, pages: 'quest,pizza,download,page' }
           - { part: 12, look: desktop, pages: 'files,colors,pictures,budget' }
           - { part: 13, look: desktop, pages: 'web,stocks,stocks-error' }
-          - { part: 14, look: desktop, pages: 'signup,diner,trip,secret,hello' }
-          # The new pages with the exe of an earlier run, which is the one
-          # installed: they must work there without a new exe.
-          - { part: 8, kit: '51637245533', pages: 'budget,diner,trip,secret' }
-          - { part: 18, kit: '51637245533', look: desktop, pages: 'budget,diner,trip,secret' }
-          - { part: 9, kit: '51637245533', pages: 'the modules' }
+          - { part: 14, look: desktop, pages: 'signup,diner,trip,secret,hello,sandbox' }
+          # Changing the look after every step, with the window's switch and F9.
+          - { part: 21, look: switch, pages: 'quest,pizza,download,page' }
+          - { part: 22, look: switch, pages: 'files,colors,pictures,budget' }
+          - { part: 23, look: switch, pages: 'web,stocks,stocks-error' }
+          - { part: 24, look: switch, pages: 'signup,diner,trip,secret,hello,sandbox' }
     runs-on: windows-latest
     timeout-minutes: 60
     permissions:
@@ -319,36 +381,10 @@ jobs:
           name: gooey-windows-x64
           path: ${{ runner.temp }}/gooey
 
-      - name: Put the new pages in the earlier kit
-        if: matrix.kit
-        shell: powershell
-        env:
-          GH_TOKEN: ${{ github.token }}
-          RUN: ${{ matrix.kit }}
-        run: |
-          $ErrorActionPreference = 'Stop'
-          Remove-Item -Recurse -Force "$env:RUNNER_TEMP\gooey"
-          gh run download $env:RUN --repo $env:GITHUB_REPOSITORY --name gooey-windows-x64 --dir "$env:RUNNER_TEMP\gooey"
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          .github\scripts\windows-pages-kit.ps1 -Kit "$env:RUNNER_TEMP\gooey" -Pages hosts\player\samples\modules -Out "$env:RUNNER_TEMP\pages"
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: matrix.part == 9
-        with:
-          name: gooey-pages
-          path: ${{ runner.temp }}/pages
-          if-no-files-found: error
-          retention-days: 14
-
-      - name: The new pages' modules in the earlier kit
-        if: matrix.part == 9
-        shell: powershell
-        run: .github\scripts\windows-modules.ps1 -Kit "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\evidence\modules-earlier-kit"
-
       # Every page in both engines, driven alike and compared cell by cell
       # (parity.mjs), with the runner's own Node and C# compiler.
       - name: Compare every page in the window with the console
-        if: matrix.part < 6 || matrix.part == 8 || matrix.look
+        if: matrix.part < 6 || matrix.look
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -398,7 +434,7 @@ jobs:
           exit $code
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        if: always() && (matrix.part < 6 || matrix.part == 8 || matrix.part == 9 || matrix.look)
+        if: always() && (matrix.part < 6 || matrix.look)
         with:
           name: evidence-compare-${{ matrix.part }}
           path: ${{ runner.temp }}/evidence
@@ -432,7 +468,7 @@ jobs:
   # with git. Only this job may write, and it runs none of the built code.
   publish:
     name: Save the evidence
-    needs: [windows, compare]
+    needs: [windows, compare, kit-check]
     if: always() && needs.windows.result != 'skipped' && needs.windows.result != 'cancelled'
     runs-on: ubuntu-latest
     timeout-minutes: 5

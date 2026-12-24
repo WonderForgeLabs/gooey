@@ -411,13 +411,14 @@ func TestAFailedCallRendersAsAnError(t *testing.T) {
 	}
 }
 
+// Of the kinds that are not text, an image is the one text cannot show.
 func TestANonTextResultRendersAsAnError(t *testing.T) {
 	h := &fakeHost{call: func(string, string, []packs.Value) (packs.Value, error) {
-		return packs.Value{Kind: packs.KindInt}, nil
+		return packs.Value{Kind: packs.KindImage}, nil
 	}}
 	mustRegister(t, h)
 	b := mustBuild(t, "<Text>{{fx:Number}}</Text>", nil)
-	if got, want := b.row(), "ERROR: fx:Number: the pack returned int; markup takes text"; got != want {
+	if got, want := b.row(), "ERROR: fx:Number: the pack returned image, which text cannot show"; got != want {
 		t.Fatalf("screen reads %q, want %q", got, want)
 	}
 }
@@ -481,8 +482,8 @@ func TestAnEventFunctionDeliversItsResult(t *testing.T) {
 
 	// The player stops asking when no call runs, and starts again.
 	clicker(t, b, "two")()
-	h.finish(packs.Finished{Call: 3, Value: packs.Value{Kind: packs.KindInt}})
-	b.eventually(t, two, "ERROR: fx:Shout: the pack returned int; markup takes text")
+	h.finish(packs.Finished{Call: 3, Value: packs.Value{Kind: packs.KindInt, Int: 7}})
+	b.eventually(t, two, "7")
 }
 
 func TestAnEventCallThatDoesNotStartIsAnError(t *testing.T) {

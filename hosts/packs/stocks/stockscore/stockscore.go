@@ -1,7 +1,8 @@
 // Package stockscore is the stocks pack's logic: it reads the price
 // service's answer, keeps a play-money game, and draws the charts. The
-// money is pretend and nothing here can place an order anywhere. A pack
-// has no network, so the page fetches the answer and passes it in.
+// money is pretend and nothing here can place an order anywhere. The pack
+// asks for no network: the page fetches the answer with the net pack and
+// passes it in.
 package stockscore
 
 import (
@@ -71,6 +72,9 @@ var Impl = func() packrt.Impl {
 	fns := make([]packrt.Function, len(functions))
 	for i, f := range functions {
 		fns[i] = packrt.Function{Name: f.name, Value: !f.event, Event: f.event}
+		if f.picture != nil {
+			fns[i].Types = &packrt.Types{Returns: packrt.KindImage}
+		}
 	}
 	return packrt.Impl{Functions: fns, Check: check, Call: call}
 }()
@@ -97,19 +101,20 @@ func check(name string, args []pure.Arg) error {
 	return nil
 }
 
-func call(name string, args []string) (packrt.Value, error) {
+func call(name string, in []packrt.Value) (packrt.Value, error) {
 	f, err := find(name)
 	if err != nil {
 		return packrt.Value{}, err
 	}
+	args := packrt.Texts(in)
 	if len(args) != f.arity() {
 		return packrt.Value{}, fmt.Errorf("%s takes (%s), got %d arguments", name, f.takes, len(args))
 	}
 	if f.picture != nil {
 		p, err := f.picture(args)
-		return packrt.Value{Kind: packrt.KindImage, Image: string(p)}, err
+		return packrt.Value{Kind: packrt.KindImage, Text: string(p)}, err
 	}
-	return packrt.Value{Kind: packrt.KindText, Text: f.text(args)}, nil
+	return packrt.Text(f.text(args)), nil
 }
 
 func withQuote(none string, f func(quote) string) func([]string) string {

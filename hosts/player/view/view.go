@@ -34,6 +34,7 @@ import (
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
 	"github.com/WonderForgeLabs/gooey/render"
+	"github.com/WonderForgeLabs/gooey/term"
 )
 
 // Host is what the view loop needs of a running app. *gooey.App
@@ -46,6 +47,9 @@ type Host interface {
 	Done() <-chan struct{}
 	// Quit ends the app, as its quit key does.
 	Quit()
+	// SetCaps says what the page can show from now on, and has the app
+	// paint again for it. UI goroutine only.
+	SetCaps(term.Caps)
 }
 
 // Message is a gooey.view.v0 tree message.
@@ -324,7 +328,8 @@ type event struct {
 	Paste *struct {
 		Text *string `json:"text"`
 	} `json:"paste"`
-	Close *struct{} `json:"close"`
+	Render *string   `json:"render"`
+	Close  *struct{} `json:"close"`
 }
 
 // DroppedError is Apply's error for an event it did not apply. It never
@@ -332,7 +337,7 @@ type event struct {
 // field's included, and the player's stderr is shown to the user and may
 // be kept.
 type DroppedError struct {
-	// Kind is the event's kind ("keys", "click", "mouse", "resize", "paste", "close"), "unknown" for
+	// Kind is the event's kind ("keys", "click", "mouse", "resize", "paste", "render", "close"), "unknown" for
 	// an object with no known kind, "unparsed" for one that is not a
 	// JSON object.
 	Kind string
@@ -355,7 +360,8 @@ func (e *DroppedError) Error() string {
 // paste delivers, so it reaches the focused component's paste handling
 // and no key binding. A close event returns ErrClose and changes nothing,
 // and ctrl+c returns it when nothing in the App took the key, as it quits
-// the App in a terminal;
+// the App in a terminal. A render event is Loop's own, which gives Apply
+// only one that names no way to draw a page;
 // an event it cannot parse or send returns a *DroppedError.
 func Apply(app control.Host, svc *control.Service, bridge *control.Bridge, raw []byte) error {
 	ev, kind, err := decode(raw)
@@ -366,6 +372,8 @@ func Apply(app control.Host, svc *control.Service, bridge *control.Bridge, raw [
 	switch {
 	case ev.Close != nil:
 		return ErrClose
+	case ev.Render != nil:
+		return drop("it names neither cells nor desktop")
 	case ev.Keys != nil:
 		quit := false
 		err := bridge.Do(func() error {
@@ -473,17 +481,17 @@ func decode(raw []byte) (event, string, error) {
 		return drop("unparsed", "not one JSON object")
 	}
 	if len(fields) != 1 {
-		return drop("unknown", "names none or several of keys, click, mouse, resize, paste and close")
+		return drop("unknown", "names none or several of keys, click, mouse, resize, paste, render and close")
 	}
 	kind := "unknown"
 	for k := range fields {
 		switch k {
-		case "keys", "click", "mouse", "resize", "paste", "close":
+		case "keys", "click", "mouse", "resize", "paste", "render", "close":
 			kind = k
 		}
 	}
 	if kind == "unknown" {
-		return drop(kind, "names none of keys, click, mouse, resize, paste and close")
+		return drop(kind, "names none of keys, click, mouse, resize, paste, render and close")
 	}
 	var ev event
 	dec := json.NewDecoder(bytes.NewReader(raw))
@@ -527,7 +535,9 @@ var errOut io.Writer = os.Stderr
 // back. A tree read that fails is written to stderr once for each new
 // error, and so is a hint JSON cannot hold, which the tree goes without;
 // controls in either are escaped (escape.Controls), as the text can be a
-// document's. render is the page's markup.PageSettings.Render. Loop
+// document's. render is how the page is drawn at first, its
+// markup.PageSettings.Render; a render event says how from then on, and
+// changes nothing in the App but what its pictures are drawn for. Loop
 // returns when ctx is done or the app has quit; end ctx only once the
 // app's run loop is over (control.Bridge.Until).
 func Loop(ctx context.Context, app Host, mctx *markup.Context, title, render string, publish func(tree string), take func() []string) {
@@ -548,6 +558,14 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title, render str
 			}
 		}
 		for _, raw := range batch {
+			if to, ok := renderIn(raw); ok {
+				if err := bridge.Do(func() error { app.SetCaps(capsOf(to)); return nil }); err != nil && ctx.Err() == nil {
+					fmt.Fprintln(errOut, "gooey:", refused("render", len(raw), err))
+				}
+				// The pictures kept are the size of the other look's cells.
+				render, d = to, &drawer{desktop: to == markup.RenderDesktop}
+				continue
+			}
 			switch err := Apply(app, svc, bridge, []byte(raw)); {
 			case errors.Is(err, ErrClose):
 				app.Quit()
@@ -596,6 +614,16 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title, render str
 		case <-tick.C:
 		}
 	}
+}
+
+// renderIn is how raw asks for the page to be drawn, if it is a render
+// event that names a way.
+func renderIn(raw string) (string, bool) {
+	ev, _, err := decode([]byte(raw))
+	if err != nil || ev.Render == nil || *ev.Render != markup.RenderCells && *ev.Render != markup.RenderDesktop {
+		return "", false
+	}
+	return *ev.Render, true
 }
 
 // dropHints takes the hints JSON cannot hold (a func, a channel, a map

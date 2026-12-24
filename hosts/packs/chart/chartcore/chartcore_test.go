@@ -1,11 +1,12 @@
 package chartcore
 
 import (
+	"strconv"
 	"strings"
 	"testing"
-	"unicode/utf8"
 
 	"github.com/WonderForgeLabs/gooey/handlers/pure"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 func TestEval(t *testing.T) {
@@ -28,9 +29,9 @@ func TestEval(t *testing.T) {
 
 // A bar is always as wide as it was asked to be.
 func TestBarWidth(t *testing.T) {
-	for v := 0; v <= 200; v++ {
-		got, err := Eval("Bar", []string{strings.Repeat("1", v%5), "1000", "13"})
-		if n := utf8.RuneCountInString(got); err != nil || n != 13 {
+	for v := range 201 {
+		got, err := Eval("Bar", []string{strconv.Itoa(v), "200", "13"})
+		if n := render.StringWidth(got); err != nil || n != 13 {
 			t.Fatalf("%q is %d wide, %v", got, n, err)
 		}
 	}

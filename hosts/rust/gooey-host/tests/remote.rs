@@ -14,7 +14,9 @@ use std::time::{Duration, Instant};
 
 use gooey_host::packs::PackHost;
 use gooey_host::player::gooey::host::packs::{DigestMismatch, Host, LoadError};
-use gooey_host::remote::{PACK_MEDIA_TYPES, Pulled, Remote, SourceUrl, cache_entry};
+use gooey_host::remote::{
+    PACK_MEDIA_TYPES, PublicRegistry, Pulled, Remote, SourceUrl, cache_entry,
+};
 use gooey_host::{PackLimits, PackPolicy};
 use support::registry::{Reply, Seen, TestRegistry, blob_path, digest_of, manifest, manifest_path};
 
@@ -585,6 +587,11 @@ fn a_slow_server_times_out() {
     assert_eq!(cached(cache.path()), Vec::<String>::new());
 }
 
+/// How a page's cannot-reach error ends. A pull reads no page, so its
+/// error does not.
+const PAGE_ADVICE: &str = ". Check that its server is running, or put the package's file beside \
+                           the page and name that file in Source";
+
 #[test]
 fn a_closed_port_cannot_be_reached() {
     let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -599,6 +606,13 @@ fn a_closed_port_cannot_be_reached() {
         m.starts_with(&format!("{source}: cannot reach 127.0.0.1:{port}: ")),
         "{m}"
     );
+    assert!(m.ends_with(PAGE_ADVICE), "{m}");
+    let err = pull(cache.path(), &format!("{source}:v1")).expect_err("the pull fails");
+    assert!(
+        err.contains(&format!("cannot reach 127.0.0.1:{port}: ")),
+        "{err}"
+    );
+    assert!(!err.contains("beside the page"), "{err}");
 }
 
 /// A TLS server on loopback that answers one handshake with a
@@ -871,6 +885,36 @@ fn pull_error(reply: Reply) -> (String, String) {
     (arg, err)
 }
 
+/// A page and a pull fetch the blob with the same code, and only the
+/// page's error gives the page advice. The blob's response is not HTTP,
+/// which is a cannot-reach error after the pull has read its manifest.
+#[test]
+fn a_pull_whose_blob_fails_does_not_speak_of_a_page() {
+    let body = b"a pack";
+    let digest = digest_of(body);
+    let m = manifest(&[(PACK_MEDIA_TYPES[0], &digest, body.len())]);
+    let server = TestRegistry::start(vec![
+        (manifest_path(NAME, "v1"), Reply::ok(m)),
+        (
+            blob_path(NAME, &digest),
+            Reply::ok(body.to_vec()).header("not a header", "x"),
+        ),
+    ]);
+    let cache = TempDir::new();
+    let source = source(server.port());
+    let reach = format!("cannot reach 127.0.0.1:{}: ", server.port());
+
+    let err = pull(cache.path(), &format!("{source}:v1")).expect_err("the pull fails");
+    assert!(err.contains(&reach), "{err}");
+    assert!(!err.contains("beside the page"), "{err}");
+    let blob = blob_path(NAME, &digest);
+    assert!(server.seen().iter().any(|s| s.path == blob));
+
+    let m = message(load(&policy(cache.path()), &source, &digest));
+    assert!(m.contains(&reach), "{m}");
+    assert!(m.ends_with(PAGE_ADVICE), "{m}");
+}
+
 #[test]
 fn pull_refuses_an_image_index() {
     for body in [
@@ -1025,6 +1069,349 @@ fn pull_of_a_manifest_that_asks_for_credentials_fetches_no_token() {
         ))
     );
     assert_eq!(paths(&server.seen()), vec![format!("GET {path}")]);
+}
+
+// ---- a public registry ----
+
+const GUEST: &str = "Bearer a-guest";
+
+/// `policy`, with the registry on `port` a public one whose downloads are
+/// on `downloads`.
+fn public(cache: &Path, port: u16, downloads: u16) -> PackPolicy {
+    PackPolicy {
+        public_registries: vec![PublicRegistry {
+            registry: format!("127.0.0.1:{port}"),
+            downloads: format!("127.0.0.1:{downloads}"),
+        }],
+        ..policy(cache)
+    }
+}
+
+/// The challenge a public registry on `port` answers a guest with.
+fn challenge(port: u16) -> Reply {
+    Reply::status(401).header(
+        "WWW-Authenticate",
+        &format!(
+            "Bearer realm=\"http://127.0.0.1:{port}/token\",service=\"packs & co\",\
+             scope=\"repository:someone/else:pull,push\""
+        ),
+    )
+}
+
+/// The token request: the challenge's service, and this fetch's own scope.
+const TOKEN_PATH: &str = "/token?service=packs+%26+co&scope=repository%3Aacme%2Ffx%3Apull";
+
+fn token(body: &str) -> (String, Reply) {
+    (TOKEN_PATH.to_string(), Reply::ok(body))
+}
+
+/// The `Authorization` of each request, or `-`.
+fn authorizations(seen: &[Seen]) -> Vec<&str> {
+    seen.iter()
+        .map(|s| {
+            s.headers
+                .iter()
+                .find(|(name, _)| name == "authorization")
+                .map_or("-", |(_, value)| value.as_str())
+        })
+        .collect()
+}
+
+#[test]
+fn a_public_registry_gives_a_guest_a_token_and_redirects_the_blob() {
+    let Some(bytes) = fixture() else { return };
+    let digest = digest_of(&bytes);
+    let path = blob_path(NAME, &digest);
+    let downloads = TestRegistry::start(vec![(
+        "/signed?key=1".to_string(),
+        Reply::ok(bytes.clone()),
+    )]);
+    let port = free_port();
+    let to = format!("http://127.0.0.1:{}/signed?key=1", downloads.port());
+    let manifest_at = manifest_path(NAME, "v1");
+    let m = manifest(&[(PACK_MEDIA_TYPES[0], &digest, bytes.len())]);
+    let server = start_on_port(
+        port,
+        vec![
+            (
+                path.clone(),
+                challenge(port).authorized(GUEST, Reply::redirect(&to)),
+            ),
+            (
+                manifest_at.clone(),
+                challenge(port).authorized(GUEST, Reply::ok(m)),
+            ),
+            token(r#"{"token":"a-guest"}"#),
+        ],
+    );
+
+    let cache = TempDir::new();
+    let policy = public(cache.path(), port, downloads.port());
+    let functions =
+        load(&policy, &source(port), &digest).unwrap_or_else(|e| panic!("loading: {e:?}"));
+    assert_eq!(functions, local_functions(&bytes));
+    let seen = server.seen();
+    let (blob, ask) = (format!("GET {path}"), format!("GET {TOKEN_PATH}"));
+    assert_eq!(paths(&seen), [blob.clone(), ask.clone(), blob.clone()]);
+    assert_eq!(authorizations(&seen), ["-", "-", GUEST]);
+    // The token is the registry's: the download host does not see it.
+    assert_eq!(paths(&downloads.seen()), ["GET /signed?key=1"]);
+    no_authorization(&downloads.seen());
+
+    // A pull asks for one token, for its manifest and its blob.
+    let cache = TempDir::new();
+    let policy = public(cache.path(), port, downloads.port());
+    let pulled = Remote::new()
+        .unwrap()
+        .pull(&policy, &format!("{}:v1", source(port)))
+        .unwrap_or_else(|e| panic!("pulling: {e}"));
+    assert_eq!(pulled.digest, digest);
+    let manifest_at = format!("GET {manifest_at}");
+    assert_eq!(
+        paths(&server.seen()[seen.len()..]),
+        [manifest_at.clone(), ask, manifest_at, blob]
+    );
+}
+
+#[test]
+fn a_public_registry_still_has_to_send_the_bytes_of_the_digest() {
+    let digest = digest_of(b"a pack");
+    let path = blob_path(NAME, &digest);
+    let downloads = TestRegistry::start(vec![("/x".to_string(), Reply::ok(b"other bytes"))]);
+    let port = free_port();
+    let to = format!("http://127.0.0.1:{}/x", downloads.port());
+    let _server = start_on_port(
+        port,
+        vec![
+            (
+                path,
+                challenge(port).authorized(GUEST, Reply::redirect(&to)),
+            ),
+            token(r#"{"access_token":"a-guest"}"#),
+        ],
+    );
+    let cache = TempDir::new();
+    same(
+        load(
+            &public(cache.path(), port, downloads.port()),
+            &source(port),
+            &digest,
+        ),
+        Err(LoadError::DigestMismatch(DigestMismatch {
+            declared: digest,
+            actual: digest_of(b"other bytes"),
+        })),
+    );
+    assert_eq!(cached(cache.path()), Vec::<String>::new());
+}
+
+#[test]
+fn a_public_registry_redirects_only_a_blob_and_only_to_its_download_host() {
+    let digest = digest_of(b"a pack");
+    let downloads = TestRegistry::start(vec![("/x".to_string(), Reply::ok(b"a pack"))]);
+    let other = TestRegistry::start(vec![("/x".to_string(), Reply::ok(b"a pack"))]);
+    let port = free_port();
+    let source = source(port);
+    let refusal = |arg: &str, to: &str| {
+        format!(
+            "{arg}: the server redirected to {to}; gooey follows a redirect only to \
+             http://127.0.0.1:{port}, the Source's own origin, and for a pack's bytes to \
+             http://127.0.0.1:{}",
+            downloads.port()
+        )
+    };
+
+    let to = format!("http://127.0.0.1:{}/x", other.port());
+    {
+        let _server = start_on_port(port, vec![(blob_path(NAME, &digest), Reply::redirect(&to))]);
+        let cache = TempDir::new();
+        same(
+            load(
+                &public(cache.path(), port, downloads.port()),
+                &source,
+                &digest,
+            ),
+            refused(refusal(&source, &to)),
+        );
+    }
+
+    let to = format!("http://127.0.0.1:{}/x", downloads.port());
+    let _server = start_on_port(
+        port,
+        vec![(manifest_path(NAME, "v1"), Reply::redirect(&to))],
+    );
+    let cache = TempDir::new();
+    let arg = format!("{source}:v1");
+    let got = Remote::new()
+        .unwrap()
+        .pull(&public(cache.path(), port, downloads.port()), &arg);
+    assert_eq!(got, Err(refusal(&arg, &to)));
+    assert!(other.seen().is_empty(), "the other server saw nothing");
+    assert!(downloads.seen().is_empty(), "nor did the download host");
+}
+
+#[test]
+fn a_public_registry_that_wants_more_than_a_guest_is_refused() {
+    let digest = digest_of(b"a pack");
+    let path = blob_path(NAME, &digest);
+    let elsewhere = TestRegistry::start(vec![token(r#"{"token":"a-guest"}"#)]);
+    let port = free_port();
+    let source = source(port);
+    let credentials: Result<Vec<String>, LoadError> = refused(format!(
+        "{source}: the server asks for credentials; gooey sends none"
+    ));
+    let no_token: Result<Vec<String>, LoadError> = invalid(format!(
+        "{source}: the server answered a guest's token request without a token"
+    ));
+    let too_large: Result<Vec<String>, LoadError> = invalid(format!(
+        "{source}: the server's answer to a guest's token request is more than 65536 bytes"
+    ));
+    let busy: Result<Vec<String>, LoadError> = invalid(format!(
+        "{source}: the server answered 429 Too Many Requests to a guest's token request"
+    ));
+    let bearer = |realm: &str| {
+        Reply::status(401).header("WWW-Authenticate", &format!("Bearer realm=\"{realm}\""))
+    };
+    let blob = format!("GET {path}");
+    let ask = format!("GET {TOKEN_PATH}");
+    // What the server answers, the error, and the requests it sees.
+    let cases = [
+        // A private package: the token itself is refused.
+        (
+            vec![
+                (path.clone(), challenge(port)),
+                (TOKEN_PATH.to_string(), Reply::status(403)),
+            ],
+            &credentials,
+            vec![blob.clone(), ask.clone()],
+        ),
+        // The guest's token is not enough: it is asked for once.
+        (
+            vec![
+                (path.clone(), challenge(port)),
+                token(r#"{"token":"a-guest"}"#),
+            ],
+            &credentials,
+            vec![blob.clone(), ask.clone(), blob.clone()],
+        ),
+        // A realm off the registry's own origin, or with a user in it.
+        (
+            vec![(
+                path.clone(),
+                bearer(&format!("http://127.0.0.1:{}/token", elsewhere.port())),
+            )],
+            &credentials,
+            vec![blob.clone()],
+        ),
+        (
+            vec![(
+                path.clone(),
+                bearer(&format!("http://me:pw@127.0.0.1:{port}/token")),
+            )],
+            &credentials,
+            vec![blob.clone()],
+        ),
+        // Another scheme, and no challenge at all.
+        (
+            vec![(
+                path.clone(),
+                Reply::status(401).header("WWW-Authenticate", "Basic realm=\"x\""),
+            )],
+            &credentials,
+            vec![blob.clone()],
+        ),
+        (
+            vec![(path.clone(), Reply::status(401))],
+            &credentials,
+            vec![blob.clone()],
+        ),
+        // Answers that hold no token.
+        (
+            vec![(path.clone(), challenge(port)), token("not json")],
+            &no_token,
+            vec![blob.clone(), ask.clone()],
+        ),
+        (
+            vec![(path.clone(), challenge(port)), token(r#"{"token":""}"#)],
+            &no_token,
+            vec![blob.clone(), ask.clone()],
+        ),
+        (
+            vec![
+                (path.clone(), challenge(port)),
+                token(&format!("{{\"token\":\"{}\"}}", "a".repeat(64 << 10))),
+            ],
+            &too_large,
+            vec![blob.clone(), ask.clone()],
+        ),
+        // The token request fails, not the pack's.
+        (
+            vec![
+                (path.clone(), challenge(port)),
+                (TOKEN_PATH.to_string(), Reply::status(429)),
+            ],
+            &busy,
+            vec![blob, ask],
+        ),
+    ];
+    for (n, (routes, want, requests)) in cases.into_iter().enumerate() {
+        let server = start_on_port(port, routes);
+        let cache = TempDir::new();
+        let got = load(
+            &public(cache.path(), port, elsewhere.port()),
+            &source,
+            &digest,
+        );
+        assert_eq!(format!("{got:?}"), format!("{want:?}"), "case {n}");
+        assert_eq!(paths(&server.seen()), requests, "case {n}");
+    }
+    assert!(elsewhere.seen().is_empty(), "the other server saw nothing");
+}
+
+#[test]
+fn a_public_registry_that_is_not_a_host_is_an_error() {
+    let digest = digest_of(b"a pack");
+    let port = free_port();
+    let source = source(port);
+    for (registry, downloads, bad) in [
+        (
+            "ghcr.io",
+            "https://packs.example",
+            "downloads of a public registry is \"https://packs.example\"",
+        ),
+        (
+            "ghcr.io/acme",
+            "packs.example",
+            "registry of a public registry is \"ghcr.io/acme\"",
+        ),
+    ] {
+        let cache = TempDir::new();
+        let policy = PackPolicy {
+            public_registries: vec![PublicRegistry {
+                registry: registry.into(),
+                downloads: downloads.into(),
+            }],
+            ..policy(cache.path())
+        };
+        same(
+            load(&policy, &source, &digest),
+            invalid(format!(
+                "{source}: cannot start a fetch: the {bad}, not host or host:port"
+            )),
+        );
+    }
+}
+
+/// The rule for GitHub's registry is on by default, and only for it.
+#[test]
+fn github_is_the_public_registry_by_default() {
+    assert_eq!(
+        PackPolicy::default().public_registries,
+        [PublicRegistry {
+            registry: "ghcr.io".into(),
+            downloads: "pkg-containers.githubusercontent.com".into(),
+        }]
+    );
 }
 
 // ---- the cache's own failures, and the connection ----

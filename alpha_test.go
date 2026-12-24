@@ -70,6 +70,24 @@ func TestATranslucentPanelIsGlass(t *testing.T) {
 	}
 }
 
+// A tab that was selected drew its header reversed. The header it draws
+// next names no background, and does not go on its own old bar.
+func TestAHeaderLosesItsBarWhenTheSelectionMoves(t *testing.T) {
+	sel := prop.NewSource(0)
+	tabs := &components.Tabs{Selected: sel, Style: prop.NewSource(render.Style{Fg: render.RGB(255, 170, 60)}),
+		Items: []components.TabItem{{Header: prop.NewSource("one"), Content: &components.Text{Content: prop.NewSource("1")}}, {Header: prop.NewSource("two"), Content: &components.Text{Content: prop.NewSource("2")}}}}
+	c := gooey.NewComposer(&components.VStack{Children: []gooey.Component{tabs}}, 20, 3)
+	c.Frame()
+	if !c.Cells().At(1, 0).Style.Reverse {
+		t.Fatalf("the selected header is %+v, want it reversed", c.Cells().At(1, 0).Style)
+	}
+	sel.Set(1)
+	c.Frame()
+	if st := c.Cells().At(1, 0).Style; st.Reverse || st.Bg.Set {
+		t.Errorf("the header that was selected is %+v, want no background", st)
+	}
+}
+
 // The oracle for every repaint order: after any change, a composition that
 // repainted only what changed shows the same cells as one composed new. No
 // wide glyphs: one that a neighbour half covers is blanked by whichever of
@@ -93,7 +111,12 @@ func TestTranslucentRepaintsMatchAFreshComposition(t *testing.T) {
 			gooey.L(w, gooey.Layout{Left: r.IntN(12), Top: r.IntN(5), Width: width, Height: height})
 			canvas.Children = append(canvas.Children, w)
 		}
+		sel, tabStyle := prop.NewSource(0), prop.NewSource(style())
 		for i := range 6 {
+			if i == 3 { // between what is under it and what is over it
+				place(&components.Tabs{Selected: sel, Style: tabStyle, Items: []components.TabItem{
+					{Header: prop.NewSource("p"), Content: text(20)}, {Header: prop.NewSource("q"), Content: text(21)}}}, 10, 3)
+			}
 			if i%2 == 0 {
 				place(text(i), 0, 0)
 				continue
@@ -107,7 +130,7 @@ func TestTranslucentRepaintsMatchAFreshComposition(t *testing.T) {
 		inc.Frame()
 		for step := range 12 {
 			what := ""
-			switch r.IntN(6) {
+			switch r.IntN(8) {
 			case 0:
 				x := texts[r.IntN(len(texts))]
 				x.Content.Set(fmt.Sprintf("s%d bc", r.IntN(1000)))
@@ -129,6 +152,12 @@ func TestTranslucentRepaintsMatchAFreshComposition(t *testing.T) {
 				l := gooey.LayoutOf(canvas.Children[r.IntN(len(canvas.Children))])
 				l.Visibility = []gooey.Visibility{gooey.Visible, gooey.Collapsed}[r.IntN(2)]
 				what = "visibility"
+			case 6:
+				sel.Set(1 - sel.Get())
+				what = "tab"
+			case 7:
+				tabStyle.Set(style())
+				what = "tab style"
 			}
 			inc.Frame()
 			fresh := gooey.NewComposer(canvas, 24, 8)

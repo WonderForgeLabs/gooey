@@ -6,16 +6,18 @@
 //     gooey:pack@0.1.0
 //     wasi:io@0.2.12
 //     wasi:clocks@0.2.12
+//     wasi:random@0.2.12
 //     wasi:filesystem@0.2.12
 //     wasi:sockets@0.2.12
-//     wasi:random@0.2.12
 //     wasi:cli@0.2.12
+//     wasi:http@0.2.12
 //     gooey:host@0.1.0
 
 package wit_exports
 
 import (
 	"github.com/WonderForgeLabs/gooey/hosts/packs/wit/exports/export_gooey_pack_functions"
+	"github.com/WonderForgeLabs/gooey/hosts/packs/wit/exports/export_gooey_pack_signatures"
 	"github.com/WonderForgeLabs/gooey/hosts/packs/wit/imports/gooey_pack_types"
 	witRuntime "go.bytecodealliance.org/pkg/wit/runtime"
 	witTypes "go.bytecodealliance.org/pkg/wit/types"
@@ -26,6 +28,46 @@ import (
 var staticPinner = runtime.Pinner{}
 var exportReturnArea = uintptr(witRuntime.Allocate(&staticPinner, (16 + 2*4), 8))
 var syncExportPinner = runtime.Pinner{}
+
+//go:wasmexport gooey:pack/signatures@0.1.0#signatures
+func wasm_export_gooey_pack_signatures_signatures() uintptr {
+
+	pinner := &syncExportPinner
+	result := export_gooey_pack_signatures.Signatures()
+	slice1 := result
+	length3 := uint32(len(slice1))
+	result2 := witRuntime.Allocate(pinner, uintptr(length3*(5*4)), 4)
+	for index, element := range slice1 {
+		base := unsafe.Add(result2, index*(5*4))
+		utf8 := unsafe.Pointer(unsafe.StringData((element).Name))
+		pinner.Pin(utf8)
+		*(*uint32)(unsafe.Add(unsafe.Pointer(base), 4)) = uint32(uint32(len((element).Name)))
+		*(*uint32)(unsafe.Add(unsafe.Pointer(base), 0)) = uint32(uintptr(uintptr(utf8)))
+		slice := (element).Parameters
+		length := uint32(len(slice))
+		result0 := witRuntime.Allocate(pinner, uintptr(length*1), 1)
+		for index, element := range slice {
+			base := unsafe.Add(result0, index*1)
+			*(*int8)(unsafe.Add(unsafe.Pointer(base), 0)) = int8(int32(element))
+
+		}
+
+		*(*uint32)(unsafe.Add(unsafe.Pointer(base), (3 * 4))) = uint32(length)
+		*(*uint32)(unsafe.Add(unsafe.Pointer(base), (2 * 4))) = uint32(uintptr(uintptr(result0)))
+		*(*int8)(unsafe.Add(unsafe.Pointer(base), (4 * 4))) = int8(int32((element).Returns))
+
+	}
+
+	*(*uint32)(unsafe.Add(unsafe.Pointer(exportReturnArea), 4)) = uint32(length3)
+	*(*uint32)(unsafe.Add(unsafe.Pointer(exportReturnArea), 0)) = uint32(uintptr(uintptr(result2)))
+	return exportReturnArea
+
+}
+
+//go:wasmexport cabi_post_gooey:pack/signatures@0.1.0#signatures
+func wasm_export_post_return_gooey_pack_signatures_signatures(result uintptr) {
+	syncExportPinner.Unpin()
+}
 
 //go:wasmexport gooey:pack/functions@0.1.0#describe
 func wasm_export_gooey_pack_functions_describe() uintptr {

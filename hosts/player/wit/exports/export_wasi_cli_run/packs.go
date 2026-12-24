@@ -8,6 +8,7 @@ import (
 	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
 	hostpacks "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_packs"
 	packtypes "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_pack_types"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // witHost is packs.Host over the host's gooey:host/packs import. It
@@ -20,10 +21,18 @@ func (witHost) Load(id, source, digest string) ([]packs.Function, error) {
 	if res.IsErr() {
 		return nil, loadError(res.Err())
 	}
+	types := map[string]*packs.Types{}
+	for _, s := range hostpacks.Signatures(id) {
+		t := &packs.Types{Parameters: make([]packs.Kind, len(s.Parameters)), Returns: packs.Kind(s.Returns)}
+		for i, k := range s.Parameters {
+			t.Parameters[i] = packs.Kind(k)
+		}
+		types[s.Name] = t
+	}
 	infos := res.Ok()
 	fns := make([]packs.Function, len(infos))
 	for i, f := range infos {
-		fns[i] = packs.Function{Name: f.Name, Positions: packs.Position(f.Positions)}
+		fns[i] = packs.Function{Name: f.Name, Positions: packs.Position(f.Positions), Types: types[f.Name]}
 	}
 	return fns, nil
 }
@@ -70,7 +79,7 @@ func (witHost) Finished() []packs.Finished {
 func values(args []packs.Value) []packtypes.Value {
 	vals := make([]packtypes.Value, len(args))
 	for i, a := range args {
-		vals[i] = packtypes.MakeValueText(a.Text)
+		vals[i] = lower(a)
 	}
 	return vals
 }
@@ -80,14 +89,51 @@ func answer(failed bool, err func() hostpacks.CallFailure, ok func() packtypes.V
 	if failed {
 		return packs.Value{}, callFailure(err())
 	}
-	v := ok()
-	switch v.Tag() {
-	case packtypes.Value_Text:
-		return packs.Value{Kind: packs.KindText, Text: v.Text()}, nil
-	case packtypes.Value_Image:
-		return packs.Value{Kind: packs.KindImage, Image: string(v.Image())}, nil
+	return lift(ok()), nil
+}
+
+func lower(v packs.Value) packtypes.Value {
+	switch v.Kind {
+	case packs.KindInt:
+		return packtypes.MakeValueInt(v.Int)
+	case packs.KindBoolean:
+		return packtypes.MakeValueBoolean(v.Bool)
+	case packs.KindFloat:
+		return packtypes.MakeValueFloat(v.Float)
+	case packs.KindDuration:
+		return packtypes.MakeValueDuration(v.Int)
+	case packs.KindColor:
+		return packtypes.MakeValueColor(packtypes.Color{Set: v.Color.Set, Red: v.Color.R, Green: v.Color.G, Blue: v.Color.B})
+	case packs.KindJSON:
+		return packtypes.MakeValueJson(v.Text)
+	case packs.KindImage:
+		return packtypes.MakeValueImage([]byte(v.Text))
 	}
-	return packs.Value{Kind: packs.Kind(v.Tag())}, nil
+	return packtypes.MakeValueText(v.Text)
+}
+
+func lift(a packtypes.Value) packs.Value {
+	v := packs.Value{Kind: packs.Kind(a.Tag())}
+	switch v.Kind {
+	case packs.KindText:
+		v.Text = a.Text()
+	case packs.KindInt:
+		v.Int = a.Int()
+	case packs.KindBoolean:
+		v.Bool = a.Boolean()
+	case packs.KindFloat:
+		v.Float = a.Float()
+	case packs.KindDuration:
+		v.Int = a.Duration()
+	case packs.KindColor:
+		c := a.Color()
+		v.Color = render.Color{Set: c.Set, R: c.Red, G: c.Green, B: c.Blue}
+	case packs.KindJSON:
+		v.Text = a.Json()
+	case packs.KindImage:
+		v.Text = string(a.Image())
+	}
+	return v
 }
 
 func loadError(e hostpacks.LoadError) *packs.LoadError {

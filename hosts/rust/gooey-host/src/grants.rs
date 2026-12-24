@@ -14,6 +14,7 @@ use wasmtime::error::Context;
 use wasmtime::{Caller, Config, Engine, Extern, Linker, Memory, MemoryType, Module, Store};
 use wasmtime::{Result, TypedFunc, bail};
 
+use crate::commands::Command;
 use crate::packs::{PackEvent, PackTrace};
 
 /// `policy/grants.rego`, as `policy/build.sh` compiles it.
@@ -28,17 +29,30 @@ pub enum Capability {
     /// Reading the files under one directory (`gooey:host/files`). The
     /// resource is the directory, as the grant writes it.
     Fs,
+    /// Sending HTTP requests (`wasi:http`). A resource is an origin,
+    /// `https://host[:port]`.
+    Net,
+    /// Running programs (`gooey:host/commands`). A resource is the name
+    /// the grant gives a command.
+    Exec,
 }
 
 impl Capability {
     /// Every capability, in the order messages list them.
-    pub const ALL: &[Capability] = &[Capability::Env, Capability::Fs];
+    pub const ALL: &[Capability] = &[
+        Capability::Env,
+        Capability::Fs,
+        Capability::Net,
+        Capability::Exec,
+    ];
 
     /// Its name in a grant and in the policy's input.
     pub fn name(self) -> &'static str {
         match self {
             Capability::Env => "env",
             Capability::Fs => "fs",
+            Capability::Net => "net",
+            Capability::Exec => "exec",
         }
     }
 
@@ -47,7 +61,13 @@ impl Capability {
         match interface {
             "gooey:host/environment@0.1.0" => Some(Capability::Env),
             "gooey:host/files@0.1.0" => Some(Capability::Fs),
-            _ => None,
+            "gooey:host/commands@0.1.0" => Some(Capability::Exec),
+            _ => {
+                let (name, patch) = interface.split_once("@0.2.")?;
+                let http = matches!(name, "wasi:http/types" | "wasi:http/outgoing-handler");
+                let version = !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit());
+                (http && version).then_some(Capability::Net)
+            }
         }
     }
 
@@ -57,6 +77,8 @@ impl Capability {
         match self {
             Capability::Env => "reads environment variables",
             Capability::Fs => "reads files",
+            Capability::Net => "sends HTTP requests",
+            Capability::Exec => "runs programs",
         }
     }
 
@@ -65,6 +87,8 @@ impl Capability {
         match self {
             Capability::Env => "env:NAME",
             Capability::Fs => "fs:DIR",
+            Capability::Net => "net:https://HOST",
+            Capability::Exec => "exec:NAME=PROGRAM",
         }
     }
 }
@@ -78,11 +102,14 @@ pub struct Grant {
     pub capability: Capability,
     /// The resources it may use, each named: an empty scope is none.
     pub scope: Vec<String>,
+    /// For [`Capability::Exec`], what its one resource runs.
+    pub command: Option<Command>,
 }
 
 impl Grant {
-    /// Reads `ID=env:NAME[,NAME…]` or `ID=fs:DIR`. The error says what is
-    /// wrong with it.
+    /// Reads `ID=env:NAME[,NAME…]`, `ID=fs:DIR`, `ID=net:ORIGIN[,ORIGIN…]`
+    /// or `ID=exec:NAME=PROGRAM[ ARG…][ ...]`. The error says what is wrong
+    /// with it.
     pub fn parse(s: &str) -> std::result::Result<Grant, String> {
         // The Id ends at the first `=` a capability follows: an Id may be
         // a URL that holds an `=`, and so may a directory.
@@ -99,9 +126,21 @@ impl Grant {
                 forms.join(", ")
             ));
         };
+        let mut command = None;
         let scope: Vec<String> = match capability {
             Capability::Env => scope.split(',').map(str::to_owned).collect(),
             Capability::Fs => vec![scope.into()],
+            Capability::Net => scope
+                .split(',')
+                .map(|text| crate::outbound::origin(text).unwrap_or_default())
+                .collect(),
+            Capability::Exec => {
+                let (name, what) = scope.split_once('=').unwrap_or_default();
+                command = Command::parse(what);
+                // A page writes the name between backticks.
+                let named = command.is_some() && !name.contains(['`', ' ']);
+                vec![if named { name.into() } else { String::new() }]
+            }
         };
         if scope.iter().any(String::is_empty) {
             return Err(match capability {
@@ -111,6 +150,8 @@ impl Grant {
                     "env needs the names of the variables to allow, as in env:HOME,USER"
                 }
                 Capability::Fs => "fs needs the directory to allow, as in fs:docs",
+                Capability::Net => "net needs the addresses to allow, each a scheme and a host, as in net:https://api.example.com",
+                Capability::Exec => "exec needs a name and the command it runs, as in 'exec:status=git status --short'",
             }
             .into());
         }
@@ -118,6 +159,7 @@ impl Grant {
             package: package.into(),
             capability,
             scope,
+            command,
         })
     }
 }
@@ -177,16 +219,35 @@ impl Gate {
     /// may use any resource of the capability. A policy that cannot
     /// answer refuses.
     pub fn allows(&self, package: &Package, what: Capability, resource: Option<&str>) -> bool {
+        self.decide(package, what, resource, None)
+    }
+
+    /// Whether `package` may run its command `name` with `arguments` after
+    /// its own.
+    pub fn allows_run(&self, package: &Package, name: &str, arguments: &[String]) -> bool {
+        self.decide(package, Capability::Exec, Some(name), Some(arguments))
+    }
+
+    fn decide(
+        &self,
+        package: &Package,
+        what: Capability,
+        resource: Option<&str>,
+        arguments: Option<&[String]>,
+    ) -> bool {
         let mut state = self
             .0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let answer = state.ask(package, what, resource);
+        let answer = state.ask(package, what, resource, arguments);
         if let Some(trace) = &state.trace {
             trace.tell(&PackEvent {
                 op: "grant",
                 id: package.id.clone(),
-                request: format!("{} {resource:?}", what.name()),
+                request: match arguments {
+                    Some(arguments) => format!("{} {resource:?} {arguments:?}", what.name()),
+                    None => format!("{} {resource:?}", what.name()),
+                },
                 answer: match &answer {
                     Ok(true) => "allowed".into(),
                     Ok(false) => "refused".into(),
@@ -196,6 +257,33 @@ impl Gate {
             });
         }
         answer.unwrap_or(false)
+    }
+
+    /// The commands `package` was granted, sorted by name, each one the
+    /// policy allows. The error is a name that was given twice.
+    pub fn commands(
+        &self,
+        package: &Package,
+    ) -> std::result::Result<Vec<(String, Command)>, String> {
+        let names = self.granted(package, Capability::Exec);
+        let state = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let mut commands = Vec::new();
+        for name in names {
+            let mut runs = state.grants.iter().filter(|g| {
+                g.capability == Capability::Exec
+                    && (g.package == package.id || g.package == package.digest)
+                    && g.scope.contains(&name)
+            });
+            let first = runs.next().and_then(|g| g.command.clone());
+            if runs.next().is_some() {
+                return Err(name);
+            }
+            commands.extend(first.map(|command| (name, command)));
+        }
+        Ok(commands)
     }
 
     /// The resources `package` was granted by name, sorted, each one the
@@ -219,12 +307,22 @@ impl Gate {
     }
 }
 
+/// The most a page may add to a command, in bytes: the policy is asked
+/// about all of it, in the memory a policy has.
+pub(crate) const ARGUMENT_BYTES: usize = 64 << 10;
+
 /// The longest resource a policy is asked about, whichever it is. The pack
 /// writes it, so it is bounded before the policy sees it.
 const RESOURCE_BYTES: usize = 4096;
 
 impl State {
-    fn ask(&mut self, package: &Package, what: Capability, resource: Option<&str>) -> Result<bool> {
+    fn ask(
+        &mut self,
+        package: &Package,
+        what: Capability,
+        resource: Option<&str>,
+        arguments: Option<&[String]>,
+    ) -> Result<bool> {
         if let Some(n) = resource.map(str::len).filter(|n| *n > RESOURCE_BYTES) {
             bail!("it asks about {n} bytes, and may about {RESOURCE_BYTES}");
         }
@@ -237,6 +335,11 @@ impl State {
                         "package": g.package,
                         "capability": g.capability.name(),
                         "scope": g.scope,
+                        "command": g.command.as_ref().map(|c| json!({
+                            "program": c.program,
+                            "args": c.args,
+                            "more": c.more,
+                        })),
                     })
                 })
                 .collect();
@@ -251,6 +354,7 @@ impl State {
             "digest": package.digest,
             "capability": what.name(),
             "resource": resource,
+            "arguments": arguments,
         }));
         if answer.is_err() {
             // A policy that trapped cannot be asked again; the next
@@ -416,6 +520,7 @@ mod tests {
                 package: "gooey.dev/packs/env".into(),
                 capability: Capability::Env,
                 scope: vec!["HOME".into(), "USER".into()],
+                command: None,
             })
         );
         // An Id that holds an `=`.
@@ -423,6 +528,16 @@ mod tests {
             Grant::parse("https://x/p?v=1=env:A").unwrap().package,
             "https://x/p?v=1"
         );
+        let net = Grant::parse("p=net:https://A.example:443,http://b.example:8080").unwrap();
+        assert_eq!(net.scope, ["https://a.example", "http://b.example:8080"]);
+        let exec = Grant::parse("p=exec:log=git log --format=%s ...").unwrap();
+        assert_eq!(
+            (exec.package.as_str(), exec.scope),
+            ("p", vec!["log".into()])
+        );
+        let command = exec.command.unwrap();
+        assert_eq!((command.program.as_str(), command.more), ("git", true));
+        assert_eq!(command.args, ["log", "--format=%s"]);
         // A directory may hold a comma, a colon or an `=`.
         let dir = Grant::parse(r"p=fs:C:\a=b,c").unwrap();
         assert_eq!(
@@ -433,13 +548,27 @@ mod tests {
             ("env:HOME", "want PACKAGE="),
             ("=env:HOME", "want PACKAGE="),
             ("p=", "want PACKAGE="),
-            ("p=disk:x", "one of env:NAME, fs:DIR"),
+            (
+                "p=disk:x",
+                "one of env:NAME, fs:DIR, net:https://HOST, exec:NAME=PROGRAM",
+            ),
             ("p=environment:x", "want PACKAGE="),
             ("p=env", "env needs the names"),
             ("p=env:", "env needs the names"),
             ("p=env:A,,B", "env needs the names"),
             ("p=fs", "fs needs the directory"),
             ("p=fs:", "fs needs the directory"),
+            ("p=exec", "exec needs a name"),
+            ("p=exec:git status", "exec needs a name"),
+            ("p=exec:=git", "exec needs a name"),
+            ("p=exec:st=", "exec needs a name"),
+            ("p=exec:a b=git", "exec needs a name"),
+            ("p=net", "net needs the addresses"),
+            ("p=net:api.example.com", "net needs the addresses"),
+            (
+                "p=net:https://a.example,https://b.example/v1",
+                "net needs the addresses",
+            ),
         ] {
             let e = Grant::parse(bad).unwrap_err();
             assert!(e.contains(why), "{bad}: {e}");
@@ -487,6 +616,7 @@ mod tests {
             package: "a".into(),
             capability: Capability::Env,
             scope: vec![],
+            command: None,
         };
         let g = Gate::new(vec![nothing], DEFAULT_POLICY.into(), None);
         assert!(!g.allows(&package("a"), Capability::Env, None));

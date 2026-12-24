@@ -2162,7 +2162,7 @@ var defImage = &ElementDef{
 			Doc: "A name for semantic clients, never painted. An Image needs Src or Ref."},
 		{Name: "Rows", Kind: KindBinding, Binds: BindsEither, GoType: "int", Required: true, Origin: OriginBuiltin},
 		{Name: "Src", Kind: KindBinding, Binds: BindsEither, GoType: "image.Image", Origin: OriginBuiltin,
-			Doc: "The picture. An Image needs Src or Ref: with Ref alone it names a blob for semantic clients and paints nothing."},
+			Doc: "The picture: a file in the page's FS, a binding, or a value call that makes one ({{chart:Line .Prices}}). An Image needs Src or Ref: with Ref alone it names a blob for semantic clients and paints nothing."},
 	},
 	Children: ChildSpec{Mode: ModeLeaf},
 	Build: func(e Element, ctx *Context) (gooey.Component, error) {

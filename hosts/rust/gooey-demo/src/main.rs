@@ -1,28 +1,40 @@
 //! The WASM demo (`hosts/demo`) as one file: the player, the packs and the
-//! two pages are embedded, so it runs with nothing beside it.
+//! pages are embedded, so it runs with nothing beside it.
 
 mod prove;
 
 use std::io::{ErrorKind, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gooey_host::escape;
 use gooey_host::terminal::{self, RawTerminal};
-use gooey_host::{MemoryOutputPipe, PackPolicy, PlayerOptions, exit_code, run_player};
+use gooey_host::{
+    Capability, Command, Grant, MemoryOutputPipe, PackPolicy, PlayerOptions, exit_code, run_player,
+};
 use sha2::{Digest, Sha256};
 
 static PLAYER: &[u8] = include_bytes!(env!("GOOEY_PLAYER_WASM"));
-static STR: &[u8] = include_bytes!(concat!(env!("GOOEY_PACKS_DIR"), "/str.wasm"));
-static SETS: &[u8] = include_bytes!(concat!(env!("GOOEY_PACKS_DIR"), "/sets.wasm"));
-static FIXTURE: &[u8] = include_bytes!(concat!(env!("GOOEY_PACKS_DIR"), "/fixture.wasm"));
+macro_rules! packs {
+    ($($name:literal),*) => {
+        [$(($name, include_bytes!(concat!(env!("GOOEY_PACKS_DIR"), "/", $name, ".wasm")))),*]
+    };
+}
+/// The packs, by the name a page's `@NAME@` and the pack's file have.
+static PACKS: [(&str, &[u8]); 7] = packs!("str", "sets", "env", "fs", "net", "exec", "fixture");
 const PAGE: &str = include_str!("../../../demo/page.gooey");
 const SANDBOX: &str = include_str!("../../../demo/sandbox.gooey");
+const REACH: &str = include_str!("../../../demo/reach.gooey");
+/// What `reach` may fetch when it is given no address: one sentence.
+const ADDRESS: &str = "https://api.github.com/zen";
 
 const USAGE: &str =
     "usage: gooey-demo            open the page: every result comes from a WASM module
        gooey-demo sandbox    the page whose modules loop, panic and eat memory
+       gooey-demo reach [URL]
+                             the page whose modules read a folder, fetch URL
+                             and run a command, each as far as this allows
        gooey-demo prove      check that the results come from the modules
        gooey-demo files DIR  write the pages and the modules to DIR";
 
@@ -30,8 +42,16 @@ fn main() -> ExitCode {
     let argv: Vec<String> = std::env::args().skip(1).collect();
     let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
     let done = match argv[..] {
-        [] => open("page.gooey"),
-        ["sandbox"] => open("sandbox.gooey"),
+        [] => open("page.gooey", |_| Ok(vec![])),
+        ["sandbox"] => open("sandbox.gooey", |_| Ok(vec![])),
+        ["reach"] => reach(ADDRESS),
+        ["reach", url] => reach(url),
+        ["slow"] => {
+            // The page's slow command is this program.
+            std::thread::sleep(Duration::from_secs(4));
+            println!("done, 4 seconds later");
+            Ok(0)
+        }
         ["prove"] => prove::run(),
         ["files", dir] => write_files(Path::new(dir)).map(|()| 0),
         _ => {
@@ -62,12 +82,16 @@ fn digest(bytes: &[u8]) -> String {
     out
 }
 
+/// An embedded pack.
+fn pack(name: &str) -> &'static [u8] {
+    PACKS.iter().find(|(n, _)| *n == name).expect("a pack").1
+}
+
 /// A demo page with the digests of the embedded packs filled in.
 fn page(source: &str) -> String {
-    source
-        .replace("@STR@", &digest(STR))
-        .replace("@SETS@", &digest(SETS))
-        .replace("@FIXTURE@", &digest(FIXTURE))
+    PACKS.iter().fold(source.into(), |page, (name, bytes)| {
+        page.replace(&format!("@{}@", name.to_uppercase()), &digest(bytes))
+    })
 }
 
 /// Writes the pages and the packs they name to `dir`.
@@ -79,9 +103,47 @@ fn write_files(dir: &Path) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", escape::path(dir)))?;
     put("page.gooey", page(PAGE).as_bytes())?;
     put("sandbox.gooey", page(SANDBOX).as_bytes())?;
-    put("str.wasm", STR)?;
-    put("sets.wasm", SETS)?;
-    put("fixture.wasm", FIXTURE)
+    put("reach.gooey", reach_page(ADDRESS).as_bytes())?;
+    for (name, bytes) in PACKS {
+        put(&format!("{name}.wasm"), bytes)?;
+    }
+    Ok(())
+}
+
+fn reach_page(url: &str) -> String {
+    let url = url.replace('&', "&amp;").replace('<', "&lt;");
+    page(REACH).replace("@URL@", &url.replace('"', "&quot;"))
+}
+
+/// Opens the page that asks for things outside it, allowing it two
+/// variables, the folder it is in, `url`'s site and two commands.
+fn reach(url: &str) -> Result<u8, String> {
+    let (scheme, rest) = url.split_once("://").ok_or("want a URL, as in https://…")?;
+    let host = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let allow = |what: String| Grant::parse(&format!("gooey.dev/packs/{what}"));
+    let program = std::env::current_exe().map_err(|e| e.to_string())?;
+    let page = reach_page(url);
+    open("reach.gooey", |folder| {
+        std::fs::write(folder.join("reach.gooey"), &page).map_err(|e| e.to_string())?;
+        let mut grants = vec![
+            allow("env=env:USER,USERNAME".into())?,
+            allow(format!("fs=fs:{}", folder.display()))?,
+            allow(format!("net=net:{scheme}://{host}"))?,
+            allow("exec=exec:who=whoami".into())?,
+        ];
+        // Not parsed: its path can hold a space.
+        grants.push(Grant {
+            package: "gooey.dev/packs/exec".into(),
+            capability: Capability::Exec,
+            scope: vec!["slow".into()],
+            command: Some(Command {
+                program: program.display().to_string(),
+                args: vec!["slow".into()],
+                more: false,
+            }),
+        });
+        Ok(grants)
+    })
 }
 
 /// A new folder of our own under the system's temporary one, removed when
@@ -119,12 +181,14 @@ impl Drop for Folder {
     }
 }
 
-/// Runs a page in this terminal until it quits.
-fn open(name: &str) -> Result<u8, String> {
+/// Runs a page in this terminal until it quits. `allow` says what it may
+/// reach, given the folder it is in.
+fn open(name: &str, allow: impl FnOnce(&Path) -> Result<Vec<Grant>, String>) -> Result<u8, String> {
     if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
         return Err(format!("this needs a terminal; `prove` does not\n{USAGE}"));
     }
     let folder = Folder::new("page")?;
+    let grants = allow(&folder.0)?;
     let (cols, rows) = terminal::size().map_err(|e| format!("{e:#}"))?;
     let mut env = vec![
         ("COLUMNS".into(), cols.to_string()),
@@ -137,13 +201,16 @@ fn open(name: &str) -> Result<u8, String> {
     env.extend(terminal::color_env(|k| std::env::var(k).ok()));
     let err = MemoryOutputPipe::new(1 << 20);
     let options = PlayerOptions {
+        net: gooey_host::NetPolicy::default(),
         args: vec!["gooey".into(), format!("/{name}")],
         env,
         dir: folder.0.clone(),
         processes: None,
         console_size: Some(Box::new(|| terminal::size().ok())),
-        packs: PackPolicy::default(),
-        net: gooey_host::NetPolicy::default(),
+        packs: PackPolicy {
+            grants,
+            ..PackPolicy::default()
+        },
         view: None,
         stdin: None,
         stdout: None,

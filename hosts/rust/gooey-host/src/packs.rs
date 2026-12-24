@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use wasmtime::component::{
-    Component, ComponentExportIndex, ComponentType, HasData, HasSelf, InstancePre, Lift, Linker,
-    Resource, ResourceTable, TypedFunc, WasmList, WasmStr,
+    Component, ComponentExportIndex, ComponentType, HasData, HasSelf, Instance, InstancePre, Lift,
+    Linker, Resource, ResourceTable, TypedFunc, WasmList, WasmStr,
 };
 use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap};
 use wasmtime_wasi::cli::{WasiCli, WasiCliView as _};
@@ -30,19 +30,22 @@ use wasmtime_wasi::p2::bindings::{cli, clocks, filesystem, random, sync};
 use wasmtime_wasi::p2::{DynOutputStream, DynPollable, OutputStream, Pollable, StreamResult};
 use wasmtime_wasi::random::WasiRandom;
 use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
+use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView};
 use wasmtime_wasi_io::bytes::Bytes;
 
+use crate::commands::{Children, Command};
 use crate::events::Events;
-use crate::grants::{Capability, DEFAULT_POLICY, Gate, Grant, Package};
+use crate::grants::{ARGUMENT_BYTES, Capability, DEFAULT_POLICY, Gate, Grant, Package};
+use crate::outbound::Outbound;
 use crate::player::gooey::host::packs::{
     ArgShape, CallError, CallFailure, DigestMismatch, FinishedCall, FunctionInfo, Host, LoadError,
     Value,
 };
-use crate::player::gooey::pack::types::{Color, Positions};
+use crate::player::gooey::pack::types::{Color, Kind, Positions, Signature};
 use crate::process::host_dir;
 use crate::remote::{
-    Remote, SourceUrl, cache_entry, cache_entry_name, cache_escape, cache_root, remove_entry,
-    rewrite_error,
+    PublicRegistry, Remote, SourceUrl, cache_entry, cache_entry_name, cache_escape, cache_root,
+    remove_entry, rewrite_error,
 };
 use oci_client::Reference;
 
@@ -66,7 +69,7 @@ mod capable {
         with: { "gooey:pack/types": crate::player::gooey::pack::types },
     });
 }
-use capable::gooey::host::{environment, files};
+use capable::gooey::host::{commands, environment, files};
 
 /// What one pack may use. Each limit is per pack and per run unless it
 /// says otherwise.
@@ -172,6 +175,9 @@ pub struct PackPolicy {
     /// [`crate::remote::SourceUrl::registry`] writes them; one without a
     /// port matches any port.
     pub insecure_registries: Vec<String>,
+    /// The registries that give any guest a token and send a pack's bytes
+    /// from another host. By default GitHub's; empty for none.
+    pub public_registries: Vec<PublicRegistry>,
     /// The pack cache's root; `None` asks
     /// [`crate::remote::default_cache_dir`].
     pub cache_dir: Option<PathBuf>,
@@ -247,6 +253,7 @@ impl Default for PackPolicy {
             remote: false,
             offline: false,
             insecure_registries: Vec::new(),
+            public_registries: vec![PublicRegistry::github()],
             cache_dir: None,
             trace: None,
         }
@@ -333,6 +340,10 @@ fn is_runtime_import(name: &str) -> bool {
 
 /// The export every pack has (spec §3).
 const FUNCTIONS_EXPORT: &str = "gooey:pack/functions@0.1.0";
+/// The interface a pack may export beside it: its functions' types.
+const SIGNATURES_EXPORT: &str = "gooey:pack/signatures@0.1.0";
+/// Parameters one signature may list.
+const PARAMETERS: usize = 32;
 /// How often the ticker advances the pack engine's epoch.
 const TICK: Duration = Duration::from_millis(10);
 /// What the stderr sink tells a pack it may write at once. It accepts any
@@ -359,8 +370,17 @@ pub struct PackHost {
     packs: HashMap<String, Loaded>,
     /// The event calls that are running.
     events: Events<Answer>,
+    /// The programs they run.
+    children: Children,
     /// The fetches of `gooey://` sources, made at the first one.
     remote: Option<Remote>,
+}
+
+/// A program a pack runs does not outlive the page.
+impl Drop for PackHost {
+    fn drop(&mut self) {
+        self.children.close();
+    }
 }
 
 impl PackHost {
@@ -384,6 +404,7 @@ impl PackHost {
             compiled: HashSet::new(),
             packs: HashMap::new(),
             events: Events::new(),
+            children: Children::default(),
             remote: None,
         })
     }
@@ -508,6 +529,11 @@ impl Host for PackHost {
         let answer = self.load_pack(id.clone(), source, digest);
         self.tell("load", &id, request, &answer);
         answer
+    }
+
+    fn signatures(&mut self, id: String) -> Vec<Signature> {
+        let pack = self.packs.get(&id);
+        pack.map(|p| p.signatures.clone()).unwrap_or_default()
     }
 
     fn check(&mut self, id: String, name: String, args: Vec<ArgShape>) -> Result<(), CallFailure> {
@@ -667,6 +693,8 @@ impl PackHost {
             },
             gate: self.gate.clone(),
             files: None,
+            commands: Vec::new(),
+            children: self.children.clone(),
         };
         for &capability in &needs {
             if !asker.gate.allows(&asker.package, capability, None) {
@@ -681,6 +709,14 @@ impl PackHost {
             asker.files = Some(asker.directory().map_err(|e| {
                 LoadError::Refused(format!("{source} {}: {e}", Capability::Fs.does()))
             })?);
+        }
+        if needs.contains(&Capability::Exec) {
+            asker.commands = asker.gate.commands(&asker.package).map_err(|name| {
+                LoadError::Refused(format!(
+                    "{source} {}: it is allowed two commands named {name:?}",
+                    Capability::Exec.does()
+                ))
+            })?;
         }
         let pre = self
             .linker
@@ -708,6 +744,21 @@ impl PackHost {
             .describe(limits)
             .map_err(|e| load_failure(&source, &e, &live.aftermath(), limits))?
             .map_err(|rule| LoadError::Invalid(format!("{source}: describe: {rule}")))?;
+        let signatures = match exports.signatures {
+            None => Vec::new(),
+            Some(export) => {
+                let typed = live
+                    .instance
+                    .get_typed_func(&mut live.store, export)
+                    .map_err(|e| {
+                        LoadError::Invalid(format!("{source}: {SIGNATURES_EXPORT}: {e:#}"))
+                    })?;
+                live.prepare(limits, ticks)
+                    .and_then(|()| live.signatures(&typed, &functions))
+                    .map_err(|e| load_failure(&source, &e, &live.aftermath(), limits))?
+                    .map_err(|rule| LoadError::Invalid(format!("{source}: signatures: {rule}")))?
+            }
+        };
         let time = began.elapsed();
 
         // Last, as spec §7.2 step 12 orders it, so a bad file is reported
@@ -721,6 +772,7 @@ impl PackHost {
         let mut loaded = Loaded {
             pre,
             exports,
+            signatures,
             asker,
             live: None,
             failures: 0,
@@ -801,6 +853,10 @@ impl PackHost {
 
 /// An event call's answer, and the fuel it used.
 type Answer = (Result<Value, CallFailure>, Option<u64>);
+
+/// How long one program a pack runs may take: handlers/exec's
+/// `DefaultTimeout`, and inside `event_time`, so the pack is there to say so.
+const COMMAND_TIME: Duration = Duration::from_secs(30);
 
 /// How long past its time an event call has to end by itself.
 const EVENT_GRACE: Duration = Duration::from_secs(2);
@@ -1105,6 +1161,8 @@ fn pack_linker(engine: &Engine) -> wasmtime::Result<Linker<PackState>> {
     // that `load` let past its grants.
     environment::add_to_linker::<T, HasSelf<T>>(l, |s| s)?;
     files::add_to_linker::<T, HasSelf<T>>(l, |s| s)?;
+    commands::add_to_linker::<T, HasSelf<T>>(l, |s| s)?;
+    wasmtime_wasi_http::p2::add_only_http_to_linker_sync(l)?;
     Ok(linker)
 }
 
@@ -1291,12 +1349,26 @@ struct PackState {
     table: ResourceTable,
     limiter: Limiter,
     stderr: StderrSink,
+    /// The most bytes of a program's stream a pack is given.
+    output_bytes: usize,
     asker: Asker,
     /// When this event call must end. `None` in an instance whose calls
     /// the page waits for, where nothing may wait.
     due: Option<Instant>,
     /// `files.root`'s answer.
     files: Result<String, String>,
+    http: WasiHttpCtx,
+    outbound: Outbound,
+}
+
+impl WasiHttpView for PackState {
+    fn http(&mut self) -> WasiHttpCtxView<'_> {
+        WasiHttpCtxView {
+            hooks: &mut self.outbound,
+            table: &mut self.table,
+            ctx: &mut self.http,
+        }
+    }
 }
 
 /// Whose instance a store holds, and who decides what it may do.
@@ -1307,6 +1379,9 @@ struct Asker {
     /// The directory a pack with [`Capability::Fs`] reads: as its grant
     /// writes it, and what that was at the load.
     files: Option<(String, PathBuf)>,
+    /// The commands a pack with [`Capability::Exec`] was granted.
+    commands: Vec<(String, Command)>,
+    children: Children,
 }
 
 impl Asker {
@@ -1363,6 +1438,13 @@ impl PackState {
                 refused_table: false,
             },
             stderr: StderrSink::new(limits.stderr_bytes),
+            output_bytes: limits.result_bytes,
+            http: WasiHttpCtx::new(),
+            outbound: Outbound {
+                package: asker.package.clone(),
+                gate: asker.gate.clone(),
+                due,
+            },
             asker,
             due,
             files,
@@ -1395,6 +1477,57 @@ impl environment::Host for PackState {
 impl files::Host for PackState {
     fn root(&mut self) -> Result<String, String> {
         self.files.clone()
+    }
+}
+
+/// `gooey:host/commands`.
+impl commands::Host for PackState {
+    fn allowed(&mut self) -> Vec<commands::Command> {
+        let allowed = self.asker.commands.iter();
+        allowed
+            .map(|(name, command)| commands::Command {
+                name: name.clone(),
+                takes_arguments: command.more,
+            })
+            .collect()
+    }
+
+    fn run(
+        &mut self,
+        name: String,
+        arguments: Vec<String>,
+        combined: bool,
+    ) -> Result<commands::Output, String> {
+        let shown = cut(&name, 128);
+        let Some(due) = self.due else {
+            return Err("a command runs only for an event, such as a Click".into());
+        };
+        // One more for each, so that empty ones count too.
+        let size: usize = arguments.iter().map(|a| a.len() + 1).sum();
+        if size > ARGUMENT_BYTES {
+            return Err(format!(
+                "{shown:?} was given {size} bytes of arguments; it may have {ARGUMENT_BYTES}"
+            ));
+        }
+        let asker = &self.asker;
+        let command = asker.commands.iter().find(|(n, _)| *n == name);
+        let command = command.filter(|_| asker.gate.allows_run(&asker.package, &name, &arguments));
+        let Some((_, command)) = command else {
+            return Err(format!("this package is not allowed to run {shown:?}"));
+        };
+        if !command.more && !arguments.is_empty() {
+            return Err(format!("{shown:?} takes no more arguments"));
+        }
+        let due = due.min(Instant::now() + COMMAND_TIME);
+        let ran = asker
+            .children
+            .run(command, &arguments, combined, self.output_bytes, due);
+        let out = ran.map_err(|e| format!("{shown}: {e}"))?;
+        Ok(commands::Output {
+            stdout: out.stdout,
+            stderr: out.stderr,
+            ended: out.ended,
+        })
     }
 }
 
@@ -1471,9 +1604,11 @@ impl ResourceLimiter for Limiter {
     }
 }
 
-/// The export indices of `gooey:pack/functions@0.1.0`.
+/// The export indices of `gooey:pack/functions@0.1.0`, and of
+/// `gooey:pack/signatures@0.1.0` for a pack that has it.
 #[derive(Clone, Copy)]
 struct Exports {
+    signatures: Option<ComponentExportIndex>,
     describe: ComponentExportIndex,
     check: ComponentExportIndex,
     call: ComponentExportIndex,
@@ -1483,7 +1618,11 @@ impl Exports {
     fn of(component: &Component) -> Option<Exports> {
         let functions = component.get_export_index(None, FUNCTIONS_EXPORT)?;
         let func = |name| component.get_export_index(Some(&functions), name);
+        let signatures = component
+            .get_export_index(None, SIGNATURES_EXPORT)
+            .and_then(|i| component.get_export_index(Some(&i), "signatures"));
         Some(Exports {
+            signatures,
             describe: func("describe")?,
             check: func("check")?,
             call: func("call")?,
@@ -1497,6 +1636,15 @@ impl Exports {
 struct RawInfo {
     name: WasmStr,
     positions: Positions,
+}
+
+/// `signature`, with its name and its list left in the pack's memory.
+#[derive(ComponentType, Lift)]
+#[component(record)]
+struct RawSignature {
+    name: WasmStr,
+    parameters: WasmList<Kind>,
+    returns: Kind,
 }
 
 /// `value`, with its strings and bytes left in the pack's memory.
@@ -1537,6 +1685,7 @@ enum RawCallError {
 struct Loaded {
     pre: InstancePre<PackState>,
     exports: Exports,
+    signatures: Vec<Signature>,
     asker: Asker,
     /// `None` after a failure, when the next check or call starts a new
     /// one, and once the pack is past its call time (`keep`).
@@ -1651,6 +1800,7 @@ type CallFunc = TypedFunc<(String, Vec<Value>), (Result<RawValue, RawCallError>,
 /// An instance and its typed exports.
 struct Live {
     store: Store<PackState>,
+    instance: Instance,
     describe: TypedFunc<(), (WasmList<RawInfo>,)>,
     check: CheckFunc,
     call: CallFunc,
@@ -1673,14 +1823,16 @@ impl Live {
         let started = store.set_fuel(limits.start_fuel).and_then(|()| {
             let instance = pre.instantiate(&mut store)?;
             Ok((
+                instance,
                 instance.get_typed_func(&mut store, exports.describe)?,
                 instance.get_typed_func(&mut store, exports.check)?,
                 instance.get_typed_func(&mut store, exports.call)?,
             ))
         });
         match started {
-            Ok((describe, check, call)) => Ok(Live {
+            Ok((instance, describe, check, call)) => Ok(Live {
                 store,
+                instance,
                 describe,
                 check,
                 call,
@@ -1764,6 +1916,46 @@ impl Live {
         }
         Ok(Ok(functions))
     }
+
+    /// Runs `signatures` and applies the contract's rules to the raw list,
+    /// each before its part is copied. `Ok(Err(rule))` is the rule it
+    /// broke.
+    fn signatures(
+        &mut self,
+        export: &TypedFunc<(), (WasmList<RawSignature>,)>,
+        functions: &[FunctionInfo],
+    ) -> wasmtime::Result<Result<Vec<Signature>, String>> {
+        let (list,) = match export.call(&mut self.store, ()) {
+            Err(e) if is_hostcall_fuel(&e) => return Ok(Err("the list is too long".into())),
+            r => r?,
+        };
+        let mut signatures: Vec<Signature> = Vec::new();
+        for i in 0..list.len() {
+            let Some(raw) = list.get(&mut self.store, i) else {
+                wasmtime::bail!("signatures: no entry {i}");
+            };
+            let raw = match raw {
+                Err(e) if is_hostcall_fuel(&e) => {
+                    return Ok(Err("a name or a list is too long".into()));
+                }
+                raw => raw?,
+            };
+            let name = raw.name.to_str(&self.store).ok();
+            let name = name.unwrap_or_default().into_owned();
+            let parameters = raw.parameters.len();
+            if let Err(rule) = signature_rule(&name, parameters, functions, &signatures) {
+                return Ok(Err(rule));
+            }
+            let parameters = raw.parameters.iter(&mut self.store)?;
+            let parameters = parameters.collect::<wasmtime::Result<Vec<Kind>>>()?;
+            signatures.push(Signature {
+                name,
+                parameters,
+                returns: raw.returns,
+            });
+        }
+        Ok(Ok(signatures))
+    }
 }
 
 /// What a store saw before it failed, for classifying the failure.
@@ -1824,6 +2016,32 @@ fn function_rule(
     }
     if positions == Positions::empty() {
         return Err(format!("{name} has no position"));
+    }
+    Ok(())
+}
+
+/// One `signatures` entry against the contract's rules. `seen` holds the
+/// entries before it. A described name is within `describe`'s rules, so
+/// what passes is no longer than its list.
+fn signature_rule(
+    name: &str,
+    parameters: usize,
+    functions: &[FunctionInfo],
+    seen: &[Signature],
+) -> Result<(), String> {
+    if !functions.iter().any(|f| f.name == name) {
+        return Err(format!(
+            "entry {} names no function it describes",
+            seen.len() + 1
+        ));
+    }
+    if seen.iter().any(|s| s.name == name) {
+        return Err(format!("{name} is listed twice"));
+    }
+    if parameters > PARAMETERS {
+        return Err(format!(
+            "{name} has {parameters} parameters; a function may have at most {PARAMETERS}"
+        ));
     }
     Ok(())
 }
@@ -2323,6 +2541,32 @@ mod tests {
             call_failure(&wasmtime::Error::new(I32Exit(3)), &after(Some("bye")), &limits),
             CallFailure::Trapped(m) if m == "exited with code 3"
         ));
+    }
+
+    #[test]
+    fn signature_rules_refuse_each_bad_entry() {
+        let functions = ["Add", "Sum"].map(|name| FunctionInfo {
+            name: name.into(),
+            positions: Positions::VALUE,
+        });
+        let seen = [Signature {
+            name: "Add".into(),
+            parameters: vec![Kind::Int],
+            returns: Kind::Int,
+        }];
+        let rule = |name, n| signature_rule(name, n, &functions, &seen);
+        assert_eq!(rule("Sum", PARAMETERS), Ok(()));
+        for (got, want) in [
+            (rule("Mul", 1), "entry 2 names no function it describes"),
+            (rule("", 1), "entry 2 names no function it describes"),
+            (rule("Add", 1), "Add is listed twice"),
+            (
+                rule("Sum", PARAMETERS + 1),
+                "Sum has 33 parameters; a function may have at most 32",
+            ),
+        ] {
+            assert_eq!(got, Err(want.into()));
+        }
     }
 
     #[test]

@@ -14,6 +14,15 @@ import (
 	"github.com/WonderForgeLabs/gooey/hosts/packs/packrt"
 )
 
+func texts(args ...string) []packrt.Value {
+	vs := make([]packrt.Value, len(args))
+	for i, a := range args {
+		vs[i] = packrt.Text(a)
+	}
+	return vs
+}
+
+// at is an answer with one price for Apple and this week before it.
 func at(price float64, week ...float64) string {
 	w := strings.Trim(strings.Join(strings.Fields(fmt.Sprint(week)), ","), "[]")
 	return fmt.Sprintf(`[{"id":"apple-xstock","current_price":%v,"last_updated":"2026-12-22T20:00:00Z","sparkline_in_7d":{"price":[%s]}}]`, price, w)
@@ -142,11 +151,11 @@ func TestPictures(t *testing.T) {
 				if fn == "Chart" {
 					args = append(args, game)
 				}
-				v, err := call(fn, args)
+				v, err := call(fn, texts(args...))
 				if err != nil || v.Kind != packrt.KindImage {
 					t.Fatalf("%s for %s: %v %v", fn, name, v.Kind, err)
 				}
-				img, err := png.Decode(bytes.NewReader([]byte(v.Image)))
+				img, err := png.Decode(bytes.NewReader([]byte(v.Text)))
 				if err != nil {
 					t.Fatalf("%s for %s: %v", fn, name, err)
 				}
@@ -165,7 +174,7 @@ func TestOddArguments(t *testing.T) {
 		for _, a := range odd {
 			for _, b := range odd {
 				args := []string{a, b, "0", b}[:f.arity()]
-				if v, err := call(f.name, args); err != nil || strings.Contains(v.Text, "NaN") {
+				if v, err := call(f.name, texts(args...)); err != nil || v.Kind == packrt.KindText && strings.Contains(v.Text, "NaN") {
 					t.Fatalf("%s%q: %q, %v", f.name, args, v.Text, err)
 				}
 			}
@@ -219,7 +228,7 @@ func BenchmarkRefresh(b *testing.B) {
 	body := Demo("")
 	for b.Loop() {
 		last.body = ""
-		if _, err := call("Chart", []string{body, "0", ""}); err != nil {
+		if _, err := call("Chart", texts(body, "0", "")); err != nil {
 			b.Fatal(err)
 		}
 	}

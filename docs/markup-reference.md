@@ -63,7 +63,7 @@ An unrecognised value fails at load rather than falling back, because falling ba
 
 The setting lives in the **document** because it is a property of the artwork the page carries, not of the machine it runs on. A page built around a detailed SVG wants real pixels wherever it goes, while capability detection answers for whoever launched the process — which is the wrong terminal whenever the app was started from a script, a recording pty, or a supervisor.
 
-`Render` changes how a page looks in a window and nothing else: the layout is still in cells, the keys and the mouse do what they do in a terminal, and a terminal ignores the attribute. A control that a menu or a toast partly covers, and any part `desktop` has no drawing for, is shown as its cells. Text keeps the column it starts in, not the width of each letter, so a page that lines letters up under each other, such as character art, should stay with `cells`. It is read when the page opens, so a change to it shows the next time. `gooey --engine web --render cells page.gooey` (or `desktop`) overrides it for one run.
+`Render` changes how a page looks in a window and nothing else: the layout is still in cells, the keys and the mouse do what they do in a terminal, and a terminal ignores the attribute. A control that a menu or a toast partly covers, and any part `desktop` has no drawing for, is shown as its cells. Text keeps the column it starts in, not the width of each letter, so a page that lines letters up under each other, such as character art, should stay with `cells`. It is read when the page opens, so a change to it shows the next time. `gooey --engine web --render cells page.gooey` (or `desktop`) overrides it for one run. While the page is open, the "Native controls" switch at the window's lower edge, or F9, changes between the two and keeps what was typed; a page with no button, checkbox, choice, text box or progress bar has no switch.
 
 Hosts read both with `markup.ReadPageSettings`, which parses the root and no further: it builds nothing and binds nothing, so the answer is available before there is a component tree to ask.
 
@@ -83,7 +83,7 @@ Draws a rounded box around exactly one visual child (KeyBindings do not count ag
 |---|---|
 | `Title` | Text in the top edge. Bindable: `Title="{{.Title}}"` or a literal. |
 | `Style` | Named style from `Context.Styles`, applied to the frame and title. |
-| `Background` | Fill color for the whole box: a `#rgb`/`#rrggbb` literal or a binding to a `*prop.Property[render.Color]`. Chrome drawn with a style whose background is unset sits on the fill. |
+| `Background` | Fill color for the whole box: a color literal ([Colors](#colors)) or a binding to a `*prop.Property[render.Color]`. Chrome drawn with a style whose background is unset sits on the fill. |
 
 ```xml
 <Border Title="{{.Title}}" Style="panel">
@@ -280,7 +280,7 @@ The workhorse layout panel: children go into cells addressed by the attached `Gr
 |---|---|
 | `Rows` | Comma-separated row definitions (see below). |
 | `Cols` | Comma-separated column definitions. |
-| `Background` | Fill color: `#rgb`/`#rrggbb` literal or a color-property binding. |
+| `Background` | Fill color: a color literal ([Colors](#colors)) or a color-property binding. |
 
 Each definition is one of:
 
@@ -310,7 +310,7 @@ Sequential stacks: VStack lays children top to bottom at their desired heights, 
 | Attribute | Meaning |
 |---|---|
 | `Gap` | Cells of space between consecutive children. Defaults to 0. Anything else — an empty value, a negative, `8px`, a binding — is a load error, not a silent 0. |
-| `Background` | Fill color: `#rgb`/`#rrggbb` literal or a color-property binding. The fill covers the gap cells no child owns. |
+| `Background` | Fill color: a color literal ([Colors](#colors)) or a color-property binding. The fill covers the gap cells no child owns. |
 
 ```xml
 <HStack Grid.Row="1" Gap="2">
@@ -432,11 +432,12 @@ Both forms satisfy `gooey.Action`, which is what every event field is typed as, 
 ```xml
 <Image Src="assets/logo.png" Cols="20" Rows="10"/>
 <Image Src="{{.Chart}}" Cols="{{.ChartCols}}" Rows="12"/>
+<Image Src="{{chart:Line .Prices}}" Cols="60" Rows="12"/>
 ```
 
 | Attribute | Meaning |
 |---|---|
-| `Src` | The picture. Required unless `Ref` is set: an `Image` with `Ref` alone loads and paints nothing in the terminal, and one with neither is a load error. A literal is a **file path resolved in the same `fs.FS` the page was loaded from** (`markup.Load`'s FS; inside a UserControl or markup-only control, the control's own FS) and decoded at build time — a missing or undecodable file is a load error naming the path and format, wrapping `*imaging.Error`. A binding shares the viewmodel's `*prop.Property[image.Image]` handle. |
+| `Src` | The picture. Required unless `Ref` is set: an `Image` with `Ref` alone loads and paints nothing in the terminal, and one with neither is a load error. A literal is a **file path resolved in the same `fs.FS` the page was loaded from** (`markup.Load`'s FS; inside a UserControl or markup-only control, the control's own FS) and decoded at build time — a missing or undecodable file is a load error naming the path and format, wrapping `*imaging.Error`. A binding shares the viewmodel's `*prop.Property[image.Image]` handle. A value call, `{{ns:Func …}}`, is a picture that a namespace makes, such as a pack's chart; it is drawn again when an argument changes, and a pack's call that fails draws a red cross. |
 | `Cols`, `Rows` | Required size in cells: a positive int literal, or a binding to an int property. The literal is the **house int rule** — a negative, a zero, a leading `+`, a leading zero or an empty value is a load error, not a silent 0; surrounding whitespace is trimmed, as it is everywhere else. Until [#470](https://github.com/WonderForgeLabs/gooey/pull/470) these two read their value with a bare `strconv.Atoi`, so `Cols="007"` loaded and meant 7 while `Gap="007"` was refused — the same second grammar the `Validate` rules had, in the one pair of attributes a sweep over `Kind` cannot see (they are declared `KindBinding`, and the int is in their `GoType`). |
 | `Ref` | A name for semantic clients, such as `photo.png`. Required unless `Src` is set: a literal or a binding to a string property. It is never painted. The semantic tree reports it with a media type taken from its extension. |
 
@@ -448,7 +449,7 @@ From Go, `components.LoadImg(fsys, path)` is the same load returning a ready `*p
 
 ### Canvas
 
-`components.Canvas` — absolute positioning. Children go wherever their `Canvas.Left`/`Canvas.Top` attached properties say, at their own desired size. Its one attribute of its own is `Background`, a fill color (`#rgb`/`#rrggbb` literal or a color-property binding).
+`components.Canvas` — absolute positioning. Children go wherever their `Canvas.Left`/`Canvas.Top` attached properties say, at their own desired size. Its one attribute of its own is `Background`, a fill color (a color literal, [Colors](#colors), or a color-property binding).
 
 ```xml
 <Canvas>
@@ -1025,7 +1026,7 @@ The exception that is worth stating in prose is the load-time cycle ancestry, be
 
 The map's keys are what the template's bindings resolve against; its values become property handles the view Sets as the item changes. `string`, `bool`, `int`, `float64`, `render.Style`, `render.Color`, `[]int` and `image.Image` become live handles; anything else crosses as a fixed literal for the life of the row (useful for a `gooey.Command`, not for anything that changes).
 
-A list that arrives as data, a `*prop.Property[[]map[string]any]` such as a `records` handle, needs no projection: `components.RecordsSource(rows)` makes each record map the row's values as they are.
+A list that arrives as data, a `*prop.Property[[]map[string]any]` such as a `records` handle, needs no projection: bind it as `Items` as it is, and each record map is its row's values. A viewmodel that wants the source itself calls `components.RecordsSource(rows)`.
 
 A picture may be projected either way, and both follow the record when rows are reused — the reuse bug behind that rule is [#217](https://github.com/WonderForgeLabs/gooey/issues/217), fixed in [PR #274](https://github.com/WonderForgeLabs/gooey/pull/274). Project the `image.Image` itself for a picture the record already holds; project a `*prop.Property[image.Image]` — `components.Img(...)`, or a handle the app keeps — when the app wants to fill it in **after** the row exists, as an async thumbnail does. A handle the app owns and Sets later reaches the row without the collection re-projecting at all.
 
@@ -1399,6 +1400,18 @@ markup.RegisterHandlers(temporalhandlers.URI, temporalhandlers.New(client, "gooe
 - `prefix` resolves through the document's own xmlns table. Namespaces are **per document** — an Include or UserControl declares its own and cannot inherit the page's, so a control's capabilities never depend on who included it.
 - Arguments are the DSL's usual atoms: `` `backtick literal` `` (a constant string) and `.Path` (a property handle). Bound arguments are read **at invoke time**, not at load — the same lvalue semantics as every other binding, so re-pointing `.Url` changes what the next press fetches.
 - `| into .Target` names the `*prop.Property[string]` the result is written to. It is the only pipeline stage v1 defines — grammar v2 (`| err`, `| progress`, multiple targets, retry and timeout) is epic [#38](https://github.com/WonderForgeLabs/gooey/issues/38) — and it is **optional**: a function with no result to deliver is simply written without one — ``{{wf:Signal `approve`}}`` sends the signal and drops the receipt, because delivering to an absent target is a no-op (`markup.Target.Deliver`). Functions that do produce a result still work without the stage; the result is discarded.
+- A provider that implements `markup.TypedProvider` also takes arguments and targets of other types; a WASM pack's functions do, when the pack says what they take and give. A target that is not a string cannot show a failure, so the page declares a string property beside it with `Error` after its name, and without one the page does not load. A failure is written there and the target keeps what it had:
+
+  ```xml
+  <x:Property Name="Files" Type="records"/>
+  <x:Property Name="FilesError" Type="string"/>
+  …
+  <Button Content="list" Click="{{fs:List `.` | into .Files}}"/>
+  <Text>{{.FilesError}}</Text>
+  <ItemsView Items="{{.Files}}"><ItemsView.ItemTemplate>
+    <Text>{{.name}}: {{.size}}</Text>
+  </ItemsView.ItemTemplate></ItemsView>
+  ```
 
 The expression produces a `gooey.Command`, so it works anywhere a command does — including `<KeyBinding Command="…">`. A handler expression on an Include's attribute is resolved in the *parent* (the document that declared the prefix) and crosses the boundary as an ordinary command value.
 
@@ -1502,7 +1515,7 @@ The env registration is an **itemized allowlist**, `handlers/exec`'s posture rat
 
 A provider is a typed factory — `NewValue(*markup.Call) (*prop.Property[string], error)` — with no reflection. The `Call` is the same struct handler providers receive, with `Target` left invalid, so a provider serving both sides can tell the positions apart.
 
-**Limits today:** value expressions only work in string positions (element content, `Content`, `Title`, `Label`, `Prompt`, `Frozen`'s `Allow`) — typed attributes such as `Visibility`, `Style` and `Background` resolve through a different path (issue #222). `<Frozen Allow>` is a string position *on purpose*: carrying the category set as text is what lets `sets:Concat` compose it out of literals and bound paths with no new binding machinery, at the cost of an unknown name in a bound value being a fail-closed runtime answer rather than a load error. There is no nesting: ``{{str:Upper env:Get `USER`}}`` does not parse, and composition is issue #223's question, likely answered by #99's converter stages.
+**Limits today:** value expressions work in string positions and in `<Image Src>`, for a provider that also has `NewImage` (`markup.ImageProvider`). The string positions are element content, `Content`, `Title`, `Label`, `Prompt` and `Frozen`'s `Allow`; typed attributes such as `Visibility`, `Style` and `Background` resolve through a different path (issue #222). `<Frozen Allow>` is a string position *on purpose*: carrying the category set as text is what lets `sets:Concat` compose it out of literals and bound paths with no new binding machinery, at the cost of an unknown name in a bound value being a fail-closed runtime answer rather than a load error. There is no nesting: ``{{str:Upper env:Get `USER`}}`` does not parse, and composition is issue #223's question, likely answered by #99's converter stages.
 
 Design record: [docs/specs/2026-08-12-value-namespaces.md](specs/2026-08-12-value-namespaces.md).
 
@@ -1604,6 +1617,22 @@ A binding to a **string** is a name that may change, looked up as a written one 
 
 With `State` a `*prop.Property[string]` that holds `fault`, the row is drawn in that style, and a `Set` repaints it. Nobody can check data at load, so a string that names no style is no style.
 
+## Colors
+
+A color literal is `#rgb` or `#rrggbb`, or with an **alpha** in front, as XAML writes it, `#argb` or `#aarrggbb`: `00` is invisible and `ff` opaque. A color with no alpha is opaque.
+
+A see-through color is laid over what is under it, whichever component drew that:
+
+- A see-through `Background`, or `Bg` of a style, tints the cells under it. Where nothing is written on it, the text beneath stays readable, like text behind glass.
+- A see-through `Fg` is laid over the background it is written on.
+- Over the terminal's own background, which gooey cannot know, it counts as laid over black.
+
+Text whose style names no `Bg` is written on the background that is there.
+
+A pack takes no see-through color as an argument of its `color` kind: a literal is a load error, and a bound one is the call's error.
+
+`hosts/player/samples/pictures/pictures.gooey` shows all of it; its first lines say how to draw its pictures.
+
 ## Resources: a palette a page can declare
 
 A palette was the one thing a designer edits and the one thing markup could not express. Every demo in this repo carried its colors as a Go `map[string]render.Style`, so changing a shade meant a rebuild, and `cmd/colors` carried `#12121e` in two languages with nothing checking they agreed.
@@ -1677,7 +1706,7 @@ A builder resolves its own attributes through the same four functions the built-
 |---|---|---|
 | `markup.Bound[T](e, ctx, attr)` | `"{{.Path}}"` → the viewmodel's own `*prop.Property[T]`, shared two-way | load error |
 | `markup.BoundText(e, ctx, attr)` | a literal, an interpolation like `"Hi {{.Who}}!"`, or a `{{ns:Func …}}` call — always a handle, never nil | empty literal |
-| `markup.BoundColor(e, ctx, attr)` | `"#rgb"`/`"#rrggbb"`, or a bound `render.Color` | `nil` |
+| `markup.BoundColor(e, ctx, attr)` | `"#rgb"`/`"#rrggbb"`, `"#argb"`/`"#aarrggbb"` with an alpha, or a bound `render.Color` | `nil` |
 | `markup.BoundStyle(e, ctx)` | `Style="name"` from `Context.Styles`, a bound string that holds such a name, or a bound `render.Style` | the zero style |
 
 `markup.Bound[bool](e, ctx, "Checked")` is what makes `Checked="{{.Auto}}"` two-way: the builder gets the viewmodel's handle, so `Render` reading it is the repaint dependency and toggling `Set`s the same node.
@@ -1814,9 +1843,9 @@ A control file can declare its own property surface. Declarations are direct chi
 | `Default` | The literal used when the attribute is absent, coerced by `Type`. A bad default fails the load of the *control*, not of the page. |
 | `Required` | `true` makes an absent attribute a load error. Exclusive with `Default` — a default is what makes an attribute optional. |
 
-Literal syntax per type is the obvious one: `strconv` for `int`/`bool`/`float`, `time.ParseDuration` for `duration` (`600ms`), `#rgb`/`#rrggbb` for `color`. `any` is the escape hatch for app types that have no markup literal; it accepts whatever handle the parent holds, unchecked, and takes no `Default`.
+Literal syntax per type is the obvious one: `strconv` for `int`/`bool`/`float`, `time.ParseDuration` for `duration` (`600ms`), `#rgb`/`#rrggbb` or, with an alpha, `#argb`/`#aarrggbb` for `color`. `any` is the escape hatch for app types that have no markup literal; it accepts whatever handle the parent holds, unchecked, and takes no `Default`.
 
-The **bind-only** kinds refuse a literal for one shared reason: `Declarations()` is a pure function of the control's bytes — it doubles as the wire schema — so it has no page context to resolve one against. A `style` literal is a name looked up in `Context.Styles`, an `image` literal is a path resolved against the instantiating page's `fs.FS`, a `series` literal would let a declared property accept text the `<Sparkline Values>` it feeds refuses, and a `records` value (`[]map[string]any`, a list of rows of field name to value) is data a host supplies, with no text form. `components.RecordsSource` wraps a `records` handle as the `Items` of an `<ItemsView>`. Half a literal — one checked on whichever page happens to omit the attribute — is worse than none, and passing the handle loses nothing. They take no `Default`; the zero handle is the empty state.
+The **bind-only** kinds refuse a literal for one shared reason: `Declarations()` is a pure function of the control's bytes — it doubles as the wire schema — so it has no page context to resolve one against. A `style` literal is a name looked up in `Context.Styles`, an `image` literal is a path resolved against the instantiating page's `fs.FS`, a `series` literal would let a declared property accept text the `<Sparkline Values>` it feeds refuses, and a `records` value (`[]map[string]any`, a list of rows of field name to value) is data a host supplies, with no text form. An `<ItemsView>` takes a `records` handle as its `Items`. Half a literal — one checked on whichever page happens to omit the attribute — is worse than none, and passing the handle loses nothing. They take no `Default`; the zero handle is the empty state.
 
 ### What happens at the instantiation site
 

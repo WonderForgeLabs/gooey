@@ -7,8 +7,6 @@
 package export_gooey_pack_functions
 
 import (
-	"fmt"
-
 	"github.com/WonderForgeLabs/gooey/hosts/packs/packrt"
 	types "github.com/WonderForgeLabs/gooey/hosts/packs/wit/imports/gooey_pack_types"
 	witTypes "go.bytecodealliance.org/pkg/wit/types"
@@ -51,33 +49,57 @@ func Check(name string, args []types.ArgShape) witTypes.Result[witTypes.Unit, ty
 func Call(name string, args []types.Value) witTypes.Result[types.Value, types.CallError] {
 	in := make([]packrt.Value, len(args))
 	for i, a := range args {
-		switch a.Tag() {
-		case types.Value_Text:
-			in[i] = packrt.Value{Kind: packrt.KindText, Text: a.Text()}
-		case types.Value_Int:
-			in[i] = packrt.Value{Kind: packrt.KindInt, Int: a.Int()}
-		default:
-			// packrt refuses any kind but text by its name; the payload
-			// is not carried.
-			in[i] = packrt.Value{Kind: packrt.Kind(a.Tag())}
-		}
+		in[i] = lift(a)
 	}
 	v, err := packrt.Call(name, in)
 	if err != nil {
 		return witTypes.Err[types.Value](callError(err))
 	}
+	return witTypes.Ok[types.Value, types.CallError](lower(v))
+}
+
+func lift(a types.Value) packrt.Value {
+	v := packrt.Value{Kind: packrt.Kind(a.Tag())}
 	switch v.Kind {
 	case packrt.KindText:
-		return witTypes.Ok[types.Value, types.CallError](types.MakeValueText(v.Text))
+		v.Text = a.Text()
 	case packrt.KindInt:
-		return witTypes.Ok[types.Value, types.CallError](types.MakeValueInt(v.Int))
+		v.Int = a.Int()
+	case packrt.KindBoolean:
+		v.Bool = a.Boolean()
+	case packrt.KindFloat:
+		v.Float = a.Float()
+	case packrt.KindDuration:
+		v.Int = a.Duration()
+	case packrt.KindColor:
+		c := a.Color()
+		v.Color = packrt.Color{Set: c.Set, R: c.Red, G: c.Green, B: c.Blue}
+	case packrt.KindJSON:
+		v.Text = a.Json()
 	case packrt.KindImage:
-		return witTypes.Ok[types.Value, types.CallError](types.MakeValueImage([]byte(v.Image)))
+		v.Text = string(a.Image())
 	}
-	// packrt.Call already refuses these; this keeps a payload-less value
-	// from ever crossing as text.
-	return witTypes.Err[types.Value](types.MakeCallErrorFailed(
-		fmt.Sprintf("packrt: kind %s is not carried", v.Kind)))
+	return v
+}
+
+func lower(v packrt.Value) types.Value {
+	switch v.Kind {
+	case packrt.KindInt:
+		return types.MakeValueInt(v.Int)
+	case packrt.KindBoolean:
+		return types.MakeValueBoolean(v.Bool)
+	case packrt.KindFloat:
+		return types.MakeValueFloat(v.Float)
+	case packrt.KindDuration:
+		return types.MakeValueDuration(v.Int)
+	case packrt.KindColor:
+		return types.MakeValueColor(types.Color{Set: v.Color.Set, Red: v.Color.R, Green: v.Color.G, Blue: v.Color.B})
+	case packrt.KindJSON:
+		return types.MakeValueJson(v.Text)
+	case packrt.KindImage:
+		return types.MakeValueImage([]byte(v.Text))
+	}
+	return types.MakeValueText(v.Text)
 }
 
 func callError(e *packrt.Error) types.CallError {

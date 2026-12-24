@@ -150,6 +150,18 @@ sent only with it:
 - `hints.prompt` on a `field`: the width in cells of the prompt before its
   text, when it has one. The page draws the box after it.
 
+**The switch** (added 2026-12-24,
+[#762](https://github.com/WonderForgeLabs/gooey/issues/762)): once a page
+has shown a `button`, `check`, `choice`, `field` or `progress`, the window
+has a bar at its lower edge with a "Native controls" switch, and F9 presses
+it. No document can have bound that key: Gooey has no name for a function
+key. The bar is the window's and not the document's, so every document with
+controls has it with no change to its file, and it takes its height from the
+app's rows, never lying over them. A press sends a `render` event; the
+player answers with the same App's tree in the other look, so what was
+typed, ticked and focused stays. It lasts for the run: the next one opens as
+the document or `--render` says.
+
 Input does not change: a click is still at a cell. The `.row` spans keep
 their text and columns, transparent where a control is drawn, so a test
 reads the page as it does without this.
@@ -198,6 +210,7 @@ the rule binds the first one that does.
 {"mouse": {"kind": "press", "x": 12, "y": 3, "button": "left", "shift": true}}
 {"resize": {"cols": 118, "rows": 38}}
 {"paste": {"text": "two\nlines"}}
+{"render": "desktop"}
 {"close": {}}
 ```
 
@@ -223,6 +236,9 @@ the rule binds the first one that does.
   of consecutive moves with the same button and modifiers; it drops nothing
   else.
 - `resize` is the App's new size, what fits in the window.
+- `render` is how the page is to be drawn from now on, `"cells"` or
+  `"desktop"`. It is for the view loop and not the App, which only has its
+  pictures drawn again for the height of the other look's cells.
 - `ctrl+c` ends the App when nothing in it takes the key, as in a terminal.
   The page also puts a focused field's selection on the clipboard with it,
   and leaves the key to the browser when text in the page is selected.

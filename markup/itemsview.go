@@ -40,7 +40,7 @@ var errTemplateTooDeep = errors.New("markup: <ItemsView.ItemTemplate>: nested it
 // any other markup. That is what lets a migrated control keep its custom
 // cell (finder's match highlighting) while the template does the placing.
 func buildItemsView(e Element, ctx *Context) (gooey.Component, error) {
-	items, err := Bound[components.ItemSource](e, ctx, "Items")
+	items, err := boundItems(e, ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -153,6 +153,17 @@ func mentions(e Element, name string) bool {
 		}
 	}
 	return false
+}
+
+// boundItems is <ItemsView Items>: an item source, or a page's own
+// `records` property, whose rows are its records.
+func boundItems(e Element, ctx *Context) (*prop.Property[components.ItemSource], error) {
+	if v, err := ctx.BindingValue(e.Attrs["Items"]); err == nil {
+		if rows, ok := v.(*prop.Property[[]map[string]any]); ok {
+			return components.RecordsSource(rows), nil
+		}
+	}
+	return Bound[components.ItemSource](e, ctx, "Items")
 }
 
 // templateFactory captures a template's single child and returns the

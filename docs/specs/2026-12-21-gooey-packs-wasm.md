@@ -94,8 +94,8 @@ The drafter's calls, each with what it costs if it is wrong:
 | Call | Why | Cost if wrong |
 |---|---|---|
 | Lists and records cross as `json(string)`, not as a WIT tree | WIT has no recursive types (measured, §2); JSON is already Gooey's wire spelling of `any` (`control.v1` `TypedValue.any_json`) and what `http` mode will send | A pack that returns a record pays one JSON encode and decode; a typed tree later is a `gooey:pack@0.2.0` |
-| In milestone 1 the player sends every argument as `text`, from `Arg.String` | The rendering every native pack sees, so parity holds by construction (with one exception, §4) | A pack that wants a typed argument waits for a contract version that declares parameter kinds |
-| A value or event result reaching markup must be `text` | Markup's value providers return a `*prop.Property[string]` and `Target.Deliver` takes a string | A pack cannot yet feed a typed property; the other kinds are carried but rendered as an error (§4) |
+| In milestone 1 the player sends every argument as `text`, from `Arg.String` | The rendering every native pack sees, so parity holds by construction (with one exception, §4) | A pack that wants a typed argument waits for a contract version that declares parameter kinds (since done: §4, "Typed functions") |
+| A value or event result reaching markup must be `text` | Markup's value providers return a `*prop.Property[string]` and `Target.Deliver` takes a string | A pack cannot yet feed a typed property; the other kinds are carried but rendered as an error (since done for events: §4) |
 | The pack contract is `describe`, `check` and `call` | `check` runs a site's load-time validation inside the pack, so a load error reads the same natively and through WASM | One export beyond §12's `call` |
 | The host reads the pack file, not the player | The grant stays in the host: it decides which files a pack may come from, and the player cannot hand it bytes it built | The host resolves `Source` itself (§7.2) |
 | Fuel, not epochs, is the main bound of a call | Deterministic: a looping fixture fails the same way on every machine, so the tests need no timing. An epoch deadline is only the wall-clock backstop (§7.4) | Fuel counts wasm instructions only; §7.4 bounds host work separately |
@@ -229,6 +229,19 @@ interface types {
 
   record function-info { name: string, positions: positions }
 
+  /// The cases of `value`, in its order.
+  enum kind { text, int, boolean, float, duration, color, json, image }
+
+  /// What a function takes and gives.
+  record signature {
+    name: string,
+    /// The kind of each argument. The last is also the kind of every
+    /// argument after it.
+    parameters: list<kind>,
+    /// The kind of a result.
+    returns: kind,
+  }
+
   /// Why a pack produced no value. The message is shown as written.
   variant call-error {
     unknown-function(string),
@@ -248,6 +261,16 @@ interface functions {
   check: func(name: string, args: list<arg-shape>) -> result<_, call-error>;
   /// Runs a function on its arguments' current values.
   call: func(name: string, args: list<value>) -> result<value, call-error>;
+}
+
+/// What a pack may export beside `functions`: the types its functions
+/// take and give. A function it does not name takes text, and may give any
+/// value.
+interface signatures {
+  use types.{signature};
+
+  /// Each entry names a function `describe` lists, once.
+  signatures: func() -> list<signature>;
 }
 
 world pack {
@@ -272,19 +295,58 @@ Rules every pack keeps (the host checks the first four, §7.4):
 
 ## 4. Surface 2: values and errors
 
-**Into a pack (milestone 1).** At load, each argument becomes an
+**Into a pack.** At load, each argument becomes an
 `arg-shape`: `literal(text)` for a backtick literal, `bound(path)` for a
-`.Path`. At a call, each argument becomes
-`text(strings.ToValidUTF8(Arg.String(), "\uFFFD"))`, read on the UI
+`.Path`. At a call, each argument of a function whose types the pack does
+not say (below) becomes `text(strings.ToValidUTF8(Arg.String(), "\uFFFD"))`, read on the UI
 goroutine before the call, so a pack cannot drop a dependency by not
 reading one. The `ToValidUTF8` is the one difference from native: a
 lifted string that is not UTF-8 is an error in wasmtime, and a bound
 value can hold anything (an `fs:Read` of a binary file). No parity case
 holds invalid UTF-8.
 
-**Out of a pack.** A `text` result is the value (value position) or what
-`Target.Deliver` sets (event position). Any other case is a failure in
-milestone 1.
+**Out of a pack.** In text (a value position, or an event's string
+target), a result shows as `{{.Path}}` over its Go type does: `7`,
+`1m30s`, `#ff0000`; `json` shows as the document itself. An `image` has no
+text and is a failure there. It goes in `<Image Src="{{p:Draw .Rows}}">`,
+which takes nothing else. That site has no place for an error's text: a
+call that fails, and bytes that are no picture, draw a red cross. A
+function whose types say it gives something else is a load error.
+
+**Typed functions.** A pack may also export
+`gooey:pack/signatures@0.1.0`, which says for each function it names the
+kinds of its arguments and of its result. (It is an interface of its own,
+and not a `gooey:pack@0.2.0` as §2 expected: a pack without it still
+loads, and the host keeps one contract.) The host refuses a load whose list
+names a function `describe` does not, names one twice, or gives one more
+than 32 parameters. Then:
+
+- An argument crosses as its parameter's kind. A literal is spelled as an
+  `<x:Property>`'s `Default` of that type is (`json` as JSON), and a bound
+  value must be of the kind's Go type, except that an `int` also goes
+  where a `float` is wanted and that anything but an image goes where
+  `json` is. What can never fit is a load error. No page can give a pack
+  an `image` yet.
+- An event's result may go into a property of its type:
+
+| Result | `<x:Property>` types it can go into, beside `string` |
+|---|---|
+| `text` | `any` |
+| `int` | `int`, `float`, `any` |
+| `boolean`, `float`, `duration`, `color` | the type of that name, `any` |
+| `json` | `records` (a list of objects), `series` (a list of numbers), `any` |
+| `image` | `image`, `any`; not `string` |
+
+- Such a property cannot show a failure, so the page must have a string
+  property beside it, named like it with `Error` at the end (`Rows` and
+  `RowsError`), or it does not load. A failure is written there and leaves
+  the target as it was; the next success clears it.
+- A result of another kind than the pack said is a failure.
+- A target of another type than the result is a load error, and so is a
+  target that is not a string for a function whose types the pack does not
+  say.
+- Any other value position is still text: `{{p:Count .Rows}}` shows a
+  number and cannot set an attribute that wants one.
 
 **Gooey value ↔ WIT case,** for the kinds `control.v1` names:
 
@@ -299,10 +361,14 @@ milestone 1.
 | `any` (lists, records, maps) | `json` (UTF-8 JSON) |
 | encoded image bytes | `image` |
 
-Neither the host nor the player parses or validates `json` in
-milestone 1. It has `control.v1` `any_json`'s fidelity: nested values
-lose their Gooey kinds (a duration is a number), and NaN and the
-infinities do not cross. Milestone 2 decodes it with `UseNumber`.
+The host does not parse `json`. The player does for a typed target, with
+`UseNumber`: a whole number that fits is an `int` and any other a
+`float64`, and in `records` a `null` is `""`, since a template cannot show
+a field with no type. It has `control.v1` `any_json`'s fidelity: nested
+values lose their Gooey kinds (a duration is a number of nanoseconds, a
+color its `#rrggbb`, or `#aarrggbb` with an alpha), and NaN and the infinities do not cross; an argument
+that holds one is a failure at the call. So is a see-through color for a
+`color` parameter, whose record has no alpha.
 
 **What a failure looks like.** A failure at load is a load error; a
 failure at a call is a value, the text `ERROR: <prefix>:<Fn>: <message>`,
@@ -321,10 +387,11 @@ is intended; a reload retries. The player's `<message>` for each failure:
 | `result-too-large(m)` | | `m` |
 | `disabled(m)` | `m` | `m` |
 | `not-loaded(id)` | `package "<id>" is not loaded` | `package "<id>" is not loaded` |
-| a result that is not `text` | | `the pack returned <case>; markup takes text` |
+| an `image` where text goes | `<Fn> gives image, which text cannot show; …`, when the pack says so | `the pack returned image, which text cannot show` |
+| a result of another kind than the pack said | | `the pack returned <case>; it says <case>` |
 
-`<case>` is the WIT case name (`int`, `boolean`, `float`, `duration`,
-`color`, `json`, `image`). Markup wraps a load error as it wraps any
+`<case>` is the WIT case name (`text`, `int`, `boolean`, `float`,
+`duration`, `color`, `json`, `image`). Markup wraps a load error as it wraps any
 provider's (`markup: {{str:Pad …}}: Pad width must be a backtick
 literal, not .W — …`), so a pack's own message reads the same natively and
 through WASM.
@@ -353,7 +420,7 @@ File `hosts/wit/packs.wit` (package `gooey:host@0.1.0`, beside
 /// (docs/specs/2026-12-21-gooey-packs-wasm.md). The host reads, checks,
 /// limits and runs each pack; the player only names them.
 interface packs {
-  use gooey:pack/types@0.1.0.{value, arg-shape, function-info, call-error};
+  use gooey:pack/types@0.1.0.{value, arg-shape, function-info, signature, call-error};
 
   record digest-mismatch { declared: string, actual: string }
 
@@ -406,6 +473,9 @@ interface packs {
   /// against digest ("sha256:" and 64 lowercase hex digits), and returns
   /// what it defines.
   load: func(id: string, source: string, digest: string) -> result<list<function-info>, load-error>;
+  /// What a loaded pack says its functions take and give: empty for one
+  /// that says nothing, or is not loaded.
+  signatures: func(id: string) -> list<signature>;
   check: func(id: string, name: string, args: list<arg-shape>) -> result<_, call-failure>;
   /// Runs a function and waits for it: for a value, which the page is
   /// being drawn with.
@@ -607,9 +677,14 @@ wraps each as §5 says):
 | A gooey:// source whose reference.resolve_registry() differs from SourceUrl::registry() | `invalid("<source>: <registry> is not a Gooey server's address; gooey://<registry> is sent to <resolved>")` |
 | No cache root (cache_dir is None and dirs::cache_dir has none) | `invalid("<source>: there is no user cache directory to keep packs in")` |
 | policy.offline and no good cache entry | `not-found("<source>: <digest> is not in the pack cache, and gooey is offline")` |
-| Connect or TLS; `<registry>` is `host[:port]`, an IPv6 host in brackets | `invalid("<source>: cannot reach <registry>: <error>")` |
+| Connect or TLS; `<registry>` is `host[:port]`, an IPv6 host in brackets | `invalid("<source>: cannot reach <registry>: <error>. Check that its server is running, or put the package's file beside the page and name that file in Source")`; `gooey pull` leaves out the last sentence |
 | A redirect to another origin | `refused("<source>: the server redirected to <url>; gooey follows a redirect only to <origin>, the Source's own origin")` |
 | A redirect whose `Location` carries a user name or a password | `refused("<source>: the server redirected to a URL with credentials; gooey sends none")` |
+| The same, for a public registry (`PackPolicy::public_registries`) | the row above, ending `, the Source's own origin, and for a pack's bytes to <download origin>` |
+| A public registry that answers a guest's token request with another status than success, 401 or 403 | `invalid("<source>: the server answered <code> <reason> to a guest's token request")` |
+| One whose answer to it is over 64 KiB | `invalid("<source>: the server's answer to a guest's token request is more than 65536 bytes")` |
+| A `PackPolicy::public_registries` entry that is not of hosts | the cannot-start row, with `the registry of a public registry is "<value>", not host or host:port` (or `the downloads of …`) as its error |
+| A public registry whose answer to a guest's token request holds no token | `invalid("<source>: the server answered a guest's token request without a token")` |
 | A sixth redirect | `invalid("<source>: the server redirected more than 5 times")` |
 | 401 or 403 | `refused("<source>: the server asks for credentials; gooey sends none")` |
 | Any other status that is not success | `invalid("<source>: the server answered <code> <reason> for <digest>")` |
@@ -1040,9 +1115,10 @@ requiring `go.bytecodealliance.org/pkg` as the player does), in
 `go.work` and vendored:
 
 ```
-hosts/packs/build.sh       regenerates wit/ from ../wit; builds $OUT/{str,sets,fixture}.wasm and $OUT/digests.txt
+hosts/packs/build.sh       regenerates wit/ from ../wit; builds $OUT/<pack>.wasm, $OUT/digests.txt and the sample pages
 hosts/packs/wit/           generated bindings (committed, wasip1-tagged), and
 hosts/packs/wit/exports/export_gooey_pack_functions/functions.go   the export body (wasip1): forwards to packrt
+hosts/packs/wit/exports/export_gooey_pack_signatures/signatures.go the same for signatures
 hosts/packs/packrt/        native-testable: describe/check/call over a registered implementation
 hosts/packs/str/main.go    wasip1: registers packrt.FromPure(strcore.Pack)
 hosts/packs/sets/main.go   wasip1: registers packrt.FromPure(setscore.Pack)
@@ -1051,22 +1127,23 @@ hosts/packs/fixture/main.go  wasip1: the misbehaving test pack (§10)
 
 ```go
 // hosts/packs/packrt
-type Function struct{ Name string; Value, Event bool }
+type Function struct{ Name string; Value, Event bool; Types *Types }
+type Types struct{ Parameters []Kind; Returns Kind } // the pack's signature; nil says nothing
 type Shape struct{ Literal bool; Text string } // the literal's text, or the bound path
 type Kind uint8 // KindText, KindInt, KindBoolean, KindFloat, KindDuration, KindColor, KindJSON, KindImage: the WIT order
-type Value struct{ Kind Kind; Text string; Int int64 } // milestone 1 carries text and int
+type Value struct{ Kind Kind; Text string; Int int64; Bool bool; Float float64; Color Color }
 type ErrorKind uint8 // UnknownFunction, BadArguments, Failed
 type Error struct{ Kind ErrorKind; Message string }
 type Impl struct {
     Functions []Function // at least one
     Check     func(fn string, args []pure.Arg) error
-    Call      func(fn string, args []string) (Value, error)
+    Call      func(fn string, args []Value) (Value, error) // each of the kind fn's Types say
 }
 func FromPure(p pure.Pack) Impl // every name a value function; Call wraps Eval's text
 func Register(i Impl)           // panics on an Impl with no function
 func Describe() []Function
 func Check(fn string, args []Shape) *Error // Impl.Check; for an unlisted fn, UnknownFunction with its message, or `unknown function "<fn>"` when it returns nil; else BadArguments
-func Call(fn string, args []Value) (Value, *Error) // an unlisted fn is UnknownFunction, with Check's message for it; a non-text argument is BadArguments("argument <n> is <case>; this pack takes text"); Impl.Call's error is Failed
+func Call(fn string, args []Value) (Value, *Error) // an unlisted fn is UnknownFunction, with Check's message for it; an argument of another kind than fn takes is BadArguments("argument <n> is <case>; <fn> takes <case>"); Impl.Call's error is Failed
 ```
 
 `build.sh` regenerates the bindings with componentize-go 0.5.4,
@@ -1075,9 +1152,10 @@ func Call(fn string, args []Value) (Value, *Error) // an unlisted fn is UnknownF
 formats them as `hosts/player/build.sh` does, and builds each pack from
 its own directory (`hosts/packs/<pack>`), so there with `-d ../../wit`,
 and with `GOFLAGS` extended by `-trimpath -buildvcs=false`.
-`digests.txt` has one line per pack a document declares (`str.wasm`,
-`sets.wasm`, `env.wasm`, `fs.wasm`; not the tests' `fixture.wasm`, whose digest the tests
-compute), `sha256:<hex>  <file>`.
+`digests.txt` has one line per pack a document declares (every pack but
+the tests' `fixture.wasm`, whose digest the tests compute),
+`sha256:<hex>  <file>`. Each page of `hosts/player/samples/modules` is
+copied beside the packs with its `Digest="@<pack>@"` filled in.
 
 ### 8.4 The player's side
 
@@ -1175,7 +1253,8 @@ func Forget()
   `wit/exports/wit_exports`, which trips vet's `unsafeptr` check as the
   imports do (the hand-written `export_gooey_pack_functions` is still
   vetted); upload
-  `gooey-packs` (`str.wasm`, `sets.wasm`, `digests.txt`).
+  `gooey-packs` (the packs but the fixture, `digests.txt` and the sample
+  pages).
 - The Rust pack tests read `GOOEY_PACKS_DIR`. Unset, they skip with a
   printed note; with `CI` set, an unset `GOOEY_PACKS_DIR` fails them.
 - The discovery matrix vets and tests `hosts/packs` natively like any
@@ -1226,9 +1305,10 @@ functions are listed in the plan's Task 0; the tests name its prefix
   through the player, which keeps running. `Exit` is `trapped("exited
   with code 1")`; `Hungry` is `out-of-memory`; `Mojibake` (invalid
   UTF-8) is `trapped`; `Big` is `result-too-large`.
-- **A pack that returns the wrong type** (`Number` returns `int(7)` in a
-  value position): `ERROR: fx:Number: the pack returned int; markup takes
-  text`.
+- **Every kind of value** (`SameInt` and the others) crosses to a pack and
+  back as it was, through the host and through the player.
+- **A pack that returns another kind than it said:** the failure names
+  both, and a target that is not text keeps its value.
 - **A digest mismatch:** `digest-mismatch` naming both digests; the
   player's `--check` exits 1.
 - **A missing or unsafe file:** `not-found`; a `Source` with `..`, a
@@ -1248,19 +1328,17 @@ functions are listed in the plan's Task 0; the tests name its prefix
 
 - **Capability imports, behind the interceptor (#637).** In milestone 1
   WASM calls pass no interceptor; #637 adds it at the player's provider.
-  `env` is done, over `gooey:host/environment`
-  (docs/specs/2026-12-24-gooey-pack-grants.md), and so is `fs`, over
-  `wasi:filesystem` with the granted
-  roots as preopens, `net` `wasi:http/outgoing-handler` with the host's
-  origin rules, `exec` `gooey:host/process`. `RUNTIME_IMPORTS` stays the
+  `env`, `fs`, `net` and `exec` are done
+  (docs/specs/2026-12-24-gooey-pack-grants.md §4). `RUNTIME_IMPORTS` stays the
   runtime set; a grant adds named interfaces per package.
 - **Grants are OPA decisions** (Ruling 4): done, as
   docs/specs/2026-12-24-gooey-pack-grants.md. Environment profiles are
   not: a program that embeds the host can put its own policy in.
   `<Package.Configuration>` with host-supplied secrets comes with them.
 - **Event functions that wait:** done (§7.5).
-- **Typed arguments and results:** parameter kinds in `describe`, typed
-  targets, and `json` decoded with `UseNumber`, as `gooey:pack@0.2.0`.
+- **Typed arguments and results:** done (§4, "Typed functions"). A value
+  position other than text and `<Image Src>`, and an image from a page to a
+  pack, are not.
 - `oci://`, `https://` and wasm-pkg sources, discovery, signatures, a
   compiled-component cache across runs, an import check with wasmparser
   before compiling, and `http`, `serve` and `temporal` modes.

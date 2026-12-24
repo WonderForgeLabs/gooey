@@ -160,6 +160,7 @@ func TestValidateRefusesWhatIsNotAllowlisted(t *testing.T) {
 		"unlisted property element": {`<VStack><VStack.Tooltips><Text>a</Text></VStack.Tooltips></VStack>`, nil, "property element"},
 		"behaviour":                 {`<Button Content="a"><Button.Behaviors><KeyBinding Gesture="ctrl+s"/></Button.Behaviors></Button>`, nil, "<KeyBinding>"},
 		"file Src":                  {`<Image Src="secret.png" Cols="2" Rows="1"/>`, nil, "file path"},
+		"a namespace Src":           {`<Image Src="{{chart:Line .Prices}}" Cols="2" Rows="1"/>`, nil, "no value namespaces"},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {

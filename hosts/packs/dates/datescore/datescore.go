@@ -58,7 +58,8 @@ func Eval(fn string, args []string) (string, error) {
 		if err != nil {
 			return Unknown, nil
 		}
-		return strconv.Itoa(int(e.Sub(d).Hours() / 24)), nil
+		// By seconds: a time.Duration holds no more than 292 years.
+		return strconv.FormatInt((e.Unix()-d.Unix())/(24*60*60), 10), nil
 	case "Later":
 		n, err := strconv.Atoi(strings.TrimSpace(args[1]))
 		if err != nil || n < -maxDays || n > maxDays {

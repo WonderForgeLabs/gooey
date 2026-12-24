@@ -25,11 +25,39 @@ interface files {
   root: func() -> result<string, string>;
 }
 
+/// Running programs: the capability `exec`. The person who started the
+/// host named each command and wrote its program and arguments; a pack
+/// asks for one by its name and can name no program.
+interface commands {
+  /// A command this pack may run, and whether the caller may add
+  /// arguments after its own.
+  record command { name: string, takes-arguments: bool }
+  /// The commands, sorted by name.
+  allowed: func() -> list<command>;
+
+  record output {
+    stdout: list<u8>,
+    stderr: list<u8>,
+    /// How it ended when it was not by exiting, such as a signal.
+    ended: result<s32, string>,
+  }
+  /// Runs a command to its end and gives what it wrote, the start of it
+  /// when that is a lot. `combined` puts both streams in stdout, in the
+  /// order they were written. The error, a message for the page's author,
+  /// is that it may not run, did not start, or took too long. Only an
+  /// event call may run one, because it waits.
+  run: func(name: string, arguments: list<string>, combined: bool) -> result<output, string>;
+}
+
 /// The world a pack is built for when it imports capabilities:
 /// gooey:pack's contract, and every capability. A component carries only
 /// the imports its code uses.
 world capable-pack {
   import environment;
   import files;
+  import commands;
+  /// HTTP requests: the capability `net`.
+  import wasi:http/outgoing-handler@0.2.12;
   include gooey:pack/pack@0.1.0;
+  export gooey:pack/signatures@0.1.0;
 }

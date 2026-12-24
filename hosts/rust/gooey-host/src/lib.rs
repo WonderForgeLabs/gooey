@@ -7,10 +7,12 @@
 //! the demos' path. None of them touches the terminal: [`terminal`] does the
 //! terminal work WASI cannot do, for the binaries.
 
+mod commands;
 pub mod escape;
 mod events;
 pub mod grants;
 pub mod net;
+mod outbound;
 pub mod packs;
 pub mod player;
 pub mod player_config;
@@ -29,6 +31,7 @@ use wasmtime_wasi::cli::AsyncStdinStream;
 use wasmtime_wasi::p1::{self, WasiP1Ctx};
 use wasmtime_wasi::{FsPerms, I32Exit, WasiCtxBuilder};
 
+pub use commands::Command;
 pub use grants::{Capability, Grant};
 pub use net::NetPolicy;
 pub use packs::{PackLimits, PackPolicy};

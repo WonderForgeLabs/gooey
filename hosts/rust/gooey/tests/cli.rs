@@ -308,6 +308,34 @@ fn colorterm_truecolor_reaches_the_player() {
     assert!(drawn, "no 24-bit background:\n{:?}", run.dump());
 }
 
+/// A terminal that says it draws sixel, with cells of 10x20 pixels, gets a
+/// picture in sixel at that size. gooey asks before it starts the player,
+/// which cannot (`gooey_host::terminal::probe`).
+#[cfg(unix)]
+#[test]
+fn a_terminal_that_draws_sixel_gets_the_picture() {
+    use std::io::Write;
+
+    // One pixel.
+    const PNG: &[u8] = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR\0\0\0\x01\0\0\0\x01\x08\x02\0\0\0\x90wS\xde\0\0\0\x0cIDATx\x9cc8\xa1\xa1\x01\0\x02\xd4\x01\x19\x05P\x8f\xa4\0\0\0\0IEND\xaeB`\x82";
+    let dir = Scratch::new("sixel");
+    std::fs::write(dir.0.join("dot.png"), PNG).unwrap();
+    let page = dir.0.join("page.gooey");
+    std::fs::write(
+        &page,
+        r#"<Gooey xmlns="wonderforge.io/gooey/2026"><VStack><Image Src="dot.png" Cols="2" Rows="1" HAlign="Start"/></VStack></Gooey>"#,
+    )
+    .unwrap();
+    let mut run = OnPty::spawn(page.to_str().unwrap(), &[]);
+    let asked = run.wait_for(0, b"\x1b[c");
+    run.keys.write_all(b"\x1b[6;20;10t\x1b[?61;4;22c").unwrap();
+    let drawn = run.wait_for(0, b"\x1bP0;1;0q\"1;1;20;20");
+    let _ = run.child.kill();
+    let _ = run.child.wait();
+    assert!(asked, "the terminal was never asked:\n{:?}", run.dump());
+    assert!(drawn, "no 20x20 sixel picture:\n{:?}", run.dump());
+}
+
 /// A resize of the terminal reaches the page while it runs: WASI sends the
 /// player no notice, so it asks the host (`gooey:host/terminal`), and lays
 /// the page out again at the new size.
@@ -343,8 +371,15 @@ fn a_resize_lays_the_page_out_again() {
 
 /// A directory with the pack `pack` and a page holding `body`, which
 /// reaches it by the prefix `p`: its Id is `acme/p`. `None` (with a note)
-/// when `GOOEY_PACKS_DIR` is unset; with `CI` set, that fails instead.
+/// when `GOOEY_PACKS_DIR` is unset; with `CI` set, that fails instead. The
+/// page has one property, the string `Note`.
 fn pack_page(name: &str, pack: &str, body: &str) -> Option<(Scratch, String)> {
+    let note = r#"<x:Property Name="Note" Type="string" Default="nothing yet"/>"#;
+    pack_page_with(name, pack, note, body)
+}
+
+/// [`pack_page`] with the properties `declared`.
+fn pack_page_with(name: &str, pack: &str, declared: &str, body: &str) -> Option<(Scratch, String)> {
     use sha2::Digest;
     let Some(packs) = std::env::var_os("GOOEY_PACKS_DIR") else {
         assert!(std::env::var_os("CI").is_none(), "GOOEY_PACKS_DIR is unset");
@@ -363,7 +398,7 @@ fn pack_page(name: &str, pack: &str, body: &str) -> Option<(Scratch, String)> {
   <Gooey.Packages>
     <Package Id="acme/p" Mode="wasm" Source="p.wasm" Digest="sha256:{digest}"/>
   </Gooey.Packages>
-  <x:Property Name="Note" Type="string" Default="nothing yet"/>
+  {declared}
   <VStack>{body}</VStack>
 </Gooey>"#
     );
@@ -443,14 +478,93 @@ fn an_allowed_directory_is_read_on_a_click() {
     );
 
     let allow = format!("acme/p=fs:{}", docs.display());
-    let mut run = OnPty::spawn_with(&["--allow", &allow, &page], &[]);
+    // The frame after the click redraws only what changed.
+    clicked(&page, &allow, "read by the pack.");
+}
+
+/// What a click on `page`'s one button puts after "it says ", with
+/// `allow` granted. `wanted` is waited for.
+#[cfg(unix)]
+fn clicked(page: &str, allow: &str, wanted: &str) {
+    let mut run = OnPty::spawn_with(&["--allow", allow, page], &[]);
     let up = run.wait_for(0, b"it says nothing yet.");
     std::io::Write::write_all(&mut run.keys, b" ").unwrap();
-    // The frame after redraws only what changed.
-    let shown = run.wait_for(0, b"read by the pack.");
+    let shown = run.wait_for(0, wanted.as_bytes());
     let _ = run.child.kill();
     let _ = run.child.wait();
     assert!(up && shown, "{:?}", run.dump());
+}
+
+/// A pack's list goes into a page's own `records` property and shows as
+/// rows, a number and a truth among them, and a failure shows beside it.
+#[cfg(unix)]
+#[test]
+fn a_packs_list_fills_the_rows_of_a_page() {
+    let Some((dir, page)) = pack_page_with(
+        "fs-rows",
+        "fs",
+        r#"<x:Property Name="Rows" Type="records"/><x:Property Name="RowsError" Type="string"/>"#,
+        r#"<Button Content="list" Click="{{p:List `docs` | into .Rows}}"/>
+  <Text>rows: {{.RowsError}}.</Text>
+  <ItemsView Items="{{.Rows}}" Height="3"><ItemsView.ItemTemplate>
+    <Text>{{.name}} has {{.size}}, {{.dir}}</Text>
+  </ItemsView.ItemTemplate></ItemsView>"#,
+    ) else {
+        return;
+    };
+    let docs = dir.0.join("docs");
+    std::fs::create_dir(&docs).unwrap();
+    std::fs::write(docs.join("a.txt"), "12345").unwrap();
+    let allow = format!("acme/p=fs:{}", dir.0.display());
+    let mut run = OnPty::spawn_with(&["--allow", &allow, &page], &[]);
+    let up = run.wait_for(0, b"rows: .");
+    std::io::Write::write_all(&mut run.keys, b" ").unwrap();
+    let listed = run.wait_for(0, b"a.txt has 5, false");
+    std::fs::remove_dir_all(&docs).unwrap();
+    std::io::Write::write_all(&mut run.keys, b" ").unwrap();
+    let failed = run.wait_for(0, b"ERROR: p:List: ");
+    let _ = run.child.kill();
+    let _ = run.child.wait();
+    assert!(
+        up && listed && failed,
+        "{up} {listed} {failed} {:?}",
+        run.dump()
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_allowed_command_runs_on_a_click() {
+    let Some((_dir, page)) = pack_page(
+        "exec-run",
+        "exec",
+        "<Button Content=\"run\" Click=\"{{p:Run `count` | into .Note}}\"/><Text>it says {{.Note}}.</Text>",
+    ) else {
+        return;
+    };
+    clicked(&page, "acme/p=exec:count=expr 40 + 2", "42");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_allowed_address_is_fetched_on_a_click() {
+    use std::io::{Read, Write};
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let at = format!("http://{}", server.local_addr().unwrap());
+    let body = format!(
+        "<Button Content=\"get\" Click=\"{{{{p:Get `{at}/n` | into .Note}}}}\"/><Text>it says {{{{.Note}}}}.</Text>"
+    );
+    let Some((_dir, page)) = pack_page("net-run", "net", &body) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        for stream in server.incoming() {
+            let mut stream = stream.unwrap();
+            let _ = stream.read(&mut [0; 4096]);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 7\r\n\r\nQUxZvJk");
+        }
+    });
+    clicked(&page, &format!("acme/p=net:{at}"), "QUxZvJk.");
 }
 
 /// A scratch directory for one test, removed when it drops.

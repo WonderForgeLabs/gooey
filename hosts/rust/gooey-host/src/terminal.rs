@@ -408,43 +408,53 @@ pub fn color_env(get: impl Fn(&str) -> Option<String>) -> Vec<(String, String)> 
 
 /// How long [`probe`] waits for the terminal to answer. One that answers
 /// does so at once; one that never does costs this once.
-const PROBE_WAIT: std::time::Duration = std::time::Duration::from_millis(400);
+const PROBE_WAIT: std::time::Duration = std::time::Duration::from_millis(500);
 
 /// The questions: the cell's size in pixels (XTWINOPS 16), the capability
-/// names for 24-bit color (XTGETTCAP), and the device attributes (DA1),
-/// which every terminal answers, so its reply ends the wait. The kitty
+/// names for 24-bit color (XTGETTCAP), the terminal's name (XTVERSION),
+/// and the device attributes (DA1), which every terminal answers, so its
+/// reply ends the wait. They are the questions of `term/term.go` `Detect`. The kitty
 /// graphics question comes first and only on unix: no Windows terminal
 /// draws that protocol, and an old console prints what it does not know.
 #[cfg(unix)]
 const PROBE: &[u8] =
-    b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[16t\x1bP+q524742;5463\x1b\\\x1b[c";
+    b"\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\\x1b[16t\x1bP+q524742;5463\x1b\\\x1b[>q\x1b[c";
 #[cfg(windows)]
-const PROBE: &[u8] = b"\x1b[16t\x1bP+q524742;5463\x1b\\\x1b[c";
+const PROBE: &[u8] = b"\x1b[16t\x1bP+q524742;5463\x1b\\\x1b[>q\x1b[c";
 
-/// Asks the terminal what it draws, and returns the answer as the
-/// variables `term/term_wasip1.go` reads: the player cannot ask itself,
+/// Asks the terminal what it draws, and puts the answer into the player's
+/// `env` as the variables `term/term_wasip1.go` reads: the player cannot ask itself,
 /// because WASI gives it no read with a deadline. `GOOEY_GRAPHICS` is
 /// `kitty` or `sixel`, `GOOEY_CELL` the cell in pixels as `WxH`, and
 /// `COLORTERM` is `truecolor` when the terminal says so. Call it in raw
 /// mode, before the player reads its stdin. Keys pressed meanwhile are
 /// lost.
-pub fn probe() -> Vec<(String, String)> {
+pub fn probe(env: &mut Vec<(String, String)>) {
     let mut out = std::io::stdout();
     if out.write_all(PROBE).and_then(|()| out.flush()).is_err() {
-        return Vec::new();
+        return;
     }
     let until = std::time::Instant::now() + PROBE_WAIT;
     let mut reply = Vec::new();
     while !answered(&reply) && read_until(until, &mut reply) {}
     #[allow(unused_mut)]
-    let mut env = probe_env(&String::from_utf8_lossy(&reply));
+    let mut answer = probe_env(&String::from_utf8_lossy(&reply));
     // A Windows console that takes virtual-terminal output draws 24-bit
     // color, and says so nowhere.
     #[cfg(windows)]
-    if windows_vt::draws_vt() && !env.iter().any(|(k, _)| k == "COLORTERM") {
-        env.push(("COLORTERM".into(), "truecolor".into()));
+    if windows_vt::draws_vt() {
+        answer.push(("COLORTERM".into(), "truecolor".into()));
     }
-    env
+    replace(env, answer);
+}
+
+/// Sets each variable of `new` in `env`, once: Go reads the first of two
+/// entries of one name, which would be the user's and not the answer.
+fn replace(env: &mut Vec<(String, String)>, new: Vec<(String, String)>) {
+    for (k, v) in new {
+        env.retain(|(old, _)| *old != k);
+        env.push((k, v));
+    }
 }
 
 /// Whether `reply` holds a whole DA1 answer: `ESC [ ?`, numbers, `c`.
@@ -467,7 +477,11 @@ fn probe_env(reply: &str) -> Vec<(String, String)> {
     let mut env = Vec::new();
     if reply.contains("\x1b_G") && reply.contains("i=31") {
         env.push(("GOOEY_GRAPHICS".into(), "kitty".into()));
-    } else if device_attributes(reply).is_some_and(|a| a.contains(&"4")) {
+    } else if !reply.contains("\x1bP>|tmux")
+        && device_attributes(reply).is_some_and(|a| a.contains(&"4"))
+    {
+        // tmux answers 4 whatever the terminal it is in can draw
+        // (term/term.go, sixelFrom).
         env.push(("GOOEY_GRAPHICS".into(), "sixel".into()));
     }
     // CSI 6 ; height ; width t
@@ -743,7 +757,14 @@ mod tests {
         );
         // 14 and 24 are not 4, and a refusal is not a yes.
         assert!(env("\x1bP0+r524742\x1b\\\x1b[?61;14;24c").is_empty());
+        assert!(env("\x1bP>|tmux 3.4\x1b\\\x1b[?1;2;4c").is_empty());
         assert!(env("").is_empty());
+        // The terminal's answer takes the place of the user's own value.
+        let mut all = color_env(|k| (k == "COLORTERM").then(|| "yes".into()));
+        let answer = probe_env("\x1bP1+r524742=38\x1b\\");
+        replace(&mut all, answer.clone());
+        replace(&mut all, answer.clone());
+        assert_eq!(all, answer);
         assert!(!answered(b"\x1b[?61;4"));
         assert!(answered(b"q\x1b[?61;4c"));
     }

@@ -11,7 +11,7 @@ import (
 
 // fake registers an Impl that lists F and G and records what its Check
 // saw. checkErr answers Check for each name; a name it lacks passes.
-func fake(t *testing.T, checkErr map[string]error, call func(string, []string) (packrt.Value, error)) *[][]pure.Arg {
+func fake(t *testing.T, checkErr map[string]error, call func(string, []packrt.Value) (packrt.Value, error)) *[][]pure.Arg {
 	t.Helper()
 	var seen [][]pure.Arg
 	packrt.Register(packrt.Impl{
@@ -45,7 +45,7 @@ func TestRegisterRefusesAnImplWithNoFunction(t *testing.T) {
 	}()
 	packrt.Register(packrt.Impl{
 		Check: func(string, []pure.Arg) error { return nil },
-		Call:  func(string, []string) (packrt.Value, error) { return packrt.Value{}, nil },
+		Call:  func(string, []packrt.Value) (packrt.Value, error) { return packrt.Value{}, nil },
 	})
 }
 
@@ -87,7 +87,7 @@ func TestCheckPassesShapesAsArgs(t *testing.T) {
 func TestCallOfAnUnlistedFunctionIsUnknown(t *testing.T) {
 	called := false
 	fake(t, map[string]error{"Nope": errors.New(`unknown function "Nope"; fake provides: F, G`)},
-		func(string, []string) (packrt.Value, error) { called = true; return packrt.Value{}, nil })
+		func(string, []packrt.Value) (packrt.Value, error) { called = true; return packrt.Value{}, nil })
 	_, err := packrt.Call("Nope", []packrt.Value{{Kind: packrt.KindText, Text: "a"}})
 	want := packrt.Error{Kind: packrt.UnknownFunction, Message: `unknown function "Nope"; fake provides: F, G`}
 	if err == nil || *err != want {
@@ -99,12 +99,12 @@ func TestCallOfAnUnlistedFunctionIsUnknown(t *testing.T) {
 }
 
 func TestCallRefusesANonTextArgument(t *testing.T) {
-	fake(t, nil, func(string, []string) (packrt.Value, error) {
+	fake(t, nil, func(string, []packrt.Value) (packrt.Value, error) {
 		t.Fatal("Impl.Call ran with a non-text argument")
 		return packrt.Value{}, nil
 	})
 	_, err := packrt.Call("F", []packrt.Value{{Kind: packrt.KindText, Text: "a"}, {Kind: packrt.KindInt, Int: 7}})
-	want := packrt.Error{Kind: packrt.BadArguments, Message: "argument 2 is int; this pack takes text"}
+	want := packrt.Error{Kind: packrt.BadArguments, Message: "argument 2 is int; F takes text"}
 	if err == nil || *err != want {
 		t.Fatalf("Call error = %+v, want %+v", err, want)
 	}
@@ -112,8 +112,8 @@ func TestCallRefusesANonTextArgument(t *testing.T) {
 
 func TestCallWrapsAnErrorAsFailed(t *testing.T) {
 	var got []string
-	fake(t, nil, func(fn string, args []string) (packrt.Value, error) {
-		got = args
+	fake(t, nil, func(fn string, args []packrt.Value) (packrt.Value, error) {
+		got = packrt.Texts(args)
 		return packrt.Value{}, errors.New("boom")
 	})
 	_, err := packrt.Call("F", []packrt.Value{{Kind: packrt.KindText, Text: "a"}, {Kind: packrt.KindText, Text: "b"}})
@@ -125,7 +125,7 @@ func TestCallWrapsAnErrorAsFailed(t *testing.T) {
 		t.Fatalf("Impl.Call got %q, want [a b]", got)
 	}
 
-	fake(t, nil, func(string, []string) (packrt.Value, error) {
+	fake(t, nil, func(string, []packrt.Value) (packrt.Value, error) {
 		return packrt.Value{Kind: packrt.KindText, Text: "ok"}, nil
 	})
 	v, err := packrt.Call("F", nil)
@@ -134,22 +134,22 @@ func TestCallWrapsAnErrorAsFailed(t *testing.T) {
 	}
 }
 
-// Results are text, int or an image; any other kind would reach
-// the export with no payload, so packrt refuses it as Failed.
-func TestCallRefusesAResultKindItDoesNotCarry(t *testing.T) {
-	for _, k := range []packrt.Kind{packrt.KindBoolean, packrt.KindFloat, packrt.KindDuration,
-		packrt.KindColor, packrt.KindJSON} {
-		fake(t, nil, func(string, []string) (packrt.Value, error) { return packrt.Value{Kind: k}, nil })
-		_, err := packrt.Call("F", nil)
-		want := packrt.Error{Kind: packrt.Failed, Message: "packrt: kind " + k.String() + " is not carried"}
-		if err == nil || *err != want {
-			t.Errorf("Call returning %s: error = %+v, want %+v", k, err, want)
-		}
+// An argument is of the kind its function says, and the last kind is that
+// of every argument after it.
+func TestCallTakesTheKindsAFunctionSays(t *testing.T) {
+	var got []packrt.Value
+	packrt.Register(packrt.Impl{
+		Functions: []packrt.Function{{Name: "T", Value: true,
+			Types: &packrt.Types{Parameters: []packrt.Kind{packrt.KindText, packrt.KindInt}, Returns: packrt.KindJSON}}},
+		Call: func(_ string, args []packrt.Value) (packrt.Value, error) { got = args; return packrt.JSON("[]"), nil },
+	})
+	n := packrt.Value{Kind: packrt.KindInt, Int: 7}
+	args := []packrt.Value{packrt.Text("a"), n, n}
+	if v, err := packrt.Call("T", args); err != nil || v != packrt.JSON("[]") || !slices.Equal(got, args) {
+		t.Fatalf("Call = %+v, %+v with %+v, want [] with %+v", v, err, got, args)
 	}
-	for _, v := range []packrt.Value{{Kind: packrt.KindText, Text: "t"}, {Kind: packrt.KindInt, Int: 7}, {Kind: packrt.KindImage, Image: "png"}} {
-		fake(t, nil, func(string, []string) (packrt.Value, error) { return v, nil })
-		if got, err := packrt.Call("F", nil); err != nil || got != v {
-			t.Errorf("Call returning %s = %+v, %+v; want %+v", v.Kind, got, err, v)
-		}
+	_, err := packrt.Call("T", []packrt.Value{packrt.Text("a"), n, packrt.Text("b")})
+	if want := (packrt.Error{Kind: packrt.BadArguments, Message: "argument 3 is text; T takes int"}); err == nil || *err != want {
+		t.Fatalf("Call error = %+v, want %+v", err, want)
 	}
 }

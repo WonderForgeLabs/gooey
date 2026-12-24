@@ -13,7 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use gooey_host::packs::PackHost;
 use gooey_host::player::gooey::host::packs::{ArgShape, CallError, CallFailure, Host, Value};
-use gooey_host::{MemoryOutputPipe, PackPolicy, PlayerOptions, run_player};
+use gooey_host::{Grant, MemoryOutputPipe, PackPolicy, PlayerOptions, run_player};
 use sha2::{Digest, Sha256};
 use support::registry::{Reply, TestRegistry, blob_path};
 
@@ -329,6 +329,94 @@ fn the_demo_pages_render_through_wasm() {
     }
 }
 
+/// The sample pages `hosts/packs/build.sh` fills in draw through WASM what
+/// they draw natively (`hosts/packs/samples_test.go`), and the one whose
+/// digest is not its pack's does not open.
+#[test]
+fn the_sample_pages_render_through_wasm() {
+    let (Some(wasm), Some(built)) = (
+        player(),
+        built("GOOEY_PACKS_DIR", "build hosts/packs/build.sh and set it"),
+    ) else {
+        return;
+    };
+    let golden = |page: &str| read_repo(&format!("hosts/packs/testdata/samples/{page}.txt"));
+    let mut pages = Vec::new();
+    for entry in std::fs::read_dir(repo("hosts/packs/testdata/samples")).unwrap() {
+        let name = entry.unwrap().file_name().into_string().unwrap();
+        pages.push(name.strip_suffix(".txt").expect("a screen").to_owned());
+    }
+    pages.retain(|p| p != "download"); // below, from a server
+    assert!(!pages.is_empty(), "no sample screens");
+    for page in &pages {
+        let file = format!("{page}.gooey");
+        let run = play(&wasm, &built, &["--snapshot", "100x24"], &file);
+        assert_eq!(run.code, 0, "{page}: stderr: {}", run.stderr);
+        assert_eq!(run.stdout, golden(page), "{page}");
+    }
+
+    let run = play(&wasm, &built, &["--check"], "tampered.gooey");
+    assert_eq!(run.code, 1, "stderr: {}", run.stderr);
+    let cipher = digest_of(&std::fs::read(built.join("cipher.wasm")).unwrap());
+    assert!(run.stderr.contains(&cipher), "stderr: {}", run.stderr);
+
+    // download's pack comes from a server on port 5000; the test's has a
+    // port of its own.
+    let dates = std::fs::read(built.join("dates.wasm")).unwrap();
+    let server = TestRegistry::start(vec![(
+        blob_path("packs/dates", &digest_of(&dates)),
+        Reply::ok(dates),
+    )]);
+    let page = std::fs::read_to_string(built.join("download.gooey")).unwrap();
+    let (from, to) = ("127.0.0.1:5000", format!("127.0.0.1:{}", server.port()));
+    assert_eq!(page.matches(from).count(), 1, "download names one server");
+    let (dir, cache) = (TempDir::new(), TempDir::new());
+    dir.write("download.gooey", page.replace(from, &to).as_bytes());
+    let run = play_with(
+        &wasm,
+        &dir.0,
+        &["--snapshot", "100x24"],
+        "download.gooey",
+        remote(&cache.0, false),
+    );
+    assert_eq!(run.code, 0, "download: stderr: {}", run.stderr);
+    assert_eq!(run.stdout, golden("download"), "download");
+}
+
+/// The stocks page draws through its packs' WASM what it draws natively
+/// (`hosts/packs/stocks/page_test.go`) once its one address is allowed, and
+/// does not open before: a page can't allow itself the network.
+#[test]
+fn the_stocks_page_renders_through_wasm() {
+    let (Some(wasm), Some(built)) = (
+        player(),
+        built("GOOEY_PACKS_DIR", "build hosts/packs/build.sh and set it"),
+    ) else {
+        return;
+    };
+    let args = ["--snapshot", "110x30"];
+    let allow = "gooey.dev/packs/net=net:https://api.coingecko.com";
+    let policy = PackPolicy {
+        grants: vec![Grant::parse(allow).unwrap()],
+        ..PackPolicy::default()
+    };
+    let run = play_with(&wasm, &built, &args, "stocks.gooey", policy);
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        read_repo("hosts/packs/stocks/testdata/stocks.txt")
+    );
+
+    let run = play(&wasm, &built, &args, "stocks.gooey");
+    assert_eq!(run.code, 1, "stdout: {}", run.stdout);
+    assert!(
+        run.stderr
+            .contains("start gooey with --allow gooey.dev/packs/net=net:"),
+        "stderr: {}",
+        run.stderr
+    );
+}
+
 #[test]
 fn a_check_of_a_page_with_a_wasm_package_exits_zero() {
     let (Some(wasm), Some(p)) = (player(), str_and_sets()) else {
@@ -553,19 +641,37 @@ fn fixture_doc(decls: &str, body: &str) -> Option<TempDir> {
 }
 
 #[test]
-fn a_non_text_result_renders_as_an_error_through_the_player() {
+fn typed_values_cross_through_the_player() {
     let Some(wasm) = player() else { return };
-    let Some(dir) = fixture_page(&["{{fx:Number}}"]) else {
+    let Some(dir) = fixture_page(&[
+        "{{fx:Number}}",
+        "{{fx:SameInt `-9`}}",
+        "{{fx:SameBoolean `true`}}",
+        "{{fx:SameFloat `0.25`}}",
+        "{{fx:SameDuration `90s`}}",
+        "{{fx:SameColor `#0af`}}",
+        "{{fx:SameJSON `[1]`}}",
+    ]) else {
         return;
     };
-    let run = play(&wasm, &dir.0, &["--snapshot", "100x3"], "page.gooey");
+    let run = play(&wasm, &dir.0, &["--snapshot", "100x7"], "page.gooey");
     assert_eq!(run.code, 0, "stderr: {}", run.stderr);
-    let want = "ERROR: fx:Number: the pack returned int; markup takes text";
-    assert!(
-        run.stdout.contains(want),
-        "the screen\n{}\ndoes not hold {want:?}",
-        run.stdout
-    );
+    assert_eq!(run.stdout, "7\n-9\ntrue\n0.25\n1m30s\n#00aaff\n[1]\n");
+}
+
+/// A picture a pack draws fills its Image: in cells, with half blocks.
+#[test]
+fn a_pack_draws_the_picture_of_an_image() {
+    let Some(wasm) = player() else { return };
+    let Some(dir) = fixture_doc(
+        "",
+        "    <Image Src=\"{{fx:Dot}}\" Cols=\"4\" Rows=\"2\" HAlign=\"Start\"/>\n    <Text>under it</Text>\n",
+    ) else {
+        return;
+    };
+    let run = play(&wasm, &dir.0, &["--snapshot", "20x3"], "page.gooey");
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    assert_eq!(run.stdout, "▀▀▀▀\n▀▀▀▀\nunder it\n");
 }
 
 #[test]

@@ -15,6 +15,7 @@ import (
 
 	"github.com/WonderForgeLabs/gooey/hosts/player/internal/escape"
 	"github.com/WonderForgeLabs/gooey/markup"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // Position is where markup may call a function, as bits.
@@ -29,6 +30,8 @@ const (
 type Function struct {
 	Name      string
 	Positions Position
+	// Types is nil for a function whose pack does not say.
+	Types *Types
 }
 
 // Shape is one argument at load: a literal's text (Literal true), or a
@@ -62,13 +65,17 @@ func (k Kind) String() string {
 	return "unknown"
 }
 
-// Value is one value crossing to or from a pack. Text is set for
-// KindText only, and Image, an encoded image file's bytes, for KindImage
-// only. Image is a string so that a Value stays comparable.
+// Value is one value crossing to or from a pack. Its Kind says which
+// field holds it.
 type Value struct {
-	Kind  Kind
-	Text  string
-	Image string
+	Kind Kind
+	// Text is a text, a JSON document, or an encoded image's bytes.
+	Text string
+	// Int is an int, or a duration in nanoseconds.
+	Int   int64
+	Bool  bool
+	Float float64
+	Color render.Color
 }
 
 // FailureKind is a call-failure case.

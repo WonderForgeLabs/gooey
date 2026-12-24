@@ -153,12 +153,12 @@ fn console(
     ];
     env.extend(terminal::color_env(|k| std::env::var(k).ok()));
     let mut opts = PlayerOptions {
+        net: net_policy(packs.offline, |k| std::env::var(k).ok()),
         args: vec!["gooey".into(), guest],
         env,
         dir,
         processes: None,
         console_size: Some(Box::new(|| terminal::size().ok())),
-        net: net_policy(packs.offline, |k| std::env::var(k).ok()),
         packs,
         view: None,
         stdin: None,
@@ -178,7 +178,7 @@ fn console(
         }
     };
     // In raw mode, so the terminal's answer is not echoed or held for Enter.
-    opts.env.extend(terminal::probe());
+    terminal::probe(&mut opts.env);
     if allow_process {
         let grant = terminal::process_grant().map_err(|e| Usage(e.to_string()))?;
         opts.processes = Some(grant.processes);
@@ -381,6 +381,7 @@ fn gui(gui: gooey_web::Gui, render: Option<Render>, packs: PackPolicy) -> ! {
         args.extend(render.map(|r| format!("--render={}", r.name())));
         args.push(guest);
         let opts = PlayerOptions {
+            net: net_policy(packs.offline, |k| std::env::var(k).ok()),
             args,
             env: view_env(),
             dir,
@@ -388,7 +389,6 @@ fn gui(gui: gooey_web::Gui, render: Option<Render>, packs: PackPolicy) -> ! {
             console_size: None,
             // One policy for every document of this window, so they share
             // one trace file, but not the grants.
-            net: net_policy(packs.offline, |k| std::env::var(k).ok()),
             packs: policy_for(&packs, granted_to.as_deref(), file),
             view: Some(view),
             stdin: Some(terminal::no_input()),
@@ -480,13 +480,13 @@ fn no_gui(what: &str) -> Usage {
 
 fn check_options(dir: std::path::PathBuf, guest: String, packs: PackPolicy) -> PlayerOptions {
     PlayerOptions {
+        net: NetPolicy::default(),
         args: vec!["gooey".into(), "--check".into(), guest],
         env: Vec::new(),
         dir,
         processes: None,
         console_size: None,
         packs,
-        net: NetPolicy::default(),
         view: None,
         stdin: None,
         // A check draws nothing; whatever the player writes there is
