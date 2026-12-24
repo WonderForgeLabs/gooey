@@ -26,6 +26,15 @@ fn main() {
 /// every start.
 fn precompile(player: &Path) {
     println!("cargo:rerun-if-changed=../gooey-host/src/player_config.rs");
+    let arch = std::env::var("CARGO_CFG_TARGET_ARCH").expect("cargo sets CARGO_CFG_TARGET_ARCH");
+    if arch != std::env::consts::ARCH {
+        eprintln!(
+            "Build gooey for {arch} on a machine of that architecture: this one is {}, and the \
+             compiler that turns the player into native code has only that architecture.",
+            std::env::consts::ARCH
+        );
+        std::process::exit(1);
+    }
     let target = std::env::var("TARGET").expect("cargo sets TARGET");
     let out = PathBuf::from(std::env::var_os("OUT_DIR").expect("cargo sets OUT_DIR"));
     let compiled = std::fs::read(player)
@@ -38,10 +47,6 @@ fn precompile(player: &Path) {
         }
         Err(e) => {
             eprintln!("Compiling {} for {target}: {e:#}", player.display());
-            eprintln!(
-                "gooey builds on a machine of the processor architecture it is for: \
-                 the compiler that build.rs links has only that one."
-            );
             std::process::exit(1);
         }
     }

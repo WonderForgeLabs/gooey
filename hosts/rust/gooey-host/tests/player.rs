@@ -70,6 +70,7 @@ fn check_of_a_broken_document_exits_one() {
 }
 
 /// The triple of the system `os` on this machine's architecture.
+#[cfg(target_os = "linux")]
 fn triple(os: &str) -> String {
     format!("{}-{os}", std::env::consts::ARCH)
 }

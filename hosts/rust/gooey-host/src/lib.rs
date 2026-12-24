@@ -4,7 +4,7 @@
 //! exports `wasi:cli/run` and imports the `gooey:host` world
 //! (`hosts/wit`), and [`run_precompiled_player`] runs one compiled ahead
 //! of time. [`run`] runs a WASI preview 1 module (`GOOS=wasip1`),
-//! the demos' path. Neither touches the terminal: [`terminal`] does the
+//! the demos' path. None of them touches the terminal: [`terminal`] does the
 //! terminal work WASI cannot do, for the binaries.
 
 pub mod escape;
