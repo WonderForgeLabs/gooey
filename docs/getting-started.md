@@ -360,8 +360,9 @@ func main() {
 	}
 	attach(tree)
 
-	swaps := make(chan gooey.Component, 1)
-	stopWatch := markup.Watch(fsys, "hello.gooey", ctx, func(w gooey.Component) { swaps <- w })
+	posts := make(chan func(), 1)
+	post := func(f func()) { posts <- f }
+	stopWatch := markup.Watch(fsys, "hello.gooey", ctx, post, attach)
 	defer stopWatch()
 
 	if err := screen.Raw(); err != nil {
@@ -380,8 +381,8 @@ func main() {
 			needsFrame = false
 		}
 		select {
-		case w := <-swaps:
-			attach(w)
+		case f := <-posts:
+			f()
 		case ev := <-events:
 			if ev.IsKey() {
 				switch ev.Key {
@@ -408,18 +409,15 @@ What changed relative to the step 1 loop:
 - `markup.Watch` polls the file's ModTime and rebuilds on change (parse
   errors keep the old tree); the 300 ms poll is a stopgap, tracked for
   replacement by filesystem notifications in
-  [#53](https://github.com/WonderForgeLabs/gooey/issues/53). It calls
-  `Load` on the watcher goroutine and hands the finished tree to the
-  callback, which sends it over `swaps` so the loop attaches it on the
-  UI goroutine. Only the attach is on the right goroutine: the build —
-  binding resolution included — already touched the property graph off
-  it, which the confinement rule forbids. That is a defect in `Watch`,
-  tracked as [#609](https://github.com/WonderForgeLabs/gooey/issues/609)
-  (check that it is still open); step 5 shows the safe shape, where
-  the watcher only signals and the loop calls `Load`. On an `embed.FS`,
-  ModTimes never change and the same call is a natural no-op.
+  [#53](https://github.com/WonderForgeLabs/gooey/issues/53). The poll
+  runs on its own goroutine, and a build resolves bindings, so it may not
+  build there: only the UI goroutine may touch the property graph.
+  `Watch` hands the rebuild to `post` instead. Here `post` sends it over
+  `posts`, and the loop runs it, which loads the file and calls `attach`.
+  On an `embed.FS`, ModTimes never change and the same call is a natural
+  no-op.
 
-The `swaps` channel is this hand-rolled loop's mechanism, not the
+The `posts` channel is this hand-rolled loop's mechanism, not the
 framework's. In a `gooey.App` program the whole arrangement is
 `markup.Page(fsys, "hello.gooey", ctx)` handed to `gooey.NewApp` — the
 watcher only reports changes, and the App rebuilds on the UI goroutine
@@ -719,9 +717,9 @@ ctx := &markup.Context{
 
 Hot reload across multiple files uses `markup.WatchAll`, which fires a
 single callback on any change — one page reload re-instantiates every
-control. The callback runs on the watcher goroutine, so it only signals;
-the `Load` happens in the loop, on the UI goroutine, unlike step 3's
-`markup.Watch`:
+control. It has no `post`: the callback itself runs on the watcher
+goroutine, so it only signals, and the loop calls `Load` on the UI
+goroutine:
 
 ```go
 changed := make(chan struct{}, 1)
@@ -736,7 +734,7 @@ stopWatch := markup.WatchAll(fsys,
 defer stopWatch()
 ```
 
-and the loop's `swaps` case becomes:
+and the loop's `posts` case becomes:
 
 ```go
 case <-changed:
