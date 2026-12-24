@@ -1,0 +1,24 @@
+Off to Lisbon
+
+╭─ plan ───────────────────────╮   ╭─ what that means ──────────────────────────╮
+│ where    Lisbon              │   │ out   Friday, March 12, 2027               │
+│ leave    2027-03-12          │   │ home  Friday, March 19, 2027               │
+│ return   2027-03-19          │   │ nights away: 7                             │
+│ flights  640                 │   │ flights ███████▋················           │
+│ hotel    910                 │   │ hotel   ██████████▉·············           │
+│ eating   420                 │   │ eating  █████···················           │
+╰──────────────────────────────╯   ╰────────────────────────────────────────────╯
+
+all in $1,970.00 · book by 2027-01-11
+
+tab: next field · dates are yyyy-mm-dd · ctrl+c quits
+
+
+
+
+
+
+
+
+
+

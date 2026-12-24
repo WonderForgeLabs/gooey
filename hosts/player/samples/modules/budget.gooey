@@ -1,0 +1,60 @@
+<!-- A month's budget. The sums and the bars come from two modules that are
+     not in gooey: math.wasm and chart.wasm, beside this page. gooey checks
+     each against its Digest when the page opens. -->
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x"
+       xmlns:math="gooey.dev/packs/math"
+       xmlns:chart="gooey.dev/packs/chart">
+  <Gooey.Packages>
+    <Package Id="gooey.dev/packs/math" Mode="wasm"
+             Source="math.wasm" Digest="@math@"/>
+    <Package Id="gooey.dev/packs/chart" Mode="wasm"
+             Source="chart.wasm" Digest="@chart@"/>
+  </Gooey.Packages>
+  <Gooey.Resources>
+    <Style Key="title" Fg="#7ad7a8" Bold="true"/>
+    <Style Key="panel" Fg="#5f8f7c"/>
+    <Style Key="dim" Fg="#7f8c88"/>
+    <Style Key="home" Fg="#6aa9ff"/>
+    <Style Key="food" Fg="#ffb454"/>
+    <Style Key="fun" Fg="#ff7ab6"/>
+    <Style Key="save" Fg="#7ad7a8"/>
+  </Gooey.Resources>
+
+  <x:Property Name="Pay"  Type="string" Default="3200"/>
+  <x:Property Name="Home" Type="string" Default="1350"/>
+  <x:Property Name="Food" Type="string" Default="620"/>
+  <x:Property Name="Fun"  Type="string" Default="280"/>
+  <x:Property Name="Save" Type="string" Default="400"/>
+
+  <VStack Margin="2,1" Gap="1">
+    <Text Style="title">Where the month goes</Text>
+    <HStack Gap="2">
+      <Border Title="type your own" Style="panel" Width="28">
+        <VStack Margin="1,0">
+          <TextBox Prompt="pay   $ " Text="{{.Pay}}"/>
+          <TextBox Prompt="home  $ " Text="{{.Home}}"/>
+          <TextBox Prompt="food  $ " Text="{{.Food}}"/>
+          <TextBox Prompt="fun   $ " Text="{{.Fun}}"/>
+          <TextBox Prompt="save  $ " Text="{{.Save}}"/>
+        </VStack>
+      </Border>
+      <Border Title="share of the pay" Style="panel" Width="58">
+        <VStack Margin="1,0">
+          <Text> </Text>
+          <Text Style="home">{{chart:Bar .Home .Pay `40`}} home {{math:Percent .Home .Pay}}</Text>
+          <Text Style="food">{{chart:Bar .Food .Pay `40`}} food {{math:Percent .Food .Pay}}</Text>
+          <Text Style="fun">{{chart:Bar .Fun .Pay `40`}} fun  {{math:Percent .Fun .Pay}}</Text>
+          <Text Style="save">{{chart:Bar .Save .Pay `40`}} save {{math:Percent .Save .Pay}}</Text>
+        </VStack>
+      </Border>
+    </HStack>
+    <HStack Gap="4">
+      <Text>going out {{math:Cost `$` `1` .Home `1` .Food `1` .Fun `1` .Save}}</Text>
+      <Text Bold="true">left over {{math:Cost `$` `1` .Pay `-1` .Home `-1` .Food `-1` .Fun `-1` .Save}}</Text>
+      <Text>at a glance {{chart:Spark .Home .Food .Fun .Save}}</Text>
+    </HStack>
+    <Text>saved in a year {{math:Cost `$` `12` .Save}}, in ten {{math:Cost `$` `120` .Save}}</Text>
+    <Text Style="dim">tab: next field · ctrl+c quits</Text>
+  </VStack>
+</Gooey>

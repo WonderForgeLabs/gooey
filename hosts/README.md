@@ -224,16 +224,24 @@ one the host registered natively.
   the two builds give the same results; `packrt` turns a core into the
   `gooey:pack/functions@0.1.0` export (`hosts/wit/deps/gooey-pack`).
   `fixture/` is the tests' pack, one function per way a pack can fail.
-- **`build.sh`** builds `str.wasm`, `sets.wasm`, `fixture.wasm` and
-  `env.wasm`, `fs.wasm`, `net.wasm`, `exec.wasm`, and `digests.txt` (the digests of all but the fixture) into
-  `$OUT` (default `target/`), and regenerates the
+  `math/`, `chart/`, `dates/` and `cipher/` are samples of a pack of your
+  own: each is a pure Go core with its tests and a `main.go` that
+  registers it, and nothing in `gooey` knows them.
+- **`build.sh`** builds one `.wasm` per pack, and `digests.txt` (the digests of all but the fixture) into
+  `$OUT` (default `target/`), with the sample pages of
+  `hosts/player/samples/modules` beside them, their digests filled in. It regenerates the
   committed bindings in `hosts/packs/wit` first. It needs what
   `hosts/player/build.sh` needs:
 
   ```sh
   (cd hosts/packs && OUT=$PWD/target ./build.sh)
   cat hosts/packs/target/digests.txt   # the Digest values to declare
+  gooey hosts/packs/target/budget.gooey
   ```
+
+  The pages are `budget`, `diner`, `trip` and `secret`; `tampered`, which
+  `gooey` refuses because its digest is not its pack's; and `download`,
+  whose pack comes from a server (see Pack registry, below).
 
 - **What a pack may import:** the type-only `gooey:pack/types@0.1.0`
   and the WASI interfaces Go's runtime imports, `gooey-host`

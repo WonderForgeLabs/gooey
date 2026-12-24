@@ -1,12 +1,14 @@
 #!/bin/sh
-# Builds the WASM packs, $OUT/{str,sets,env,fs,net,exec,fixture}.wasm, and $OUT/digests.txt
+# Builds the WASM packs, $OUT/*.wasm (the names are `packs` below),
+# $OUT/digests.txt, and the sample pages that use the packs, $OUT/*.gooey
 # (OUT defaults to target, relative to this directory), from this module
 # and the world gooey:host/capable-pack in ../wit: gooey:pack's contract
 # and every capability a pack can import, of which a component carries
 # only those its code uses
 # (docs/specs/2026-12-21-gooey-packs-wasm.md §8.3). digests.txt lists the
 # packs a document declares; the fixture is the tests' pack, and they
-# compute its digest.
+# compute its digest. A sample page is ../player/samples/modules/*.gooey
+# with each Digest="@name@" filled in, so `gooey $OUT/budget.gooey` opens.
 #
 # Needs Go 1.27.1 or later and componentize-go v0.5.4 on PATH, as
 # ../player/build.sh does.
@@ -14,7 +16,7 @@ set -eu
 cd "$(dirname "$0")"
 out=${OUT:-target}
 world=gooey:host/capable-pack@0.1.0
-declared="str sets env fs net exec"
+declared="str sets env fs net exec math chart dates cipher"
 packs="$declared fixture"
 
 # Before anything is deleted: a missing tool fails here, by name, and
@@ -60,11 +62,24 @@ out=$(cd "$out" && pwd)
 # component (spec §2), so its digest does not depend on where they are.
 GOFLAGS="${GOFLAGS:+$GOFLAGS }-trimpath -buildvcs=false"
 export GOFLAGS
-for p in $packs; do
-  (cd "$p" && componentize-go --ignore-toml-files -d ../../wit -w "$world" build -o "$out/$p.wasm")
-done
+build='cd "$3" && componentize-go --ignore-toml-files -d ../../wit -w "$2" build -o "$1/$3.wasm"'
+# The first pack alone, which compiles what they all share into Go's build
+# cache, then the others four at a time.
+first=${packs%% *}
+sh -c "$build" sh "$out" "$world" "$first"
+printf '%s\n' ${packs#* } | xargs -P 4 -n 1 sh -c "$build" sh "$out" "$world"
 
 : > "$out/digests.txt"
+fill=
 for p in $declared; do
-  (cd "$out" && printf 'sha256:%s  %s\n' "$(sha256 "$p.wasm" | cut -d' ' -f1)" "$p.wasm") >> "$out/digests.txt"
+  digest=sha256:$(cd "$out" && sha256 "$p.wasm" | cut -d' ' -f1)
+  printf '%s  %s\n' "$digest" "$p.wasm" >> "$out/digests.txt"
+  fill="$fill;s/Digest=\"@$p@\"/Digest=\"$digest\"/"
 done
+for page in ../player/samples/modules/*.gooey; do
+  sed "${fill#;}" "$page" > "$out/${page##*/}"
+done
+if grep -n 'Digest="@' "$out"/*.gooey; then
+  echo "build.sh: the pages above name a pack this script does not build" >&2
+  exit 1
+fi
