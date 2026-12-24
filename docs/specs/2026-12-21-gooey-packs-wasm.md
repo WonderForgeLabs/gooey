@@ -540,7 +540,12 @@ reserved prefixes.
 - `<Package>` attributes: `Id` (required; the `xmlns` value that names
   the package), `Mode` (`native` or `wasm`; default `native`), `Source`
   and `Digest` (both required for `wasm`, refused for `native`). Each is
-  a literal. No child elements and no text.
+  a literal. No text.
+- A `wasm` `<Package>` holds `<Want Access="…"/>` elements only: what the
+  page asks that the package be allowed
+  (docs/specs/2026-12-24-gooey-pack-grants.md §5). `Access` is a literal,
+  and what it may say is the host's to judge. `markup.PackageWants` reads
+  them.
 - `Source` is a path as before, or `gooey://<host>[:<port>]/<name>` as
   the registry spec's "The document" says
   (docs/specs/2026-12-22-gooey-pack-registry.md). A path is relative to
@@ -616,9 +621,14 @@ Load errors from markup (each prefixed `markup: `):
 | `Mode` of `http`, `serve` or `temporal` | `<Package Id="<id>" Mode="<mode>">: mode <mode> is not supported yet; this version runs native and wasm packages` |
 | Any other `Mode` | `<Package Id="<id>" Mode="<mode>">: the modes are native and wasm` |
 | An attribute other than the four (`Endpoint`, …) | `<Package Id="<id>"> does not accept the attribute <Name>` |
-| A child element (`<Package.Configuration>`, …) | `<Package Id="<id>"> takes no child elements in this version, got <<Name>>` |
+| A child element other than `<Want>` (`<Package.Configuration>`, …) | `<Package Id="<id>"> holds <Want> elements only, got <<Name>>` |
 | Text other than whitespace in `<Package>` | `<Package Id="<id>"> takes no text` |
 | A `{{…}}` in an attribute | `<Package Id="<id>"> <Name> is read once, at load, and must be a literal` |
+| A `<Want>` with another attribute than `Access` | `<Package Id="<id>">: <Want> takes Access only, got <Name>` |
+| A `<Want>` without an `Access` | `<Package Id="<id>">: <Want> needs an Access, as in Access="fs:docs"` |
+| A `{{…}}` in an `Access` | `<Package Id="<id>">: a <Want>'s Access is read once, before the page opens, and must be a literal` |
+| Anything in a `<Want>` | `<Package Id="<id>">: <Want> takes no content` |
+| A `<Want>` in a `native` entry | `<Package Id="<id>" Mode="native"> takes no <Want>: a native package is the host's own` |
 | `wasm` without `Source` or `Digest` | `<Package Id="<id>" Mode="wasm"> needs Source and Digest` |
 | `native` with `Source` or `Digest` | `<Package Id="<id>" Mode="native"> takes no Source or Digest: a native package is the host's own` |
 | A `native` entry the host has no native provider for | `<Package Id="<id>" Mode="native">: this host has no native package "<id>"` |
@@ -1237,7 +1247,9 @@ func Forget()
   each from 1 to 1000`. The player's argv grammar is `[player, "/<file>"]`,
   `[player, "--check", "/<file>"]` or `[player, "--snapshot",
   "<COLS>x<ROWS>", "/<file>"]`; anything else is the error `usage: player
-  [--check | --snapshot COLSxROWS] /<file>`, and a file argument that is
+  [--check | --view [--render=cells|desktop] | --snapshot COLSxROWS |
+  --wants] /<file>` (`--wants` prints what the page's packages ask for,
+  docs/specs/2026-12-24-gooey-pack-grants.md §5), and a file argument that is
   not a path under `/` is the error `"<arg>" is not a file path under /;
   usage: player [--check | --snapshot COLSxROWS] /<file>` (run.go's `%q
   is not a file path under /; %s`, with the new usage). `--snapshot` prints the

@@ -317,6 +317,11 @@ host drops a published tree that does not parse as JSON.
 - `window.gooey.picker(…)`: `{"file": "hello.gooey", "engines": ["console", "web"]}`;
   `file` is the document's base name, `engines` the offered engines in
   order, never empty;
+- `window.gooey.ask(…)` (added 2026-12-24): `{"file": "hello.gooey",
+  "lines": ["read the files in /docs"]}`, what the document wants of this
+  computer, for the person to answer before it runs
+  (`docs/specs/2026-12-24-gooey-pack-grants.md` §5). The page shows the
+  lines as text;
 - `window.gooey.error(…)`: `{"message": "…"}`, an error to show in place of
   the app or the picker. `message` is plain text, and the page shows it as
   text, never as HTML.
@@ -328,7 +333,8 @@ pick; only closing the window ends it.
 
 **Page → host**, `window.ipc.postMessage(json)`, one JSON object each: an
 input event (Surface 2) from the window; `{"pick": {"engine": "web",
-"always": true}}` or `{"cancel": {}}` from the picker. The host ignores a
+"always": true}}` or `{"cancel": {}}` from the picker; `{"allow": {}}` or
+`{"cancel": {}}` from the question. The host ignores a
 message of any other shape, a message that does not fit the stage (input
 while the picker shows, a pick or cancel while the app runs, anything after
 an error), and a pick of an engine the picker did not offer.
@@ -394,9 +400,17 @@ pub struct Gui {
 /// An error that is the user's to fix: no display, or no document within
 /// five seconds (macOS). `gooey` maps it to exit 2.
 pub struct Usage(pub String);   // Display + Error
+pub struct Ask {
+    pub file: String,
+    pub lines: Vec<String>,
+    pub allow: Box<dyn FnOnce()>,
+}
 pub fn run(
     gui: Gui,
     on_pick: impl FnMut(&Path, &Pick) -> Result<bool> + 'static,
+    // What the document wants, asked before `play`
+    // (docs/specs/2026-12-24-gooey-pack-grants.md §5).
+    ask: impl FnMut(&Path) -> Result<Option<Ask>> + 'static,
     play: impl Fn(&Path, Arc<dyn View>) -> Result<i32> + Send + Sync + 'static,
 ) -> Result<i32>;
 ```
@@ -473,6 +487,7 @@ gooey --picker [FILE.gooey]      the file manager's command; no FILE
 gooey --check FILE.gooey
 gooey register | unregister      for the current user
 gooey settings --forget          clears the remembered engine
+gooey settings --forget-access   clears what pages were allowed on the screen
 gooey --version
 ```
 

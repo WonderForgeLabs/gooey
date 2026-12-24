@@ -257,12 +257,14 @@ one the host registered natively.
   gooey hosts/packs/target/budget.gooey
   ```
 
-  The pages are `budget`, `diner`, `trip` and `secret`; `tampered`, which
+  The pages are `budget`, `diner`, `trip` and `secret`; `folder`, which asks
+  to read the folder it is in; `tampered`, which
   `gooey` refuses because its digest is not its pack's; and `download`,
   whose pack comes from a server (see Pack registry, below).
   `stocks` is a play-money game of buying low and selling high over live
   prices from CoinGecko. No real trade can be placed. It opens only when you
-  allow it that one address:
+  allow it that one address, which it asks you for, or you can say so
+  yourself:
 
   ```sh
   gooey --allow gooey.dev/packs/net=net:https://api.coingecko.com hosts/packs/target/stocks.gooey
@@ -293,8 +295,14 @@ one the host registered natively.
   gooey --allow 'gooey.dev/packs/exec=exec:status=git status --short' page.gooey
   ```
 
-  The package is named by its `Id` in the document, or by its `sha256:…`
-  digest to allow those bytes only. `env` lets a pack read the
+  A page can also ask: a `<Want Access="fs:docs"/>` in its `<Package>` says
+  what the pack wants, in the same words. Opened with no `--allow`, by a
+  double click say, `gooey` shows that before anything of the page runs, and
+  opens it once you allow it. It remembers a yes for that page until a pack
+  or what it wants changes; `gooey settings --forget-access` forgets them all.
+
+  In `--allow` the package is named by its `Id` in the document, or by its
+  `sha256:…` digest to allow those bytes only. `env` lets a pack read the
   variables named, and there is no way to allow them all; `fs` lets it read
   the files under one directory, and change nothing; `net` lets it send
   requests to the addresses named, and a server cannot send it on to

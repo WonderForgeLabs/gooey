@@ -46,6 +46,7 @@ export interface TreeMessage {
   root: TreeNode; screen: Screen;
 }
 export interface PickerRequest { file: string; engines: string[] }
+export interface AskRequest { file: string; lines: string[] }
 
 // The height of the window's own bar, its line included, and the key that
 // is its switch's. Gooey has no name for a function key (input/key.go), so
@@ -139,6 +140,13 @@ body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
   border-radius: 10px; padding: 22px 24px 18px; }
 .dialog h1 { font-size: 17px; font-weight: 600; margin: 0 0 14px; word-break: break-all; }
 .dialog fieldset { border: 0; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
+.dialog:focus { outline: none; }
+.asking { max-width: 560px; }
+.asking p { margin: 0 0 10px; }
+.asking .hint { margin: 14px 0 0; color: var(--muted); font-size: 13px; }
+.wants { margin: 0; padding: 0; list-style: none; max-height: 45vh; overflow: auto; }
+.wants li { margin: 0 0 6px; padding: 8px 12px; border-radius: 6px; background: var(--bg); border: 1px solid var(--line);
+  white-space: pre-wrap; word-break: break-word; }
 .engine { display: flex; gap: 10px; align-items: baseline; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
 .engine:hover, .engine:has(input:checked) { background: var(--bg); }
 .engine input { accent-color: var(--accent); }
@@ -223,7 +231,7 @@ export function mount(win: Window & typeof globalThis): void {
   doc.body.append(app, bar);
   app.focus();
 
-  let mode: "tree" | "picker" = "tree";
+  let mode: "tree" | "picker" | "ask" = "tree";
 
   const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, ...kids: (Node | string)[]): HTMLElementTagNameMap[K] => {
     const e = doc.createElement(tag);
@@ -1030,8 +1038,44 @@ export function mount(win: Window & typeof globalThis): void {
     [...set.querySelectorAll("input")].find((i) => i.checked)?.focus();
   }
 
+  // What the document wants of this computer, asked before it runs. The host
+  // words the lines, and nothing here is the document's.
+  function ask(req: AskRequest): void {
+    if (dead) return;
+    mode = "ask";
+    dialog();
+    file = req.file;
+    doc.title = req.file;
+    const list = el("ul", "wants");
+    list.append(...req.lines.map((line) => el("li", "", line)));
+    const no = el("button", "", "Don't allow");
+    no.type = "button";
+    no.dataset.action = "refuse";
+    no.addEventListener("click", () => post({ cancel: {} }));
+    const yes = el("button", "primary", "Allow");
+    yes.type = "button";
+    yes.dataset.action = "allow";
+    yes.addEventListener("click", () => post({ allow: {} }));
+    const box = el("div", "dialog asking",
+      el("h1", "", `Let ${req.file} use this computer?`),
+      el("p", "", "Nothing of it has run yet. It wants to:"), list,
+      el("p", "hint", "gooey remembers a yes for this page, until what it wants, or a pack in it, changes."),
+      el("div", "actions", no, yes));
+    // The box and not a button: a key still held from the picker, or typed
+    // for another window, answers nothing.
+    box.tabIndex = -1;
+    view.replaceChildren(box);
+    box.focus();
+  }
+
   doc.addEventListener("keydown", (e: KeyboardEvent) => {
     if (dead) return;
+    if (mode === "ask") {
+      // The buttons keep Tab, Enter and Space; Escape is a no.
+      if (e.key === "Escape") { e.preventDefault(); if (!e.repeat) post({ cancel: {} }); }
+      else if (e.repeat && e.key !== "Tab") e.preventDefault();
+      return;
+    }
     if (mode === "picker") {
       if (e.repeat) return;
       // Radios and buttons keep their own keys; Enter opens, Escape cancels.
@@ -1077,17 +1121,17 @@ export function mount(win: Window & typeof globalThis): void {
   // event is cancelled (WebCore Editor::canDHTMLPaste). The text still
   // arrives only through the paste event below.
   doc.addEventListener("beforepaste", (e: Event) => {
-    if (dead || mode === "picker") return;
+    if (dead || mode !== "tree") return;
     e.preventDefault();
   });
   doc.addEventListener("paste", (e: Event) => {
-    if (dead || mode === "picker") return;
+    if (dead || mode !== "tree") return;
     const t = (e as ClipboardEvent).clipboardData?.getData("text/plain");
     e.preventDefault();
     if (t) post({ paste: { text: t } });
   });
 
-  (win as unknown as { gooey: object }).gooey = { tree, picker, error };
+  (win as unknown as { gooey: object }).gooey = { tree, picker, ask, error };
 }
 
 if (typeof window !== "undefined") mount(window);

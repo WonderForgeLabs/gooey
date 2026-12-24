@@ -96,9 +96,43 @@ func TestPackagesReadsEachPackage(t *testing.T) {
 	}
 }
 
+// What a page asks for comes with the digest it is asked for, and is no
+// part of what Packages returns.
+func TestPackageWantsReadsEachWantOfEachPackage(t *testing.T) {
+	src := []byte(`<Gooey xmlns:a="acme:t/a" xmlns:b="acme:t/b" xmlns:n="acme:t/n"><Gooey.Packages>
+		<Package Id="acme:t/n"/>
+		<Package Id="acme:t/a" Mode="wasm" Source="a.wasm" Digest="` + pkgDigest + `">
+			<Want Access="fs:docs"/>
+			<Want Access="exec:status=git status --short"/>
+		</Package>
+		<Package Id="acme:t/b" Mode="wasm" Source="b.wasm" Digest="` + pkgDigest + `"/>
+	</Gooey.Packages><Text>x</Text></Gooey>`)
+	wants, err := markup.PackageWants(src)
+	want := []markup.PackageWant{
+		{ID: "acme:t/a", Digest: pkgDigest, Access: "fs:docs"},
+		{ID: "acme:t/a", Digest: pkgDigest, Access: "exec:status=git status --short"},
+	}
+	if err != nil || !slices.Equal(wants, want) {
+		t.Errorf("PackageWants = %+v, %v; want %+v", wants, err, want)
+	}
+	decls, err := markup.Packages(src)
+	if err != nil || len(decls) != 3 || decls[1] != (markup.PackageDecl{ID: "acme:t/a", Mode: "wasm", Source: "a.wasm", Digest: pkgDigest}) {
+		t.Errorf("Packages = %+v, %v", decls, err)
+	}
+	if none, err := markup.PackageWants([]byte(`<Gooey><Text>x</Text></Gooey>`)); none != nil || err != nil {
+		t.Errorf("a page with no block: PackageWants = %+v, %v; want nil, nil", none, err)
+	}
+	if _, err := markup.PackageWants([]byte(`<Gooey><Gooey.Packages><Package/></Gooey.Packages><Text>x</Text></Gooey>`)); err == nil {
+		t.Error("a bad block gave no error")
+	}
+}
+
 func TestPackagesRefusesEachBadEntry(t *testing.T) {
 	wasm := func(attrs string) string {
 		return `<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" ` + attrs + `/></Gooey.Packages>`
+	}
+	wasmHolding := func(body string) string {
+		return `<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="a.wasm" Digest="` + pkgDigest + `">` + body + `</Package></Gooey.Packages>`
 	}
 	src := func(s string) string { return `Source="` + s + `" Digest="` + pkgDigest + `"` }
 	dig := func(d string) string { return `Source="a.wasm" Digest="` + d + `"` }
@@ -132,9 +166,19 @@ func TestPackagesRefusesEachBadEntry(t *testing.T) {
 		{"another attribute", `<Gooey.Packages><Package Id="acme:t/a" Endpoint="http://x"/></Gooey.Packages>`,
 			`<Package Id="acme:t/a"> does not accept the attribute Endpoint`},
 		{"a property element", `<Gooey.Packages><Package Id="acme:t/a"><Package.Configuration/></Package></Gooey.Packages>`,
-			`<Package Id="acme:t/a"> takes no child elements in this version, got <Package.Configuration>`},
+			`<Package Id="acme:t/a"> holds <Want> elements only, got <Package.Configuration>`},
 		{"a child element", `<Gooey.Packages><Package Id="acme:t/a"><Option/></Package></Gooey.Packages>`,
-			`<Package Id="acme:t/a"> takes no child elements in this version, got <Option>`},
+			`<Package Id="acme:t/a"> holds <Want> elements only, got <Option>`},
+		{"a Want with another attribute", wasmHolding(`<Want Access="fs:docs" Why="to read"/>`),
+			`<Package Id="acme:t/a">: <Want> takes Access only, got Why`},
+		{"a Want with no Access", wasmHolding(`<Want/>`),
+			`<Package Id="acme:t/a">: <Want> needs an Access, as in Access="fs:docs"`},
+		{"a binding in a Want", wasmHolding(`<Want Access="fs:{{.Dir}}"/>`),
+			`<Package Id="acme:t/a">: a <Want>'s Access is read once, before the page opens, and must be a literal`},
+		{"text in a Want", wasmHolding(`<Want Access="fs:docs">please</Want>`),
+			`<Package Id="acme:t/a">: <Want> takes no content`},
+		{"a Want of a native package", `<Gooey.Packages><Package Id="acme:t/n"><Want Access="fs:docs"/></Package></Gooey.Packages>`,
+			`<Package Id="acme:t/n" Mode="native"> takes no <Want>: a native package is the host's own`},
 		{"text in a Package", `<Gooey.Packages><Package Id="acme:t/a">str</Package></Gooey.Packages>`,
 			`<Package Id="acme:t/a"> takes no text`},
 		{"a binding in Source", wasm(`Source="{{.S}}" Digest="` + pkgDigest + `"`),
@@ -398,7 +442,7 @@ func TestTheFirstFaultInRowOrderIsReported(t *testing.T) {
 		{"an unknown attribute, then a child element", `<Gooey.Packages><Package Id="acme:t/a" Endpoint="x"><Option/></Package></Gooey.Packages>`,
 			`<Package Id="acme:t/a"> does not accept the attribute Endpoint`},
 		{"a child element, then text", `<Gooey.Packages><Package Id="acme:t/a">str<Option/></Package></Gooey.Packages>`,
-			`<Package Id="acme:t/a"> takes no child elements in this version, got <Option>`},
+			`<Package Id="acme:t/a"> holds <Want> elements only, got <Option>`},
 		{"text, then a binding", `<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="{{.S}}" Digest="` + pkgDigest + `">str</Package></Gooey.Packages>`,
 			`<Package Id="acme:t/a"> takes no text`},
 		{"a binding, then a missing Digest", `<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" Source="{{.S}}"/></Gooey.Packages>`,

@@ -141,8 +141,9 @@ nowhere in the WIT, and a component cannot carry one.
 
 | Step | Where | What happens |
 |---|---|---|
+| The page asks | a `<Want>` in its `<Package>` | what each pack wants, in `--allow`'s words. It gives nothing |
 | The pack asks | its WIT imports | `environment`, `files`, `commands` or `wasi:http` each stand for one capability: `env`, `fs`, `exec`, `net` |
-| A person allows | the command line: `gooey --allow PACKAGE=…` | a scope, such as one variable or one folder. A page cannot grant itself anything |
+| A person allows | the command line, `gooey --allow PACKAGE=…`, or the question gooey shows before a page that has a `<Want>` runs | a scope, such as one variable or one folder. A page cannot grant itself anything |
 | At load | the host, before any of the pack runs | it reads the imports, and refuses a pack that asks for a capability its package was not granted |
 | At each use | the host's own code behind each import | it asks the policy about this one variable, folder, address or command |
 | The decision | an Open Policy Agent policy, run as WASM in the host | allow or refuse. By default it allows exactly what was granted |
@@ -152,8 +153,8 @@ Two consequences are easy to miss:
 - **WASI is not where the line is.** A pack may import WASI's file system and
   environment, because language runtimes do; the host links them empty. Only
   a pack granted `fs` finds a directory there, read-only.
-- **A grant goes to a package**, by its `Id` or by the digest of its file, not
-  to a function or a page. All the parts of a joined pack share it.
+- **A grant goes to a package**, by its `Id` or by the digest of its file
+  (always the digest, for one given on the screen), not to a function. All the parts of a joined pack share it.
 
 The flags, the policy's input and each capability's rules are the
 [grants spec](specs/2026-12-24-gooey-pack-grants.md).
@@ -179,10 +180,6 @@ so that it is not mistaken for the parts above.
   ([#792](https://github.com/WonderForgeLabs/gooey/issues/792)).
 - **A pack with a typed WIT interface of its own** that a page can call, with
   its records mapped to a page's values (the same issue).
-- **Asking on the screen** when a page that was double-clicked needs a grant.
-  The owner decided for it on 2026-12-24
-  ([#793](https://github.com/WonderForgeLabs/gooey/issues/793)); until it is
-  built, such a page is refused.
 - **Functions that start on a request and stay warm**, called through a bus
   and wherever they run
   ([#788](https://github.com/WonderForgeLabs/gooey/issues/788)).

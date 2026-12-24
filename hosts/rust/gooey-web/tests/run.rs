@@ -6,6 +6,10 @@ fn never_picks(_: &std::path::Path, _: &gooey_web::Pick) -> wasmtime::Result<boo
     panic!("on_pick ran")
 }
 
+fn never_asks(_: &std::path::Path) -> wasmtime::Result<Option<gooey_web::Ask>> {
+    panic!("the question was looked for")
+}
+
 fn never_plays(
     _: &std::path::Path,
     _: std::sync::Arc<dyn gooey_host::View>,
@@ -22,7 +26,7 @@ fn no_file_off_macos_is_an_error_at_once() {
         picker: Some(vec![gooey_web::Engine::Console, gooey_web::Engine::Web]),
         preset: None,
     };
-    let err = run(gui, never_picks, never_plays).unwrap_err();
+    let err = run(gui, never_picks, never_asks, never_plays).unwrap_err();
     assert!(err.downcast_ref::<gooey_web::Usage>().is_none(), "{err}");
 }
 
@@ -34,6 +38,6 @@ fn an_empty_picker_is_an_error_at_once() {
         picker: Some(Vec::new()),
         preset: None,
     };
-    let err = run(gui, never_picks, never_plays).unwrap_err();
+    let err = run(gui, never_picks, never_asks, never_plays).unwrap_err();
     assert!(err.downcast_ref::<gooey_web::Usage>().is_none(), "{err}");
 }

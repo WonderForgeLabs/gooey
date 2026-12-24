@@ -21,7 +21,7 @@ use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder}
 
 use crate::machine::{Deadline, Effect, Machine};
 use crate::view::PageView;
-use crate::{Gui, Pick, page};
+use crate::{Ask, Gui, Pick, page};
 
 /// What reaches the loop from the webview and the other threads.
 enum Msg {
@@ -41,9 +41,10 @@ enum Msg {
     Alarm(Deadline),
 }
 
-pub(crate) fn run<F, P>(gui: Gui, on_pick: F, play: P) -> Result<i32>
+pub(crate) fn run<F, A, P>(gui: Gui, on_pick: F, ask: A, play: P) -> Result<i32>
 where
     F: FnMut(&Path, &Pick) -> Result<bool> + 'static,
+    A: FnMut(&Path) -> Result<Option<Ask>> + 'static,
     P: Fn(&Path, Arc<dyn View>) -> Result<i32> + Send + Sync + 'static,
 {
     // First, before this starts any thread: the panic hook swap in
@@ -59,7 +60,7 @@ where
         // Fails only once the loop has ended, when no one looks.
         let _ = proxy.send_event(Msg::Tree(tree));
     }));
-    let mut machine = Machine::new(gui.picker, gui.preset, on_pick, view.clone());
+    let mut machine = Machine::new(gui.picker, gui.preset, on_pick, ask, view.clone());
     let mut window_loop = Loop {
         page: gui.page,
         proxy,
