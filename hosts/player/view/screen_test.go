@@ -3,6 +3,8 @@
 package view
 
 import (
+	"bytes"
+	"encoding/base64"
 	"image"
 	"image/color"
 	"image/png"
@@ -14,6 +16,7 @@ import (
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/control"
+	"github.com/WonderForgeLabs/gooey/graphics"
 )
 
 // lines is the text of m's rows, as the page places it.
@@ -174,6 +177,37 @@ func TestAPictureIsInTheMessage(t *testing.T) {
 	}
 	if shows("▀")(m) || shows("█")(m) {
 		t.Error("the picture is drawn as blocks too")
+	}
+}
+
+// A page in cells gets its pictures no larger than twice their cells, each
+// side for itself, as it did before there was a desktop look; a desktop
+// page gets them in their own shape.
+func TestThePictureIsNoLargerThanItNeedsToBe(t *testing.T) {
+	for _, c := range []struct {
+		w, h, cellsW, cellsH, deskW, deskH int
+	}{
+		{900, 9, 120, 9, 900, 9},
+		{400, 600, 120, 120, 120, 180},
+		{50, 40, 50, 40, 50, 40},
+	} {
+		p := graphics.Placement{Img: image.NewRGBA(image.Rect(0, 0, c.w, c.h)), Cols: 6, Rows: 3}
+		for _, look := range []struct {
+			desktop bool
+			w, h    int
+		}{{false, c.cellsW, c.cellsH}, {true, c.deskW, c.deskH}} {
+			raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(pngURL(p, look.desktop), "data:image/png;base64,"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := png.DecodeConfig(bytes.NewReader(raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got.Width != look.w || got.Height != look.h {
+				t.Errorf("%dx%d, desktop %v: sent %dx%d, want %dx%d", c.w, c.h, look.desktop, got.Width, got.Height, look.w, look.h)
+			}
+		}
 	}
 }
 

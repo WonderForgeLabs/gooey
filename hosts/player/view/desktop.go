@@ -1,58 +1,46 @@
 package view
 
 import (
-	"cmp"
 	"maps"
+	"slices"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/render"
 )
 
-// layer is where a component is in the paint order: the page is 0, an
-// overlay is 1 and its rank decides, and at breaks a tie. It is
-// Composer's own order (gooey.Overlay), with a nested overlay staying in
-// its parent's run.
-type layer struct{ over, rank, at int }
-
-func (l layer) compare(o layer) int {
-	return cmp.Or(cmp.Compare(l.over, o.over), cmp.Compare(l.rank, o.rank), cmp.Compare(l.at, o.at))
-}
-
-// piece is one component's node, its place in the paint order, and the
-// last place its own subtree has in document order.
+// piece is one component's node and where it is: its place in document
+// order, and the first place after its subtree.
 type piece struct {
 	n       *Node
-	in      layer
-	end     int
-	through bool // it draws nothing of its own (gooey.CellPassthrough)
+	at, end int
+	over    bool // it is in the overlay layer (gooey.Overlay)
 	outside bool // part of it is outside what holds it
 }
 
-// desktop adds what the page needs to draw root's controls over the cells
+// covered adds what the page needs to draw root's controls over the cells
 // and only there: Covered, and where a TextBox's text starts, after its
-// prompt (hints.prompt, in cells). c is the component root mirrors. UI
-// goroutine only.
-func desktop(c gooey.Component, root *Node) {
-	var all []piece
+// prompt (hints.prompt, in cells). root mirrors c's tree. UI goroutine
+// only.
+//
+// It runs for every message, so its cost is the cells of the page and not
+// the pairs of its components: each component, in the order c painted
+// them, claims its cells, and a control is covered where a later component
+// outside it holds one of its cells at the end.
+func (d *drawer) covered(c *gooey.Composer, root *Node) {
+	pieces := make(map[gooey.Component]*piece)
 	at := 0
-	var walk func(c gooey.Component, n *Node, in layer, clip gooey.Rect)
-	walk = func(c gooey.Component, n *Node, in layer, clip gooey.Rect) {
-		if in.over == 0 {
-			if o, ok := c.(gooey.Overlay); ok {
-				in.over = 1
-				if r, ok := o.(gooey.OverlayRanker); ok {
-					in.rank = max(r.OverlayRank(), gooey.OverlayRankPopup)
-				}
-				clip = everywhere // an overlay is placed on the page, not in its parent
-			}
-		}
-		in.at = at
-		at++
-		i := len(all)
+	var walk func(c gooey.Component, n *Node, clip gooey.Rect)
+	walk = func(c gooey.Component, n *Node, clip gooey.Rect) {
 		b := rectOf(n)
-		_, through := c.(gooey.CellPassthrough)
-		all = append(all, piece{n: n, in: in, through: through, outside: both(b, clip) != b})
+		p := &piece{n: n, at: at}
+		n.Covered = drawn(n.Role) // until c is found to have painted it
+		pieces[c] = p
+		at++
+		if _, ok := c.(gooey.Overlay); ok {
+			clip = everywhere // an overlay is placed on the page, not in its parent
+		}
+		p.outside = both(b, clip) != b
 		if t, ok := c.(*components.TextBox); ok && t.Prompt != nil {
 			if w := min(render.StringWidth(t.Prompt.Get()), b.W); w > 0 {
 				n.Hints = maps.Clone(n.Hints)
@@ -67,26 +55,55 @@ func desktop(c gooey.Component, root *Node) {
 			k := 0
 			for _, ch := range ct.ChildComponents() {
 				if ch != nil && shown(ch) && k < len(n.Children) {
-					walk(ch, n.Children[k], in, both(b, clip))
+					walk(ch, n.Children[k], both(b, clip))
 					k++
 				}
 			}
 		}
-		all[i].end = at
+		p.end = at
 	}
-	walk(c, root, layer{}, everywhere)
-	for _, p := range all {
+	walk(c.Root(), root, everywhere)
+
+	cells := c.Cells()
+	page := gooey.Rect{W: cells.W, H: cells.H}
+	// top holds, for each cell, one more than the index in painted of the
+	// last component that drew it.
+	d.top = slices.Grow(d.top[:0], page.W*page.H)[:page.W*page.H]
+	clear(d.top)
+	painted := make([]*piece, 0, len(pieces))
+	for w, over := range c.PaintOrder() {
+		p := pieces[w]
+		if p == nil {
+			continue // not shown
+		}
+		p.over = over
+		painted = append(painted, p)
+		if _, ok := w.(gooey.CellPassthrough); ok {
+			continue // it draws nothing of its own
+		}
+		b := both(rectOf(p.n), page)
+		for y := b.Y; y < b.Y+b.H; y++ {
+			row := d.top[y*page.W:][b.X : b.X+b.W]
+			for x := range row {
+				row[x] = int32(len(painted))
+			}
+		}
+	}
+	for i, p := range painted {
 		if !drawn(p.n.Role) {
 			continue
 		}
 		p.n.Covered = p.outside
-		b := rectOf(p.n)
-		for _, q := range all {
-			if p.n.Covered {
-				break
+		b := both(rectOf(p.n), page)
+		for y := b.Y; y < b.Y+b.H && !p.n.Covered; y++ {
+			for _, top := range d.top[y*page.W:][b.X : b.X+b.W] {
+				// What p holds comes after p and is part of it, but not an
+				// overlay it holds, which is lifted out of it.
+				if q := int(top) - 1; q > i && (painted[q].at >= p.end || painted[q].at < p.at || painted[q].over != p.over) {
+					p.n.Covered = true
+					break
+				}
 			}
-			inside := q.in.at >= p.in.at && q.in.at < p.end && q.in.over == p.in.over
-			p.n.Covered = !inside && !q.through && q.in.compare(p.in) > 0 && both(rectOf(q.n), b) != (gooey.Rect{})
 		}
 	}
 }

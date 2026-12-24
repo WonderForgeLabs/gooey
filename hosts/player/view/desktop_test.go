@@ -1,3 +1,5 @@
+//go:build linux
+
 package view
 
 import (
@@ -7,7 +9,9 @@ import (
 	"testing"
 
 	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/markup"
+	"github.com/WonderForgeLabs/gooey/prop"
 )
 
 // startRun runs the document src through Run with link's Render set to
@@ -136,6 +140,54 @@ func TestALaterElementCoversAnEarlierOne(t *testing.T) {
   </Canvas>
 </Gooey>`, "")
 	if got, want := covered(parse(t, r.next(t))), "button first"; got != want {
+		t.Errorf("covered = %q, want %q", got, want)
+	}
+}
+
+// lift is an overlay at a rank that shows its children where they say.
+type lift struct {
+	gooey.Base
+	at   gooey.Rect
+	rank int
+	kids []gooey.Component
+}
+
+func (l *lift) OverlaysPage()                      {}
+func (l *lift) OverlayRank() int                   { return l.rank }
+func (l *lift) ChildComponents() []gooey.Component { return l.kids }
+func (l *lift) Render(*gooey.Frame)                {}
+func (l *lift) Measure(a gooey.Size) gooey.Size    { return a }
+func (l *lift) Arrange(gooey.Rect) {
+	l.Base.Arrange(l.at)
+	for _, k := range l.kids {
+		gooey.ArrangeChild(k, l.at)
+	}
+}
+
+// What covers what is the order the Composer painted in: a higher rank is
+// over a lower one declared after it, an overlay in an overlay stays in its
+// place there whatever its own rank, and one in a frame on the page is
+// lifted out of the frame and so covers it.
+func TestCoveredFollowsThePaintOrder(t *testing.T) {
+	button := func(s string) gooey.Component { return &components.Button{Content: prop.NewSource(s)} }
+	page := button("page")
+	gooey.LayoutOf(page).Top = 5
+	frame := &components.Border{Child: &lift{at: gooey.Rect{X: 20, Y: 0, W: 8, H: 1}, kids: []gooey.Component{button("in a frame")}}}
+	gooey.LayoutOf(frame).Left = 15
+	c := gooey.NewComposer(&components.Canvas{Children: []gooey.Component{
+		&lift{at: gooey.Rect{X: 0, Y: 0, W: 10, H: 1}, rank: 20, kids: []gooey.Component{
+			button("high"),
+			&lift{at: gooey.Rect{X: 0, Y: 2, W: 10, H: 1}, kids: []gooey.Component{button("nested")}},
+		}},
+		&lift{at: gooey.Rect{X: 0, Y: 0, W: 10, H: 3}, rank: 10, kids: []gooey.Component{button("low")}},
+		page,
+		frame,
+	}}, 40, 10)
+	t.Cleanup(c.Close)
+	c.Frame()
+	root := mirror(c.Root(), "r", nil, c.Focus(), 0)
+	(&drawer{desktop: true}).covered(c, root)
+	if got, want := covered(Message{Root: root}), "button low, group "; got != want {
 		t.Errorf("covered = %q, want %q", got, want)
 	}
 }

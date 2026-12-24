@@ -147,7 +147,7 @@ func tree(bridge *control.Bridge, app Host, mctx *markup.Context, title, render 
 		m.Cols, m.Rows = app.Size()
 		m.Root = mirror(c.Root(), "r", names, c.Focus(), 0)
 		if m.Render != "" {
-			desktop(c.Root(), m.Root)
+			d.covered(c, m.Root)
 		}
 		m.Screen = d.screen(c)
 		return nil
@@ -533,7 +533,7 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title, render str
 	var last []byte
 	rev := 0
 	lastErr := ""
-	d := &drawer{}
+	d := &drawer{desktop: render == markup.RenderDesktop}
 	for {
 		batch := take()
 		for _, raw := range batch {
