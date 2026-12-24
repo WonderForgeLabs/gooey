@@ -1190,6 +1190,98 @@ jobs:
           GOOEY_BIN: hosts/rust/target/debug/gooey
         run: hosts/registry/cross-check.sh
 
+      # What packs-publish does on main, against a registry that ends with
+      # this job: both scripts are tried before a merge, not after it.
+      - name: Publish the packs to a registry here and load them
+        working-directory: .
+        env:
+          GOOEY_BIN: hosts/rust/target/debug/gooey
+          ORAS_FLAGS: --plain-http
+        run: |
+          set -euo pipefail
+          docker run --detach --rm --name packs-registry --publish 127.0.0.1:5000:5000 registry:3.0.0
+          trap 'docker stop packs-registry >/dev/null' EXIT
+          curl -fsS --retry 20 --retry-delay 1 --retry-all-errors http://127.0.0.1:5000/v2/
+          # Twice: the second run finds every pack there and pushes none.
+          hosts/packs/publish.sh 127.0.0.1:5000/wonderforgelabs/gooey-packs
+          hosts/packs/publish.sh 127.0.0.1:5000/wonderforgelabs/gooey-packs
+          hosts/packs/check-published.sh 127.0.0.1:5000/wonderforgelabs/gooey-packs
+
+  # Publishes the packs that `rust` built and tested, from main only, to one
+  # public package on GitHub's registry (#761; the owner approved publishing
+  # them on 2026-12-24). hosts/packs/publish.sh says what the tags mean. No
+  # other job may write a package but `image`. Nothing waits on this job:
+  # a page pins a digest, so a late or failed publish breaks no page.
+  packs-publish:
+    needs: [modules, rust, gooey-binaries]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    # One at a time, so two merges close together do not push one pack at once.
+    concurrency:
+      group: packs-publish
+      cancel-in-progress: false
+    env:
+      PACKS_IMAGE: ghcr.io/wonderforgelabs/gooey-packs
+      GOOEY_PACKS_DIR: ${{ github.workspace }}/packs
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gooey-packs
+          path: packs
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gooey-linux-x64-console
+          path: gooey-bin
+
+      # As in the `rust` job.
+      - name: Install oras v1.5.0
+        env:
+          ORAS_SHA256: a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/oras"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/oras.tar.gz" \
+            https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz
+          echo "$ORAS_SHA256  $dir/oras.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/oras.tar.gz" -C "$dir" oras
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | oras login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          hosts/packs/publish.sh "$PACKS_IMAGE"
+          oras logout ghcr.io
+
+      # gooey reads no login, so this is what anyone gets. A new package on
+      # ghcr.io is private until an owner makes it public by hand: only that
+      # is a warning.
+      - name: Load the packs as a guest
+        env:
+          GOOEY_BIN: gooey-bin/gooey
+        run: |
+          set -euo pipefail
+          chmod +x "$GOOEY_BIN"   # an artifact does not keep the mode
+          status=0
+          hosts/packs/check-published.sh "$PACKS_IMAGE" || status=$?
+          if [ "$status" -eq 3 ]; then
+            echo "::warning::$PACKS_IMAGE is private: make it public in its settings on GitHub"
+            exit 0
+          fi
+          exit "$status"
+
   # The Linux desktop `gooey` (the Web engine on): the whole hosts/rust
   # workspace checked with `gui` on (fmt, clippy, tests, then each gooey-web
   # window test in its own process under Xvfb and a D-Bus session, which fails

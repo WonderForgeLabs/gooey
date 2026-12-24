@@ -353,6 +353,18 @@ the pin:
   or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%`
   on Windows. Each load checks the entry's digest again, so `gooey`
   fetches a corrupted entry again and does not run it.
+- **Our own packs** are at `gooey://ghcr.io/wonderforgelabs/gooey-packs`,
+  all in one package, which `ci.yml`'s `packs-publish` job fills from
+  `main` with `hosts/packs/publish.sh`. `gooey pull` gives the line for a
+  page:
+
+  ```sh
+  gooey pull gooey://ghcr.io/wonderforgelabs/gooey-packs:str
+  ```
+
+  The tag `str` is the newest one. A page pins the digest, and each
+  published digest keeps a tag of its own, so an older page keeps loading.
+  `hosts/packs/check-published.sh` loads them all as a guest.
 - **No credentials.** `gooey` sends none of yours. A 401 or 403 is a load
   error: `<source>: the server asks for credentials; gooey sends none`.
 - **An embedder** opts in: `gooey-host` `PackPolicy::remote` is `false`
