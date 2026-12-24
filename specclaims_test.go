@@ -288,7 +288,7 @@ func testFuncsUnder(t *testing.T, root string) map[string]map[string]bool {
 			// of this repo, so walking into one counts another branch's
 			// tests as this one's — and a name deleted here would look
 			// present because a worktree still has it.
-			if path != root && (strings.HasPrefix(d.Name(), ".") || d.Name() == "vendor") {
+			if path != root && (strings.HasPrefix(d.Name(), ".") || notOurs(d.Name())) {
 				return fs.SkipDir
 			}
 			return nil

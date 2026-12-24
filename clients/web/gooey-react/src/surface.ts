@@ -118,7 +118,8 @@ export class Surface {
     this.#transport.act({ ...act, revisionSeen: this.#revision });
   }
 
-  #tree(tree: Tree): void {
+  /** Takes a tree in. It returns false for a diff that does not fit, and keeps the tree it has. */
+  #tree(tree: Tree): boolean {
     let root: TreeNode | null;
     if (tree.$typeName === "gooey.serve.v1.Snapshot") {
       root = tree.node === undefined ? null : fromProto(tree.node);
@@ -129,15 +130,14 @@ export class Surface {
         root = applyDiff(this.#view.root, tree);
       } catch (err) {
         if (!(err instanceof TreeMismatch)) throw err;
-        // The two trees are not the same one: start over with a whole tree.
         console.error("gooey: the diff does not fit the tree:", err.message);
-        this.open();
-        return;
+        return false;
       }
       this.#revision = tree.toRevision;
       this.#set({ ...this.#view, root, unknown: unknownRole(root) });
     }
     for (const r of tree.requests) this.#run(r);
+    return true;
   }
 
   #notice(n: Notice): void {

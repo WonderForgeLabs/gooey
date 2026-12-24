@@ -75,8 +75,9 @@ test("a diff keeps the elements it does not touch, and the focus", async () => {
   await p.unmount();
 });
 
-test("a diff that does not fit the tree opens the surface again", async () => {
-  const p = await draw(page(button));
+test("a diff that does not fit the tree is reported, and the page keeps what it shows", async () => {
+  const p = await draw(page(button, field("")));
+  await p.type(p.node("f"), "typed");
   const error = console.error;
   console.error = () => {};
   try {
@@ -84,7 +85,28 @@ test("a diff that does not fit the tree opens the surface again", async () => {
   } finally {
     console.error = error;
   }
-  assert.equal(p.transport.opens, 2);
+  assert.deepEqual(p.transport.fits, [true, false]);
+  assert.equal(p.transport.opens, 1);
+  assert.equal((p.node("f") as HTMLInputElement).value, "typed");
+  assert.equal(p.node("b").textContent, "Go");
+  await p.unmount();
+});
+
+test("a change in a grid draws only the cell it is in", async () => {
+  const cell = (r: number) => ({ cell: { anyJson: Buffer.from(JSON.stringify([r, 0, 1, 1])).toString("base64") } });
+  let drawn = 0;
+  const p = await draw(page({ id: "g", role: "grid", hints: { columns: { anyJson: Buffer.from('["*"]').toString("base64") } }, children: [
+    { id: "i", role: "image", value: { anyJson: Buffer.from('{"name":"a.png"}').toString("base64") }, hints: cell(0) },
+    { id: "t", role: "text", name: "one", hints: cell(1) },
+  ] }), { image: (ref) => {
+    drawn++;
+    return `/${ref.name}`;
+  } });
+  const before = drawn;
+  await p.tree(set(1, "t", { name: "two" }));
+  assert.equal(p.node("t").textContent, "two");
+  assert.equal(p.node("t").style.gridArea, "2 / 1 / span 1 / span 1");
+  assert.equal(drawn, before, "the picture beside it was drawn again");
   await p.unmount();
 });
 

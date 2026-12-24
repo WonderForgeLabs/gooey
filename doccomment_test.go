@@ -612,7 +612,7 @@ var walkedTree = sync.OnceValues(func() (walkResult, error) {
 			// "One workspace" section is the record for. Written down
 			// because the asymmetry is invisible from either file alone.
 			// Raised in review of #503.
-			if name := d.Name(); strings.HasPrefix(name, ".") || name == "vendor" {
+			if name := d.Name(); strings.HasPrefix(name, ".") || notOurs(name) {
 				return filepath.SkipDir
 			}
 			return nil

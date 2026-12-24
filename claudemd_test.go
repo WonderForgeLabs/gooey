@@ -32,6 +32,12 @@ import (
 
 const claudeMD = "CLAUDE.md"
 
+// notOurs reports whether a directory of this name holds other people's
+// files, which a guard over this tree must not read: vendor/, and the
+// node_modules that npm ci leaves in clients/web/gooey-react, untracked, so
+// CI's Go legs never see it.
+func notOurs(name string) bool { return name == "vendor" || name == "node_modules" }
+
 // moduleNamespaces are the directories nested modules live under. A
 // backticked path in the doc whose first segment is one of these is a
 // module reference, which lets TestCLAUDEMDNamesNoDeletedModule tell
@@ -995,9 +1001,7 @@ func TestEveryCitingDocumentIsChecked(t *testing.T) {
 			switch {
 			case path == ".":
 				return nil
-			// node_modules is untracked: npm ci in clients/web/gooey-react
-			// leaves one, full of other people's documents.
-			case strings.HasPrefix(d.Name(), "."), d.Name() == "vendor", d.Name() == "node_modules",
+			case strings.HasPrefix(d.Name(), "."), notOurs(d.Name()),
 				slash == "docs/specs", slash == "presentations":
 				return fs.SkipDir
 			}
@@ -1811,9 +1815,7 @@ func symbolDocs(t *testing.T) []string {
 			switch {
 			case path == ".":
 				return nil
-			// node_modules is untracked: npm ci in clients/web/gooey-react
-			// leaves one, full of other people's documents.
-			case strings.HasPrefix(d.Name(), "."), d.Name() == "vendor", d.Name() == "node_modules",
+			case strings.HasPrefix(d.Name(), "."), notOurs(d.Name()),
 				slash == "docs/specs", slash == "presentations":
 				return fs.SkipDir
 			}
@@ -2256,7 +2258,7 @@ func buildGoCommentIndex() (*goCommentCorpus, error) {
 			return err
 		}
 		if d.IsDir() {
-			if n := d.Name(); p != "." && (strings.HasPrefix(n, ".") || n == "vendor" || n == "testdata") {
+			if n := d.Name(); p != "." && (strings.HasPrefix(n, ".") || notOurs(n) || n == "testdata") {
 				return fs.SkipDir
 			}
 			return nil

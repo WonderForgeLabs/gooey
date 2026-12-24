@@ -1679,7 +1679,7 @@ func parseTree(t *testing.T) []goFile {
 			if path == "." {
 				return nil
 			}
-			if n := d.Name(); strings.HasPrefix(n, ".") || n == "vendor" || n == "testdata" {
+			if n := d.Name(); strings.HasPrefix(n, ".") || notOurs(n) || n == "testdata" {
 				return fs.SkipDir
 			}
 			return nil
