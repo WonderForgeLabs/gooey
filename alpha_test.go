@@ -111,7 +111,12 @@ func TestTranslucentRepaintsMatchAFreshComposition(t *testing.T) {
 			gooey.L(w, gooey.Layout{Left: r.IntN(12), Top: r.IntN(5), Width: width, Height: height})
 			canvas.Children = append(canvas.Children, w)
 		}
+		sel, tabStyle := prop.NewSource(0), prop.NewSource(style())
 		for i := range 6 {
+			if i == 3 { // between what is under it and what is over it
+				place(&components.Tabs{Selected: sel, Style: tabStyle, Items: []components.TabItem{
+					{Header: prop.NewSource("p"), Content: text(20)}, {Header: prop.NewSource("q"), Content: text(21)}}}, 10, 3)
+			}
 			if i%2 == 0 {
 				place(text(i), 0, 0)
 				continue
@@ -121,10 +126,6 @@ func TestTranslucentRepaintsMatchAFreshComposition(t *testing.T) {
 			borders = append(borders, b)
 			place(b, 14, 4)
 		}
-		sel := prop.NewSource(0)
-		tabStyle := prop.NewSource(style())
-		place(&components.Tabs{Selected: sel, Style: tabStyle, Items: []components.TabItem{
-			{Header: prop.NewSource("p"), Content: text(20)}, {Header: prop.NewSource("q"), Content: text(21)}}}, 10, 3)
 		inc := gooey.NewComposer(canvas, 24, 8)
 		inc.Frame()
 		for step := range 12 {

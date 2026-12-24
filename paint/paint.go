@@ -76,8 +76,8 @@ func Color(c render.Color) color.Color {
 
 // FromColor is the reverse, for deriving a cell-plane style from a brush.
 func FromColor(c color.Color) render.Color {
-	r, g, b, _ := c.RGBA()
-	return render.RGB(uint8(r>>8), uint8(g>>8), uint8(b>>8))
+	n := color.NRGBAModel.Convert(c).(color.NRGBA) // RGBA() is premultiplied
+	return render.ARGB(n.A, n.R, n.G, n.B)
 }
 
 // Stroke is a pen, spelled the way MAUI spells one. It exists to be
