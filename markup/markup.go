@@ -2412,7 +2412,8 @@ const textBindableTypes = "string, int, int64, float64, bool, time.Duration, ren
 const hexDigits = "0123456789abcdef"
 
 // colorText renders a color the way the rest of the repo already
-// writes one: "#rrggbb", and the EMPTY STRING for an unset color.
+// writes one: "#rrggbb", "#aarrggbb" for one with an alpha, and the
+// EMPTY STRING for an unset color.
 //
 // Both halves are borrowed, not invented. "#rrggbb" is the only color
 // literal gooey's markup accepts (paint.ParseColor documents it as
@@ -2426,12 +2427,16 @@ func colorText(c render.Color) string {
 	if !c.Set {
 		return ""
 	}
-	b := [7]byte{'#',
+	b := make([]byte, 0, 9)
+	b = append(b, '#')
+	if a := c.Alpha(); a != 0xff {
+		b = append(b, hexDigits[a>>4], hexDigits[a&0xf])
+	}
+	b = append(b,
 		hexDigits[c.R>>4], hexDigits[c.R&0xf],
 		hexDigits[c.G>>4], hexDigits[c.G&0xf],
-		hexDigits[c.B>>4], hexDigits[c.B&0xf],
-	}
-	return string(b[:])
+		hexDigits[c.B>>4], hexDigits[c.B&0xf])
+	return string(b)
 }
 
 // textSource turns one resolved binding value into a string producer,

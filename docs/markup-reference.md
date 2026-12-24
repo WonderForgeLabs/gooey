@@ -83,7 +83,7 @@ Draws a rounded box around exactly one visual child (KeyBindings do not count ag
 |---|---|
 | `Title` | Text in the top edge. Bindable: `Title="{{.Title}}"` or a literal. |
 | `Style` | Named style from `Context.Styles`, applied to the frame and title. |
-| `Background` | Fill color for the whole box: a `#rgb`/`#rrggbb` literal or a binding to a `*prop.Property[render.Color]`. Chrome drawn with a style whose background is unset sits on the fill. |
+| `Background` | Fill color for the whole box: a color literal ([Colors](#colors)) or a binding to a `*prop.Property[render.Color]`. Chrome drawn with a style whose background is unset sits on the fill. |
 
 ```xml
 <Border Title="{{.Title}}" Style="panel">
@@ -280,7 +280,7 @@ The workhorse layout panel: children go into cells addressed by the attached `Gr
 |---|---|
 | `Rows` | Comma-separated row definitions (see below). |
 | `Cols` | Comma-separated column definitions. |
-| `Background` | Fill color: `#rgb`/`#rrggbb` literal or a color-property binding. |
+| `Background` | Fill color: a color literal ([Colors](#colors)) or a color-property binding. |
 
 Each definition is one of:
 
@@ -310,7 +310,7 @@ Sequential stacks: VStack lays children top to bottom at their desired heights, 
 | Attribute | Meaning |
 |---|---|
 | `Gap` | Cells of space between consecutive children. Defaults to 0. Anything else — an empty value, a negative, `8px`, a binding — is a load error, not a silent 0. |
-| `Background` | Fill color: `#rgb`/`#rrggbb` literal or a color-property binding. The fill covers the gap cells no child owns. |
+| `Background` | Fill color: a color literal ([Colors](#colors)) or a color-property binding. The fill covers the gap cells no child owns. |
 
 ```xml
 <HStack Grid.Row="1" Gap="2">
@@ -448,7 +448,7 @@ From Go, `components.LoadImg(fsys, path)` is the same load returning a ready `*p
 
 ### Canvas
 
-`components.Canvas` — absolute positioning. Children go wherever their `Canvas.Left`/`Canvas.Top` attached properties say, at their own desired size. Its one attribute of its own is `Background`, a fill color (`#rgb`/`#rrggbb` literal or a color-property binding).
+`components.Canvas` — absolute positioning. Children go wherever their `Canvas.Left`/`Canvas.Top` attached properties say, at their own desired size. Its one attribute of its own is `Background`, a fill color (a color literal, [Colors](#colors), or a color-property binding).
 
 ```xml
 <Canvas>
@@ -1616,6 +1616,22 @@ A binding to a **string** is a name that may change, looked up as a written one 
 
 With `State` a `*prop.Property[string]` that holds `fault`, the row is drawn in that style, and a `Set` repaints it. Nobody can check data at load, so a string that names no style is no style.
 
+## Colors
+
+A color literal is `#rgb` or `#rrggbb`, or with an **alpha** in front, as XAML writes it, `#argb` or `#aarrggbb`: `00` is invisible and `ff` opaque. A color with no alpha is opaque.
+
+A see-through color is laid over what is under it, whichever component drew that:
+
+- A see-through `Background`, or `Bg` of a style, tints the cells under it. Where nothing is written on it, the text beneath stays readable, like text behind glass.
+- A see-through `Fg` is laid over the background it is written on.
+- Over the terminal's own background, which gooey cannot know, it counts as laid over black.
+
+Text whose style names no `Bg` is written on the background that is there.
+
+A pack takes no see-through color as an argument of its `color` kind: a literal is a load error, and a bound one is the call's error.
+
+`hosts/player/samples/pictures/pictures.gooey` shows all of it; its first lines say how to draw its pictures.
+
 ## Resources: a palette a page can declare
 
 A palette was the one thing a designer edits and the one thing markup could not express. Every demo in this repo carried its colors as a Go `map[string]render.Style`, so changing a shade meant a rebuild, and `cmd/colors` carried `#12121e` in two languages with nothing checking they agreed.
@@ -1689,7 +1705,7 @@ A builder resolves its own attributes through the same four functions the built-
 |---|---|---|
 | `markup.Bound[T](e, ctx, attr)` | `"{{.Path}}"` → the viewmodel's own `*prop.Property[T]`, shared two-way | load error |
 | `markup.BoundText(e, ctx, attr)` | a literal, an interpolation like `"Hi {{.Who}}!"`, or a `{{ns:Func …}}` call — always a handle, never nil | empty literal |
-| `markup.BoundColor(e, ctx, attr)` | `"#rgb"`/`"#rrggbb"`, or a bound `render.Color` | `nil` |
+| `markup.BoundColor(e, ctx, attr)` | `"#rgb"`/`"#rrggbb"`, `"#argb"`/`"#aarrggbb"` with an alpha, or a bound `render.Color` | `nil` |
 | `markup.BoundStyle(e, ctx)` | `Style="name"` from `Context.Styles`, a bound string that holds such a name, or a bound `render.Style` | the zero style |
 
 `markup.Bound[bool](e, ctx, "Checked")` is what makes `Checked="{{.Auto}}"` two-way: the builder gets the viewmodel's handle, so `Render` reading it is the repaint dependency and toggling `Set`s the same node.
@@ -1826,7 +1842,7 @@ A control file can declare its own property surface. Declarations are direct chi
 | `Default` | The literal used when the attribute is absent, coerced by `Type`. A bad default fails the load of the *control*, not of the page. |
 | `Required` | `true` makes an absent attribute a load error. Exclusive with `Default` — a default is what makes an attribute optional. |
 
-Literal syntax per type is the obvious one: `strconv` for `int`/`bool`/`float`, `time.ParseDuration` for `duration` (`600ms`), `#rgb`/`#rrggbb` for `color`. `any` is the escape hatch for app types that have no markup literal; it accepts whatever handle the parent holds, unchecked, and takes no `Default`.
+Literal syntax per type is the obvious one: `strconv` for `int`/`bool`/`float`, `time.ParseDuration` for `duration` (`600ms`), `#rgb`/`#rrggbb` or, with an alpha, `#argb`/`#aarrggbb` for `color`. `any` is the escape hatch for app types that have no markup literal; it accepts whatever handle the parent holds, unchecked, and takes no `Default`.
 
 The **bind-only** kinds refuse a literal for one shared reason: `Declarations()` is a pure function of the control's bytes — it doubles as the wire schema — so it has no page context to resolve one against. A `style` literal is a name looked up in `Context.Styles`, an `image` literal is a path resolved against the instantiating page's `fs.FS`, a `series` literal would let a declared property accept text the `<Sparkline Values>` it feeds refuses, and a `records` value (`[]map[string]any`, a list of rows of field name to value) is data a host supplies, with no text form. An `<ItemsView>` takes a `records` handle as its `Items`. Half a literal — one checked on whichever page happens to omit the attribute — is worse than none, and passing the handle loses nothing. They take no `Default`; the zero handle is the empty state.
 
