@@ -383,7 +383,7 @@ is intended; a reload retries. The player's `<message>` for each failure:
 | `result-too-large(m)` | | `m` |
 | `disabled(m)` | `m` | `m` |
 | `not-loaded(id)` | `package "<id>" is not loaded` | `package "<id>" is not loaded` |
-| an `image` where text goes | | `the pack returned image, which text cannot show` |
+| an `image` where text goes | `<Fn> gives image, which text cannot show; …`, when the pack says so | `the pack returned image, which text cannot show` |
 | a result of another kind than the pack said | | `the pack returned <case>; it says <case>` |
 
 `<case>` is the WIT case name (`text`, `int`, `boolean`, `float`,

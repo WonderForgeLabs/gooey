@@ -102,7 +102,7 @@ func BoundColor(e Element, ctx *Context, attr string) (*prop.Property[render.Col
 	if bindRe.MatchString(raw) {
 		return Bound[render.Color](e, ctx, attr)
 	}
-	col, err := parseHexColor(raw)
+	col, err := ParseColor(raw)
 	if err != nil {
 		return nil, fmt.Errorf("markup: <%s %s=%q>: %w", e.Name, attr, raw, err)
 	}

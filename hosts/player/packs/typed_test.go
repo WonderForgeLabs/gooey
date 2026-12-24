@@ -236,6 +236,24 @@ func TestATypedResultSetsATypedTarget(t *testing.T) {
 	})
 }
 
+// A success that has no error to clear leaves what shows the error alone.
+func TestASuccessWithNoErrorBeforeItPaintsNoError(t *testing.T) {
+	h := typedHost(t, packs.KindInt)
+	out, errs := prop.NewSource(0), prop.NewSource("")
+	shown := 0
+	watch := prop.NewComputed(func() string { shown++; return errs.Get() })
+	b := mustBuild(t, "<HStack>"+into+"<Text>{{.Shown}}</Text></HStack>",
+		map[string]any{"Out": out, "OutError": errs, "Shown": watch})
+	b.row()
+	clicker(t, b, "go")()
+	h.finish(packs.Finished{Call: 1, Value: packs.Value{Kind: packs.KindInt, Int: 7}})
+	b.eventuallyTrue(t, "the result", func() bool { return out.Get() == 7 })
+	b.row()
+	if shown != 1 {
+		t.Fatalf("the error's text was read %d times, want once", shown)
+	}
+}
+
 // A row's fields are of the types a template can show: a whole number is
 // an int, however large, and a null is nothing.
 func TestJSONRowsHoldWhatATemplateShows(t *testing.T) {
@@ -315,6 +333,14 @@ func TestATargetThatCannotHoldTheResultIsALoadError(t *testing.T) {
 		typedHost(t, c.returns)
 		if _, err := build(t, into, c.values); err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s: %v, want %q", c.name, err, c.want)
+		}
+	}
+	// Text cannot show a picture, in a target or in a value.
+	for _, body := range []string{into, "<Text>{{fx:F}}</Text>"} {
+		typedHost(t, packs.KindImage)
+		_, err := build(t, body, map[string]any{"Out": prop.NewSource("")})
+		if err == nil || !strings.Contains(err.Error(), "F gives image, which text cannot show") {
+			t.Errorf("%s: %v, want an image refused", body, err)
 		}
 	}
 	// A pack that does not say what a function gives.
