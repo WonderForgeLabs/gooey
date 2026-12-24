@@ -179,9 +179,14 @@ The flags, the policy's input and each capability's rules are the
 None of this works today. Each line is an idea or an open decision, kept here
 so that it is not mistaken for the parts above.
 
-- **A pack that calls another pack**, linked by the host from the page's own
-  `<Package>` entries, and whose grants such a call runs under
-  ([#792](https://github.com/WonderForgeLabs/gooey/issues/792)).
+- **Two modes**, decided on 2026-12-24
+  ([#792](https://github.com/WonderForgeLabs/gooey/issues/792)). In the
+  normal mode a pack can load another pack when a grant allows it, and grants
+  decide everything else a pack may do too. The strict mode, which a person
+  turns on, keeps the limits this page describes: no pack calls another.
+- **A pack that calls another pack**, in the normal mode: how the host links
+  the two, and how a call never gives the caller access that it was not
+  granted (the same issue).
 - **A pack with a typed WIT interface of its own** that a page can call, with
   its records mapped to a page's values (the same issue).
 - **Functions that start on a request and stay warm**, called through a bus

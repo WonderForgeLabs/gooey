@@ -74,6 +74,7 @@ for page in "$dir"/*.gooey; do
   # What the page may reach is for who opens it to say, never the page.
   case $name in
     stocks.gooey) set -- --allow gooey.dev/packs/net=net:https://api.coingecko.com ;;
+    folder.gooey) set -- --allow "gooey.dev/packs/fs=fs:$work" ;;
     *) set -- ;;
   esac
   XDG_CACHE_HOME="$work/of-$name" "$GOOEY_BIN" "$@" --check "$work/$name" ||
