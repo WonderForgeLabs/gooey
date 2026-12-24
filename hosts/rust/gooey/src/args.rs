@@ -95,8 +95,10 @@ pub const USAGE: &str =
        gooey register | unregister
        gooey settings --forget
        gooey --version
-GRANT lets one WASM package do one thing: PACKAGE=env:NAME[,NAME...] to read
-those environment variables. PACKAGE is its Id in the document, or its digest.";
+GRANT lets one WASM package do one thing. PACKAGE is its Id in the document, or
+its digest.
+       PACKAGE=env:NAME[,NAME...]   read those environment variables
+       PACKAGE=fs:DIR               read the files under DIR";
 
 fn usage(msg: impl Into<String>) -> Usage {
     Usage(format!("{}\n{USAGE}", msg.into()))
@@ -200,7 +202,7 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
                         escape::controls(e)
                     ))
                 })?),
-                None => return Err(usage("--allow needs PACKAGE=env:NAME")),
+                None => return Err(usage("--allow needs PACKAGE=env:NAME or PACKAGE=fs:DIR")),
             },
             "--offline" => offline = true,
             "--engine" => {
@@ -398,7 +400,10 @@ mod tests {
             want
         );
         for (bad, why) in [
-            (&["--allow"][..], "--allow needs PACKAGE=env:NAME"),
+            (
+                &["--allow"][..],
+                "--allow needs PACKAGE=env:NAME or PACKAGE=fs:DIR",
+            ),
             (
                 &["--allow", "a=env", "p.gooey"],
                 "--allow a=env: env needs the names",

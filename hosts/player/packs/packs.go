@@ -81,6 +81,7 @@ const (
 	FailTimedOut
 	FailResultTooLarge
 	FailDisabled
+	FailBusy
 )
 
 // Failure is why a check or call produced no value. Message is the
@@ -162,6 +163,19 @@ type Host interface {
 	Load(id, source, digest string) ([]Function, error) // *LoadError
 	Check(id, fn string, args []Shape) error            // *Failure
 	Call(id, fn string, args []Value) (Value, error)    // *Failure
+	// Start starts fn for an event and returns the call's number; its
+	// answer comes from Finished.
+	Start(id, fn string, args []Value) (uint64, error) // *Failure
+	// Finished is the calls that ended since it was last asked. It does
+	// not wait.
+	Finished() []Finished
+}
+
+// Finished is an event call that ended. Err is a *Failure.
+type Finished struct {
+	Call  uint64
+	Value Value
+	Err   error
 }
 
 // loadedPack is one package a host loaded, as its first load declared

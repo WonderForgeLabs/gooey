@@ -32,9 +32,11 @@ use wasmtime_wasi::random::WasiRandom;
 use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use wasmtime_wasi_io::bytes::Bytes;
 
+use crate::events::Events;
 use crate::grants::{Capability, DEFAULT_POLICY, Gate, Grant, Package};
 use crate::player::gooey::host::packs::{
-    ArgShape, CallError, CallFailure, DigestMismatch, FunctionInfo, Host, LoadError, Value,
+    ArgShape, CallError, CallFailure, DigestMismatch, FinishedCall, FunctionInfo, Host, LoadError,
+    Value,
 };
 use crate::player::gooey::pack::types::{Color, Positions};
 use crate::process::host_dir;
@@ -64,7 +66,7 @@ mod capable {
         with: { "gooey:pack/types": crate::player::gooey::pack::types },
     });
 }
-use capable::gooey::host::environment;
+use capable::gooey::host::{environment, files};
 
 /// What one pack may use. Each limit is per pack and per run unless it
 /// says otherwise.
@@ -76,8 +78,14 @@ pub struct PackLimits {
     pub start_fuel: u64,
     /// Wall-clock backstop for a start, describe, check or call.
     pub call_deadline: Duration,
+    /// Fuel for one event call. It holds up no page, so it gets more.
+    pub event_fuel: u64,
+    /// The time one event call may take, waiting included.
+    pub event_time: Duration,
+    /// How many event calls of one pack may run at once.
+    pub events: usize,
     /// Total wall time one pack may spend in starts, describes, checks
-    /// and calls in a run (Ruling 6).
+    /// and calls in a run, event calls aside (Ruling 6).
     pub call_time: Duration,
     /// The total of all linear memories in one instance's store.
     pub memory_bytes: usize,
@@ -117,6 +125,9 @@ impl Default for PackLimits {
             call_fuel: 100_000_000,
             start_fuel: 100_000_000,
             call_deadline: Duration::from_secs(2),
+            event_fuel: 2_000_000_000,
+            event_time: Duration::from_secs(60),
+            events: 8,
             call_time: Duration::from_secs(10),
             memory_bytes: 64 << 20,
             instances: 64,
@@ -168,8 +179,9 @@ pub struct PackPolicy {
     pub trace: Option<PackTrace>,
 }
 
-/// Where [`PackEvent`]s go. It runs on the player's thread, inside the
-/// host call, so a slow one slows the page.
+/// Where [`PackEvent`]s go. It runs inside the host call, most often on
+/// the player's thread, so a slow one slows the page; a `grant` decided
+/// during an event call comes on that call's thread.
 #[derive(Clone)]
 pub struct PackTrace(Arc<dyn Fn(&PackEvent) + Send + Sync>);
 
@@ -195,18 +207,19 @@ impl std::fmt::Debug for PackTrace {
 /// controls escaped, so a pack cannot forge a line.
 #[derive(Clone, Debug)]
 pub struct PackEvent {
-    /// `load`, `check`, `call` or `grant`.
+    /// `load`, `check`, `call`, `event` (a call for an event, told when
+    /// it ends) or `grant`.
     pub op: &'static str,
     /// The package's document `Id`.
     pub id: String,
-    /// `load`: the source and digest. `check` and `call`: the function
-    /// and its arguments. `grant`: the capability and the resource.
+    /// `load`: the source and digest. `check`, `call` and `event`: the
+    /// function and its arguments. `grant`: the capability and the resource.
     pub request: String,
     /// The answer, as `Debug` prints it; for `grant`, `allowed` or
     /// `refused`.
     pub answer: String,
-    /// The fuel wasmtime counted for the pack's own code in this check or
-    /// call. `None` when no pack code ran.
+    /// The fuel wasmtime counted for the pack's own code in this check,
+    /// call or event. `None` when no pack code ran, or it was given up on.
     pub fuel: Option<u64>,
 }
 
@@ -344,6 +357,8 @@ pub struct PackHost {
     compiled: HashSet<String>,
     /// The loaded packs, by document `Id`.
     packs: HashMap<String, Loaded>,
+    /// The event calls that are running.
+    events: Events<Answer>,
     /// The fetches of `gooey://` sources, made at the first one.
     remote: Option<Remote>,
 }
@@ -368,6 +383,7 @@ impl PackHost {
             components: HashMap::new(),
             compiled: HashSet::new(),
             packs: HashMap::new(),
+            events: Events::new(),
             remote: None,
         })
     }
@@ -453,8 +469,8 @@ impl PackHost {
             return;
         };
         let fuel = match op {
-            "load" => None,
-            _ => self.packs.get(id).and_then(|p| p.fuel),
+            "check" | "call" => self.packs.get(id).and_then(|p| p.fuel),
+            _ => None,
         };
         trace.tell(&PackEvent {
             op,
@@ -465,16 +481,16 @@ impl PackHost {
         });
     }
 
-    /// The epoch ticks in `call_deadline`, at least one.
+    /// The epoch ticks in `call_deadline`.
     fn deadline_ticks(&self) -> u64 {
-        let ticks = self
-            .policy
-            .limits
-            .call_deadline
-            .as_nanos()
-            .div_ceil(TICK.as_nanos());
-        u64::try_from(ticks).unwrap_or(u64::MAX).max(1)
+        ticks(self.policy.limits.call_deadline)
     }
+}
+
+/// The epoch ticks in `time`, at least one.
+fn ticks(time: Duration) -> u64 {
+    let ticks = time.as_nanos().div_ceil(TICK.as_nanos());
+    u64::try_from(ticks).unwrap_or(u64::MAX).max(1)
 }
 
 impl Host for PackHost {
@@ -514,6 +530,43 @@ impl Host for PackHost {
         let answer = self.call_pack(&id, name, args);
         self.tell("call", &id, request, &answer);
         answer
+    }
+
+    fn start(&mut self, id: String, name: String, args: Vec<Value>) -> Result<u64, CallFailure> {
+        let request = match self.policy.trace {
+            Some(_) => format!("{name:?} {args:?}"),
+            None => String::new(),
+        };
+        let started = self.start_event(&id, name, args, request.clone());
+        if started.is_err() {
+            self.tell("event", &id, Some(request), &started);
+        }
+        started
+    }
+
+    fn finished(&mut self) -> Vec<FinishedCall> {
+        let done = self.events.finished();
+        done.into_iter()
+            .map(|done| {
+                let (answer, fuel) = done.answer.unwrap_or((Err(CallFailure::TimedOut), None));
+                if let (Err(e), Some(pack)) = (&answer, self.packs.get_mut(&done.id)) {
+                    pack.count(e);
+                }
+                if let Some(trace) = &self.policy.trace {
+                    trace.tell(&PackEvent {
+                        op: "event",
+                        id: done.id,
+                        request: done.request,
+                        answer: format!("{answer:?}"),
+                        fuel,
+                    });
+                }
+                FinishedCall {
+                    call: done.call,
+                    answer,
+                }
+            })
+            .collect()
     }
 }
 
@@ -607,14 +660,15 @@ impl PackHost {
         };
         // Before the pack is linked or run: one that was not granted what
         // it imports never starts.
-        let asker = Asker {
+        let mut asker = Asker {
             package: Package {
                 id: id.clone(),
                 digest: digest.clone(),
             },
             gate: self.gate.clone(),
+            files: None,
         };
-        for capability in needs {
+        for &capability in &needs {
             if !asker.gate.allows(&asker.package, capability, None) {
                 return Err(LoadError::Refused(format!(
                     "{source} {}, which this package is not allowed to do; to allow it, start gooey with {}",
@@ -622,6 +676,11 @@ impl PackHost {
                     asker.package.flag(capability.spelled()),
                 )));
             }
+        }
+        if needs.contains(&Capability::Fs) {
+            asker.files = Some(asker.directory().map_err(|e| {
+                LoadError::Refused(format!("{source} {}: {e}", Capability::Fs.does()))
+            })?);
         }
         let pre = self
             .linker
@@ -640,7 +699,8 @@ impl PackHost {
         let engine = &self.engine;
         self.ticker.get_or_insert_with(|| Ticker::start(engine));
         let began = Instant::now();
-        let mut live = Live::start(&pre, &exports, &asker, limits, ticks)
+        let state = PackState::new(limits, asker.clone(), None);
+        let mut live = Live::start(&pre, &exports, state, limits, ticks)
             .map_err(|(e, after)| load_failure(&source, &e, &after, limits))?;
         live.prepare(limits, ticks)
             .map_err(|e| load_failure(&source, &e, &live.aftermath(), limits))?;
@@ -703,14 +763,77 @@ impl PackHost {
         let Some(pack) = self.packs.get_mut(id) else {
             return Err(CallFailure::NotLoaded(id.into()));
         };
-        pack.run(id, limits, ticks, |live| {
-            let (result,) = live.call.call(&mut live.store, (name, args))?;
-            match result {
-                Ok(v) => value(v, &live.store, limits),
-                Err(e) => Ok(Err(CallFailure::Pack(call_error(&e, &live.store, limits)?))),
-            }
-        })
+        pack.run(id, limits, ticks, |live| live.call(name, args, limits))
     }
+
+    /// Runs a function on an instance and a thread of its own, so it may
+    /// wait while the page goes on and other calls run.
+    fn start_event(
+        &mut self,
+        id: &str,
+        name: String,
+        args: Vec<Value>,
+        request: String,
+    ) -> Result<u64, CallFailure> {
+        let limits = &self.policy.limits;
+        let Some(pack) = self.packs.get(id) else {
+            return Err(CallFailure::NotLoaded(id.into()));
+        };
+        pack.enabled(id, limits)?;
+        let running = self.events.running(id);
+        if running >= limits.events {
+            return Err(CallFailure::Busy(format!(
+                "package \"{id}\" has {running} calls running, the most it may have at once"
+            )));
+        }
+        let (pre, exports, asker) = (pack.pre.clone(), pack.exports, pack.asker.clone());
+        let limits = limits.clone();
+        let time = limits.event_time;
+        // The call's own deadline comes first; this one is for a thread
+        // that is stuck where the deadline cannot reach it.
+        self.events
+            .start(id.into(), request, time + EVENT_GRACE, move || {
+                event_call(&pre, &exports, &asker, &limits, name, args)
+            })
+            .map_err(|e| CallFailure::Busy(format!("cannot start a thread for the call: {e}")))
+    }
+}
+
+/// An event call's answer, and the fuel it used.
+type Answer = (Result<Value, CallFailure>, Option<u64>);
+
+/// How long past its time an event call has to end by itself.
+const EVENT_GRACE: Duration = Duration::from_secs(2);
+
+/// One event call, start to end, on an instance of its own.
+fn event_call(
+    pre: &InstancePre<PackState>,
+    exports: &Exports,
+    asker: &Asker,
+    limits: &PackLimits,
+    name: String,
+    args: Vec<Value>,
+) -> Answer {
+    let due = Instant::now() + limits.event_time;
+    let mut live = match Live::start(
+        pre,
+        exports,
+        PackState::new(limits, asker.clone(), Some(due)),
+        limits,
+        ticks(limits.event_time),
+    ) {
+        Ok(live) => live,
+        Err((e, after)) => return (Err(call_failure(&e, &after, limits)), None),
+    };
+    live.store.data().stderr.clear();
+    let out = live
+        .store
+        .set_fuel(limits.event_fuel)
+        .and_then(|()| live.call(name, args, limits));
+    let left = live.store.get_fuel().ok();
+    let fuel = left.map(|left| limits.event_fuel.saturating_sub(left));
+    let answer = out.unwrap_or_else(|e| Err(call_failure(&e, &live.aftermath(), limits)));
+    (answer, fuel)
 }
 
 /// The text of a load error that `read_pack` gives.
@@ -970,7 +1093,10 @@ fn pack_linker(engine: &Engine) -> wasmtime::Result<Linker<PackState>> {
     wasmtime_wasi_io::bindings::wasi::io::error::add_to_linker::<T, HasIo>(l, |s| &mut s.table)?;
     sync::io::poll::add_to_linker::<T, HasIo>(l, |s| &mut s.table)?;
     sync::io::streams::add_to_linker::<T, HasIo>(l, |s| &mut s.table)?;
-    clocks::monotonic_clock::add_to_linker::<T, PackClock>(l, |s| ClockView(s.clocks()))?;
+    clocks::monotonic_clock::add_to_linker::<T, PackClock>(l, |s| ClockView {
+        due: s.due,
+        clocks: s.clocks(),
+    })?;
     clocks::wall_clock::add_to_linker::<T, WasiClocks>(l, T::clocks)?;
     sync::filesystem::types::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
     filesystem::preopens::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
@@ -978,34 +1104,46 @@ fn pack_linker(engine: &Engine) -> wasmtime::Result<Linker<PackState>> {
     // Capabilities: linked here for every pack, and reached only by one
     // that `load` let past its grants.
     environment::add_to_linker::<T, HasSelf<T>>(l, |s| s)?;
+    files::add_to_linker::<T, HasSelf<T>>(l, |s| s)?;
     Ok(linker)
 }
 
-/// `wasi:clocks/monotonic-clock`'s host: the real clock, with
-/// subscriptions that are ready at once (spec §7.3).
+/// `wasi:clocks/monotonic-clock`'s host: the real clock. In a call the page
+/// waits for, its subscriptions are ready at once (spec §7.3); in an event
+/// call they wait, no longer than the call may run.
 struct PackClock;
 
 impl HasData for PackClock {
     type Data<'a> = ClockView<'a>;
 }
 
-struct ClockView<'a>(WasiClocksCtxView<'a>);
+struct ClockView<'a> {
+    /// When this event call must end; `None` for any other call.
+    due: Option<Instant>,
+    clocks: WasiClocksCtxView<'a>,
+}
 
 impl clocks::monotonic_clock::Host for ClockView<'_> {
     fn now(&mut self) -> wasmtime::Result<u64> {
-        clocks::monotonic_clock::Host::now(&mut self.0)
+        clocks::monotonic_clock::Host::now(&mut self.clocks)
     }
 
     fn resolution(&mut self) -> wasmtime::Result<u64> {
-        clocks::monotonic_clock::Host::resolution(&mut self.0)
+        clocks::monotonic_clock::Host::resolution(&mut self.clocks)
     }
 
-    fn subscribe_instant(&mut self, _when: u64) -> wasmtime::Result<Resource<DynPollable>> {
-        ready_now(self.0.table)
+    fn subscribe_instant(&mut self, when: u64) -> wasmtime::Result<Resource<DynPollable>> {
+        let now = self.now()?;
+        self.subscribe_duration(when.saturating_sub(now))
     }
 
-    fn subscribe_duration(&mut self, _when: u64) -> wasmtime::Result<Resource<DynPollable>> {
-        ready_now(self.0.table)
+    fn subscribe_duration(&mut self, when: u64) -> wasmtime::Result<Resource<DynPollable>> {
+        let Some(due) = self.due else {
+            return ready_now(self.clocks.table);
+        };
+        let left = due.saturating_duration_since(Instant::now());
+        let when = when.min(u64::try_from(left.as_nanos()).unwrap_or(u64::MAX));
+        clocks::monotonic_clock::Host::subscribe_duration(&mut self.clocks, when)
     }
 }
 
@@ -1154,6 +1292,11 @@ struct PackState {
     limiter: Limiter,
     stderr: StderrSink,
     asker: Asker,
+    /// When this event call must end. `None` in an instance whose calls
+    /// the page waits for, where nothing may wait.
+    due: Option<Instant>,
+    /// `files.root`'s answer.
+    files: Result<String, String>,
 }
 
 /// Whose instance a store holds, and who decides what it may do.
@@ -1161,15 +1304,51 @@ struct PackState {
 struct Asker {
     package: Package,
     gate: Gate,
+    /// The directory a pack with [`Capability::Fs`] reads: as its grant
+    /// writes it, and what that was at the load.
+    files: Option<(String, PathBuf)>,
+}
+
+impl Asker {
+    /// The one directory the package was granted, which must be there.
+    fn directory(&self) -> Result<(String, PathBuf), String> {
+        let mut dirs = self.gate.granted(&self.package, Capability::Fs);
+        if dirs.len() != 1 {
+            return Err(format!(
+                "it is allowed {} directories, and may have one",
+                dirs.len()
+            ));
+        }
+        let dir = dirs.remove(0);
+        let cannot = |e: std::io::Error| format!("the directory it is allowed, {dir:?}: {e}");
+        let path = Path::new(&dir).canonicalize().map_err(cannot)?;
+        if !path.is_dir() {
+            return Err(cannot(std::io::ErrorKind::NotADirectory.into()));
+        }
+        Ok((dir, path))
+    }
 }
 
 impl PackState {
     /// A context that grants nothing (spec §7.3): no arguments, no
     /// environment, no preopened directory, an empty stdin, stdout
-    /// discarded, the real clocks and random source, and no network.
-    fn new(limits: &PackLimits, asker: Asker) -> PackState {
+    /// discarded, the real clocks and random source, and no network. An
+    /// event call's, for a pack that may read files, has their directory,
+    /// read-only, as `/`.
+    fn new(limits: &PackLimits, asker: Asker, due: Option<Instant>) -> PackState {
         let mut wasi = WasiCtxBuilder::new();
         wasi.max_random_size(limits.random_bytes);
+        let mut files = Err("files can be read only from an event, such as a Click".into());
+        if let (Some(_), Some((dir, path))) = (due, &asker.files) {
+            files = if !asker.gate.allows(&asker.package, Capability::Fs, Some(dir)) {
+                Err("this package is not allowed to read files".into())
+            } else {
+                match crate::preopen(&mut wasi, path) {
+                    Ok(()) => Ok("/".into()),
+                    Err(e) => Err(format!("{e:#}")),
+                }
+            };
+        }
         PackState {
             ctx: wasi.build(),
             table: ResourceTable::new(),
@@ -1185,6 +1364,8 @@ impl PackState {
             },
             stderr: StderrSink::new(limits.stderr_bytes),
             asker,
+            due,
+            files,
         }
     }
 }
@@ -1193,7 +1374,7 @@ impl PackState {
 /// told: the grant names variables, not the environment.
 impl environment::Host for PackState {
     fn get(&mut self, name: String) -> Result<Option<String>, String> {
-        let Asker { package, gate } = &self.asker;
+        let Asker { package, gate, .. } = &self.asker;
         if !gate.allows(package, Capability::Env, Some(&name)) {
             let shown = cut(&name, 128);
             let granted = gate.granted(package, Capability::Env).join(", ");
@@ -1205,8 +1386,15 @@ impl environment::Host for PackState {
     }
 
     fn names(&mut self) -> Vec<String> {
-        let Asker { package, gate } = &self.asker;
+        let Asker { package, gate, .. } = &self.asker;
         gate.granted(package, Capability::Env)
+    }
+}
+
+/// `gooey:host/files`.
+impl files::Host for PackState {
+    fn root(&mut self) -> Result<String, String> {
+        self.files.clone()
     }
 }
 
@@ -1374,12 +1562,7 @@ impl Loaded {
         f: impl FnOnce(&mut Live) -> wasmtime::Result<Result<R, CallFailure>>,
     ) -> Result<R, CallFailure> {
         self.fuel = None;
-        if self.failures >= limits.failures {
-            return Err(CallFailure::Disabled(format!(
-                "package \"{id}\" failed {} times and is disabled for this run",
-                self.failures
-            )));
-        }
+        self.enabled(id, limits)?;
         if self.time > limits.call_time {
             return Err(CallFailure::Disabled(format!(
                 "package \"{id}\" used more than {:?} of call time and is disabled for this run",
@@ -1389,7 +1572,10 @@ impl Loaded {
         let began = Instant::now();
         let live = match self.live.take() {
             Some(live) => Ok(live),
-            None => Live::start(&self.pre, &self.exports, &self.asker, limits, ticks),
+            None => {
+                let state = PackState::new(limits, self.asker.clone(), None);
+                Live::start(&self.pre, &self.exports, state, limits, ticks)
+            }
         };
         let mut live = match live {
             Ok(live) => live,
@@ -1426,13 +1612,34 @@ impl Loaded {
         }
     }
 
-    /// Counts `failure` toward `failures`, except a result that was too
-    /// large, and passes it on.
+    /// Counts `failure` toward `failures` and passes it on.
     fn failed(&mut self, failure: CallFailure) -> CallFailure {
-        if !matches!(failure, CallFailure::ResultTooLarge(_)) {
+        self.count(&failure);
+        failure
+    }
+
+    /// Counts a call that broke a limit or trapped toward `failures`.
+    fn count(&mut self, failure: &CallFailure) {
+        if matches!(
+            failure,
+            CallFailure::Trapped(_)
+                | CallFailure::OutOfFuel
+                | CallFailure::OutOfMemory
+                | CallFailure::TimedOut
+        ) {
             self.failures += 1;
         }
-        failure
+    }
+
+    /// Refuses a pack that failed too often to run again.
+    fn enabled(&self, id: &str, limits: &PackLimits) -> Result<(), CallFailure> {
+        if self.failures < limits.failures {
+            return Ok(());
+        }
+        Err(CallFailure::Disabled(format!(
+            "package \"{id}\" failed {} times and is disabled for this run",
+            self.failures
+        )))
     }
 }
 
@@ -1455,11 +1662,11 @@ impl Live {
     fn start(
         pre: &InstancePre<PackState>,
         exports: &Exports,
-        asker: &Asker,
+        state: PackState,
         limits: &PackLimits,
         ticks: u64,
     ) -> Result<Live, (wasmtime::Error, Aftermath)> {
-        let mut store = Store::new(pre.engine(), PackState::new(limits, asker.clone()));
+        let mut store = Store::new(pre.engine(), state);
         store.limiter(|s| &mut s.limiter);
         store.set_hostcall_fuel(hostcall_fuel(limits));
         store.set_epoch_deadline(ticks);
@@ -1489,6 +1696,20 @@ impl Live {
         self.store.set_fuel(limits.call_fuel)?;
         self.store.set_epoch_deadline(ticks);
         Ok(())
+    }
+
+    /// Runs `call`. `Ok(Err(…))` is a failure the instance survives.
+    fn call(
+        &mut self,
+        name: String,
+        args: Vec<Value>,
+        limits: &PackLimits,
+    ) -> wasmtime::Result<Result<Value, CallFailure>> {
+        let (result,) = self.call.call(&mut self.store, (name, args))?;
+        match result {
+            Ok(v) => value(v, &self.store, limits),
+            Err(e) => Ok(Err(CallFailure::Pack(call_error(&e, &self.store, limits)?))),
+        }
     }
 
     fn aftermath(&self) -> Aftermath {

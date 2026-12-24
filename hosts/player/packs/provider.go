@@ -18,6 +18,7 @@ type provider struct {
 	h   Host
 	id  string
 	fns map[string]Position
+	ev  *events
 }
 
 // registerProviders registers id's value provider and its handler
@@ -26,7 +27,7 @@ type provider struct {
 // only for the other position gets the player's message, and an unlisted
 // one goes to the host's check.
 func registerProviders(h Host, id string, fns []Function) {
-	p := &provider{h: h, id: id, fns: make(map[string]Position, len(fns))}
+	p := &provider{h: h, id: id, fns: make(map[string]Position, len(fns)), ev: eventsOf(h)}
 	for _, f := range fns {
 		p.fns[f.Name] = f.Positions
 	}
@@ -52,7 +53,9 @@ func (p *provider) NewValue(c *markup.Call) (*prop.Property[string], error) {
 }
 
 // NewCommand is an event site. The command runs on the UI goroutine, as
-// every event does, and delivers the result to the site's target.
+// every event does; it reads the arguments and starts the call there, and
+// the result comes to the site's target when the call ends, so a function
+// that waits holds up no page.
 func (p *provider) NewCommand(c *markup.Call) (gooey.Command, error) {
 	if pos, ok := p.fns[c.Fn]; ok && pos&EventPosition == 0 {
 		return nil, fmt.Errorf(`%s is a value function of package "%s": write {{%s:%s …}} where a binding goes`,
@@ -61,7 +64,14 @@ func (p *provider) NewCommand(c *markup.Call) (gooey.Command, error) {
 	if err := p.check(c); err != nil {
 		return nil, err
 	}
-	return gooey.Command(func() { c.Target.Deliver(p.call(c)) }), nil
+	if !c.Target.Valid() {
+		return nil, fmt.Errorf("%s needs a result target — add `| into .SomeProperty`", c.Fn)
+	}
+	return gooey.Command(func() {
+		p.ev.start(p.id, c.Fn, args(c), func(v Value, err error) {
+			c.Target.Deliver(text(c, v, err))
+		})
+	}), nil
 }
 
 // check runs the host's check with each argument's shape and returns
@@ -88,14 +98,25 @@ func (p *provider) check(c *markup.Call) error {
 	return errors.New(EscapeControls(err.Error()))
 }
 
-// call reads every argument as text, valid UTF-8, calls the host, and
-// returns the text result or the spec's §4 error text.
+// call reads every argument, calls the host, and returns the text result
+// or the spec's §4 error text.
 func (p *provider) call(c *markup.Call) string {
-	args := make([]Value, len(c.Args))
+	v, err := p.h.Call(p.id, c.Fn, args(c))
+	return text(c, v, err)
+}
+
+// args reads every argument as text, valid UTF-8.
+func args(c *markup.Call) []Value {
+	vals := make([]Value, len(c.Args))
 	for i, a := range c.Args {
-		args[i] = Value{Kind: KindText, Text: strings.ToValidUTF8(a.String(), "\uFFFD")}
+		vals[i] = Value{Kind: KindText, Text: strings.ToValidUTF8(a.String(), "\uFFFD")}
 	}
-	v, err := p.h.Call(p.id, c.Fn, args)
+	return vals
+}
+
+// text is what a call's answer shows as: its text, or the spec's §4 error
+// text.
+func text(c *markup.Call, v Value, err error) string {
 	switch {
 	case err != nil:
 		return fmt.Sprintf("ERROR: %s:%s: %s", c.Prefix, c.Fn, err)

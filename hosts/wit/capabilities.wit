@@ -13,10 +13,23 @@ interface environment {
   names: func() -> list<string>;
 }
 
+/// Reading the files of one directory: the capability `fs`. The files
+/// themselves come through WASI (wasi:filesystem), whose preopened
+/// directory is the only one there is. Every Go program imports WASI's
+/// file system, so this interface is how the host knows that a pack wants
+/// files.
+interface files {
+  /// Where the directory is in the pack's file system. The error, a
+  /// message for the page's author, is that this call may not read files:
+  /// only an event call may, because a file can make its reader wait.
+  root: func() -> result<string, string>;
+}
+
 /// The world a pack is built for when it imports capabilities:
 /// gooey:pack's contract, and every capability. A component carries only
 /// the imports its code uses.
 world capable-pack {
   import environment;
+  import files;
   include gooey:pack/pack@0.1.0;
 }

@@ -392,7 +392,13 @@ interface packs {
     result-too-large(string),
     /// The pack failed too often; the host no longer runs it.
     disabled(string),
+    /// Too many of the pack's event calls are still running.
+    busy(string),
   }
+
+  /// An event call that ended: the number `start` gave it, and its
+  /// answer.
+  record finished-call { call: u64, answer: result<value, call-failure> }
 
   /// Loads the pack at source, a slash-separated path relative to the
   /// player's root (its `/`), or a `gooey://` URL the host fetches
@@ -401,7 +407,16 @@ interface packs {
   /// what it defines.
   load: func(id: string, source: string, digest: string) -> result<list<function-info>, load-error>;
   check: func(id: string, name: string, args: list<arg-shape>) -> result<_, call-failure>;
+  /// Runs a function and waits for it: for a value, which the page is
+  /// being drawn with.
   call: func(id: string, name: string, args: list<value>) -> result<value, call-failure>;
+  /// Starts a function for an event, off the player's thread, and returns
+  /// the call's number. The function may wait: for a file, a server, a
+  /// program.
+  start: func(id: string, name: string, args: list<value>) -> result<u64, call-failure>;
+  /// The event calls that ended since the player last asked. Never
+  /// blocks.
+  finished: func() -> list<finished-call>;
 }
 ```
 
@@ -509,8 +524,10 @@ unlisted function goes to `check` and gets `unknown-function`), never
 markup's host-facing "no registered provider" error (Ruling 10). A
 call site runs `packs.check` at load; a value site becomes a
 `prop.NewComputed` that reads every argument and runs `packs.call`; an
-event site becomes a command that does the same when the event fires and
-delivers the text to its target.
+event site becomes a command that reads the arguments and runs
+`packs.start` when the event fires, and delivers the text to its target
+when the call ends (§7.5). An event site with no `| into` target is a load
+error.
 
 Load errors from markup (each prefixed `markup: `):
 
@@ -664,9 +681,12 @@ pub struct PackLimits {
     /// Fuel for starting an instance.
     pub start_fuel: u64,       // default 100_000_000
     /// Wall-clock backstop for a start, describe, check or call.
+    pub event_fuel: u64,         // §7.5, default 2,000,000,000
+    pub event_time: Duration,    // §7.5, default 60 s
+    pub events: usize,           // §7.5, default 8
     pub call_deadline: Duration, // default 2 s
     /// Total wall time one pack may spend in starts, describes, checks
-    /// and calls in a run (Ruling 6).
+    /// and calls in a run, event calls aside (Ruling 6).
     pub call_time: Duration,     // default 10 s
     /// The total of all linear memories in one instance's store.
     pub memory_bytes: usize,   // default 64 << 20
@@ -852,7 +872,7 @@ wasi:clocks/monotonic-clock, wasi:clocks/wall-clock,
 wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
 ```
 
-- **The clock never waits.** The host links its own
+- **The clock never waits**, but in an event call (§7.5). The host links its own
   `wasi:clocks/monotonic-clock`: `now` and `resolution` are WASI's, and
   `subscribe-duration` and `subscribe-instant` return a pollable that is
   ready at once (§1).
@@ -930,8 +950,32 @@ wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
   checks and calls; once the total passes `call_time`, later checks and
   calls get `disabled("package \"<id>\" used more than <limit> of call
   time and is disabled for this run")` (Ruling 6).
-- Calls run on the player's thread, inside its `packs` import, one at a
-  time.
+- Checks and value calls run on the player's thread, inside its `packs`
+  import, one at a time.
+
+### 7.5 Event calls
+
+An event function may wait: for a file, a server, a program. So `start`
+runs it off the player's thread and returns a number, and `finished`
+returns the calls that ended since it was last asked.
+
+- **Each runs on an instance and a thread of its own.** Nothing a pack
+  keeps in memory passes from one event call to the next, or between them
+  and the value calls. Calls end in their own order.
+- **It has limits of its own:** `event_fuel`, `event_time` with waiting
+  included, and at most `events` running for one pack; one more is `busy`.
+  Memory is each instance's. The time does not count toward `call_time`,
+  which is there because the page waits for those calls.
+- **The clock waits**, up to the end of `event_time`, unlike §7.3's.
+- **A call stuck where neither fuel nor the deadline reaches it** (a host
+  call that does not return) is answered `timed-out` 2 seconds after its
+  time. Its thread counts as running until it ends.
+- Failures count toward `failures` with every other call's. A disabled pack
+  starts nothing.
+- **The player asks** for `finished` every 20 ms while a call runs, and not
+  otherwise: the host cannot call into a component that is running.
+- A call from a page that has since been loaded again still ends, into the
+  old page.
 
 ## 8. Surface 6: the Go side
 
@@ -1032,7 +1076,7 @@ formats them as `hosts/player/build.sh` does, and builds each pack from
 its own directory (`hosts/packs/<pack>`), so there with `-d ../../wit`,
 and with `GOFLAGS` extended by `-trimpath -buildvcs=false`.
 `digests.txt` has one line per pack a document declares (`str.wasm`,
-`sets.wasm`, `env.wasm`; not the tests' `fixture.wasm`, whose digest the tests
+`sets.wasm`, `env.wasm`, `fs.wasm`; not the tests' `fixture.wasm`, whose digest the tests
 compute), `sha256:<hex>  <file>`.
 
 ### 8.4 The player's side
@@ -1205,8 +1249,8 @@ functions are listed in the plan's Task 0; the tests name its prefix
 - **Capability imports, behind the interceptor (#637).** In milestone 1
   WASM calls pass no interceptor; #637 adds it at the player's provider.
   `env` is done, over `gooey:host/environment`
-  (docs/specs/2026-12-24-gooey-pack-grants.md). `fs` needs
-  `wasi:filesystem` with the host's
+  (docs/specs/2026-12-24-gooey-pack-grants.md), and so is `fs`, over
+  `wasi:filesystem` with the granted
   roots as preopens, `net` `wasi:http/outgoing-handler` with the host's
   origin rules, `exec` `gooey:host/process`. `RUNTIME_IMPORTS` stays the
   runtime set; a grant adds named interfaces per package.
@@ -1214,9 +1258,7 @@ functions are listed in the plan's Task 0; the tests name its prefix
   docs/specs/2026-12-24-gooey-pack-grants.md. Environment profiles are
   not: a program that embeds the host can put its own policy in.
   `<Package.Configuration>` with host-supplied secrets comes with them.
-- **Event functions that wait** (`net`, `exec`): a call that does I/O
-  cannot run on the UI goroutine under fuel alone; it needs an async
-  call and its own deadline.
+- **Event functions that wait:** done (§7.5).
 - **Typed arguments and results:** parameter kinds in `describe`, typed
   targets, and `json` decoded with `UseNumber`, as `gooey:pack@0.2.0`.
 - `oci://`, `https://` and wasm-pkg sources, discovery, signatures, a

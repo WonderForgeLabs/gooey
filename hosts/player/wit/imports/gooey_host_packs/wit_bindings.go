@@ -136,6 +136,8 @@ const (
 	CallFailure_ResultTooLarge uint8 = 6
 	// The pack failed too often; the host no longer runs it.
 	CallFailure_Disabled uint8 = 7
+	// Too many of the pack's event calls are still running.
+	CallFailure_Busy uint8 = 8
 )
 
 // Why `check` or `call` produced no value.
@@ -183,6 +185,13 @@ func (self CallFailure) Disabled() string {
 	return self.value.(string)
 }
 
+func (self CallFailure) Busy() string {
+	if self.tag != CallFailure_Busy {
+		panic("tag mismatch")
+	}
+	return self.value.(string)
+}
+
 func MakeCallFailurePack(value gooey_pack_types.CallError) CallFailure {
 	return CallFailure{CallFailure_Pack, value}
 }
@@ -206,6 +215,16 @@ func MakeCallFailureResultTooLarge(value string) CallFailure {
 }
 func MakeCallFailureDisabled(value string) CallFailure {
 	return CallFailure{CallFailure_Disabled, value}
+}
+func MakeCallFailureBusy(value string) CallFailure {
+	return CallFailure{CallFailure_Busy, value}
+}
+
+// An event call that ended: the number `start` gave it, and its
+// answer.
+type FinishedCall struct {
+	Call   uint64
+	Answer witTypes.Result[gooey_pack_types.Value, CallFailure]
 }
 
 //go:wasmimport gooey:host/packs@0.1.0 load
@@ -324,13 +343,13 @@ func Check(id string, name string, args []gooey_pack_types.ArgShape) witTypes.Re
 	}
 
 	wasm_import_check(uintptr(utf8), uint32(len(id)), uintptr(utf80), uint32(len(name)), uintptr(result), length, returnArea)
-	var result10 witTypes.Result[witTypes.Unit, CallFailure]
+	var result11 witTypes.Result[witTypes.Unit, CallFailure]
 	switch uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 0))) {
 	case 0:
 
-		result10 = witTypes.Ok[witTypes.Unit, CallFailure](witTypes.Unit{})
+		result11 = witTypes.Ok[witTypes.Unit, CallFailure](witTypes.Unit{})
 	case 1:
-		var variant9 CallFailure
+		var variant10 CallFailure
 		switch uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 4))) {
 		case 0:
 			var variant gooey_pack_types.CallError
@@ -354,50 +373,55 @@ func Check(id string, name string, args []gooey_pack_types.ArgShape) witTypes.Re
 				panic("unreachable")
 			}
 
-			variant9 = MakeCallFailurePack(variant)
+			variant10 = MakeCallFailurePack(variant)
 
 		case 1:
 			value5 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (2 * 4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (3 * 4))))
 
-			variant9 = MakeCallFailureTrapped(value5)
+			variant10 = MakeCallFailureTrapped(value5)
 
 		case 2:
 
-			variant9 = MakeCallFailureOutOfFuel()
+			variant10 = MakeCallFailureOutOfFuel()
 
 		case 3:
 
-			variant9 = MakeCallFailureOutOfMemory()
+			variant10 = MakeCallFailureOutOfMemory()
 
 		case 4:
 			value6 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (2 * 4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (3 * 4))))
 
-			variant9 = MakeCallFailureNotLoaded(value6)
+			variant10 = MakeCallFailureNotLoaded(value6)
 
 		case 5:
 
-			variant9 = MakeCallFailureTimedOut()
+			variant10 = MakeCallFailureTimedOut()
 
 		case 6:
 			value7 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (2 * 4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (3 * 4))))
 
-			variant9 = MakeCallFailureResultTooLarge(value7)
+			variant10 = MakeCallFailureResultTooLarge(value7)
 
 		case 7:
 			value8 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (2 * 4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (3 * 4))))
 
-			variant9 = MakeCallFailureDisabled(value8)
+			variant10 = MakeCallFailureDisabled(value8)
+
+		case 8:
+			value9 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (2 * 4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (3 * 4))))
+
+			variant10 = MakeCallFailureBusy(value9)
 
 		default:
 			panic("unreachable")
 		}
 
-		result10 = witTypes.Err[witTypes.Unit, CallFailure](variant9)
+		result11 = witTypes.Err[witTypes.Unit, CallFailure](variant10)
 	default:
 		panic("unreachable")
 	}
-	result11 := result10
-	return result11
+	result12 := result11
+	return result12
 
 }
 
@@ -491,7 +515,7 @@ func Call(id string, name string, args []gooey_pack_types.Value) witTypes.Result
 	}
 
 	wasm_import_call(uintptr(utf8), uint32(len(id)), uintptr(utf80), uint32(len(name)), uintptr(result4), length, returnArea)
-	var result16 witTypes.Result[gooey_pack_types.Value, CallFailure]
+	var result17 witTypes.Result[gooey_pack_types.Value, CallFailure]
 	switch uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 0))) {
 	case 0:
 		var variant gooey_pack_types.Value
@@ -535,9 +559,9 @@ func Call(id string, name string, args []gooey_pack_types.Value) witTypes.Result
 			panic("unreachable")
 		}
 
-		result16 = witTypes.Ok[gooey_pack_types.Value, CallFailure](variant)
+		result17 = witTypes.Ok[gooey_pack_types.Value, CallFailure](variant)
 	case 1:
-		var variant15 CallFailure
+		var variant16 CallFailure
 		switch uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 8))) {
 		case 0:
 			var variant10 gooey_pack_types.CallError
@@ -561,49 +585,364 @@ func Call(id string, name string, args []gooey_pack_types.Value) witTypes.Result
 				panic("unreachable")
 			}
 
-			variant15 = MakeCallFailurePack(variant10)
+			variant16 = MakeCallFailurePack(variant10)
 
 		case 1:
 			value11 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 1*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 2*4))))
 
-			variant15 = MakeCallFailureTrapped(value11)
+			variant16 = MakeCallFailureTrapped(value11)
 
 		case 2:
 
-			variant15 = MakeCallFailureOutOfFuel()
+			variant16 = MakeCallFailureOutOfFuel()
 
 		case 3:
 
-			variant15 = MakeCallFailureOutOfMemory()
+			variant16 = MakeCallFailureOutOfMemory()
 
 		case 4:
 			value12 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 1*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 2*4))))
 
-			variant15 = MakeCallFailureNotLoaded(value12)
+			variant16 = MakeCallFailureNotLoaded(value12)
 
 		case 5:
 
-			variant15 = MakeCallFailureTimedOut()
+			variant16 = MakeCallFailureTimedOut()
 
 		case 6:
 			value13 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 1*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 2*4))))
 
-			variant15 = MakeCallFailureResultTooLarge(value13)
+			variant16 = MakeCallFailureResultTooLarge(value13)
 
 		case 7:
 			value14 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 1*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 2*4))))
 
-			variant15 = MakeCallFailureDisabled(value14)
+			variant16 = MakeCallFailureDisabled(value14)
+
+		case 8:
+			value15 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 1*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 2*4))))
+
+			variant16 = MakeCallFailureBusy(value15)
 
 		default:
 			panic("unreachable")
 		}
 
-		result16 = witTypes.Err[gooey_pack_types.Value, CallFailure](variant15)
+		result17 = witTypes.Err[gooey_pack_types.Value, CallFailure](variant16)
 	default:
 		panic("unreachable")
 	}
-	result17 := result16
-	return result17
+	result18 := result17
+	return result18
+
+}
+
+//go:wasmimport gooey:host/packs@0.1.0 start
+func wasm_import_start(arg0 uintptr, arg1 uint32, arg2 uintptr, arg3 uint32, arg4 uintptr, arg5 uint32, arg6 uintptr)
+
+func Start(id string, name string, args []gooey_pack_types.Value) witTypes.Result[uint64, CallFailure] {
+	pinner := &runtime.Pinner{}
+	defer pinner.Unpin()
+
+	returnArea := uintptr(witRuntime.Allocate(pinner, (8 + 4*4), 8))
+	utf8 := unsafe.Pointer(unsafe.StringData(id))
+	pinner.Pin(utf8)
+	utf80 := unsafe.Pointer(unsafe.StringData(name))
+	pinner.Pin(utf80)
+	slice := args
+	length := uint32(len(slice))
+	result4 := witRuntime.Allocate(pinner, uintptr(length*(8+2*4)), 8)
+	for index, element := range slice {
+		base := unsafe.Add(result4, index*(8+2*4))
+
+		switch element.Tag() {
+		case gooey_pack_types.Value_Text:
+			payload := element.Text()
+			*(*int8)(unsafe.Add(unsafe.Pointer(base), 0)) = int8(int32(0))
+			utf81 := unsafe.Pointer(unsafe.StringData(payload))
+			pinner.Pin(utf81)
+			*(*uint32)(unsafe.Add(unsafe.Pointer(base), (8 + 1*4))) = uint32(uint32(len(payload)))
+			*(*uint32)(unsafe.Add(unsafe.Pointer(base), 8)) = uint32(uintptr(uintptr(utf81)))
+
+		case gooey_pack_types.Value_Int:
+			payload := element.Int()
+			*(*int8)(unsafe.Add(unsafe.Pointer(base), 0)) = int8(int32(1))
+			*(*int64)(unsafe.Add(unsafe.Pointer(base), 8)) = payload
+
+		case gooey_pack_types.Value_Boolean:
+			payload := element.Boolean()
+			*(*int8)(unsafe.Add(unsafe.Pointer(base), 0)) = int8(int32(2))
+			var result int32
+			if payload {
+				result = 1
+			} else {
+				result = 0
+			}
+			*(*int8)(unsafe.Add(unsafe.Pointer(base), 8)) = int8(result)
+
+		case gooey_pack_types.Value_Float:
+			payload := element.Float()
+			*(*int8)(unsafe.Add(unsafe.Pointer(base), 0)) = int8(int32(3))
+			*(*float64)(unsafe.Add(unsafe.Pointer(base), 8)) = payload
+
+		case gooey_pack_types.Value_Duration:
+			payload := element.Duration()
+			*(*int8)(unsafe.Add(unsafe.Pointer(base), 0)) = int8(int32(4))
+			*(*int64)(unsafe.Add(unsafe.Pointer(base), 8)) = payload
+
+		case gooey_pack_types.Value_Color:
+			payload := element.Color()
+			*(*int8)(unsafe.Add(unsafe.Pointer(base), 0)) = int8(int32(5))
+			var result2 int32
+			if (payload).Set {
+				result2 = 1
+			} else {
+				result2 = 0
+			}
+			*(*int8)(unsafe.Add(unsafe.Pointer(base), 8)) = int8(result2)
+			*(*int8)(unsafe.Add(unsafe.Pointer(base), 9)) = int8(int32((payload).Red))
+			*(*int8)(unsafe.Add(unsafe.Pointer(base), 10)) = int8(int32((payload).Green))
+			*(*int8)(unsafe.Add(unsafe.Pointer(base), 11)) = int8(int32((payload).Blue))
+
+		case gooey_pack_types.Value_Json:
+			payload := element.Json()
+			*(*int8)(unsafe.Add(unsafe.Pointer(base), 0)) = int8(int32(6))
+			utf83 := unsafe.Pointer(unsafe.StringData(payload))
+			pinner.Pin(utf83)
+			*(*uint32)(unsafe.Add(unsafe.Pointer(base), (8 + 1*4))) = uint32(uint32(len(payload)))
+			*(*uint32)(unsafe.Add(unsafe.Pointer(base), 8)) = uint32(uintptr(uintptr(utf83)))
+
+		case gooey_pack_types.Value_Image:
+			payload := element.Image()
+			*(*int8)(unsafe.Add(unsafe.Pointer(base), 0)) = int8(int32(7))
+			data := unsafe.Pointer(unsafe.SliceData(payload))
+			pinner.Pin(data)
+			*(*uint32)(unsafe.Add(unsafe.Pointer(base), (8 + 1*4))) = uint32(uint32(len(payload)))
+			*(*uint32)(unsafe.Add(unsafe.Pointer(base), 8)) = uint32(uintptr(uintptr(data)))
+
+		default:
+			panic("unreachable")
+		}
+
+	}
+
+	wasm_import_start(uintptr(utf8), uint32(len(id)), uintptr(utf80), uint32(len(name)), uintptr(result4), length, returnArea)
+	var result13 witTypes.Result[uint64, CallFailure]
+	switch uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 0))) {
+	case 0:
+
+		result13 = witTypes.Ok[uint64, CallFailure](uint64(*(*int64)(unsafe.Add(unsafe.Pointer(returnArea), 8))))
+	case 1:
+		var variant12 CallFailure
+		switch uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 8))) {
+		case 0:
+			var variant gooey_pack_types.CallError
+			switch uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 1*4)))) {
+			case 0:
+				value := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 2*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 3*4))))
+
+				variant = gooey_pack_types.MakeCallErrorUnknownFunction(value)
+
+			case 1:
+				value5 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 2*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 3*4))))
+
+				variant = gooey_pack_types.MakeCallErrorBadArguments(value5)
+
+			case 2:
+				value6 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 2*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 3*4))))
+
+				variant = gooey_pack_types.MakeCallErrorFailed(value6)
+
+			default:
+				panic("unreachable")
+			}
+
+			variant12 = MakeCallFailurePack(variant)
+
+		case 1:
+			value7 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 1*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 2*4))))
+
+			variant12 = MakeCallFailureTrapped(value7)
+
+		case 2:
+
+			variant12 = MakeCallFailureOutOfFuel()
+
+		case 3:
+
+			variant12 = MakeCallFailureOutOfMemory()
+
+		case 4:
+			value8 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 1*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 2*4))))
+
+			variant12 = MakeCallFailureNotLoaded(value8)
+
+		case 5:
+
+			variant12 = MakeCallFailureTimedOut()
+
+		case 6:
+			value9 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 1*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 2*4))))
+
+			variant12 = MakeCallFailureResultTooLarge(value9)
+
+		case 7:
+			value10 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 1*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 2*4))))
+
+			variant12 = MakeCallFailureDisabled(value10)
+
+		case 8:
+			value11 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 1*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (8 + 2*4))))
+
+			variant12 = MakeCallFailureBusy(value11)
+
+		default:
+			panic("unreachable")
+		}
+
+		result13 = witTypes.Err[uint64, CallFailure](variant12)
+	default:
+		panic("unreachable")
+	}
+	result14 := result13
+	return result14
+
+}
+
+//go:wasmimport gooey:host/packs@0.1.0 finished
+func wasm_import_finished(arg0 uintptr)
+
+func Finished() []FinishedCall {
+	pinner := &runtime.Pinner{}
+	defer pinner.Unpin()
+
+	returnArea := uintptr(witRuntime.Allocate(pinner, (2 * 4), 4))
+	wasm_import_finished(returnArea)
+	result12 := make([]FinishedCall, 0, *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 4)))
+	for index := 0; index < int(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 4))); index++ {
+		base := unsafe.Add(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 0)))), index*(16+4*4))
+		var result witTypes.Result[gooey_pack_types.Value, CallFailure]
+		switch uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(base), 8))) {
+		case 0:
+			var variant gooey_pack_types.Value
+			switch uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(base), 16))) {
+			case 0:
+				value := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(base), 24))))), *(*uint32)(unsafe.Add(unsafe.Pointer(base), (24 + 1*4))))
+
+				variant = gooey_pack_types.MakeValueText(value)
+
+			case 1:
+
+				variant = gooey_pack_types.MakeValueInt(*(*int64)(unsafe.Add(unsafe.Pointer(base), 24)))
+
+			case 2:
+
+				variant = gooey_pack_types.MakeValueBoolean((uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(base), 24))) != 0))
+
+			case 3:
+
+				variant = gooey_pack_types.MakeValueFloat(*(*float64)(unsafe.Add(unsafe.Pointer(base), 24)))
+
+			case 4:
+
+				variant = gooey_pack_types.MakeValueDuration(*(*int64)(unsafe.Add(unsafe.Pointer(base), 24)))
+
+			case 5:
+
+				variant = gooey_pack_types.MakeValueColor(gooey_pack_types.Color{Set: (uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(base), 24))) != 0), Red: uint8(uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(base), 25)))), Green: uint8(uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(base), 26)))), Blue: uint8(uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(base), 27))))})
+
+			case 6:
+				value0 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(base), 24))))), *(*uint32)(unsafe.Add(unsafe.Pointer(base), (24 + 1*4))))
+
+				variant = gooey_pack_types.MakeValueJson(value0)
+
+			case 7:
+				value1 := unsafe.Slice((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(base), 24))))), *(*uint32)(unsafe.Add(unsafe.Pointer(base), (24 + 1*4))))
+
+				variant = gooey_pack_types.MakeValueImage(value1)
+
+			default:
+				panic("unreachable")
+			}
+
+			result = witTypes.Ok[gooey_pack_types.Value, CallFailure](variant)
+		case 1:
+			var variant11 CallFailure
+			switch uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(base), 16))) {
+			case 0:
+				var variant5 gooey_pack_types.CallError
+				switch uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 1*4)))) {
+				case 0:
+					value2 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 2*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 3*4))))
+
+					variant5 = gooey_pack_types.MakeCallErrorUnknownFunction(value2)
+
+				case 1:
+					value3 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 2*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 3*4))))
+
+					variant5 = gooey_pack_types.MakeCallErrorBadArguments(value3)
+
+				case 2:
+					value4 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 2*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 3*4))))
+
+					variant5 = gooey_pack_types.MakeCallErrorFailed(value4)
+
+				default:
+					panic("unreachable")
+				}
+
+				variant11 = MakeCallFailurePack(variant5)
+
+			case 1:
+				value6 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 1*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 2*4))))
+
+				variant11 = MakeCallFailureTrapped(value6)
+
+			case 2:
+
+				variant11 = MakeCallFailureOutOfFuel()
+
+			case 3:
+
+				variant11 = MakeCallFailureOutOfMemory()
+
+			case 4:
+				value7 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 1*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 2*4))))
+
+				variant11 = MakeCallFailureNotLoaded(value7)
+
+			case 5:
+
+				variant11 = MakeCallFailureTimedOut()
+
+			case 6:
+				value8 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 1*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 2*4))))
+
+				variant11 = MakeCallFailureResultTooLarge(value8)
+
+			case 7:
+				value9 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 1*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 2*4))))
+
+				variant11 = MakeCallFailureDisabled(value9)
+
+			case 8:
+				value10 := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 1*4)))))), *(*uint32)(unsafe.Add(unsafe.Pointer(base), (16 + 2*4))))
+
+				variant11 = MakeCallFailureBusy(value10)
+
+			default:
+				panic("unreachable")
+			}
+
+			result = witTypes.Err[gooey_pack_types.Value, CallFailure](variant11)
+		default:
+			panic("unreachable")
+		}
+
+		result12 = append(result12, FinishedCall{Call: uint64(*(*int64)(unsafe.Add(unsafe.Pointer(base), 0))), Answer: result})
+	}
+
+	result13 := result12
+	return result13
 
 }

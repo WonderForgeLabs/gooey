@@ -817,3 +817,27 @@ fn an_event_function_delivers_its_result_through_wasm() {
         run.stderr
     );
 }
+
+/// A click whose function waits holds up nothing: a second click's result
+/// is on the screen before the first's.
+#[cfg(unix)] // Keys needs tokio, a unix-only dependency
+#[test]
+fn a_page_goes_on_while_an_event_function_waits() {
+    let Some(wasm) = player() else { return };
+    let Some(dir) = fixture_doc(
+        "  <x:Property Name=\"Slow\" Type=\"string\" Default=\"unsaid\"/>\n  <x:Property Name=\"Quick\" Type=\"string\"/>\n",
+        "    <Button Content=\"nap\" Click=\"{{fx:Nap `3s` `NAPPED` | into .Slow}}\"/>\n    <Button Content=\"shout\" Click=\"{{fx:Shout `hi-there` | into .Quick}}\"/>\n    <Text>{{.Slow}}</Text>\n    <Text>{{.Quick}}</Text>\n",
+    ) else {
+        return;
+    };
+    // Space clicks the first button, tab goes to the second.
+    let run = run_page(&wasm, &dir.0, "unsaid", b" \t ", "NAPPED");
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    let quick = run.terminal.find("HI-THERE");
+    let slow = run.terminal.find("NAPPED");
+    assert!(
+        quick.is_some() && quick < slow,
+        "the second click's result is at {quick:?}, the first's at {slow:?}: {:?}",
+        run.terminal
+    );
+}
