@@ -1406,6 +1406,11 @@ fn a_pack_reaches_only_the_origins_it_was_granted() {
         head.contains(&format!("host: 127.0.0.1:{}\r\n", open.port)),
         "{head}"
     );
+    // As the native handler's: some sites refuse a request with none.
+    assert!(
+        head.contains("user-agent: go-http-client/1.1\r\n"),
+        "{head}"
+    );
     assert_eq!(get(format!("{at}/on")), "you asked for /page?q=1");
     assert_eq!(get(format!("{at}/chunks")), "abcde");
     assert_eq!(get(format!("{at}/binary")), "");

@@ -15,6 +15,9 @@ export GOOEY_WEB_PAGE=$PWD/hosts/web/dist/page.html
 hosts/rust/target/release/gooey hosts/player/samples/hello.gooey
 ```
 
+`hosts/player/samples/more` has larger pages to open: a form that checks
+itself, an order, a story, a poster and a file reader.
+
 The `gooey` build embeds the player and the page, and fails unless
 `GOOEY_PLAYER_WASM` and `GOOEY_WEB_PAGE` are the absolute paths of
 `player.wasm` and `page.html`. `hosts/web/build.sh` needs Node 24 and

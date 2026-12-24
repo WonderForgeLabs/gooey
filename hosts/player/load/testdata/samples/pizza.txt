@@ -1,0 +1,40 @@
+
+  Build a pizza
+
+  ╭─ size and crust ───────────────────────────╮          .-~~~~~~~~-.
+  │ ▸Small │ Medium │ Large◂                   │       .~            ~.
+  │                                            │     /   ~  ~&  ~  ~  \
+  │  Thin │ Pan │ Stuffed                      │    |     O    O       |
+  ╰────────────────────────────────────────────╯    |  ~   ~   ~   ~   |
+                                                    |   O    O   O     |
+  ╭─ on top ───────────────────────────────────╮     \   ~ & ~ & ~    /
+  │ [x] pepperoni                              │       `~.        .~'
+  │ [ ] mushrooms                              │          `-~~~~-'
+  │ [x] basil                                  │
+  │ [ ] chili                                  │   ╭─ ticket ─────────────────────────────╮
+  │ [ ] pineapple                              │   │ for ME                               │
+  ╰────────────────────────────────────────────╯   │ 1 medium, 8 slices                   │
+                                                   │   + pepperoni                        │
+  ╭─ getting it ───────────────────────────────╮   │   + basil                            │
+  │  Pick up │ Deliver                         │   │ ready at the counter                 │
+  │                                            │   ╰──────────────────────────────────────╯
+  │ for    me                                  │
+  ╰────────────────────────────────────────────╯
+
+  tab: move · space: tick · ←/→: choose · ctrl+c quits
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

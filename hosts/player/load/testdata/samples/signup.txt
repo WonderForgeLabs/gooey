@@ -1,0 +1,40 @@
+
+  Sign up for the workshop
+
+  ╭─ your details ───────────────────────────────────────╮   ╭─ plan ───────────────────────────────────╮
+  │ name     █                                           │   │  Solo │ Team │ Studio                    │
+  │ required                                             │   │                                          │
+  │ email                                                │   │ (●··) send me the newsletter             │
+  │ that needs to be an email address                    │   │                                          │
+  │ phone                                                │   │ [ ] I read the house rules               │
+  │                                                      │   ╰──────────────────────────────────────────╯
+  │ website                                              │
+  │                                                      │   ╭─ your badge ─────────────────────────────╮
+  │ seats    4                                           │   │                                          │
+  │                                                      │   │ @nickname                                │
+  │ nickname                                             │   │ no email yet                             │
+  │ 3 to 12 of a-z, 0-9 and -                            │   │ no website                               │
+  │ again                                                │   ╰──────────────────────────────────────────╯
+  │ the two nicknames differ                             │
+  ╰──────────────────────────────────────────────────────╯   Not ready yet. Fix red, tick the rules.
+
+  tab: next field · nothing is sent anywhere · ctrl+c quits
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

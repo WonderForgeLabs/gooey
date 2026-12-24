@@ -131,12 +131,19 @@ jobs:
 
       - name: Type into the live page
         if: runner.os != 'Windows'
-        run: python3 hosts/demo/live.py hosts/demo/target/out/$FILE
+        run: |
+          set -euo pipefail
+          python3 hosts/demo/live.py hosts/demo/target/out/$FILE
+          python3 hosts/demo/live.py hosts/demo/target/out/$FILE reach
 
       - name: Type into the live page, in a Windows console
         if: runner.os == 'Windows'
         shell: pwsh
-        run: hosts/demo/live.ps1 "hosts/demo/target/out/$env:FILE"
+        run: |
+          hosts/demo/live.ps1 "hosts/demo/target/out/$env:FILE"
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          hosts/demo/live.ps1 "hosts/demo/target/out/$env:FILE" -Reach
+          exit $LASTEXITCODE
 
       - name: What was built
         run: |

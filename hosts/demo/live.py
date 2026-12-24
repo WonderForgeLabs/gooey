@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
-"""live.py GOOEY_DEMO: opens the demo's page on a pseudo-terminal, types
-into it as a person would, and checks that the results change. For Linux
-and macOS; live.ps1 does it on Windows."""
+"""live.py GOOEY_DEMO [reach]: opens the demo's page on a pseudo-terminal,
+types into it as a person would, and checks that the results change. With
+reach, the page whose packs read a folder, fetch an address and run a
+command, against web servers of its own. For Linux and macOS; live.ps1 does
+it on Windows."""
 
 import codecs
 import fcntl
 import os
 import pty
+import pwd
 import re
 import select
 import struct
@@ -14,11 +17,22 @@ import sys
 import termios
 import time
 
+import site_for_demo
+
+ME = pwd.getpwuid(os.getuid()).pw_name
+if len(sys.argv) < 2 or sys.argv[2:] not in ([], ["reach"]):
+    sys.exit("usage: live.py GOOEY_DEMO [reach]")
+REACH = sys.argv[2:] == ["reach"]
+argv = sys.argv[1:2]
+if REACH:
+    site = site_for_demo.start()
+    argv += ["reach", site + "/"]
+    os.environ.setdefault("USER", "someone")
 pid, tty = pty.fork()
 if pid == 0:
     fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
     os.environ["TERM"] = "xterm-256color"
-    os.execv(sys.argv[1], sys.argv[1:2])
+    os.execv(argv[0], argv)
 
 ROWS, COLS = 24, 80
 cells = [[" "] * COLS for _ in range(ROWS)]
@@ -87,11 +101,60 @@ def check(what, ok):
 
 
 failed = False
-check("the page opened: Upper shows WONDERFORGE", until("Upper", "WONDERFORGE", 180))
-os.write(tty, b"\x1b[F yo")  # End, then text
-check("typing ' yo' made Upper WONDERFORGE YO", until("Upper", "WONDERFORGE YO", 20))
-check("and Replace w0nderf0rge y0", until("Replace", "w0nderf0rge y0", 20))
-print("\n".join("".join(r).rstrip() for r in cells).rstrip())
+
+
+def page():
+    check("the page opened: Upper shows WONDERFORGE", until("Upper", "WONDERFORGE", 180))
+    os.write(tty, b"\x1b[F yo")  # End, then text
+    check("typing ' yo' made Upper WONDERFORGE YO", until("Upper", "WONDERFORGE YO", 20))
+    check("and Replace w0nderf0rge y0", until("Replace", "w0nderf0rge y0", 20))
+
+
+def screen():
+    return "\n".join("".join(r).rstrip() for r in cells).rstrip()
+
+
+def keys(text):
+    os.write(tty, text.encode())
+
+
+def until_seen(want, seconds=20):
+    """Waits for want anywhere on the page."""
+    until("(no such label)", want, 0)
+    end = time.monotonic() + seconds
+    while want not in screen() and time.monotonic() < end:
+        until("(no such label)", want, 0.2)
+    return want in screen()
+
+
+def reach():
+    who = "type here while a command runs"
+    check("the page opened", until("Upper", who.upper(), 180))
+    user = os.environ["USER"]
+    check(f"env.wasm read USER, {user}", f"USER   {user}, USERNAME" in screen())
+    keys("\t ")  # to the button "list", and press it
+    check("fs.wasm listed the folder: env.wasm is in it", until_seen("env.wasm  "))
+    keys("\t\x1b[F.")  # the folder is now ..
+    keys("\x1b[Z ")
+    check("and not the one above it", until_seen('ERROR: fs:List: "..": not a valid path'))
+    check("the list keeps its rows", "env.wasm  " in screen())
+    keys("\t\t\t ")  # past the folder and the list, to "get"
+    check("net.wasm got the page", until("Answer", site_for_demo.TEXT, 20))
+    keys("\t\x1b[Faway")  # the address now sends it to another site
+    keys("\x1b[Z ")
+    check("and is not let through to another site", until_seen("this package is not allowed"))
+    check("which got no request", site_for_demo.other_requests() == 0)
+    keys("\t\t ")  # "who"
+    check(f"exec.wasm ran whoami: {ME}", until("Ran", ME, 20))
+    keys("\t ")  # "slow", which takes 4 seconds
+    keys("\t\x1b[F!")
+    check("while a command runs, typing still works",
+          until("Upper", who.upper() + "!", 3) and shows("Ran") == ME)
+    check("and then its result comes", until("Ran", "done, 4 seconds later", 20))
+
+
+reach() if REACH else page()
+print(screen())
 os.write(tty, b"\x03")
 end = time.monotonic() + 20
 ended, status = 0, 0
