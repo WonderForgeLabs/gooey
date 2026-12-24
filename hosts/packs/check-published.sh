@@ -9,7 +9,8 @@
 # sets there must load, and so must each sample page that build.sh put
 # beside the packs, with its packs' files replaced by the registry; each
 # page starts with an empty cache. A page that names a server itself
-# (download.gooey) loads as it is, and only when it names this one.
+# (download.gooey) loads as it is, and only when it names this one; a
+# digest there that is not one of these packs is reported as behind.
 #
 # Exits 0 when all of it holds, 3 when the registry gives guests no access
 # (a package on ghcr.io starts private: an owner makes it public once, in
@@ -77,5 +78,10 @@ for page in "$dir"/*.gooey; do
   XDG_CACHE_HOME="$work/of-$name" "$GOOEY_BIN" --check "$work/$name" ||
     fail "$name, with its packs from $source, did not load"
   printf 'loaded %s\n' "$name"
+  for pin in $(sed -n 's/.*Digest="\(sha256:[0-9a-f]*\)".*/\1/p' "$work/$name"); do
+    grep -q "^$pin " "$digests" ||
+      printf '%s%s pins %s, which is behind: `gooey pull` prints the newest\n' \
+        "${GITHUB_ACTIONS:+::warning::}" "$name" "$pin"
+  done
 done
 echo "check-published.sh: ok"

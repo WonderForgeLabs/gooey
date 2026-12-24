@@ -255,7 +255,12 @@ one the host registered natively.
   The pages are `budget`, `diner`, `trip` and `secret`; `tampered`, which
   `gooey` refuses because its digest is not its pack's; and `download`,
   whose pack comes from GitHub's registry (see Pack registry, below), so
-  it pins a published digest and not your build's.
+  it pins a published digest and not your build's. Whoever changes
+  `hosts/packs/dates` moves that pin once the change is on `main`: the
+  `packs-publish` job warns that it is behind, and
+  `gooey pull gooey://ghcr.io/wonderforgelabs/gooey-packs:dates` prints
+  the new one. The `gooey-windows` job loads the page as it is committed,
+  so a digest that nothing published fails there before a merge.
 
 - **What a pack may import:** the type-only `gooey:pack/types@0.1.0`
   and the WASI interfaces Go's runtime imports, `gooey-host`

@@ -2,7 +2,9 @@
      page opens, checks it against its Digest, and keeps it for the next
      time. The server is GitHub's registry, where gooey's CI publishes the
      packs for anyone (hosts/README.md, Pack registry). The Digest is a
-     published pack's, not your build's: `gooey pull` prints the newest one.
+     published pack's, not your build's. After a change to hosts/packs/dates
+     is on main, set it to what this prints:
+     gooey pull gooey://ghcr.io/wonderforgelabs/gooey-packs:dates
      The other pages here need no server. -->
 <Gooey xmlns="wonderforge.io/gooey/2026"
        xmlns:x="wonderforge.io/gooey/x"

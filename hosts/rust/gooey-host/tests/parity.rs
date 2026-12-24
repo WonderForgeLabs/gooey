@@ -368,7 +368,8 @@ fn the_sample_pages_render_through_wasm() {
         Reply::ok(dates),
     )]);
     let page = std::fs::read_to_string(built.join("download.gooey")).unwrap();
-    let (from, to) = ("ghcr.io", format!("127.0.0.1:{}", server.port()));
+    let from = "Source=\"gooey://ghcr.io/";
+    let to = format!("Source=\"gooey://127.0.0.1:{}/", server.port());
     assert_eq!(page.matches(from).count(), 1, "download names one server");
     let (_, pinned) = page.split_once("Digest=\"").expect("a digest");
     let (pinned, _) = pinned.split_once('"').unwrap();

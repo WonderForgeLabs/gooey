@@ -1579,6 +1579,23 @@ jobs:
           set -euo pipefail
           time "$RUNNER_TEMP/gooey/gooey.exe" --check hosts/player/samples/hello.gooey
 
+      # The page as it is committed: its pack comes from GitHub's registry,
+      # with no login and an empty cache. So a Digest there that names nothing
+      # published fails before the merge, and so does a change that packs
+      # already published do not load under. Retried, for the network's sake.
+      - name: Load a page whose pack is on GitHub's registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          for wait in 5 20 0; do
+            if "$RUNNER_TEMP/gooey/gooey.exe" --check hosts/player/samples/modules/download.gooey; then
+              exit 0
+            fi
+            sleep "$wait"
+          done
+          echo "::error::download.gooey did not load its pack from GitHub's registry"
+          exit 1
+
   # The macOS `gooey` (the Web engine on), built natively, on a
   # standard GitHub-hosted Mac, which is free for a public repository. The
   # runner executes this repository's code, as every job does; it holds no
