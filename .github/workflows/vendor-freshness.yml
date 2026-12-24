@@ -117,39 +117,6 @@ jobs:
           go-version-file: go.work
           cache: false
 
-      # Every build in the tree resolves through go.work and vendor/, so
-      # nothing here reads a nested module's own go.mod and go.sum as
-      # somebody outside does. A missing require, a missing hash or a `go`
-      # line below a required module's stays green in here and fails there
-      # (#526: hosts/player and hosts/packs did not load at all).
-      #
-      # GOWORK=off is what makes tidy read the module alone, and -diff
-      # changes no file.
-      - name: Check that every module is tidy
-        env:
-          GOTOOLCHAIN: local
-          GOWORK: 'off'
-        shell: bash
-        run: |
-          # The same discovery as ci.yml, for the reasons given there.
-          find . -mindepth 1 -name '.?*' -prune -o -name go.mod -print | sort > "$RUNNER_TEMP/mods"
-          # An empty walk would check nothing and pass.
-          tracked=$(git ls-files 'go.mod' '**/go.mod' | wc -l)
-          found=$(wc -l < "$RUNNER_TEMP/mods")
-          if [ "$found" -ne "$tracked" ] || [ "$found" -eq 0 ]; then
-            echo "::error::the walk found $found go.mod files and git tracks $tracked"
-            exit 1
-          fi
-          failed=0
-          while IFS= read -r mod; do
-            m=$(dirname "$mod"); m=${m#./}
-            if ! (cd "$m" && go mod tidy -diff); then
-              echo "::error file=$m/go.mod::go mod tidy fails or would change this module. Run: (cd $m && GOWORK=off go mod tidy) && go work vendor"
-              failed=1
-            fi
-          done < "$RUNNER_TEMP/mods"
-          exit "$failed"
-
       # `go work vendor` is idempotent: on a correct tree it rewrites the same
       # bytes and git sees nothing. So the check is "did running it change
       # anything", which is the actual invariant rather than a proxy for it.
@@ -211,3 +178,38 @@ jobs:
           echo '--- vendor/modules.txt ---'
           git diff -- vendor/modules.txt
           exit 1
+
+      # Every build in the tree resolves through go.work and vendor/, so
+      # nothing here reads a nested module's own go.mod and go.sum as
+      # somebody outside does. A missing require, a missing hash or a `go`
+      # line below a required module's stays green in here and fails there
+      # (#526: hosts/player and hosts/packs did not load at all).
+      #
+      # GOWORK=off is what makes tidy read the module alone, and -diff
+      # changes no file. Last, and also after a failure above, so that
+      # neither check hides the other.
+      - name: Check that every module is tidy
+        if: ${{ !cancelled() }}
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        shell: bash
+        run: |
+          # The same discovery as ci.yml, for the reasons given there.
+          find . -mindepth 1 -name '.?*' -prune -o -name go.mod -print | sort > "$RUNNER_TEMP/mods"
+          # An empty walk would check nothing and pass.
+          tracked=$(git ls-files 'go.mod' '**/go.mod' | wc -l)
+          found=$(wc -l < "$RUNNER_TEMP/mods")
+          if [ "$found" -ne "$tracked" ] || [ "$found" -eq 0 ]; then
+            echo "::error::the walk found $found go.mod files and git tracks $tracked"
+            exit 1
+          fi
+          failed=0
+          while IFS= read -r mod; do
+            m=$(dirname "$mod"); m=${m#./}
+            if ! (cd "$m" && go mod tidy -diff); then
+              echo "::error file=$m/go.mod::go mod tidy fails or would change this module. Run: (cd $m && GOWORK=off go mod tidy) && go work vendor"
+              failed=1
+            fi
+          done < "$RUNNER_TEMP/mods"
+          exit "$failed"
