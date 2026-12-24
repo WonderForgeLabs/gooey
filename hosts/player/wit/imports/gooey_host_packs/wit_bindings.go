@@ -35,7 +35,7 @@ type DigestMismatch struct {
 const (
 	// The host's policy does not allow this package, or its source.
 	LoadError_Refused uint8 = 0
-	// No file at source.
+	// No file at source, or, offline, no cached copy of a gooey:// source.
 	LoadError_NotFound       uint8 = 1
 	LoadError_DigestMismatch uint8 = 2
 	// The component imports an interface the host does not grant a
@@ -45,7 +45,7 @@ const (
 	// not a component, a feature the host turns off, another contract
 	// version, a link error, no gooey:pack/functions@0.1.0 export, too
 	// little memory or too few instances, memories or tables to start,
-	// a bad describe, or an id already loaded.
+	// a bad describe, an id already loaded, or a fetch that failed.
 	LoadError_Invalid uint8 = 4
 	// It trapped while starting or in describe.
 	LoadError_Trapped uint8 = 5

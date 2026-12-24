@@ -524,7 +524,7 @@ github.com/grpc-ecosystem/grpc-gateway/v2/utilities
 # github.com/inconshreveable/mousetrap v1.1.0
 ## explicit; go 1.18
 github.com/inconshreveable/mousetrap
-# github.com/itchyny/gojq v0.12.20
+# github.com/itchyny/gojq v0.12.21
 ## explicit; go 1.24.0
 github.com/itchyny/gojq
 # github.com/itchyny/timefmt-go v0.1.9
@@ -603,7 +603,7 @@ github.com/modelcontextprotocol/go-sdk/oauthex
 # github.com/nexus-rpc/nexus-proto-annotations v0.1.0
 ## explicit; go 1.25.4
 github.com/nexus-rpc/nexus-proto-annotations/go/nexusannotations/v1
-# github.com/nexus-rpc/sdk-go v0.7.0
+# github.com/nexus-rpc/sdk-go v0.8.0
 ## explicit; go 1.23
 github.com/nexus-rpc/sdk-go/nexus
 # github.com/opencontainers/go-digest v1.0.0
@@ -805,7 +805,7 @@ go.opentelemetry.io/otel/trace
 go.opentelemetry.io/otel/trace/embedded
 go.opentelemetry.io/otel/trace/internal/telemetry
 go.opentelemetry.io/otel/trace/noop
-# go.temporal.io/api v1.64.3
+# go.temporal.io/api v1.64.4
 ## explicit; go 1.25.4
 go.temporal.io/api/activity/v1
 go.temporal.io/api/batch/v1
@@ -843,6 +843,7 @@ go.temporal.io/api/rules/v1
 go.temporal.io/api/schedule/v1
 go.temporal.io/api/sdk/v1
 go.temporal.io/api/serviceerror
+go.temporal.io/api/session/v1
 go.temporal.io/api/taskqueue/v1
 go.temporal.io/api/temporalnexus
 go.temporal.io/api/temporalproto
@@ -852,7 +853,7 @@ go.temporal.io/api/worker/v1
 go.temporal.io/api/workflow/v1
 go.temporal.io/api/workflowservice/v1
 go.temporal.io/api/workflowservicemock/v1
-# go.temporal.io/sdk v1.51.0
+# go.temporal.io/sdk v1.53.0
 ## explicit; go 1.26.0
 go.temporal.io/sdk/activity
 go.temporal.io/sdk/client
@@ -950,9 +951,11 @@ golang.org/x/net/trace
 golang.org/x/oauth2
 golang.org/x/oauth2/internal
 # golang.org/x/sync v0.20.0
-## explicit; go 1.25.0
+## explicit; go 1.26.0
 # golang.org/x/sync v0.22.0
-## explicit; go 1.25.0
+## explicit; go 1.26.0
+# golang.org/x/sync v0.25.0
+## explicit; go 1.26.0
 golang.org/x/sync/errgroup
 golang.org/x/sync/semaphore
 # golang.org/x/sys v0.47.0
@@ -1138,6 +1141,36 @@ gopkg.in/yaml.v3
 # mvdan.cc/xurls/v2 v2.6.0
 ## explicit; go 1.22.0
 mvdan.cc/xurls/v2
+# oras.land/oras-go/v2 v2.7.1
+## explicit; go 1.26.0
+oras.land/oras-go/v2
+oras.land/oras-go/v2/content
+oras.land/oras-go/v2/content/memory
+oras.land/oras-go/v2/content/oci
+oras.land/oras-go/v2/errdef
+oras.land/oras-go/v2/internal/cas
+oras.land/oras-go/v2/internal/container/set
+oras.land/oras-go/v2/internal/copyutil
+oras.land/oras-go/v2/internal/descriptor
+oras.land/oras-go/v2/internal/docker
+oras.land/oras-go/v2/internal/fs/tarfs
+oras.land/oras-go/v2/internal/graph
+oras.land/oras-go/v2/internal/httputil
+oras.land/oras-go/v2/internal/interfaces
+oras.land/oras-go/v2/internal/ioutil
+oras.land/oras-go/v2/internal/manifestutil
+oras.land/oras-go/v2/internal/platform
+oras.land/oras-go/v2/internal/registryutil
+oras.land/oras-go/v2/internal/resolver
+oras.land/oras-go/v2/internal/spec
+oras.land/oras-go/v2/internal/status
+oras.land/oras-go/v2/internal/syncutil
+oras.land/oras-go/v2/registry
+oras.land/oras-go/v2/registry/remote
+oras.land/oras-go/v2/registry/remote/auth
+oras.land/oras-go/v2/registry/remote/errcode
+oras.land/oras-go/v2/registry/remote/internal/errutil
+oras.land/oras-go/v2/registry/remote/retry
 # pluginrpc.com/pluginrpc v0.5.0
 ## explicit; go 1.21
 pluginrpc.com/pluginrpc
