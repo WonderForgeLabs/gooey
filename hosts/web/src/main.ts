@@ -12,6 +12,10 @@
 // in a desktop's font (`Desk`). The cells stay under them, unseen, and stay
 // the truth: a part whose cells are not what it says is left as its cells.
 //
+// A page with controls also gets a bar at the window's lower edge, with a
+// switch between the two. The app runs on: the host answers with the same
+// tree, to be drawn the other way.
+//
 // The page keeps no state of the app's: no editing, no focus. Every key and
 // every move of the mouse goes to the host; the next message shows what
 // Gooey did. It is one module because build.sh inlines only this
@@ -43,6 +47,11 @@ export interface TreeMessage {
 }
 export interface PickerRequest { file: string; engines: string[] }
 
+// The height of the window's own bar, its line included, and the key that
+// is its switch's. Gooey has no name for a function key (input/key.go), so
+// no document can have bound it.
+const BAR = 32, BAR_KEY = "F9";
+
 const CSS = `
 :root {
   color-scheme: light dark;
@@ -64,6 +73,18 @@ body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 /* A document is drawn on a terminal's dark ground in either color scheme:
    its colors were chosen on one, and an unset color means the terminal's. */
 #app.live { --term-ink: #cccccc; --term-bright: #f2f2f2; --term-bg: #0c0c0c; background: var(--term-bg); color: var(--term-ink); height: 100vh; overflow: hidden; }
+#app.live.barred { height: calc(100vh - ${BAR}px); }
+/* The window's own bar, under the app and never over it. */
+#bar { display: none; height: ${BAR}px; padding: 0 12px; align-items: center; justify-content: flex-end; user-select: none;
+  background: #252a33; border-top: 1px solid #3a4150; font: 13px/1 system-ui, -apple-system, "Segoe UI", sans-serif; }
+#app.barred + #bar { display: flex; }
+#bar button { display: flex; align-items: center; gap: 8px; height: 24px; padding: 0 6px; border: 0; border-radius: 5px; background: none; color: #d5d9e2; font: inherit; cursor: pointer; }
+#bar button:hover { background: #343b48; }
+#bar i { position: relative; width: 30px; height: 16px; border-radius: 8px; border: 1.5px solid #8b93a3; }
+#bar i::after { content: ""; position: absolute; left: 2px; top: 2px; width: 9px; height: 9px; border-radius: 50%; background: #aab1bf; }
+#bar [aria-checked=true] i { border-color: #6cb6e8; background: #6cb6e8; }
+#bar [aria-checked=true] i::after { left: auto; right: 2px; background: #0f1a22; }
+#bar kbd { font: inherit; font-size: 11px; padding: 2px 5px; border: 1px solid #4a5263; border-radius: 4px; color: #aab1bf; }
 #view.wait { padding: 20px 24px; }
 #screen { position: relative; font: 15px/normal "Cascadia Mono", "Cascadia Code", Consolas, ui-monospace, "SF Mono", Menlo, "DejaVu Sans Mono", monospace;
   font-variant-ligatures: none; font-kerning: none; cursor: default; }
@@ -197,7 +218,9 @@ export function mount(win: Window & typeof globalThis): void {
   const view = doc.createElement("div");
   view.id = "view";
   app.append(view);
-  doc.body.append(app);
+  const bar = doc.createElement("div");
+  bar.id = "bar";
+  doc.body.append(app, bar);
   app.focus();
 
   let mode: "tree" | "picker" = "tree";
@@ -230,6 +253,10 @@ export function mount(win: Window & typeof globalThis): void {
   // height of the font's own line, which a desktop row is a third more than.
   let cw = 0, ch = 0, line = 0;
   let desktop = false;
+  // Whether the page has had a control to draw, and so has the bar; and the
+  // look asked for, until a tree comes in it.
+  let barred = false;
+  let asking: boolean | null = null;
   const px = (v: number): string => `${Math.round(v * 1000) / 1000}px`;
   // From cell a to cell b, in whole pixels. A cell's width is a fraction of
   // a pixel off one, and two colors that meet there would leave a line of
@@ -826,7 +853,7 @@ export function mount(win: Window & typeof globalThis): void {
     if (dead || mode !== "tree" || !root || !(win.innerWidth > 0) || !(win.innerHeight > 0)) return;
     // The desktop look keeps 8 pixels free on each side.
     const cols = Math.max(20, Math.min(1000, Math.floor((win.innerWidth - (desktop ? 16 : 0)) / cw)));
-    const rows = Math.max(5, Math.min(500, Math.floor(win.innerHeight / ch)));
+    const rows = Math.max(5, Math.min(500, Math.floor((win.innerHeight - (barred ? BAR : 0)) / ch)));
     if (asked === `${cols}x${rows}`) return;
     asked = `${cols}x${rows}`;
     post({ resize: { cols, rows } });
@@ -836,6 +863,31 @@ export function mount(win: Window & typeof globalThis): void {
     measure(); // another monitor can have another scale
     fit();
   });
+
+  // ---- The switch between the two looks ---------------------------------
+  const native = el("button", "", el("i"), "Native controls", el("kbd", "", BAR_KEY));
+  native.type = "button";
+  native.tabIndex = -1; // Tab is the app's
+  native.setAttribute("role", "switch");
+  native.setAttribute("aria-label", "Native controls");
+  native.setAttribute("aria-keyshortcuts", BAR_KEY);
+  bar.append(native);
+  const showLook = (): void => native.setAttribute("aria-checked", String(asking ?? desktop));
+  function switchLook(): void {
+    if (!live() || !barred) return;
+    asking = !(asking ?? desktop);
+    showLook();
+    post({ render: asking ? "desktop" : "cells" });
+  }
+  native.addEventListener("click", switchLook);
+  // The app keeps the window's keyboard.
+  bar.addEventListener("mousedown", (e) => e.preventDefault());
+  bar.addEventListener("contextmenu", (e) => e.preventDefault());
+
+  // The roles whose controls the desktop look draws. A frame is not one: it
+  // is round something else.
+  const NATIVE = new Set(["button", "check", "choice", "field", "progress"]);
+  const hasControls = (n: TreeNode): boolean => NATIVE.has(n.role ?? "") || (n.children ?? []).some(hasControls);
 
   let parted = "";
   function tree(msg: TreeMessage): void {
@@ -854,6 +906,12 @@ export function mount(win: Window & typeof globalThis): void {
       app.classList.toggle("desktop", desktop);
       measure();
     }
+    if (asking === desktop) asking = null;
+    // Once there it stays: a page whose controls come and go, on tabs, does
+    // not change its size with them.
+    barred ||= hasControls(msg.root);
+    app.classList.toggle("barred", barred);
+    showLook();
     root = msg.root;
     if (desktop) drawDesk(msg);
     else { drawCells(msg); if (desk.firstChild) drawOver([]); }
@@ -896,9 +954,12 @@ export function mount(win: Window & typeof globalThis): void {
     screen.classList.add("pressing");
     app.focus();
   });
-  doc.addEventListener("mouseup", (e) => { screen.classList.remove("pressing"); if (live()) mouse("release", e, BUTTONS[e.button] ?? "left"); });
+  // What the mouse does on the bar is not the app's, but for a drag that
+  // began in the app and its end.
+  const onBar = (e: MouseEvent): boolean => bar.contains(e.target as Node | null) && !screen.classList.contains("pressing");
+  doc.addEventListener("mouseup", (e) => { const mine = onBar(e); screen.classList.remove("pressing"); if (live() && !mine) mouse("release", e, BUTTONS[e.button] ?? "left"); });
   doc.addEventListener("mousemove", (e) => {
-    if (live()) mouse("move", e, e.buttons & 1 ? "left" : e.buttons & 4 ? "middle" : e.buttons & 2 ? "right" : "");
+    if (live() && !onBar(e)) mouse("move", e, e.buttons & 1 ? "left" : e.buttons & 4 ? "middle" : e.buttons & 2 ? "right" : "");
   });
   app.addEventListener("contextmenu", (e) => { if (live()) e.preventDefault(); });
   // One wheel event for each row's worth of scrolling: a touchpad sends many
@@ -917,7 +978,7 @@ export function mount(win: Window & typeof globalThis): void {
   let file = "";
 
   // The dialogs are the page's own, in the desktop's colors.
-  const dialog = (): void => { app.classList.remove("live"); view.className = "wait"; };
+  const dialog = (): void => { app.classList.remove("live", "barred"); view.className = "wait"; };
 
   function error(e: { message: string }): void {
     dialog();
@@ -979,6 +1040,11 @@ export function mount(win: Window & typeof globalThis): void {
         e.preventDefault();
         view.querySelector<HTMLElement>("[data-action=open]")?.click();
       }
+      return;
+    }
+    if (e.key === BAR_KEY && barred && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+      e.preventDefault();
+      if (!e.repeat) switchLook();
       return;
     }
     // ctrl+v is the browser's paste: the paste event below sends the text.

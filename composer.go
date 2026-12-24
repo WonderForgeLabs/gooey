@@ -260,10 +260,17 @@ func NewComposer(root Component, cols, rows int) *Composer {
 // because capabilities arrive from a probe that not every host runs —
 // a composition without them keeps the truecolor, no-graphics defaults.
 //
-// Call it before the first Frame: components that adapt to capabilities
-// read them while painting, so changing caps after a frame would leave
-// already-clean paint nodes showing the old tier.
+// Components that adapt to capabilities read them while painting, and
+// nothing subscribes them to a change, so other capabilities than before
+// (a size in cells aside, which is Resize's) repaint every component.
 func (c *Composer) SetCaps(caps term.Caps) {
+	was := c.frame.Caps
+	was.Cols, was.Rows = caps.Cols, caps.Rows
+	if caps != was {
+		for _, n := range c.nodes {
+			n.rev.Set(n.rev.Get() + 1)
+		}
+	}
 	c.frame.Caps = caps
 	c.frame.CellW, c.frame.CellH = caps.CellW, caps.CellH
 	if !c.gfxForced {
@@ -276,11 +283,10 @@ func (c *Composer) SetCaps(caps term.Caps) {
 // pixel content degrades into cells. For a host that knows better than
 // the probe, and for the demos that show the protocols side by side.
 //
-// Call it before the first Frame, for the reason SetCaps carries and now
-// for a second one: the protocol no longer decides only how a picture
-// travels. A drawer may branch the PICTURE on the encoder's capabilities
-// — apps/wysiwyg's panel asks graphics.OpaqueEncoder and draws its
-// hairline in a different colour on a wire with no alpha (#254) — and
+// Call it before the first Frame: unlike SetCaps it repaints nothing, and
+// the protocol decides more than how a picture travels. A drawer may
+// branch the PICTURE on the encoder's capabilities — apps/wysiwyg's panel
+// asks graphics.OpaqueEncoder and draws its hairline in a different colour on a wire with no alpha (#254) — and
 // c.frame.Graphics is a plain field, not a property, so swapping it
 // neither subscribes nor invalidates. Already-clean paint nodes keep the
 // previous protocol's drawing until something else damages them.

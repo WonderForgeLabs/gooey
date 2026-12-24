@@ -180,6 +180,18 @@ func WithCapabilityProbe() Option { return func(o *options) { o.probe = true } }
 // the environment ladder. For hosts that already know.
 func WithCaps(c term.Caps) Option { return func(o *options) { o.caps = &c } }
 
+// SetCaps is WithCaps for an app that is running: a host whose display
+// changed, such as a window that now draws a cell taller, says so and
+// every component paints again. The size in cells is not c's to say, as
+// in WithCaps. UI goroutine only.
+func (a *App) SetCaps(c term.Caps) {
+	a.opt.caps = &c
+	if a.comp != nil {
+		a.comp.SetCaps(a.caps())
+		a.needsFrame = true
+	}
+}
+
 // WithSize declares the viewport for a host whose terminal cannot report
 // one. It is a FALLBACK, not an override: a terminal that answers the
 // ioctl wins, and on a real tty this option is never consulted.

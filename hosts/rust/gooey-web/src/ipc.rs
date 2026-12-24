@@ -31,6 +31,7 @@ enum Message {
     Mouse(IgnoredAny),
     Resize(IgnoredAny),
     Paste(IgnoredAny),
+    Render(IgnoredAny),
 }
 
 #[derive(Deserialize)]
@@ -57,7 +58,8 @@ pub(crate) fn parse(text: &str) -> Ipc {
             | Message::Click(_)
             | Message::Mouse(_)
             | Message::Resize(_)
-            | Message::Paste(_),
+            | Message::Paste(_)
+            | Message::Render(_),
         ) => Ipc::Input(text.to_owned()),
         Err(_) => Ipc::Ignored,
     }
@@ -107,6 +109,7 @@ mod tests {
             r#"{"mouse":{"kind":"press","x":1,"y":2,"button":"left"}}"#,
             r#"{"resize":{"cols":100,"rows":30}}"#,
             r#"{"paste":{"text":"two\nlines"}}"#,
+            r#"{"render":"desktop"}"#,
         ] {
             assert_eq!(parse(event), Ipc::Input(event.to_owned()), "{event}");
         }

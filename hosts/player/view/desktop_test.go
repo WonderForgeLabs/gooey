@@ -3,6 +3,9 @@
 package view
 
 import (
+	"bytes"
+	"encoding/base64"
+	"image/png"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,6 +81,62 @@ func TestThePagesRenderIsInTheMessage(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// A page changes its look while its App runs: what was typed and ticked, and
+// the focus, stay, and its pictures are drawn again for the other look's
+// cells.
+func TestAPageChangesItsLookAndKeepsItsState(t *testing.T) {
+	var errs lockedBuffer
+	old := errOut
+	errOut = &errs
+	t.Cleanup(func() { errOut = old })
+	r := startRun(t, `<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:x="wonderforge.io/gooey/x">
+  <x:Property Name="T" Type="string"/>
+  <x:Property Name="On" Type="bool"/>
+  <x:Property Name="C" Type="color" Default="#336699"/>
+  <VStack>
+    <Checkbox Checked="{{.On}}" Label="rush"/>
+    <TextBox Text="{{.T}}" Width="12"/>
+    <ColorPicker Value="{{.C}}"/>
+  </VStack>
+</Gooey>`, "")
+	r.until(t, "the page is there", func(m Message) bool { return len(m.Screen.Images) == 3 })
+	r.send(`{"keys":{"gestures":["space","tab"]}}`, `{"keys":{"text":"abc"}}`)
+	typed := func(m Message) bool {
+		box, on := find(m.Root, byRole("field")), find(m.Root, byRole("check"))
+		return box.Value == "abc" && box.Focused && *box.Caret == 3 && on.Value == true
+	}
+	r.until(t, "it is typed in", typed)
+	// The height of the picker's first bar, one row, in pixels.
+	bar := func(m Message) int {
+		raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(m.Screen.Images[0].Src, "data:image/png;base64,"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		c, err := png.DecodeConfig(bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c.Height
+	}
+	for _, look := range []struct {
+		event, render string
+		high          int
+	}{{"desktop", "desktop", desktopCellH}, {"cells", "", cellH}, {"desktop", "desktop", desktopCellH}} {
+		r.send(`{"render":"` + look.event + `"}`)
+		r.until(t, "the page is in "+look.event, func(m Message) bool {
+			return m.Render == look.render && len(m.Screen.Images) == 3 && bar(m) == look.high && typed(m)
+		})
+	}
+	r.send(`{"render":"pixels"}`, `{"render":null}`, `{"render":{}}`, `{"keys":{"text":"d"}}`)
+	m := r.until(t, "it is still typed in", func(m Message) bool { return find(m.Root, byRole("field")).Value == "abcd" })
+	if m.Render != "desktop" {
+		t.Errorf("an unknown look changed it to %q", m.Render)
+	}
+	if got := strings.Count(errs.String(), "kind render"); got != 3 {
+		t.Errorf("%d render events were dropped, want 3: %s", got, errs.String())
 	}
 }
 

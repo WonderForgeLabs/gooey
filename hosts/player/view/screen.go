@@ -63,14 +63,16 @@ func Options() []gooey.Option { return options("") }
 
 // options is Options for a page drawn as render says.
 func options(mode string) []gooey.Option {
+	return []gooey.Option{gooey.WithCaps(capsOf(mode)), gooey.WithGraphics(plane{})}
+}
+
+// capsOf is what a page drawn as mode says can show.
+func capsOf(mode string) term.Caps {
 	h := cellH
 	if mode == markup.RenderDesktop {
 		h = desktopCellH
 	}
-	return []gooey.Option{
-		gooey.WithCaps(term.Caps{Color: render.TrueColor, CellW: cellW, CellH: h}),
-		gooey.WithGraphics(plane{}),
-	}
+	return term.Caps{Color: render.TrueColor, CellW: cellW, CellH: h}
 }
 
 // plane is an encoder that sends nothing: the pictures go to the page in
@@ -83,9 +85,9 @@ func (plane) Encode(*[]byte, image.Image, int, int, int, int) error { return nil
 
 // drawer reads screens, and keeps the pictures it encoded for the last one.
 type drawer struct {
-	desktop bool // the page draws a desktop's controls (markup.RenderDesktop)
-	kept    []encoded
-	top     []int32 // desktop's scratch: the last piece on each cell
+	desktop bool      // the page draws a desktop's controls (markup.RenderDesktop)
+	kept    []encoded // made for desktop as it is now
+	top     []int32   // desktop's scratch: the last piece on each cell
 }
 
 type encoded struct {
