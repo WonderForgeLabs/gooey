@@ -1223,7 +1223,8 @@ fn a_pack_reads_the_directory_it_was_granted_and_nothing_outside() {
 #[cfg(unix)]
 #[test]
 fn a_pack_without_one_readable_directory_does_not_load() {
-    let cases: [(fn(&str) -> Vec<String>, &str); 4] = [
+    type Allow = fn(&str) -> Vec<String>;
+    let cases: [(Allow, &str); 4] = [
         (
             |_| vec![],
             "which this package is not allowed to do; to allow it, start gooey with --allow fx=fs:DIR",

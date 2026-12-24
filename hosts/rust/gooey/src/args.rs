@@ -400,7 +400,10 @@ mod tests {
             want
         );
         for (bad, why) in [
-            (&["--allow"][..], "--allow needs PACKAGE=env:NAME or PACKAGE=fs:DIR"),
+            (
+                &["--allow"][..],
+                "--allow needs PACKAGE=env:NAME or PACKAGE=fs:DIR",
+            ),
             (
                 &["--allow", "a=env", "p.gooey"],
                 "--allow a=env: env needs the names",

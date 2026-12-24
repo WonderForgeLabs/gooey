@@ -449,7 +449,7 @@ func said(s string) packs.Value { return packs.Value{Kind: packs.KindText, Text:
 
 // An event starts the call and returns, and each result comes to its own
 // target when its call ends, in whatever order they end.
-func TestAnEventFunctionDeliversItsResultWhenItEnds(t *testing.T) {
+func TestAnEventFunctionDeliversItsResult(t *testing.T) {
 	h := &fakeHost{}
 	mustRegister(t, h)
 	in, one, two := prop.NewSource("hey\xff"), prop.NewSource("-"), prop.NewSource("-")
