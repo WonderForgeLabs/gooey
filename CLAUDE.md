@@ -18,7 +18,7 @@ rules whose violation is *silent*, and the commands that catch it.
   does not require the Claude review on this repo, so turn it on only when the review has passed: its
   `[pr-review-summary]` comment gives a verdict on the current commit, and no finding is open. A green
   `pr-review` check alone is not a pass; the run can post nothing and still exit 0. Do not turn it on
-  for a stacked PR whose base is not `main`; the skill below says how a stack lands.
+  for a stacked PR whose base is not `main`; the `land-a-pr` skill says how a stack lands.
 - GitHub keeps auto-merge on after a push, so a fix pushed then can merge before its review. Turn it
   off before you push (`gh pr merge <n> --disable-auto`), and on again when the review has passed for
   the new commit.
