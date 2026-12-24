@@ -663,7 +663,7 @@ func Compose(root Component, caps term.Caps, enc graphics.Encoder) *Frame {
 // paints in exactly the order it always did.
 func renderTree(w Component, f *Frame, depth int) {
 	var ordinary, lifted []paintItem
-	collectPaint(w, depth, false, 0, render.Style{}, &ordinary, &lifted)
+	collectPaint(w, depth, nil, false, 0, render.Style{}, &ordinary, &lifted)
 	// THE SAME BUCKET PASS THE RETAINED PATH USES, not a sort. Equal
 	// ranks keep document order because they are appended in encounter
 	// order — a consequence of the construction rather than a claim about
@@ -755,9 +755,13 @@ type paintItem struct {
 // changes nothing on the retained path, which never had it.
 // TestBothPaintPathsAgreeOnAVisibleHiddenOrCollapsedRoot pins all six
 // cells.
-func collectPaint(w Component, depth int, parentOverlay bool, parentRank int, parentClear render.Style, ordinary, lifted *[]paintItem) {
+func collectPaint(w Component, depth int, up *onPath, parentOverlay bool, parentRank int, parentClear render.Style, ordinary, lifted *[]paintItem) {
 	if depth > MaxLayoutDepth {
 		noteLayoutFaultAt("Render", w, depth)
+		return
+	}
+	if up.has(w) {
+		noteIdentityFault("Render", w)
 		return
 	}
 	overlay, rank := overlayOf(w, parentOverlay, parentRank)
@@ -788,8 +792,9 @@ func collectPaint(w Component, depth int, parentOverlay bool, parentRank int, pa
 		}
 	}
 	if c, ok := w.(Container); ok {
+		here := onPath{w, up}
 		for _, ch := range c.ChildComponents() {
-			collectPaint(ch, depth+1, overlay, rank, childClear, ordinary, lifted)
+			collectPaint(ch, depth+1, &here, overlay, rank, childClear, ordinary, lifted)
 		}
 	}
 }

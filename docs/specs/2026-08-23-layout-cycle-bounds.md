@@ -1,15 +1,15 @@
 # Bounding a component cycle: seven walks, two strategies, one number
 
-**Status:** amended 2026-09-13 — the "depth, everywhere else" strategy
-below is weaker than this page claims. A depth cap bounds the length of a
-path, not the number of them, so on a cycle that BRANCHES the four walks
-that carry only a depth counter do not return. `hitTest` gained a
-whole-walk abort in #458; `MeasureChild`/`ArrangeChild`, `firstFocusable`
-and `renderTree` did not, and that gap is
-[#506](https://github.com/WonderForgeLabs/gooey/issues/506). The rest of
-the record — the crash, the two strategies, where 512 came from, the
-load-error path — stands. Read "Two strategies, chosen per walk" with
-that correction beside it.
+**Status:** amended 2026-12-24. The "depth, everywhere else" strategy
+below bounds the length of a path, not the number of them, so on a cycle
+that BRANCHES a walk that carries only a depth counter does not return.
+`hitTest` gained a whole-walk abort in #458. `MeasureChild`,
+`ArrangeChild`, `firstFocusable` and `renderTree` now also compare a
+component with its own ancestors and refuse a repeat
+([#506](https://github.com/WonderForgeLabs/gooey/issues/506)), which is the
+identity strategy without a map. That keeps the promise that the rest of
+the tree is laid out, which a whole-walk abort would not. The rest of the
+record stands. Read "Two strategies, chosen per walk" with that beside it.
 
 Decided 2026-08-23 while fixing
 [#216](https://github.com/WonderForgeLabs/gooey/issues/216), which asked
@@ -83,10 +83,9 @@ the whole time — which is the worst shape available, because the fault
 says "handled". `hitTest` carries a whole-walk `aborted` flag as of #458,
 which it needed for an unrelated reason (the ranked overlay layer took
 away its early return on a hit) and which happens to be the bound this
-section should have specified. The other four are
-[#506](https://github.com/WonderForgeLabs/gooey/issues/506), and the fix
-belongs in #375's single walk-the-children primitive rather than in four
-copies.
+section should have specified. The other four were
+[#506](https://github.com/WonderForgeLabs/gooey/issues/506); see the status
+note for what they do now.
 
 **A load error, for markup.** `markup.control` — the one path both
 `Include` and `UserControl` pass through — carries the ancestry of

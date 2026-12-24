@@ -488,27 +488,25 @@ own methods in the FrameworkElement behavior — the "sandwich":
   `Start`/`Center`/`End` use the cached desired size and position it
   inside the slot. Only then does `w.Arrange` run with the final rect.
 
-`MeasureChild` and `ArrangeChild` stop at `MaxLayoutDepth` (512) and
-record a `LayoutFault` instead of recursing further, so a constructible
-markup cycle costs one frame rather than the process
+`MeasureChild` and `ArrangeChild` refuse a component that is already on
+their path, and stop at `MaxLayoutDepth` (512). Both record a
+`LayoutFault` instead of recursing further, so a constructible markup
+cycle costs one frame rather than the process
 ([#216](https://github.com/WonderForgeLabs/gooey/issues/216)). Layout is
 only two of the seven walks over `ChildComponents` that a cycle used to
 kill, and the first to die was `Composer.build`, which runs *before*
 layout exists and wedges the heap rather than the stack — so capping
-here alone would have turned the original crash into a hang. Compose and
-Focus detect the repeat by identity (they already key a map by
-component); Measure, Arrange, HitTest, Focusable and Render count depth.
+here alone would have turned the original crash into a hang.
 
-Counting depth is weaker than it sounds, and this page said otherwise
-until #458. A cap bounds the length of a path, not the number of them,
-so a cycle that BRANCHES — a container that is its own child twice —
-costs a number of visits exponential in the cap. `HitTest` carries a
-whole-walk abort as well, which it needed once the ranked overlay layer
-removed its early return on a hit; `Measure`, `Arrange`, `Focusable` and
-`Render` do not, and measurably do not return
-([#506](https://github.com/WonderForgeLabs/gooey/issues/506)). For those
-four the recorded fault is the trap rather than the reassurance: it says
-"handled" while the walk continues.
+Six of the seven detect a cycle by identity. Compose and Focus already
+key a map by component; Measure, Arrange, Focusable and Render compare
+with their own ancestors. Those four only counted depth until
+[#506](https://github.com/WonderForgeLabs/gooey/issues/506), and a cap
+bounds the length of a path, not the number of them: on a container that
+is its own child twice they did not return. `HitTest` counts depth and
+gives up the whole walk at the cap. The depth cap of the other four is for
+a tree that is too deep without a repeat. If such a tree also branches at
+each level, they still visit all of it.
 
 A control that includes itself is usually caught earlier still, as a load
 error naming the loop — but not through a row seam.

@@ -9,6 +9,7 @@ package gooey
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/WonderForgeLabs/gooey/prop"
 )
@@ -211,10 +212,11 @@ const MaxLayoutDepth = 512
 //	Focusable — firstFocusable, per click.
 //	Render    — renderTree, the one-shot Compose path.
 //
-// They divide into two detection strategies, and Depth says which. A
-// phase that already keeps a map keyed by component (Compose, Focus)
-// detects the repeat by IDENTITY, which is exact and free, and reports
-// Depth 0. The rest count depth against MaxLayoutDepth.
+// A cycle is detected by IDENTITY and reports Depth 0: Compose and Focus keep
+// a map keyed by component, and Measure, Arrange, Focusable and Render refuse
+// a component that is its own ancestor. Those four also count depth against
+// MaxLayoutDepth, for a tree that is too deep without a repeat. HitTest counts
+// depth only, and gives up the whole walk at the cap.
 type LayoutFault struct {
 	Phase string    // which walk stopped; see above
 	At    Component // the component the walk refused to descend into
@@ -229,17 +231,68 @@ func (f *LayoutFault) Error() string {
 		f.Phase, f.Depth, f.At, MaxLayoutDepth)
 }
 
-// layoutDepth counts the Measure/Arrange walk's current depth, and
-// layoutFault holds the first fault since it was last taken.
+// layoutPath is the chain of MeasureChild and ArrangeChild calls that are
+// running, outermost first, and layoutFault holds the first fault since it
+// was last taken.
+//
+// THE PATH AND NOT ONLY ITS LENGTH. A cap on the length ends each line of
+// descent, but a container that is its own child twice has two lines per
+// level, so 2^MaxLayoutDepth of them (#506). A component that is on the path
+// already is its own descendant, which is what a cycle is, and refusing it
+// there ends every line at the first repeat.
 //
 // Package-level and unlocked, like every property in the framework, and
 // for the same reason: layout runs on the UI goroutine and nowhere else
-// (see App.Run). Both are cheap on the normal path — one increment and
-// one compare per child per pass, no allocation and no map.
+// (see App.Run). The normal path allocates nothing, and the scan is as long
+// as the tree is deep, which is 7 for the deepest one in this repo.
 var (
-	layoutDepth int
+	layoutPath  []layoutStep
 	layoutFault *LayoutFault
 )
+
+// layoutStep is one call. The phase is part of it, because a container can
+// measure during Arrange, also a component that is being arranged.
+type layoutStep struct {
+	w       Component
+	arrange bool
+}
+
+// enterLayout puts a call on the path, or refuses it. The caller defers
+// leaveLayout only when it answers true.
+func enterLayout(phase string, w Component) bool {
+	step := layoutStep{w, phase == "Arrange"}
+	if slices.Contains(layoutPath, step) {
+		noteIdentityFault(phase, w)
+		return false
+	}
+	if len(layoutPath) >= MaxLayoutDepth {
+		noteLayoutFaultAt(phase, w, len(layoutPath)+1)
+		return false
+	}
+	layoutPath = append(layoutPath, step)
+	return true
+}
+
+func leaveLayout() {
+	layoutPath[len(layoutPath)-1] = layoutStep{}
+	layoutPath = layoutPath[:len(layoutPath)-1]
+}
+
+// onPath is the same check for the walks that recurse in one function: a
+// list of the ancestors, linked through the callers' stack frames.
+type onPath struct {
+	w  Component
+	up *onPath
+}
+
+func (p *onPath) has(w Component) bool {
+	for ; p != nil; p = p.up {
+		if p.w == w {
+			return true
+		}
+	}
+	return false
+}
 
 // TakeLayoutFault returns the fault recorded since the last call and
 // clears it, so a runaway reports once rather than once per level.
@@ -250,29 +303,19 @@ func TakeLayoutFault() *LayoutFault {
 	return f
 }
 
-// noteLayoutFault keeps the FIRST fault of a pass. The deepest is no
-// more informative — every level of a cycle names the same components —
-// and keeping the first means a runaway allocates one record, not one
-// per level.
-func noteLayoutFault(phase string, w Component) {
-	if layoutFault == nil {
-		layoutFault = &LayoutFault{Phase: phase, At: w, Depth: layoutDepth}
-	}
-}
-
-// noteIdentityFault is the identity-detected half: a walk that already
-// keys a map by component found the same one twice. Depth is 0 because
-// these walks do not count one — see LayoutFault.
+// noteIdentityFault is the identity-detected half: a walk met a component
+// that it had already met, in its map or on its path. Depth is 0, see
+// LayoutFault.
+//
+// Both keep the FIRST fault of a pass. A later one is no more informative,
+// and a runaway then allocates one record, not one per level.
 func noteIdentityFault(phase string, w Component) {
 	if layoutFault == nil {
 		layoutFault = &LayoutFault{Phase: phase, At: w}
 	}
 }
 
-// noteLayoutFaultAt is for the walks that carry their depth in a
-// parameter rather than in layoutDepth — the ones that return from inside
-// a loop, where a deferred decrement would cost a defer per component per
-// mouse event.
+// noteLayoutFaultAt is the half detected by depth.
 func noteLayoutFaultAt(phase string, w Component, depth int) {
 	if layoutFault == nil {
 		layoutFault = &LayoutFault{Phase: phase, At: w, Depth: depth}
@@ -326,30 +369,28 @@ func layoutTree(root Component, cols, rows int) {
 // size, and visibility, and caches the resulting desired size
 // (margin included) — the XAML Measure pass.
 //
-// It refuses to descend past MaxLayoutDepth, recording a LayoutFault and
-// returning a zero size instead.
+// It refuses a component that is already being measured further up, which is
+// a cycle, and a depth past MaxLayoutDepth. It then records a LayoutFault and
+// returns a zero size.
 //
-// The decrement is DEFERRED rather than written at each return, and that
+// leaveLayout is DEFERRED rather than written at each return, and that
 // is a priced decision, not a reflex. A deferred call runs during panic
-// unwinding, so a container that panics mid-measure cannot leave the
-// counter climbing and make every later frame report a phantom fault —
+// unwinding, so a container that panics mid-measure cannot leave its
+// step on the path and make every later frame report a phantom fault —
 // and that path is reachable rather than theoretical: Bridge.round
 // (control/bridge.go) recovers a panic from a control-plane closure and
 // lets the process keep running, and ItemsView.Validate measures a
 // throwaway row from exactly there. App.Run's recover re-panics, so it
 // is not the one that matters.
 //
-// The price, measured: 160.1ns/op with the guard against 137.8ns without,
-// for a 7-level pass — about 3ns per call, 0 allocations either way. On a
-// 200-component tree that is well under a microsecond per frame, which is
-// worth paying for a counter that cannot desynchronize.
+// The price, measured by BenchmarkMeasureChildDepth7: about 13ns per call, 0
+// allocations. Keeping the path costs 7ns of that over a bare counter. On a
+// 200-component tree it is under 3 microseconds per frame.
 func MeasureChild(w Component, avail Size) Size {
-	layoutDepth++
-	defer func() { layoutDepth-- }()
-	if layoutDepth > MaxLayoutDepth {
-		noteLayoutFault("Measure", w)
+	if !enterLayout("Measure", w) {
 		return Size{}
 	}
+	defer leaveLayout()
 	l := LayoutOf(w)
 	if l == nil {
 		return w.Measure(avail)
@@ -394,19 +435,17 @@ func MeasureChild(w Component, avail Size) Size {
 // the XAML Arrange pass. Stretch fills the slot; other alignments use
 // the measured desired size.
 //
-// It carries the same MaxLayoutDepth bound as MeasureChild. The issue
+// It carries the same two bounds as MeasureChild. The issue
 // filed for this asked whether Arrange needed it too, having only
 // observed the crash in Measure; it does — a cycle arranges exactly as
 // far as it measures, and an Arrange-only cycle (a container that
 // arranges a child it never measured, which components.go documents as
 // reachable) dies the same way.
 func ArrangeChild(w Component, slot Rect) {
-	layoutDepth++
-	defer func() { layoutDepth-- }()
-	if layoutDepth > MaxLayoutDepth {
-		noteLayoutFault("Arrange", w)
+	if !enterLayout("Arrange", w) {
 		return
 	}
+	defer leaveLayout()
 	l := LayoutOf(w)
 	if l == nil {
 		w.Arrange(slot)

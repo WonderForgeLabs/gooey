@@ -83,8 +83,8 @@ func TestMeasureCycleReportsInsteadOfCrashing(t *testing.T) {
 	if f.Phase != "Measure" {
 		t.Errorf("fault phase %q, want Measure", f.Phase)
 	}
-	if f.Depth != MaxLayoutDepth+1 {
-		t.Errorf("fault depth %d, want %d (the level it refused)", f.Depth, MaxLayoutDepth+1)
+	if f.Depth != 0 {
+		t.Errorf("fault depth %d, want 0: a cycle is refused at its first repeat, by identity", f.Depth)
 	}
 }
 
@@ -142,9 +142,9 @@ func TestExactlyMaxDepthLaysOutAndOneMoreFaults(t *testing.T) {
 	}
 }
 
-// The depth counter is shared across passes, so a pass that trips the
-// cap must still leave it at zero — otherwise the NEXT frame inherits
-// the depth and faults on a tree that is perfectly legal.
+// The path is shared across passes, so a pass that faults must still leave
+// it empty — otherwise the NEXT frame inherits it and faults on a tree that
+// is perfectly legal.
 func TestDepthUnwindsAfterAFault(t *testing.T) {
 	TakeLayoutFault()
 	selfCycle().Measure(Size{80, 24})
@@ -240,7 +240,7 @@ func TestEveryTreeWalkRefusesACycle(t *testing.T) {
 		// because the route to it needs a focus manager already built
 		// over the cyclic tree, and building one records a Focus fault
 		// that would mask this one.
-		{"Focusable", "Focusable", func(r *depthbox) { firstFocusable(r, 0) }},
+		{"Focusable", "Focusable", func(r *depthbox) { firstFocusable(r, 0, nil) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			TakeLayoutFault()
@@ -279,6 +279,119 @@ func forkCycle() *forkbox {
 	b := &forkbox{}
 	b.kids = []Component{b, b}
 	return b
+}
+
+// forkLayout is a forkbox that lays its children out, and gives up after a
+// number of visits that no bounded walk reaches: 2^MaxLayoutDepth of them
+// would hang the test instead of failing it.
+type forkLayout struct {
+	forkbox
+	visits int
+}
+
+func (b *forkLayout) visit() {
+	if b.visits++; b.visits > 1000 {
+		panic("the walk is not bounded on a branching cycle")
+	}
+}
+func (b *forkLayout) ChildComponents() []Component { b.visit(); return b.kids }
+func (b *forkLayout) Measure(avail Size) Size {
+	b.visit()
+	for _, k := range b.kids {
+		MeasureChild(k, avail)
+	}
+	return avail
+}
+func (b *forkLayout) Arrange(r Rect) {
+	b.visit()
+	b.Base.Arrange(r)
+	for _, k := range b.kids {
+		ArrangeChild(k, r)
+	}
+}
+
+// TestABranchingCycleEndsAtItsFirstRepeat is #506. Each walk must stop, and
+// still reach what is beside the cycle: a leaf that comes after two repeats.
+func TestABranchingCycleEndsAtItsFirstRepeat(t *testing.T) {
+	for _, tc := range []struct {
+		phase string
+		run   func(root *forkLayout, leaf *focusLeaf) (reached bool)
+	}{
+		{"Measure", func(r *forkLayout, l *focusLeaf) bool { r.Measure(Size{8, 2}); return l.measured }},
+		{"Arrange", func(r *forkLayout, l *focusLeaf) bool {
+			r.Arrange(Rect{0, 0, 8, 2})
+			return l.Bounds() == Rect{0, 0, 8, 2}
+		}},
+		{"Focusable", func(r *forkLayout, l *focusLeaf) bool { return firstFocusable(r, 0, nil) == Component(l) }},
+		{"Render", func(r *forkLayout, l *focusLeaf) bool {
+			renderTree(r, &Frame{Cells: render.NewBuffer(8, 2)}, 0)
+			return l.rendered
+		}},
+	} {
+		t.Run(tc.phase, func(t *testing.T) {
+			TakeLayoutFault()
+			root, mid, leaf := &forkLayout{}, &forkLayout{}, &focusLeaf{}
+			mid.kids = []Component{root, mid, leaf}
+			root.kids = []Component{root, mid}
+			if !tc.run(root, leaf) {
+				t.Error("the walk did not reach the leaf beside the cycle")
+			}
+			f := TakeLayoutFault()
+			if f == nil || f.Phase != tc.phase || f.Depth != 0 {
+				t.Errorf("fault %+v, want a %s fault by identity", f, tc.phase)
+			}
+		})
+	}
+}
+
+// focusLeaf records which walks reached it.
+type focusLeaf struct {
+	Base
+	measured, rendered bool
+}
+
+func (l *focusLeaf) AcceptsFocus() bool      { return true }
+func (l *focusLeaf) Measure(avail Size) Size { l.measured = true; return avail }
+func (l *focusLeaf) Render(*Frame)           { l.rendered = true }
+
+// remeasurer measures itself while it is being arranged, as a control that
+// learns its width late can do. That is not a cycle.
+type remeasurer struct {
+	Base
+	got Size
+}
+
+func (r *remeasurer) Render(*Frame)       {}
+func (r *remeasurer) Measure(a Size) Size { return a }
+func (r *remeasurer) Arrange(b Rect) {
+	r.Base.Arrange(b)
+	r.got = MeasureChild(r, Size{b.W, b.H})
+}
+
+func TestMeasuringDuringArrangeIsNotACycle(t *testing.T) {
+	TakeLayoutFault()
+	r := &remeasurer{}
+	ArrangeChild(r, Rect{0, 0, 5, 1})
+	if f := TakeLayoutFault(); f != nil || r.got != (Size{5, 1}) {
+		t.Errorf("measured %v with fault %v, want {5 1} and none", r.got, f)
+	}
+}
+
+// TestTheDepthCapStillStopsATreeWithNoRepeat: identity cannot see one.
+func TestTheDepthCapStillStopsATreeWithNoRepeat(t *testing.T) {
+	deep := chain(MaxLayoutDepth + 5)
+	for phase, run := range map[string]func(){
+		"Measure":   func() { deep.Measure(Size{8, 2}) },
+		"Arrange":   func() { deep.Arrange(Rect{0, 0, 8, 2}) },
+		"Focusable": func() { firstFocusable(deep, 0, nil) },
+		"Render":    func() { renderTree(deep, &Frame{Cells: render.NewBuffer(8, 2)}, 0) },
+	} {
+		TakeLayoutFault()
+		run()
+		if f := TakeLayoutFault(); f == nil || f.Phase != phase || f.Depth != MaxLayoutDepth+1 {
+			t.Errorf("%s: fault %+v, want one at depth %d", phase, f, MaxLayoutDepth+1)
+		}
+	}
 }
 
 // TestHitTestOnABranchingCycleTerminates is finding 1 of the review of
