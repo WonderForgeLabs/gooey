@@ -1,0 +1,60 @@
+<!-- A choose-your-own story. Each answer is a number, and each scene is shown
+     by a condition on the answers before it. -->
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x"
+       xmlns:str="gooey.dev/handlers/str">
+  <Gooey.Resources>
+    <Style Key="title" Fg="#c792ea" Bold="true"/>
+    <Style Key="panel" Fg="#8d86a8"/>
+    <Style Key="dim" Fg="#7d7896"/>
+    <Style Key="win" Fg="#5ad18a" Bold="true"/>
+    <Style Key="lose" Fg="#ff6b6b" Bold="true"/>
+  </Gooey.Resources>
+
+  <x:Property Name="Hero"  Type="string" Default="Robin"/>
+  <x:Property Name="Gate"  Type="int"/>
+  <x:Property Name="Cat"   Type="int"/>
+  <x:Property Name="Well"  Type="int"/>
+  <x:Property Name="Lamp"  Type="bool"/>
+  <x:Property Name="Fish"  Type="bool"/>
+
+  <VStack>
+    <VStack Margin="2,1" Gap="1" Width="92">
+      <Text Style="title">The Clockmaker's Garden</Text>
+      <HStack Gap="3">
+        <TextBox Prompt="your name " Text="{{.Hero}}" Width="26"/>
+        <Checkbox Checked="{{.Lamp}}" Label="pack a lamp"/>
+        <Checkbox Checked="{{.Fish}}" Label="pack a dried fish"/>
+      </HStack>
+
+      <Border Title="the gate" Style="panel">
+        <VStack Margin="1,0" Gap="1">
+          <Text>{{.Hero}} stands at an iron gate. Behind it, something ticks.</Text>
+          <Segmented Options="wait | push the gate | climb the wall" Selected="{{.Gate}}"/>
+        </VStack>
+      </Border>
+
+      <Border Title="the cat" Style="panel" Visibility="{{eq .Gate `1`}}">
+        <VStack Margin="1,0" Gap="1">
+          <Text>A brass cat blocks the path. "Password," it says, "or lunch."</Text>
+          <Segmented Options="stare back | say 'tick' | offer lunch" Selected="{{.Cat}}"/>
+        </VStack>
+      </Border>
+      <Border Title="the well" Style="panel" Visibility="{{eq .Gate `2`}}">
+        <VStack Margin="1,0" Gap="1">
+          <Text>The wall drops {{.Hero}} beside a dry well with a ladder in it.</Text>
+          <Segmented Options="catch your breath | climb down | walk on" Selected="{{.Well}}"/>
+        </VStack>
+      </Border>
+
+      <Text Style="dim" Visibility="{{eq .Gate `0`}}">The ticking does not wait with you.</Text>
+      <Text Style="lose" Visibility="{{and (eq .Gate `1`) (eq .Cat `1`)}}">"Tock," says the cat, disappointed, and the gate closes. Try something else.</Text>
+      <Text Style="lose" Visibility="{{and (eq .Gate `1`) (eq .Cat `2`) (not .Fish)}}">Your pockets are empty. The cat is not amused. Did you pack anything?</Text>
+      <Text Style="win" Visibility="{{and (eq .Gate `1`) (eq .Cat `2`) .Fish}}">The cat purrs like a wound spring and hands {{str:Upper .Hero}} the winding key. You win!</Text>
+      <Text Style="lose" Visibility="{{and (eq .Gate `2`) (eq .Well `1`) (not .Lamp)}}">It is too dark to see the third step. Back up you go.</Text>
+      <Text Style="win" Visibility="{{and (eq .Gate `2`) (eq .Well `1`) .Lamp}}">The lamp finds the great clock itself. {{str:Upper .Hero}} sets it right. You win!</Text>
+      <Text Style="lose" Visibility="{{and (eq .Gate `2`) (eq .Well `2`)}}">The path leads back to the gate. Gardens do that.</Text>
+      <Text Style="dim">tab: move · ←/→: choose · space: pack · four endings are bad, two are good · ctrl+c quits</Text>
+    </VStack>
+  </VStack>
+</Gooey>
