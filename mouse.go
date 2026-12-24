@@ -150,7 +150,7 @@ type PointerFollower interface{ FollowsPointer() bool }
 // The walk allocates nothing OF ITS OWN, which is the constraint the
 // design was built under — UNCAPTURED motion runs it, and ?1003h sends
 // one report per cell crossed. It still allocates whatever
-// ChildComponents allocates, so a container keeps the slice it returns
+// ChildComponents allocates, so a container should keep the slice it returns
 // instead of building one per call. ToastHost and AdornmentLayer do
 // since https://github.com/WonderForgeLabs/gooey/issues/513; Border and
 // other single-child containers do not yet (https://github.com/WonderForgeLabs/gooey/issues/725).

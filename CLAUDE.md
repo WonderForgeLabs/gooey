@@ -630,7 +630,7 @@ can out-rank a later one, so every subtree whose bounds contain the
 point is visited. It still prunes on bounds at every node, and still
 allocates nothing **of its own** — but it allocates whatever
 `ChildComponents` does, on every **uncaptured** motion event, so a
-container keeps the slice it returns and drops it on a change.
+container should keep the slice it returns and drop it on a change.
 `ToastHost` and `AdornmentLayer` built a fresh one per call until
 [#513](https://github.com/WonderForgeLabs/gooey/issues/513); `Border` and
 other single-child containers still do
