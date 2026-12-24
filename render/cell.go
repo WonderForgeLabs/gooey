@@ -173,12 +173,13 @@ type Buffer struct {
 	// blended is whether a write blended a translucent color since the
 	// last TakeBlended.
 	blended bool
-	// written is what seq was at each cell's last write; it is nil until
-	// TrackWrites. seq grows at each Tick and PaintOver, and tick is what
-	// it was at the last Tick.
+	// seq grows at each Tick and PaintOver, and tick is what it was at the
+	// last Tick.
 	seq, tick uint32
-	written   []uint32
-	over      Over
+	// written is what seq was at each cell's last write; it is nil until
+	// TrackWrites.
+	written []uint32
+	over    Over
 }
 
 // Over is how a component paints whose last paint is still in the buffer
