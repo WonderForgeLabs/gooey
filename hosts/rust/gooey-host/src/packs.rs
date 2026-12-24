@@ -754,7 +754,7 @@ impl PackHost {
                         LoadError::Invalid(format!("{source}: {SIGNATURES_EXPORT}: {e:#}"))
                     })?;
                 live.prepare(limits, ticks)
-                    .and_then(|()| live.signatures(&typed, &functions))
+                    .and_then(|()| live.signatures(&typed, &functions, limits))
                     .map_err(|e| load_failure(&source, &e, &live.aftermath(), limits))?
                     .map_err(|rule| LoadError::Invalid(format!("{source}: signatures: {rule}")))?
             }
@@ -1826,15 +1826,7 @@ impl Live {
         limits: &PackLimits,
     ) -> wasmtime::Result<Result<Vec<FunctionInfo>, String>> {
         let (functions,) = match self.describe.call(&mut self.store, ()) {
-            Err(e) if is_hostcall_fuel(&e) => {
-                return Ok(Err(format!(
-                    "lists more than {} bytes; a pack may list at most {} functions, \
-                     and a name may be at most {} bytes",
-                    hostcall_fuel(limits),
-                    limits.functions,
-                    limits.name_bytes
-                )));
-            }
+            Err(e) if is_hostcall_fuel(&e) => return Ok(Err(lists_too_much(limits))),
             Err(e) if is_not_utf8(&e) => return Ok(Err(NOT_UTF8.into())),
             r => r?,
         };
@@ -1857,9 +1849,10 @@ impl Live {
         &mut self,
         export: &TypedFunc<(), (Vec<Signature>,)>,
         functions: &[FunctionInfo],
+        limits: &PackLimits,
     ) -> wasmtime::Result<Result<Vec<Signature>, String>> {
         let (signatures,) = match export.call(&mut self.store, ()) {
-            Err(e) if is_hostcall_fuel(&e) => return Ok(Err("the list is too long".into())),
+            Err(e) if is_hostcall_fuel(&e) => return Ok(Err(lists_too_much(limits))),
             Err(e) if is_not_utf8(&e) => return Ok(Err(NOT_UTF8.into())),
             r => r?,
         };
@@ -2039,6 +2032,19 @@ const NOT_UTF8: &str = "a string is not UTF-8";
 /// Whether a string the host lifted is not UTF-8.
 fn is_not_utf8(e: &wasmtime::Error) -> bool {
     e.downcast_ref::<std::str::Utf8Error>().is_some()
+}
+
+/// The rule a `describe` or `signatures` answer past [`hostcall_fuel`]
+/// broke. The answer is copied whole, so the host can't say which part was
+/// too long.
+fn lists_too_much(limits: &PackLimits) -> String {
+    format!(
+        "lists more than {} bytes; a pack may list at most {} functions, \
+         and a name may be at most {} bytes",
+        hostcall_fuel(limits),
+        limits.functions,
+        limits.name_bytes
+    )
 }
 
 fn is_hostcall_fuel(e: &wasmtime::Error) -> bool {

@@ -1199,6 +1199,24 @@ fn an_answer_is_read_before_the_pack_frees_it() {
 }
 
 #[test]
+fn a_signature_past_the_hostcall_fuel_is_invalid() {
+    let wat = freeing_pack(2);
+    let two_kinds = r"\dc\00\00\00\02\00\00\00";
+    assert!(wat.contains(two_kinds));
+    // 6 MiB of kinds in the one entry.
+    let wat = wat.replace(two_kinds, r"\dc\00\00\00\00\00\60\00");
+    let mut s = setup_bytes(&wat::parse_str(&wat).unwrap(), PackPolicy::default());
+    same(
+        s.load("raw"),
+        Err(LoadError::Invalid(
+            "p.wasm: signatures: lists more than 4194304 bytes; a pack may list at most 256 \
+             functions, and a name may be at most 64 bytes"
+                .into(),
+        )),
+    );
+}
+
+#[test]
 fn a_signature_with_a_string_that_is_not_utf8_is_invalid() {
     let wat = freeing_pack(2);
     assert!(wat.contains(r"\01\06G"));
