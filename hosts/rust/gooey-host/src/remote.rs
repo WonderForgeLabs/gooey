@@ -4,11 +4,13 @@
 //! The pack load (`hosts/rust/gooey-host/src/packs.rs`) reads the cache
 //! and fetches on a miss when [`PackPolicy::remote`] holds.
 //!
-//! Every request goes through one transport (`Wire`). It sends no
+//! Every request goes through one transport (`Wire`). It sends no user's
 //! credentials, refuses any request or redirect off the `Source`'s own
 //! origin, turns a 401 or 403 into an error before `oci-client` can answer
 //! the challenge, and removes `Docker-Content-Digest` from blob responses,
-//! so the host's own sha256 of the bytes decides. A fetch writes a part
+//! so the host's own sha256 of the bytes decides. A [`PublicRegistry`]
+//! gets two exceptions: the token it gives any guest, and a blob redirect
+//! to its one download host. A fetch writes a part
 //! file of its own and renames it to the cache entry only after the
 //! digest matched.
 
@@ -19,8 +21,8 @@ use std::io::Write as _;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
@@ -46,8 +48,11 @@ pub const PACK_MEDIA_TYPES: [&str; 2] = ["application/vnd.gooey.pack.v1+wasm", "
 pub const MANIFEST_BYTES: usize = 4 << 20;
 
 /// The most redirects one fetch follows, each on the `Source`'s own
-/// origin.
+/// origin or to a [`PublicRegistry`]'s download host.
 pub const REDIRECTS: usize = 5;
+
+/// The largest answer to a guest's token request that is read.
+pub const TOKEN_BYTES: usize = 64 << 10;
 
 const SCHEME: &str = "gooey://";
 /// The longest a fetch waits, after its work ends, for its connection
@@ -726,6 +731,55 @@ fn pull_text(arg: &str, e: LoadError) -> String {
     }
 }
 
+/// A registry that anyone may read, but not with one plain request: it
+/// answers 401 until the client sends the token it gives any guest, and
+/// it redirects a blob request to another host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PublicRegistry {
+    /// `host` or `host:port`, as [`SourceUrl::registry`] writes them; one
+    /// without a port means the scheme's own. Every fetch and pull fails
+    /// when either field of any entry is not of this form.
+    pub registry: String,
+    /// The one other `host` or `host:port` its blob requests may be
+    /// redirected to, over the registry's own scheme.
+    pub downloads: String,
+}
+
+impl PublicRegistry {
+    /// GitHub's container registry.
+    pub fn github() -> PublicRegistry {
+        PublicRegistry {
+            registry: "ghcr.io".into(),
+            downloads: "pkg-containers.githubusercontent.com".into(),
+        }
+    }
+}
+
+/// The realm and the service of a `WWW-Authenticate: Bearer` challenge.
+/// `None` for another scheme, no realm, or a parameter that is not
+/// `name="value"`; the values registries send hold no `"`.
+fn bearer_challenge(header: &str) -> Option<(String, Option<String>)> {
+    let (scheme, mut rest) = header.trim().split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("bearer") {
+        return None;
+    }
+    let (mut realm, mut service) = (None, None);
+    loop {
+        rest = rest.trim_start_matches([' ', ',']);
+        if rest.is_empty() {
+            return Some((realm?, service));
+        }
+        let (name, after) = rest.split_once("=\"")?;
+        let (value, after) = after.split_once('"')?;
+        match name.trim().to_ascii_lowercase().as_str() {
+            "realm" => realm = Some(value.to_string()),
+            "service" => service = Some(value.to_string()),
+            _ => {}
+        }
+        rest = after;
+    }
+}
+
 /// The origin a fetch may reach: its scheme, and the source's host and
 /// port.
 #[derive(Debug)]
@@ -758,6 +812,19 @@ impl Origin {
                 .is_some_and(|base| base.host().is_some() && target.host() == base.host())
             && target.port_or_known_default() == Some(self.port)
     }
+
+    /// Whether `other` is this origin.
+    fn is(&self, other: &Origin) -> bool {
+        let host = |o: &Origin| {
+            o.base
+                .as_ref()
+                .and_then(|b| b.host_str().map(str::to_owned))
+        };
+        self.scheme == other.scheme
+            && self.port == other.port
+            && host(self).is_some()
+            && host(self) == host(other)
+    }
 }
 
 impl fmt::Display for Origin {
@@ -769,8 +836,8 @@ impl fmt::Display for Origin {
 /// Why the transport refused a request or a response.
 #[derive(Clone, Debug)]
 enum Fault {
-    /// A 401 or 403, a token request (`NoRedirect`), or a request off the
-    /// origin, which only a token request makes.
+    /// A 401 or 403, a token request of `oci-client`'s (`NoRedirect`), or a
+    /// request off the origin, which only a token request makes.
     Credentials,
     /// A status that is not success.
     Status(u16),
@@ -781,6 +848,13 @@ enum Fault {
     TooManyRedirects,
     /// A manifest whose `Content-Length` is over [`MANIFEST_BYTES`].
     ManifestTooLarge,
+    /// A public registry's answer to a guest's token request that is not
+    /// success, not a 401 and not a 403.
+    GuestStatus(u16),
+    /// One over [`TOKEN_BYTES`].
+    GuestTokenTooLarge,
+    /// One that holds no token.
+    GuestToken,
     /// A connect, TLS or other request error: its text and its sources.
     Reach(String),
 }
@@ -796,6 +870,11 @@ impl fmt::Display for Fault {
             }
             Fault::TooManyRedirects => f.write_str("too many redirects"),
             Fault::ManifestTooLarge => f.write_str("the manifest is too large"),
+            Fault::GuestStatus(code) => {
+                write!(f, "the server answered a guest's token request {code}")
+            }
+            Fault::GuestTokenTooLarge => f.write_str("the guest token's answer is too large"),
+            Fault::GuestToken => f.write_str("the server gave no guest token"),
             Fault::Reach(e) => f.write_str(e),
         }
     }
@@ -839,25 +918,36 @@ fn find<'a, T: StdError + 'static>(e: &'a (dyn StdError + 'static)) -> Option<&'
 const UNREACHED: &str = ". Check that its server is running, or put the package's file beside \
                          the page and name that file in Source";
 
+/// `404 Not Found`, or the code alone when it has no known reason.
+fn status_text(code: u16) -> String {
+    let reason = http::StatusCode::from_u16(code)
+        .ok()
+        .and_then(|s| s.canonical_reason());
+    match reason {
+        Some(reason) => format!("{code} {reason}"),
+        None => code.to_string(),
+    }
+}
+
 /// The load error of a transport fault; `what` is the digest or tag
 /// requested.
-fn fault_error(fault: &Fault, source: &str, origin: &Origin, what: &str) -> LoadError {
+fn fault_error(fault: &Fault, source: &str, route: &Route, what: &str) -> LoadError {
+    let origin = &route.origin;
+    let downloads = match &route.downloads {
+        Some(to) => format!(", and for a pack's bytes to {to}"),
+        None => String::new(),
+    };
     match fault {
         Fault::Credentials => LoadError::Refused(format!(
             "{source}: the server asks for credentials; gooey sends none"
         )),
-        Fault::Status(code) => {
-            let reason = http::StatusCode::from_u16(*code)
-                .ok()
-                .and_then(|s| s.canonical_reason());
-            LoadError::Invalid(match reason {
-                Some(reason) => format!("{source}: the server answered {code} {reason} for {what}"),
-                None => format!("{source}: the server answered {code} for {what}"),
-            })
-        }
+        Fault::Status(code) => LoadError::Invalid(format!(
+            "{source}: the server answered {} for {what}",
+            status_text(*code)
+        )),
         Fault::Redirected(url) => LoadError::Refused(format!(
             "{source}: the server redirected to {url}; gooey follows a redirect only to {origin}, \
-             the Source's own origin"
+             the Source's own origin{downloads}"
         )),
         Fault::RedirectCredentials => LoadError::Refused(format!(
             "{source}: the server redirected to a URL with credentials; gooey sends none"
@@ -868,18 +958,108 @@ fn fault_error(fault: &Fault, source: &str, origin: &Origin, what: &str) -> Load
         Fault::ManifestTooLarge => LoadError::Invalid(format!(
             "{source}: the manifest is more than {MANIFEST_BYTES} bytes"
         )),
+        Fault::GuestStatus(code) => LoadError::Invalid(format!(
+            "{source}: the server answered {} to a guest's token request",
+            status_text(*code)
+        )),
+        Fault::GuestTokenTooLarge => LoadError::Invalid(format!(
+            "{source}: the server's answer to a guest's token request is more than {TOKEN_BYTES} \
+             bytes"
+        )),
+        Fault::GuestToken => LoadError::Invalid(format!(
+            "{source}: the server answered a guest's token request without a token"
+        )),
         Fault::Reach(e) => {
             LoadError::Invalid(format!("{source}: cannot reach {}: {e}", origin.registry))
         }
     }
 }
 
+/// Where one fetch or pull may go.
+#[derive(Debug)]
+struct Route {
+    origin: Origin,
+    /// Where a [`PublicRegistry`] may redirect a blob request to; `None`
+    /// for every other registry, which also gets no guest token.
+    downloads: Option<Origin>,
+    /// The repository's name.
+    name: String,
+    /// `/v2/<name>/blobs/`: the start of a blob request's path.
+    blobs: String,
+}
+
+impl Route {
+    /// The error names a [`PublicRegistry`] field that is not a host.
+    fn new(
+        policy: &PackPolicy,
+        url: &SourceUrl,
+        resolved: &str,
+        http: bool,
+    ) -> Result<Route, String> {
+        let origin = Origin::new(url, resolved, http);
+        let of = |field: &str, host: &str| {
+            SourceUrl::parse(&format!("{SCHEME}{host}/{}", url.name))
+                // A path in `host` would read as part of the name.
+                .filter(|to| to.registry() == host)
+                .map(|to| Origin::new(&to, &to.registry(), http))
+                .ok_or_else(|| {
+                    format!("the {field} of a public registry is {host:?}, not host or host:port")
+                })
+        };
+        let mut downloads = None;
+        for public in &policy.public_registries {
+            let (registry, to) = (
+                of("registry", &public.registry)?,
+                of("downloads", &public.downloads)?,
+            );
+            if downloads.is_none() && registry.is(&origin) {
+                downloads = Some(to);
+            }
+        }
+        Ok(Route {
+            origin,
+            downloads,
+            name: url.name.clone(),
+            blobs: format!("/v2/{}/blobs/", url.name),
+        })
+    }
+
+    /// Whether a redirect of the request for `first` may go to `to`.
+    fn follows(&self, first: Option<&reqwest::Url>, to: &reqwest::Url) -> bool {
+        self.origin.holds(to)
+            || (first.is_some_and(|u| u.path().starts_with(&self.blobs))
+                && self.downloads.as_ref().is_some_and(|d| d.holds(to)))
+    }
+
+    /// The guest token request that a public registry's 401 asks for:
+    /// `None` for another registry, no usable challenge, or a realm off
+    /// the origin. The scope is this fetch's own, not the challenge's.
+    fn token_url(&self, headers: &http::HeaderMap) -> Option<reqwest::Url> {
+        self.downloads.as_ref()?;
+        let header = headers.get(http::header::WWW_AUTHENTICATE)?.to_str().ok()?;
+        let (realm, service) = bearer_challenge(header)?;
+        let mut url = reqwest::Url::parse(&realm).ok()?;
+        if !self.origin.holds(&url) || !url.username().is_empty() || url.password().is_some() {
+            return None;
+        }
+        {
+            let mut query = url.query_pairs_mut();
+            if let Some(service) = &service {
+                query.append_pair("service", service);
+            }
+            query.append_pair("scope", &format!("repository:{}:pull", self.name));
+        }
+        Some(url)
+    }
+}
+
 /// What every request of one fetch or pull goes through.
 struct Wire {
     http: reqwest::Client,
-    origin: Arc<Origin>,
-    /// `/v2/<name>/blobs/`: the start of a blob request's path.
-    blobs: String,
+    route: Arc<Route>,
+    /// The `Authorization` a public registry's guest token makes, once one
+    /// was asked for. reqwest drops it on a redirect to another host.
+    guest: Mutex<Option<http::HeaderValue>>,
     /// Keep a manifest response's `Docker-Content-Digest` (a pull by tag).
     keep_manifest_digest: bool,
     /// Set when a blob response's body ended.
@@ -887,23 +1067,93 @@ struct Wire {
 }
 
 impl Wire {
-    async fn send(&self, request: transport::Request) -> Result<transport::Response, BoxError> {
-        if request.extensions().get::<NoRedirect>().is_some() {
-            return Err(Fault::Credentials.into());
+    /// Sends `request` with the guest token, if there is one.
+    async fn execute(&self, mut request: reqwest::Request) -> Result<reqwest::Response, Fault> {
+        let guest = self
+            .guest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some(token) = guest {
+            request
+                .headers_mut()
+                .insert(http::header::AUTHORIZATION, token);
         }
-        let blob = request.uri().path().starts_with(&self.blobs);
-        let request = reqwest::Request::try_from(request).map_err(|e| Fault::Reach(chain(&e)))?;
-        if !self.origin.holds(request.url()) {
-            return Err(Fault::Credentials.into());
-        }
-        let response = self
-            .http
+        self.http
             .execute(request)
             .await
             .map_err(|e| match find::<Fault>(&e) {
                 Some(fault) => fault.clone(),
                 None => Fault::Reach(chain(&e.without_url())),
-            })?;
+            })
+    }
+
+    /// Asks `url` for the token a public registry gives any guest.
+    async fn guest_token(&self, url: reqwest::Url) -> Result<http::HeaderValue, Fault> {
+        let mut response = self
+            .execute(reqwest::Request::new(reqwest::Method::GET, url))
+            .await?;
+        let status = response.status();
+        // A registry refuses the token itself for a private package.
+        if matches!(status.as_u16(), 401 | 403) {
+            return Err(Fault::Credentials);
+        }
+        if !status.is_success() {
+            return Err(Fault::GuestStatus(status.as_u16()));
+        }
+        let mut body = Vec::new();
+        while let Some(chunk) = response
+            .chunk()
+            .await
+            .map_err(|e| Fault::Reach(chain(&e.without_url())))?
+        {
+            if body.len() + chunk.len() > TOKEN_BYTES {
+                return Err(Fault::GuestTokenTooLarge);
+            }
+            body.extend_from_slice(&chunk);
+        }
+        let answer: serde_json::Value =
+            serde_json::from_slice(&body).map_err(|_| Fault::GuestToken)?;
+        let token = ["token", "access_token"]
+            .iter()
+            .find_map(|key| answer.get(key)?.as_str())
+            .filter(|t| !t.is_empty())
+            .ok_or(Fault::GuestToken)?;
+        let mut header = http::HeaderValue::from_str(&format!("Bearer {token}"))
+            .map_err(|_| Fault::GuestToken)?;
+        header.set_sensitive(true);
+        Ok(header)
+    }
+
+    async fn send(&self, request: transport::Request) -> Result<transport::Response, BoxError> {
+        if request.extensions().get::<NoRedirect>().is_some() {
+            return Err(Fault::Credentials.into());
+        }
+        let blob = request.uri().path().starts_with(&self.route.blobs);
+        let request = reqwest::Request::try_from(request).map_err(|e| Fault::Reach(chain(&e)))?;
+        if !self.route.origin.holds(request.url()) {
+            return Err(Fault::Credentials.into());
+        }
+        let again = request.try_clone();
+        let mut response = self.execute(request).await?;
+        // One token for one fetch or pull: a 401 to a request that carried
+        // it stands.
+        let asked = self
+            .guest
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some();
+        if response.status() == http::StatusCode::UNAUTHORIZED
+            && !asked
+            && let Some(url) = self.route.token_url(response.headers())
+            && let Some(again) = again
+        {
+            // Its connection closes before the next one opens.
+            drop(response);
+            let token = self.guest_token(url).await?;
+            *self.guest.lock().unwrap_or_else(PoisonError::into_inner) = Some(token);
+            response = self.execute(again).await?;
+        }
         let status = response.status();
         if matches!(status.as_u16(), 401 | 403) {
             return Err(Fault::Credentials.into());
@@ -978,7 +1228,7 @@ impl HttpBody for Marked {
 struct Session {
     client: Client,
     reference: Reference,
-    origin: Arc<Origin>,
+    route: Arc<Route>,
     ended: Arc<AtomicBool>,
 }
 
@@ -1009,8 +1259,8 @@ impl Session {
         keep_manifest_digest: bool,
     ) -> Result<Session, Box<dyn StdError + Send + Sync>> {
         let http = allows_http(url, &policy.insecure_registries);
-        let origin = Arc::new(Origin::new(url, reference.resolve_registry(), http));
-        let hops = origin.clone();
+        let route = Arc::new(Route::new(policy, url, reference.resolve_registry(), http)?);
+        let hops = route.clone();
         let client = reqwest::Client::builder()
             .tls_backend_preconfigured(tls_config()?)
             .no_proxy()
@@ -1023,7 +1273,7 @@ impl Session {
                     // The Location is not kept: its credentials stay out
                     // of every message.
                     attempt.error(Fault::RedirectCredentials)
-                } else if !hops.holds(to) {
+                } else if !hops.follows(attempt.previous().first(), to) {
                     let to = attempt.url().to_string();
                     attempt.error(Fault::Redirected(to))
                 } else if attempt.previous().len() > REDIRECTS {
@@ -1036,8 +1286,8 @@ impl Session {
         let ended = Arc::new(AtomicBool::new(false));
         let wire = Arc::new(Wire {
             http: client,
-            origin: origin.clone(),
-            blobs: format!("/v2/{}/blobs/", url.name),
+            route: route.clone(),
+            guest: Mutex::new(None),
             keep_manifest_digest,
             ended: ended.clone(),
         });
@@ -1057,7 +1307,7 @@ impl Session {
         Ok(Session {
             client: Client::new_with_transport(config, transport),
             reference: reference.clone(),
-            origin,
+            route,
             ended,
         })
     }
@@ -1151,7 +1401,7 @@ impl Session {
         let fault = find::<Fault>(e)
             .cloned()
             .unwrap_or_else(|| Fault::Reach(chain(e)));
-        match (&fault, fault_error(&fault, source, &self.origin, digest)) {
+        match (&fault, fault_error(&fault, source, &self.route, digest)) {
             (Fault::Reach(_), LoadError::Invalid(m)) => LoadError::Invalid(m + unreached),
             (_, error) => error,
         }
@@ -1217,12 +1467,12 @@ impl Session {
 
     fn manifest_error(&self, e: &OciDistributionError, arg: &str, at: &PullRef) -> String {
         if let Some(fault) = find::<Fault>(e) {
-            return pull_text(arg, fault_error(fault, arg, &self.origin, &at.to_string()));
+            return pull_text(arg, fault_error(fault, arg, &self.route, &at.to_string()));
         }
         if find::<http_body_util::LengthLimitError>(e).is_some() {
             return pull_text(
                 arg,
-                fault_error(&Fault::ManifestTooLarge, arg, &self.origin, ""),
+                fault_error(&Fault::ManifestTooLarge, arg, &self.route, ""),
             );
         }
         match find::<DigestError>(e) {
@@ -1319,8 +1569,6 @@ impl Drop for Part<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use std::sync::Mutex;
 
     /// A server on loopback that answers one request with `body`, and
     /// its port.
@@ -1517,6 +1765,22 @@ mod tests {
         assert!(!holds("gooey://h/a", "https://h:8443/x"));
         assert!(holds("gooey://[::1]:5000/a", "http://[::1]:5000/x"));
         assert!(!holds("gooey://[::1]:5000/a", "https://[::1]:5000/x"));
+    }
+
+    #[test]
+    fn a_public_registry_is_one_with_its_default_port() {
+        let downloads = |source: &str| {
+            let url = SourceUrl::parse(source).unwrap();
+            Route::new(&PackPolicy::default(), &url, &url.registry(), false)
+                .unwrap()
+                .downloads
+                .map(|to| to.to_string())
+        };
+        let to = Some("https://pkg-containers.githubusercontent.com".to_string());
+        assert_eq!(downloads("gooey://ghcr.io/acme/fx"), to);
+        assert_eq!(downloads("gooey://ghcr.io:443/acme/fx"), to);
+        assert_eq!(downloads("gooey://ghcr.io:8443/acme/fx"), None);
+        assert_eq!(downloads("gooey://packs.example/acme/fx"), None);
     }
 
     #[test]
