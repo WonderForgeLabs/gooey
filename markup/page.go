@@ -44,10 +44,8 @@ func (p *page) Build() (gooey.Component, error) {
 }
 
 // Watch reports changes only — the App rebuilds on the UI goroutine.
-// That is the difference between this and the older Watch/WatchAll used
-// directly: those hand back a tree built on the watcher's goroutine,
-// which means binding resolution touched the property graph from a
-// goroutine that was never allowed near it.
+// A build resolves bindings, which is property graph work, and the
+// watcher's goroutine is never allowed near the graph.
 func (p *page) Watch(changed func()) func() {
 	names := append([]string{p.name}, p.also...)
 	// EVERY VARIANT IS WATCHED, not just the one currently resolving.
