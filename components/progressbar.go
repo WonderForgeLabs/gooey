@@ -33,7 +33,7 @@ type ProgressBar struct {
 	Value         *prop.Property[int]  // 0-100; clamped on read
 	Indeterminate *prop.Property[bool] // nil = always determinate
 	Label         *prop.Property[string]
-	// Style overrides the coloring entirely, the way Gauge's does.
+	// Style replaces the coloring, the way Gauge's does.
 	Style *prop.Property[render.Style]
 	// Thresholds colors the bar with the shared good/warn/crit ramp
 	// instead of a flat accent.

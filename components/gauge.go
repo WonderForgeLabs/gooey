@@ -7,15 +7,15 @@ import (
 )
 
 // Gauge is a labelled horizontal meter for a 0-100 value, colored by the
-// shared threshold ramp. Setting Style overrides the ramp entirely, for
-// a gauge whose color should mean something else.
+// shared threshold ramp. A Style replaces the ramp, for a gauge whose color
+// should mean something else; the zero Style is no style and keeps it.
 //
 // Promoted from cmd/sysmon.
 type Gauge struct {
 	gooey.Base
 	Value *prop.Property[int] // 0-100; clamped on read
 	Label *prop.Property[string]
-	Style *prop.Property[render.Style] // nil, or no style: color by threshold
+	Style *prop.Property[render.Style] // nil: color by threshold
 	Width int                          // preferred width in cells; 0 = 34
 }
 

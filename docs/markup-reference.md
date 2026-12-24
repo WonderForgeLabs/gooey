@@ -480,7 +480,7 @@ Overlap is safe under damage tracking: the Composer's z-ordered repaint means th
 | `Value` | **Required binding** to a `*prop.Property[int]`, clamped to 0-100 on read. |
 | `Label` | Text before the bar. Bindable or literal. |
 | `BarWidth` | Preferred width in cells; absent = 34. Anything else — an empty value, a negative, `8px`, a binding — is a load error, not a silent 0. |
-| `Style` | Overrides the threshold ramp entirely when present. |
+| `Style` | Replaces the threshold ramp. No style, an empty bound name included, keeps the ramp. |
 
 ### Sparkline
 
@@ -491,7 +491,7 @@ Overlap is safe under damage tracking: the Composer's z-ordered repaint means th
 | `Values` | **Required binding** to a `*prop.Property[[]float64]`. |
 | `Height` | Rows tall; absent = 1. Anything else — an empty value, a negative, `8px`, a binding — is a load error, not a silent 0. |
 | `BarWidth` | Preferred width in cells; absent = 40. Anything else — an empty value, a negative, `8px`, a binding — is a load error, not a silent 0. |
-| `Style` | Overrides the threshold ramp. |
+| `Style` | Replaces the threshold ramp, as on `Gauge`. |
 
 The series is tail-cropped to the arranged width, so a narrower window shows recent history rather than compressing all of it.
 
@@ -507,7 +507,7 @@ The series is tail-cropped to the arranged width, so a narrower window shows rec
 | `BarWidth` | Preferred width in cells; absent = 34. Anything else — an empty value, a negative, `8px`, a binding — is a load error, not a silent 0. |
 | `Tick` | Animation step, any `time.ParseDuration` string; absent = 80ms. Empty, unparseable, or non-positive is a load error. |
 | `Thresholds` | `"true"` colors the bar with the shared good/warn/crit ramp. Only `"true"` or `"false"`, written literally; anything else, an empty value included, is a load error rather than a silent `"false"`. |
-| `Style` | Overrides the coloring entirely when present. |
+| `Style` | Replaces the coloring, as on `Gauge`. |
 
 ```xml
 <ProgressBar Value="{{.Pct}}" Indeterminate="{{.Busy}}" Label="build " BarWidth="34"/>
