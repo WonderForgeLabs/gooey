@@ -1,7 +1,7 @@
 # What a WASM pack may reach
 
-- **Status:** contract for the grants, and for the capabilities `env` and
-  `fs`. `net` and `exec` add a section each when they land.
+- **Status:** contract for the grants, and for the capabilities `env`,
+  `fs`, `net` and `exec`.
 - **Builds on:** `docs/specs/2026-12-21-gooey-packs-wasm.md` (the packs
   spec) §1 Rulings 1 and 4, §7 and §11.
 
@@ -42,6 +42,8 @@
 ```
 gooey --allow PACKAGE=env:NAME[,NAME…] page.gooey
 gooey --allow PACKAGE=fs:DIR page.gooey
+gooey --allow PACKAGE=net:ORIGIN[,ORIGIN…] page.gooey
+gooey --allow 'PACKAGE=exec:NAME=PROGRAM[ ARG…][ ...]' page.gooey
 ```
 
 `--allow` may be repeated, and works with a run and with `--check`.
@@ -70,9 +72,10 @@ committed file is not what it writes.
 |---|---|
 | `input.package` | the package's `Id` |
 | `input.digest` | its file's digest, `sha256:<hex>` |
-| `input.capability` | `env` or `fs` |
-| `input.resource` | what is asked for: the variable's name, or the directory as the grant writes it; `null` at load, which asks whether there is any grant |
-| `data.grants` | `[{package, capability, scope}]`; `scope` lists each resource, so an empty one allows nothing |
+| `input.capability` | `env`, `fs`, `net` or `exec` |
+| `input.resource` | what is asked for: the variable's name, the directory as the grant writes it, the origin a request goes to, or the command's name; `null` at load, which asks whether there is any grant |
+| `input.arguments` | for `exec`, what the page adds after the command's own arguments; `null` for the rest |
+| `data.grants` | `[{package, capability, scope, command}]`; `scope` lists each resource, so an empty one allows nothing; `command` is `{program, args, more}` for `exec` and `null` for the rest |
 
 The entrypoint is `gooey/packs/allow`, a boolean. A policy that needs a
 built-in OPA does not compile into WASM cannot run: the host provides none,
@@ -145,6 +148,85 @@ The pack is `hosts/packs/fs`, over the same core as the native
 `handlers/fs` (`handlers/fs/fscore`): `Read`, `List`, `Stat` and `Glob`,
 with the same results, less that bytes which are not UTF-8 are read as
 U+FFFD. `Write` and `Append` stay native.
+
+### 4.3 `net`: `wasi:http/outgoing-handler`
+
+The standard interface, so a pack in any language can use its own WASI HTTP
+client. The host's sender is wasmtime-wasi-http's, with the TLS
+configuration of the pack registry's fetches (rustls on ring, the
+platform's certificate verifier).
+
+- **A resource is an origin**, `scheme://host[:port]`, http or https, with
+  the host in lower case and a default port left out. A grant that is more
+  than an origin (a path, a query, a user name) is a usage error, not a
+  wider or narrower grant than it reads.
+- **Every request is decided**, by the origin the host is about to connect
+  to. The address connected to is taken from that same origin, so no second
+  parser can read the pack's text another way. The host follows no
+  redirect. A pack that follows one makes a new request, which is decided
+  like any other.
+- A name is granted, not the machine behind it: `https://a.example` reaches
+  whatever `a.example` resolves to at that moment.
+- A refused request is wasi:http's `HTTP-request-denied`.
+- **Only an event call sends one** (packs spec §7.5). In any other call
+  every request is refused.
+- No timeout a pack asks for outlasts its call.
+- The host uses no proxy settings and keeps no cookies or connections
+  between requests.
+
+The pack is `hosts/packs/net`, over the same core as the native
+`handlers/net` (`handlers/net/netcore`): `Get`, with the same results, less
+that bytes which are not UTF-8 are read as U+FFFD and that the text of a
+failed connection is the host's. `hosts/packs/wasihttp` is the
+`http.RoundTripper` it needs: Go's own transport opens sockets.
+
+### 4.4 `exec`: `gooey:host/commands`
+
+```wit
+interface commands {
+  record command { name: string, takes-arguments: bool }
+  allowed: func() -> list<command>;
+  record output {
+    stdout: list<u8>,
+    stderr: list<u8>,
+    ended: result<s32, string>,
+  }
+  run: func(name: string, arguments: list<string>, combined: bool) -> result<output, string>;
+}
+```
+
+It is not `gooey:host/process`: that one gives a program the terminal, and
+is the player's.
+
+- **The person names each command and writes what it runs.** A page and a
+  pack know the name and can name no program:
+  `exec:status=git status --short` is `` {{sys:Run `status`}} ``.
+- **No shell.** The command is split at spaces, and each argument a page
+  adds is one argument. A program that needs more goes in a script.
+- **A page adds arguments only where the command ends in `...`**
+  (`exec:log=git log ...`). What they can make the program do is then the
+  page's choice, so it is written out in the grant.
+  They are at most 64 KiB in all; the policy is asked about them.
+- Two commands of one name are refused at the load.
+- The program starts in the directory `gooey` was started in, with an empty
+  stdin, no terminal, and only the variables in `commands.rs`
+  `ENVIRONMENT` (its search path, home, user, language and time zone, and
+  what Windows programs need to start). The rest of the environment can
+  hold secrets.
+- It may take 30 seconds. Then its process group is asked to stop, and
+  killed 2 seconds later. The first `result_bytes` of each stream are kept
+  and the rest is read and dropped.
+- **It ends with the page:** when the host closes, every group is killed.
+  A `gooey` that is itself killed cannot do that. On Windows only the
+  program is killed, and not what it started.
+- **Only an event call runs one** (packs spec §7.5).
+
+The pack is `hosts/packs/exec`, over the same core as the native
+`handlers/exec` (`handlers/exec/execcore`): `Run`, with its `capture=` and
+`jq=` options. One rule is the pack's own: a page writes `` `--` `` before a
+bound first argument, because a call carries values and not which of them
+the page wrote as literals, so without it a value could be read as an
+option. Without the `--` the site is a load error that says so.
 
 ## 5. Left open
 

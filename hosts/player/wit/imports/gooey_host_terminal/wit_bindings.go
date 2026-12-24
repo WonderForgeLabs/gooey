@@ -6,10 +6,11 @@
 //     gooey:pack@0.1.0
 //     wasi:io@0.2.12
 //     wasi:clocks@0.2.12
+//     wasi:random@0.2.12
 //     wasi:filesystem@0.2.12
 //     wasi:sockets@0.2.12
-//     wasi:random@0.2.12
 //     wasi:cli@0.2.12
+//     wasi:http@0.2.12
 //     gooey:host@0.1.0
 
 package gooey_host_terminal

@@ -225,7 +225,7 @@ one the host registered natively.
   `gooey:pack/functions@0.1.0` export (`hosts/wit/deps/gooey-pack`).
   `fixture/` is the tests' pack, one function per way a pack can fail.
 - **`build.sh`** builds `str.wasm`, `sets.wasm`, `fixture.wasm` and
-  `env.wasm`, `fs.wasm`, and `digests.txt` (the digests of all but the fixture) into
+  `env.wasm`, `fs.wasm`, `net.wasm`, `exec.wasm`, and `digests.txt` (the digests of all but the fixture) into
   `$OUT` (default `target/`), and regenerates the
   committed bindings in `hosts/packs/wit` first. It needs what
   `hosts/player/build.sh` needs:
@@ -256,12 +256,17 @@ one the host registered natively.
   ```sh
   gooey --allow gooey.dev/packs/env=env:USER,TERM page.gooey
   gooey --allow gooey.dev/packs/fs=fs:docs page.gooey
+  gooey --allow gooey.dev/packs/net=net:https://api.example.com page.gooey
+  gooey --allow 'gooey.dev/packs/exec=exec:status=git status --short' page.gooey
   ```
 
   The package is named by its `Id` in the document, or by its `sha256:…`
   digest to allow those bytes only. `env` lets a pack read the
   variables named, and there is no way to allow them all; `fs` lets it read
-  the files under one directory, and change nothing. An Open Policy
+  the files under one directory, and change nothing; `net` lets it send
+  requests to the addresses named, and a server cannot send it on to
+  another; `exec` lets it run the command you wrote, by the name you gave
+  it, and add arguments only if the command ends in `...`. An Open Policy
   Agent policy decides (`gooey-host/policy/grants.rego`), at the load and
   again at each use; `gooey-host/policy/build.sh` compiles it to the
   committed `grants.wasm`.

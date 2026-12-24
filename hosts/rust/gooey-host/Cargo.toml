@@ -27,6 +27,7 @@ tower.workspace = true
 wasmparser.workspace = true
 wasmtime.workspace = true
 wasmtime-wasi.workspace = true
+wasmtime-wasi-http.workspace = true
 # The pack linker links wasi:io/error through wasmtime_wasi_io::bindings,
 # which wasmtime-wasi does not re-export.
 wasmtime-wasi-io.workspace = true

@@ -1265,3 +1265,340 @@ fn a_pack_that_does_not_ask_for_files_reaches_none() {
         }
     }
 }
+
+/// An HTTP server on this machine that answers each request with what
+/// `answer` returns for its path, and keeps each request's head.
+struct Server {
+    port: u16,
+    heads: std::sync::Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl Server {
+    fn start(answer: impl Fn(&str) -> String + Send + 'static) -> Server {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let heads = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let seen = heads.clone();
+        // It ends with the test's process.
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let mut stream = stream.unwrap();
+                let mut head = Vec::new();
+                let mut buf = [0; 1024];
+                while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match stream.read(&mut buf) {
+                        Ok(n) if n > 0 => head.extend_from_slice(&buf[..n]),
+                        _ => break,
+                    }
+                }
+                let head = String::from_utf8(head).unwrap();
+                let path = head.split(' ').nth(1).unwrap_or_default().to_owned();
+                seen.lock().unwrap().push(head);
+                let _ = stream.write_all(answer(&path).as_bytes());
+            }
+        });
+        Server { port, heads }
+    }
+
+    fn origin(&self) -> String {
+        format!("http://127.0.0.1:{}", self.port)
+    }
+
+    fn requests(&self) -> usize {
+        self.heads.lock().unwrap().len()
+    }
+}
+
+fn ok(body: &str) -> String {
+    format!(
+        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+}
+
+/// The pack reaches the origins it was granted, and no other: not one the
+/// page asks for, and not one a server it may reach sends it on to.
+#[test]
+fn a_pack_reaches_only_the_origins_it_was_granted() {
+    let secret = Server::start(|_| ok("secret"));
+    let other = secret.origin();
+    let open = Server::start(move |path| match path {
+        "/on" => "HTTP/1.1 302 Found\r\nLocation: /page?q=1\r\nContent-Length: 0\r\n\r\n".into(),
+        "/away" => {
+            format!("HTTP/1.1 302 Found\r\nLocation: {other}/\r\nContent-Length: 0\r\n\r\n")
+        }
+        "/bad" => "HTTP/1.1 500 Internal Server Error\r\nContent-Length: 4\r\n\r\noops".into(),
+        "/chunks" => {
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\nabc\r\n2\r\nde\r\n0\r\n\r\n"
+                .into()
+        }
+        "/binary" => "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n".into(),
+        path => ok(&format!("you asked for {path}")),
+    });
+    let allow = format!("fx=net:{}", open.origin());
+    let Some(s) = setup("net", grants(&[&allow])) else {
+        return;
+    };
+    let mut s = s.fx();
+    let mut get = |url: String| text(s.event("Get", &[&url]));
+    let at = open.origin();
+    assert_eq!(get(format!("{at}/a?b=c")), "you asked for /a?b=c");
+    let head = open.heads.lock().unwrap()[0].to_lowercase();
+    assert!(
+        head.contains(&format!("host: 127.0.0.1:{}\r\n", open.port)),
+        "{head}"
+    );
+    assert_eq!(get(format!("{at}/on")), "you asked for /page?q=1");
+    assert_eq!(get(format!("{at}/chunks")), "abcde");
+    assert_eq!(get(format!("{at}/binary")), "");
+    assert_eq!(
+        get(format!("{at}/bad")),
+        format!("ERROR: GET {at}/bad: 500 Internal Server Error")
+    );
+
+    let denied = format!("this package is not allowed to reach {}", secret.origin());
+    let there = secret.origin();
+    for url in [
+        format!("{there}/"),
+        // Redirected there by the server it may reach.
+        format!("{at}/away"),
+        // The granted address as a user name.
+        format!("http://127.0.0.1:{}@127.0.0.1:{}/", open.port, secret.port),
+    ] {
+        let got = get(url.clone());
+        assert!(got.starts_with("ERROR: "), "{url}: {got}");
+        assert!(got.contains(&denied), "{url}: {got}");
+    }
+    // Another scheme or name for the same address is another origin.
+    for url in [
+        format!("https://127.0.0.1:{}/", open.port),
+        format!("http://localhost:{}/", open.port),
+    ] {
+        let got = get(url.clone());
+        assert!(got.contains("not allowed to reach"), "{url}: {got}");
+    }
+    assert_eq!(
+        secret.requests(),
+        0,
+        "a request went out before it was refused"
+    );
+    assert!(get("file:///etc/passwd".into()).contains("speaks http and https"));
+}
+
+#[test]
+fn a_pack_without_a_net_grant_does_not_load() {
+    let Some(mut s) = setup("net", grants(&["fx=env:HOME"])) else {
+        return;
+    };
+    assert_eq!(
+        refusal(s.load("fx")),
+        "p.wasm sends HTTP requests, which this package is not allowed to do; \
+         to allow it, start gooey with --allow fx=net:https://HOST"
+    );
+}
+
+/// The page waits for a value call, so it sends nothing.
+#[test]
+fn a_value_call_sends_no_request() {
+    let server = Server::start(|_| ok("sent"));
+    let allow = format!("fx=net:{}", server.origin());
+    let Some(s) = setup("net", grants(&[&allow])) else {
+        return;
+    };
+    let mut s = s.fx();
+    let got = text(s.call("Get", &[&server.origin()]));
+    assert!(got.contains("not allowed to reach"), "{got}");
+    assert_eq!(server.requests(), 0);
+}
+
+/// A server that never answers ends the call at its time, and nothing
+/// else waits for it.
+#[test]
+fn a_server_that_does_not_answer_is_not_waited_for() {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let mut policy = grants(&[&format!("fx=net:{origin}")]);
+    policy.limits.event_time = Duration::from_secs(2);
+    let Some(s) = setup("net", policy) else {
+        return;
+    };
+    let mut s = s.fx();
+    let began = Instant::now();
+    match s.event("Get", &[&origin]) {
+        Err(CallFailure::TimedOut) => {}
+        Ok(Value::Text(t)) if t.contains("too long") || t.contains("deadline exceeded") => {}
+        other => panic!("{other:?}"),
+    }
+    let took = began.elapsed();
+    assert!(took >= Duration::from_secs(2), "{took:?}");
+    assert!(took < Duration::from_secs(20), "{took:?}");
+    // Its port is closed now.
+    drop(listener);
+    let got = text(s.event("Get", &[&origin]));
+    assert!(got.contains("refused the connection"), "{got}");
+}
+
+/// The exec pack allowed `commands`, each `NAME=PROGRAM…`, as `fx`.
+#[cfg(unix)]
+fn exec_pack(commands: &[&str]) -> Option<Setup> {
+    let allow: Vec<String> = commands.iter().map(|c| format!("fx=exec:{c}")).collect();
+    let allow: Vec<&str> = allow.iter().map(String::as_str).collect();
+    Some(setup("exec", grants(&allow))?.fx())
+}
+
+/// What a page's site gets at its load.
+#[cfg(unix)]
+fn site(s: &mut Setup, args: &[&str]) -> String {
+    let shapes = args.iter().map(|a| match a.strip_prefix('.') {
+        Some(path) => ArgShape::Bound(path.into()),
+        None => ArgShape::Literal(a.to_string()),
+    });
+    match s.host.check("fx".into(), "Run".into(), shapes.collect()) {
+        Ok(()) => "ok".into(),
+        Err(CallFailure::Pack(CallError::BadArguments(m))) => m,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pack_runs_the_commands_it_was_granted_and_no_others() {
+    let dir = TempDir::new();
+    let script = dir.0.join("both.sh");
+    std::fs::write(&script, "echo out; echo err >&2").unwrap();
+    let Some(mut s) = exec_pack(&[
+        &format!("both=sh {}", script.display()),
+        "words=printf %s,%s a b",
+        "say=echo ...",
+        "fail=ls /none/such",
+    ]) else {
+        return;
+    };
+    assert_eq!(site(&mut s, &["words"]), "ok");
+    assert_eq!(text(s.event("Run", &["words"])), "a,b");
+    // An argument is one argument: nothing splits or expands it.
+    assert_eq!(site(&mut s, &["say", "--", ".Text"]), "ok");
+    let odd = "$(id) `id` ; id > x\nand *";
+    assert_eq!(
+        text(s.event("Run", &["say", "--", odd])),
+        format!("{odd}\n")
+    );
+    assert_eq!(
+        text(s.event("Run", &["say", "--", "capture=both"])),
+        "capture=both\n"
+    );
+    // The captures and jq are handlers/exec's own.
+    assert_eq!(
+        site(&mut s, &["fail", "capture=both", "jq=.exit > 0"]),
+        "ok"
+    );
+    assert_eq!(
+        text(s.event("Run", &["fail", "capture=both", "jq=.exit > 0"])),
+        "true"
+    );
+    assert_eq!(site(&mut s, &["both", "capture=combined"]), "ok");
+    assert_eq!(
+        text(s.event("Run", &["both", "capture=combined"])),
+        "out\nerr\n"
+    );
+    // The most a page may add is asked about and run, and no more is.
+    let most = "x".repeat((64 << 10) - 1);
+    assert_eq!(
+        text(s.event("Run", &["say", "--", &most])),
+        format!("{most}\n")
+    );
+    same(
+        s.event("Run", &["say", "--", &most, ""]),
+        Err(CallFailure::Pack(CallError::Failed(
+            "\"say\" was given 65537 bytes of arguments; it may have 65536".into(),
+        ))),
+    );
+    let failed = text(s.event("Run", &["fail"]));
+    assert!(
+        failed.starts_with("ERROR: fail: exit status ") && failed.contains("/none/such"),
+        "{failed}"
+    );
+
+    // Each refusal at the load, and again at a call that did not ask.
+    assert_eq!(
+        site(&mut s, &["id"]),
+        "command \"id\" is not registered; registered commands: [both fail say words]"
+    );
+    assert!(site(&mut s, &["words", "c"]).contains("takes no arguments from markup"));
+    assert!(site(&mut s, &["say", ".Text"]).contains("write `--` before .Text"));
+    assert!(site(&mut s, &[".Name"]).contains("must be a `literal`, not .Name"));
+    let failed = |m: &str| Err(CallFailure::Pack(CallError::Failed(m.into())));
+    same(
+        s.event("Run", &["id"]),
+        failed("this package is not allowed to run \"id\""),
+    );
+    same(
+        s.event("Run", &["words", "c"]),
+        failed("\"words\" takes no more arguments"),
+    );
+    same(
+        s.call("Run", &["words"]),
+        failed("a command runs only for an event, such as a Click"),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pack_without_a_command_does_not_load() {
+    let Some(mut s) = setup("exec", grants(&["fx=fs:/"])) else {
+        return;
+    };
+    assert_eq!(
+        refusal(s.load("fx")),
+        "p.wasm runs programs, which this package is not allowed to do; \
+         to allow it, start gooey with --allow fx=exec:NAME=PROGRAM"
+    );
+    let two = grants(&["fx=exec:a=true", "fx=exec:a=false"]);
+    let mut s = setup("exec", two).unwrap();
+    assert_eq!(
+        refusal(s.load("fx")),
+        "p.wasm runs programs: it is allowed two commands named \"a\""
+    );
+}
+
+/// A program ends with the page that ran it, and with what it started.
+#[cfg(unix)]
+#[test]
+fn a_program_does_not_outlive_the_host() {
+    let dir = TempDir::new();
+    let pid = dir.0.join("pid");
+    let script = dir.0.join("run.sh");
+    let body = format!(
+        "sleep 600 & echo $! > {}.part; mv {0}.part {0}; wait",
+        pid.display()
+    );
+    std::fs::write(&script, body).unwrap();
+    let Some(mut s) = exec_pack(&[&format!("run=sh {}", script.display())]) else {
+        return;
+    };
+    s.start("Run", &["run"]).unwrap();
+    let end = Instant::now() + Duration::from_secs(60);
+    let sleeper: i32 = loop {
+        if let Ok(pid) = std::fs::read_to_string(&pid) {
+            break pid.trim().parse().unwrap();
+        }
+        assert!(Instant::now() < end, "the program did not start");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    // SAFETY: signal 0 only asks whether the process is there.
+    let there = || unsafe { libc::kill(sleeper, 0) } == 0;
+    assert!(there());
+    drop(s);
+    // Gone, or a zombie no one here can reap; either way it runs no more.
+    let runs = || {
+        let stat = std::fs::read_to_string(format!("/proc/{sleeper}/stat"));
+        there() && !stat.is_ok_and(|s| s.contains(") Z "))
+    };
+    // Well inside the time a program may take, which would end it too.
+    let end = Instant::now() + Duration::from_secs(10);
+    while runs() {
+        assert!(Instant::now() < end, "it outlived the host");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}

@@ -40,18 +40,18 @@ package exechandlers
 
 import (
 	"bytes"
-	"encoding/json"
 	"fmt"
 	"os"
 	"os/exec"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
 	"github.com/itchyny/gojq"
 
 	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/handlers/exec/execcore"
+	"github.com/WonderForgeLabs/gooey/handlers/pure"
 	"github.com/WonderForgeLabs/gooey/markup"
 )
 
@@ -63,16 +63,12 @@ const URI = "gooey.dev/handlers/exec"
 const (
 	// NameRun invokes one allowlisted command:
 	// {{sys:Run `name` [options] [args…] | into .Target}}.
-	NameRun = "Run"
+	NameRun = execcore.NameRun
 )
 
 // AllNames lists every function the provider serves, in documentation
 // order. The set is the markup-facing API of the namespace.
-func AllNames() []string {
-	return []string{
-		NameRun,
-	}
-}
+func AllNames() []string { return execcore.Names() }
 
 // Defaults, overridable per Provider (Options) and per Command.
 const (
@@ -89,48 +85,17 @@ const (
 	DefaultMaxOutput = 1 << 20
 )
 
-// Capture selects what one invocation delivers into its target. It is
-// OS-agnostic by construction: streams and exit codes are the portable
-// vocabulary of processes, and nothing here names a signal or a shell.
-type Capture int
+// Capture selects what one invocation delivers into its target; each
+// mode is documented at its execcore name.
+type Capture = execcore.Capture
 
 const (
-	// CaptureStdout delivers standard output (the default). A non-zero
-	// exit is an "ERROR: …" delivery instead.
-	CaptureStdout Capture = iota
-	// CaptureStderr delivers standard error; stdout is discarded.
-	// A non-zero exit is an "ERROR: …" delivery instead.
-	CaptureStderr
-	// CaptureCombined delivers both streams interleaved through one
-	// pipe, in write order — the 2>&1 shape without a shell. A non-zero
-	// exit is an "ERROR: …" delivery instead.
-	CaptureCombined
-	// CaptureBoth delivers a JSON object keeping the streams tagged and
-	// separate: {"exit":N,"stdout":"…","stderr":"…"}. The exit code is
-	// data here, never an ERROR string — the object always arrives.
-	// This is the structured form jq extraction composes with.
-	CaptureBoth
-	// CaptureExitCode delivers the exit code in decimal ("0", "1", …).
-	// Like CaptureBoth, a non-zero exit is data, not an error.
-	CaptureExitCode
+	CaptureStdout   = execcore.Stdout
+	CaptureStderr   = execcore.Stderr
+	CaptureCombined = execcore.Combined
+	CaptureBoth     = execcore.Both
+	CaptureExitCode = execcore.ExitCode
 )
-
-// captureNames is the markup spelling of the enum, as it appears in a
-// `capture=…` option literal.
-var captureNames = map[string]Capture{
-	"stdout":    CaptureStdout,
-	"stderr":    CaptureStderr,
-	"combined":  CaptureCombined,
-	"both":      CaptureBoth,
-	"exit-code": CaptureExitCode,
-}
-
-func parseCapture(s string) (Capture, error) {
-	if c, ok := captureNames[s]; ok {
-		return c, nil
-	}
-	return 0, fmt.Errorf("unknown capture mode %q; capture= takes stdout, stderr, combined, both, or exit-code", s)
-}
 
 // ArgPolicy says whether markup may append arguments to a registered
 // Command's argv.
@@ -269,7 +234,7 @@ func New(cmds []Command, opts ...Option) (*Provider, error) {
 		}
 		r := &registered{Command: c}
 		if c.Jq != "" {
-			code, err := compileJq(c.Jq)
+			code, err := execcore.CompileJq(c.Jq)
 			if err != nil {
 				return nil, fmt.Errorf("exec: command %q: %w", c.Name, err)
 			}
@@ -278,18 +243,6 @@ func New(cmds []Command, opts ...Option) (*Provider, error) {
 		p.cmds[c.Name] = r
 	}
 	return p, nil
-}
-
-func compileJq(expr string) (*gojq.Code, error) {
-	q, err := gojq.Parse(expr)
-	if err != nil {
-		return nil, fmt.Errorf("jq %q: %w", expr, err)
-	}
-	code, err := gojq.Compile(q)
-	if err != nil {
-		return nil, fmt.Errorf("jq %q: %w", expr, err)
-	}
-	return code, nil
 }
 
 // names lists the registered command names, sorted, for error messages.
@@ -308,82 +261,47 @@ func (p *Provider) NewCommand(c *markup.Call) (gooey.Command, error) {
 	case NameRun:
 		return p.runCommand(c)
 	}
-	return nil, fmt.Errorf("unknown function %q; exec provides: %s", c.Fn, strings.Join(AllNames(), ", "))
+	return nil, execcore.UnknownFunction(c.Fn)
 }
 
 // invocation is everything one call resolved to at load time, minus the
 // argument values (those are snapshots taken per click).
 type invocation struct {
-	reg     *registered
-	capture Capture
-	jq      *gojq.Code
+	execcore.Call
+	reg *registered
 }
 
 func (p *Provider) runCommand(c *markup.Call) (gooey.Command, error) {
-	if len(c.Args) == 0 {
-		return nil, fmt.Errorf("Run takes a command name first: {{sys:Run `name` …}}")
+	shapes := make([]pure.Arg, len(c.Args))
+	for i, a := range c.Args {
+		if a.IsLiteral() {
+			shapes[i] = pure.Arg{Literal: true, Text: a.String()}
+		} else {
+			shapes[i] = pure.Arg{Path: a.Path}
+		}
 	}
-	if !c.Args[0].IsLiteral() {
-		return nil, fmt.Errorf("the command name must be a `literal`, not .%s — the allowlist is checked at load time, so it cannot be a runtime value", c.Args[0].Path)
+	name, err := execcore.Command(shapes)
+	if err != nil {
+		return nil, err
 	}
-	name := c.Args[0].String()
 	reg, ok := p.cmds[name]
 	if !ok {
-		return nil, fmt.Errorf("command %q is not registered; registered commands: %v", name, p.names())
+		return nil, execcore.NotRegistered(name, p.names())
 	}
 	if !c.Target.Valid() {
 		return nil, fmt.Errorf("Run needs a result target — add `| into .SomeProperty`")
 	}
-
-	inv := invocation{reg: reg, capture: reg.Capture, jq: reg.jq}
-
-	// Option literals sit between the name and the arguments:
-	// `capture=stderr`, `jq=.items[].name`, each at most once. A `--`
-	// literal ends option parsing, so a command whose FIRST argument
-	// genuinely starts with "capture=" or "jq=" can still receive it.
-	// Options are literals by definition — a bound .Path is always an
-	// argument — which keeps every option a load-time fact.
-	i := 1
-	var haveCapture, haveJq bool
-scan:
-	for ; i < len(c.Args); i++ {
-		a := c.Args[i]
-		if !a.IsLiteral() {
-			break
-		}
-		s := a.String()
-		switch {
-		case s == "--":
-			i++
-			break scan
-		case strings.HasPrefix(s, "capture="):
-			if haveCapture {
-				return nil, fmt.Errorf("command %q: more than one capture= option", name)
-			}
-			mode, err := parseCapture(strings.TrimPrefix(s, "capture="))
-			if err != nil {
-				return nil, fmt.Errorf("command %q: %w", name, err)
-			}
-			inv.capture, haveCapture = mode, true
-		case strings.HasPrefix(s, "jq="):
-			if haveJq {
-				return nil, fmt.Errorf("command %q: more than one jq= option", name)
-			}
-			code, err := compileJq(strings.TrimPrefix(s, "jq="))
-			if err != nil {
-				return nil, fmt.Errorf("command %q: %w", name, err)
-			}
-			inv.jq, haveJq = code, true
-		default:
-			break scan
-		}
+	call, err := execcore.Parse(shapes, reg.Capture, reg.jq)
+	if err != nil {
+		return nil, err
 	}
+	inv := invocation{Call: call, reg: reg}
 
-	args := c.Args[i:]
+	args := c.Args[call.Args:]
 	switch reg.ArgPolicy {
 	case ArgsNone:
 		if len(args) > 0 {
-			return nil, fmt.Errorf("command %q takes no arguments from markup (ArgPolicy is ArgsNone), got %d", name, len(args))
+			return nil, execcore.TakesNone(name, len(args), " (ArgPolicy is ArgsNone)")
 		}
 	case ArgsAny:
 		if reg.MaxArgs > 0 && len(args) > reg.MaxArgs {
@@ -402,14 +320,6 @@ scan:
 		}
 		go func() { target.Deliver(p.run(inv, extra)) }()
 	}, nil
-}
-
-// bothResult is CaptureBoth's tagged delivery. A struct, so the key
-// order is deterministic.
-type bothResult struct {
-	Exit   int    `json:"exit"`
-	Stdout string `json:"stdout"`
-	Stderr string `json:"stderr"`
 }
 
 // run executes one invocation off the UI goroutine and renders the
@@ -439,7 +349,7 @@ func (p *Provider) run(inv invocation, extra []string) string {
 	// foreground group.
 	outBuf := &boundedBuf{max: p.maxOutput}
 	errBuf := &boundedBuf{max: p.maxOutput}
-	switch inv.capture {
+	switch inv.Capture {
 	case CaptureStdout, CaptureBoth, CaptureExitCode:
 		cmd.Stdout, cmd.Stderr = outBuf, errBuf
 	case CaptureStderr:
@@ -478,81 +388,15 @@ func (p *Provider) run(inv invocation, extra []string) string {
 		return fmt.Sprintf("ERROR: %s: timed out after %s", reg.Name, timeout)
 	}
 
-	code := cmd.ProcessState.ExitCode()
-	switch inv.capture {
-	case CaptureExitCode:
-		return p.finish(inv, strconv.Itoa(code))
-	case CaptureBoth:
-		b, err := json.Marshal(bothResult{Exit: code, Stdout: outBuf.String(), Stderr: errBuf.String()})
-		if err != nil {
-			return fmt.Sprintf("ERROR: %s: %s", reg.Name, err)
-		}
-		return p.finish(inv, string(b))
+	out := execcore.Output{
+		Stdout: outBuf.String(),
+		Stderr: errBuf.String(),
+		Exit:   cmd.ProcessState.ExitCode(),
 	}
-
-	// Stream captures treat failure as failure: an "ERROR: …" delivery
-	// carrying the exit and a stderr excerpt. A page that wants exit
-	// codes or failing output as data uses capture=exit-code or
-	// capture=both.
-	if werr != nil {
-		if code < 0 {
-			return fmt.Sprintf("ERROR: %s: %s", reg.Name, werr)
-		}
-		msg := fmt.Sprintf("ERROR: %s: exit status %d", reg.Name, code)
-		if inv.capture == CaptureStdout {
-			if line := firstLine(errBuf.String()); line != "" {
-				msg += ": " + line
-			}
-		}
-		return msg
+	if werr != nil && out.Exit <= 0 {
+		out.Ended = werr.Error()
 	}
-	if inv.capture == CaptureStderr {
-		return p.finish(inv, errBuf.String())
-	}
-	return p.finish(inv, outBuf.String())
-}
-
-// finish applies the invocation's jq extraction, if any.
-func (p *Provider) finish(inv invocation, payload string) string {
-	if inv.jq == nil {
-		return payload
-	}
-	var v any
-	if err := json.Unmarshal([]byte(payload), &v); err != nil {
-		return fmt.Sprintf("ERROR: %s: jq input is not JSON: %s", inv.reg.Name, err)
-	}
-	iter := inv.jq.Run(v)
-	var parts []string
-	for {
-		r, ok := iter.Next()
-		if !ok {
-			break
-		}
-		if err, isErr := r.(error); isErr {
-			return fmt.Sprintf("ERROR: %s: jq: %s", inv.reg.Name, err)
-		}
-		if s, isStr := r.(string); isStr {
-			// A string result is delivered raw — the jq -r shape,
-			// which is what a Text binding wants.
-			parts = append(parts, s)
-		} else {
-			b, err := json.Marshal(r)
-			if err != nil {
-				return fmt.Sprintf("ERROR: %s: jq: %s", inv.reg.Name, err)
-			}
-			parts = append(parts, string(b))
-		}
-	}
-	// Multiple results join with newlines, matching the jq CLI.
-	return strings.Join(parts, "\n")
-}
-
-func firstLine(s string) string {
-	s = strings.TrimSpace(s)
-	if i := strings.IndexByte(s, '\n'); i >= 0 {
-		s = s[:i]
-	}
-	return strings.TrimSpace(s)
+	return inv.Deliver(out)
 }
 
 // boundedBuf keeps the first max bytes and keeps counting past them:
