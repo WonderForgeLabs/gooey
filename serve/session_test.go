@@ -597,7 +597,7 @@ func TestSetValueFiresChangedCommandsWithItsNode(t *testing.T) {
 // what markup cannot build from plain values.
 func sessionOver(t *testing.T, root gooey.Component) *Session {
 	t.Helper()
-	s := &Session{id: "s", disp: gooey.NewDispatcher(), async: gooey.NewDispatcher(), quit: make(chan struct{}), stopped: make(chan struct{}), pending: map[string]pendingRequest{}}
+	s := newSession("s", Config{})
 	go s.loop()
 	t.Cleanup(s.Close)
 	if err := s.run(func() { s.root = root; s.tree, s.targets = treeAndTargets(root, nil) }); err != nil {
@@ -690,7 +690,7 @@ func TestAPanicClosesOnlyItsSession(t *testing.T) {
 // session in that state: quit is closed, and stopped is not.
 func TestASessionToldToStopRunsNothingMore(t *testing.T) {
 	stopping := func() *Session {
-		s := &Session{id: "s", disp: gooey.NewDispatcher(), async: gooey.NewDispatcher(), quit: make(chan struct{}), stopped: make(chan struct{})}
+		s := newSession("s", Config{})
 		s.stop()
 		return s
 	}
