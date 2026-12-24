@@ -15,6 +15,7 @@ use std::process::ExitCode;
 
 use args::{Cmd, Engine, Render, USAGE, Usage};
 use gooey_host::escape;
+use gooey_host::packs::PackTrace;
 use gooey_host::remote;
 use gooey_host::terminal::{self, RawTerminal};
 use gooey_host::{MemoryOutputPipe, PackPolicy, PlayerOptions, run_player};
@@ -27,6 +28,11 @@ static PLAYER: &[u8] = include_bytes!(env!("GOOEY_PLAYER_WASM"));
 static PAGE: &str = include_str!(env!("GOOEY_WEB_PAGE"));
 
 const USAGE_EXIT: u8 = 2;
+
+/// Names a file that gets one line per call the document makes into a
+/// WASM pack ([`gooey_host::packs::PackEvent`]). The lines hold what is
+/// typed into the page, so it is off unless set.
+const TRACE_PACKS: &str = "GOOEY_TRACE_PACKS";
 
 fn main() -> ExitCode {
     // An unknown executable path reads as outside an app bundle; the path
@@ -80,8 +86,7 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
         Cmd::Pull { reference } => Ok(pull(&reference)),
         Cmd::Check { file, offline } => {
             let (dir, guest) = args::document(&file)?;
-            let packs = pack_policy(offline, |k| std::env::var(k).ok());
-            Ok(play(check_options(dir, guest, packs)))
+            Ok(play(check_options(dir, guest, page_policy(offline)?)))
         }
         Cmd::Run {
             file,
@@ -119,6 +124,7 @@ fn console(file: &Path, allow_process: bool, offline: bool) -> Result<u8, Usage>
     } else {
         None
     };
+    let packs = page_policy(offline)?;
     let (cols, rows) = terminal::size().map_err(|e| Usage(format!("{e:#}")))?;
     let err = MemoryOutputPipe::new(1 << 20);
     let (processes, stdin) = match grant {
@@ -139,7 +145,7 @@ fn console(file: &Path, allow_process: bool, offline: bool) -> Result<u8, Usage>
         env,
         dir,
         processes,
-        packs: pack_policy(offline, |k| std::env::var(k).ok()),
+        packs,
         view: None,
         stdin,
         stdout: None,
@@ -262,7 +268,7 @@ fn web(file: &Path, render: Option<Render>, offline: bool) -> Result<u8, Usage> 
         picker: None,
         preset: None,
     };
-    gui(gui_args, render, offline)
+    gui(gui_args, render, page_policy(offline)?)
 }
 
 /// `--picker`: always through the event loop, so its errors show in the
@@ -277,7 +283,7 @@ fn picker(file: Option<&Path>) -> Result<u8, Usage> {
     let file = file.map(absolute).transpose()?;
     let remembered = engine::config_dir().as_deref().and_then(engine::load);
     // Explorer's command line carries no --offline: GOOEY_OFFLINE does.
-    gui(picker_gui(file, remembered), None, false)
+    gui(picker_gui(file, remembered), None, page_policy(false)?)
 }
 
 /// The event loop's arguments for `--picker`.
@@ -303,7 +309,7 @@ fn picker_gui(file: Option<std::path::PathBuf>, remembered: Option<Engine>) -> g
 /// document in view mode. Then it ends the process through
 /// [`end_after_run`], with the usage error (exit 2) shown first.
 #[cfg(feature = "gui")]
-fn gui(gui: gooey_web::Gui, render: Option<Render>, offline: bool) -> ! {
+fn gui(gui: gooey_web::Gui, render: Option<Render>, packs: PackPolicy) -> ! {
     use gooey_web::{Engine as Picked, Pick};
     use std::sync::Arc;
 
@@ -348,7 +354,9 @@ fn gui(gui: gooey_web::Gui, render: Option<Render>, offline: bool) -> ! {
             env: view_env(),
             dir,
             processes: None,
-            packs: pack_policy(offline, |k| std::env::var(k).ok()),
+            // One policy for every document of this window, so they share
+            // one trace file.
+            packs: packs.clone(),
             view: Some(view),
             stdin: Some(terminal::no_input()),
             stdout: Some(terminal::no_output()),
@@ -461,6 +469,27 @@ fn pack_policy(offline: bool, get: impl Fn(&str) -> Option<String>) -> PackPolic
         insecure_registries: remote::insecure_from_env(get("GOOEY_INSECURE_REGISTRIES").as_deref()),
         ..PackPolicy::default()
     }
+}
+
+/// The policy a document runs under: this process's environment, with the
+/// trace [`TRACE_PACKS`] asks for.
+fn page_policy(offline: bool) -> Result<PackPolicy, Usage> {
+    let policy = pack_policy(offline, |k| std::env::var(k).ok());
+    match std::env::var_os(TRACE_PACKS) {
+        Some(file) => traced(policy, Path::new(&file)),
+        None => Ok(policy),
+    }
+}
+
+/// `policy`, traced to `file`, which is created or emptied.
+fn traced(mut policy: PackPolicy, file: &Path) -> Result<PackPolicy, Usage> {
+    let out = std::fs::File::create(file)
+        .map_err(|e| Usage(format!("{TRACE_PACKS}: {}: {e}", escape::path(file))))?;
+    policy.trace = Some(PackTrace::new(move |event| {
+        // A full disk loses lines, not the page.
+        let _ = writeln!(&out, "{event}");
+    }));
+    Ok(policy)
 }
 
 /// `gooey pull`: prints what to paste into a document and returns 0, or
@@ -645,6 +674,22 @@ mod tests {
                 .find(|(n, _)| *n == k)
                 .map(|(_, v)| v.to_string())
         }
+    }
+
+    #[test]
+    fn a_trace_file_that_cannot_be_made_is_usage() {
+        assert!(PackPolicy::default().trace.is_none());
+        let dir = std::env::temp_dir().join(format!("gooey-trace-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let made = traced(PackPolicy::default(), &dir.join("calls"));
+        let refused = traced(PackPolicy::default(), &dir.join("no\x1bdir").join("calls"));
+        let there = dir.join("calls").is_file();
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(made.unwrap().trace.is_some() && there);
+        // The path is the environment's, so its controls are escaped.
+        let Usage(m) = refused.unwrap_err();
+        assert!(m.starts_with("GOOEY_TRACE_PACKS: "), "{m}");
+        assert!(!m.contains('\x1b'), "{m}");
     }
 
     #[test]

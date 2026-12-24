@@ -1,0 +1,153 @@
+# The WASM demo (hosts/demo) as one file per system, built and run on that
+# system: gooey-demo for Windows, macOS and Linux, on x64 and arm64.
+#
+# On GitHub-hosted runners, because the self-hosted pools have no Windows
+# and no Mac. The repository is public, so hosted minutes cost nothing.
+# Every leg proves the modules (`gooey-demo prove`) and types into the live
+# page before it uploads the file, so an uploaded file has run.
+name: Demo binaries
+
+on:
+  pull_request:
+    # What the file is made of, besides the Go core the player embeds:
+    # ci.yml's rust job draws the demo's pages with a player built from it.
+    paths:
+      - hosts/demo/**
+      - hosts/packs/**
+      - hosts/player/**
+      - hosts/wit/**
+      - hosts/rust/gooey-demo/**
+      - hosts/rust/gooey-host/**
+      - hosts/rust/Cargo.*
+      - hosts/rust/rust-toolchain.toml
+      - .github/workflows/demo-binaries.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: demo-binaries-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # WASM does not depend on the system, so the modules are built once and
+  # every system's file holds the same bytes.
+  modules:
+    name: Build the WASM modules
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+          persist-credentials: false
+
+      # The Go that go.work names, as in ci.yml.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: false
+
+      # The version and digest of ci.yml's `rust` job. The archive holds the
+      # binary as 0644.
+      - name: Install componentize-go v0.5.4
+        env:
+          COMPONENTIZE_GO_SHA256: 51083f38c1a4b50887e6e53b94aa14fe3b55c3f18faaee0c47c7f136f7417486
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/componentize-go"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/cg.tar.gz" \
+            https://github.com/bytecodealliance/componentize-go/releases/download/v0.5.4/componentize-go-linux-amd64.tar.gz
+          echo "$COMPONENTIZE_GO_SHA256  $dir/cg.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/cg.tar.gz" -C "$dir" componentize-go
+          chmod +x "$dir/componentize-go"
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Build the player and the packs
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/modules" hosts/player/build.sh
+          OUT="$RUNNER_TEMP/modules" hosts/packs/build.sh
+          (cd "$RUNNER_TEMP/modules" && sha256sum *.wasm)
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: modules
+          path: ${{ runner.temp }}/modules
+          if-no-files-found: error
+          retention-days: 7
+
+  demo:
+    name: ${{ matrix.name }}
+    needs: modules
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows-x64, runner: windows-latest, exe: .exe }
+          - { name: windows-arm64, runner: windows-11-arm, exe: .exe }
+          - { name: macos-arm64, runner: macos-latest }
+          - { name: macos-x64, runner: macos-15-intel }
+          # The oldest hosted Ubuntu, so the file runs on glibc 2.35 and up.
+          - { name: linux-x64, runner: ubuntu-22.04 }
+          - { name: linux-arm64, runner: ubuntu-22.04-arm }
+    env:
+      # Windows files that need no Visual C++ runtime installed.
+      CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      CARGO_TARGET_AARCH64_PC_WINDOWS_MSVC_RUSTFLAGS: -C target-feature=+crt-static
+      FILE: gooey-demo-${{ matrix.name }}${{ matrix.exe }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: modules
+          path: hosts/demo/target
+
+      # rustup reads the version from hosts/rust/rust-toolchain.toml.
+      - name: Build
+        working-directory: hosts/rust
+        run: |
+          set -euo pipefail
+          modules=$(cd ../demo/target && { pwd -W 2>/dev/null || pwd; })
+          export GOOEY_PLAYER_WASM="$modules/player.wasm" GOOEY_PACKS_DIR="$modules"
+          rustc -vV
+          cargo build --release --locked -p gooey-demo
+          mkdir -p "$modules/out"
+          cp "target/release/gooey-demo${{ matrix.exe }}" "$modules/out/$FILE"
+
+      - name: Check the results come from the modules
+        run: hosts/demo/target/out/$FILE prove
+
+      - name: Type into the live page
+        if: runner.os != 'Windows'
+        run: python3 hosts/demo/live.py hosts/demo/target/out/$FILE
+
+      - name: Type into the live page, in a Windows console
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: hosts/demo/live.ps1 "hosts/demo/target/out/$env:FILE"
+
+      - name: What was built
+        run: |
+          set -euo pipefail
+          cd hosts/demo/target/out
+          wc -c "$FILE"
+          if command -v sha256sum >/dev/null; then sha256sum "$FILE"; else shasum -a 256 "$FILE"; fi
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gooey-demo-${{ matrix.name }}
+          path: hosts/demo/target/out
+          if-no-files-found: error
+          retention-days: 30

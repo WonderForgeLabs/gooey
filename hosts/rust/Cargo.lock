@@ -1506,6 +1506,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "gooey-demo"
+version = "0.1.0"
+dependencies = [
+ "gooey-host",
+ "sha2 0.11.3",
+]
+
+[[package]]
 name = "gooey-host"
 version = "0.1.0"
 dependencies = [

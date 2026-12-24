@@ -1,0 +1,27 @@
+<!-- What a bad pack can do to the page: nothing (hosts/demo/README.md).
+     Each row loads the tests' misbehaving pack (hosts/packs/fixture)
+     under its own Id, so one row's failure cannot disable another's. -->
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x"
+       xmlns:str="gooey.dev/packs/str"
+       xmlns:loop="gooey.dev/packs/loop"
+       xmlns:panic="gooey.dev/packs/panic"
+       xmlns:hungry="gooey.dev/packs/hungry">
+  <Gooey.Packages>
+    <Package Id="gooey.dev/packs/str"    Mode="wasm" Source="str.wasm"     Digest="@STR@"/>
+    <Package Id="gooey.dev/packs/loop"   Mode="wasm" Source="fixture.wasm" Digest="@FIXTURE@"/>
+    <Package Id="gooey.dev/packs/panic"  Mode="wasm" Source="fixture.wasm" Digest="@FIXTURE@"/>
+    <Package Id="gooey.dev/packs/hungry" Mode="wasm" Source="fixture.wasm" Digest="@FIXTURE@"/>
+  </Gooey.Packages>
+  <x:Property Name="Who" Type="string" Default="still here"/>
+
+  <VStack Margin="1,0">
+    <Text>three packs misbehave; the page keeps working</Text>
+    <TextBox Prompt="text: " Text="{{.Who}}"/>
+    <Text>good pack    {{str:Upper .Who}}</Text>
+    <Text>loops        {{loop:Loop}}</Text>
+    <Text>panics       {{panic:Panic}}</Text>
+    <Text>eats memory  {{hungry:Hungry}}</Text>
+    <Text>ctrl+c quits</Text>
+  </VStack>
+</Gooey>

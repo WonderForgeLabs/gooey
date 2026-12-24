@@ -283,6 +283,50 @@ fn the_parity_page_renders_the_same_through_wasm() {
     );
 }
 
+/// The WASM demo's pages (`hosts/demo`), with the digests its `build.sh`
+/// fills in, draw what its `prove.py` looks for.
+#[test]
+fn the_demo_pages_render_through_wasm() {
+    let (Some(wasm), Some(p), Some(fixture)) = (player(), str_and_sets(), pack("fixture")) else {
+        return;
+    };
+    p.dir.write("fixture.wasm", &fixture);
+    for (page, wants) in [
+        (
+            "page.gooey",
+            &[
+                "│Upper     WONDERFORGE ",
+                "│Truncate  wonde… ",
+                "│Has Nav   true ",
+            ][..],
+        ),
+        (
+            "sandbox.gooey",
+            &[
+                "good pack    STILL HERE\n",
+                "loops        ERROR: loop:Loop: ",
+                "panics       ERROR: panic:Panic: ",
+                "eats memory  ERROR: hungry:Hungry: ",
+            ],
+        ),
+    ] {
+        let doc = read_repo(&format!("hosts/demo/{page}"))
+            .replace("@STR@", &p.str_digest)
+            .replace("@SETS@", &p.sets_digest)
+            .replace("@FIXTURE@", &digest_of(&fixture));
+        p.dir.write(page, doc.as_bytes());
+        let run = play(&wasm, &p.dir.0, &["--snapshot", "100x20"], page);
+        assert_eq!(run.code, 0, "{page}: stderr: {}", run.stderr);
+        for want in wants {
+            assert!(
+                run.stdout.contains(want),
+                "{page}: the screen\n{}\ndoes not hold {want:?}",
+                run.stdout
+            );
+        }
+    }
+}
+
 #[test]
 fn a_check_of_a_page_with_a_wasm_package_exits_zero() {
     let (Some(wasm), Some(p)) = (player(), str_and_sets()) else {
