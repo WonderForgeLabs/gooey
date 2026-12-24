@@ -663,8 +663,9 @@ export function mount(win: Window & typeof globalThis): void {
         let free = end;
         while (free < msg.cols && !(row[free] && row[free]!.t !== " ")) free++;
         const text = runs.map((r) => r[0]).join("");
-        // A number set off from the left of its element ends where its cells do.
-        const number = /^[-+$\u20ac\u00a3(]*\d/.test(text) && (lefts.get(id(x, y)) ?? x) < x;
+        // A number alone, set off from the left of its element, ends where its
+        // cells do.
+        const number = /^[-+$\u20ac\u00a3(]*\d\S*$/.test(text) && (lefts.get(id(x, y)) ?? x) < x;
         let before = x;
         while (number && before > 0 && !(row[before - 1] && row[before - 1]!.t !== " ")) before--;
         const room = number ? (end - before) * cw - (before < x ? 6 : 0) : (free - x) * cw - (free > end && free < msg.cols ? 6 : 0);
