@@ -6,6 +6,7 @@
 //! the demos' path. Neither touches the terminal: [`terminal`] does the
 //! terminal work WASI cannot do, for the binaries.
 
+pub mod escape;
 pub mod packs;
 pub mod player;
 pub mod process;
@@ -47,7 +48,7 @@ pub struct Options {
 /// (`tests/preopen.rs`).
 pub fn preopen(wasi: &mut WasiCtxBuilder, dir: &Path) -> Result<()> {
     wasi.preopened_dir(dir, "/", FsPerms::ReadOnly)
-        .with_context(|| format!("opening {}", dir.display()))?;
+        .with_context(|| format!("opening {}", escape::path(dir)))?;
     Ok(())
 }
 

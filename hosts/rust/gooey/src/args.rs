@@ -3,7 +3,9 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use gooey_host::escape;
 use gooey_host::remote;
+
 /// Where a document runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Engine {
@@ -67,7 +69,9 @@ pub enum Cmd {
     Version,
 }
 
-/// A command-line mistake; the message is for the user.
+/// A command-line mistake; the message is for the user. An argument or a
+/// path in it is escaped (`gooey_host::escape`): the message is printed
+/// on the terminal.
 #[derive(Debug, PartialEq)]
 pub struct Usage(pub String);
 
@@ -137,7 +141,10 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             "pull" => return parse_pull_args(rest),
             "register" | "unregister" => {
                 if let Some(extra) = rest.first() {
-                    return Err(usage(format!("{first} takes no arguments, not {extra}")));
+                    return Err(usage(format!(
+                        "{first} takes no arguments, not {}",
+                        escape::controls(extra)
+                    )));
                 }
                 return Ok(if first == "register" {
                     Cmd::Register
@@ -188,7 +195,8 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
                     Some("web") => Engine::Web,
                     Some(other) => {
                         return Err(usage(format!(
-                            "unknown engine {other}; the engines are console and web"
+                            "unknown engine {}; the engines are console and web",
+                            escape::controls(other)
                         )));
                     }
                     None => return Err(usage("--engine needs console or web")),
@@ -203,13 +211,16 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
                     Some("desktop") => Render::Desktop,
                     Some(other) => {
                         return Err(usage(format!(
-                            "unknown render {other}; a window draws cells or desktop"
+                            "unknown render {}; a window draws cells or desktop",
+                            escape::controls(other)
                         )));
                     }
                     None => return Err(usage("--render needs cells or desktop")),
                 });
             }
-            _ => return Err(usage(format!("unknown option {a}"))),
+            _ => {
+                return Err(usage(format!("unknown option {}", escape::controls(a))));
+            }
         }
     }
     if render.is_some() && (check || picker || engine == Some(Engine::Console)) {
@@ -284,7 +295,8 @@ fn parse_pull_args(rest: &[String]) -> Result<Cmd, Usage> {
     };
     if remote::parse_pull(reference).is_none() {
         return Err(usage(format!(
-            "{reference} is not gooey://<host>[:<port>]/<name>:<tag> or gooey://<host>[:<port>]/<name>@sha256:<hex>"
+            "{} is not gooey://<host>[:<port>]/<name>:<tag> or gooey://<host>[:<port>]/<name>@sha256:<hex>",
+            escape::controls(reference)
         )));
     }
     Ok(Cmd::Pull {
@@ -297,24 +309,19 @@ fn parse_pull_args(rest: &[String]) -> Result<Cmd, Usage> {
 /// to its target's directory, so it reads files beside its target, not
 /// beside the link.
 pub fn document(path: &Path) -> Result<(PathBuf, String), Usage> {
+    let shown = || escape::path(path);
     let full = path
         .canonicalize()
-        .map_err(|e| Usage(format!("cannot open {}: {e}", path.display())))?;
+        .map_err(|e| Usage(format!("cannot open {}: {e}", shown())))?;
     if full.is_dir() {
-        return Err(Usage(format!(
-            "{} is a directory, not a document",
-            path.display()
-        )));
+        return Err(Usage(format!("{} is a directory, not a document", shown())));
     }
     let (Some(dir), Some(name)) = (full.parent(), full.file_name()) else {
-        return Err(Usage(format!("{} is not a document", path.display())));
+        return Err(Usage(format!("{} is not a document", shown())));
     };
-    let name = name.to_str().ok_or_else(|| {
-        Usage(format!(
-            "{}: the file name is not valid UTF-8",
-            path.display()
-        ))
-    })?;
+    let name = name
+        .to_str()
+        .ok_or_else(|| Usage(format!("{}: the file name is not valid UTF-8", shown())))?;
     Ok((dir.to_path_buf(), format!("/{name}")))
 }
 
@@ -425,6 +432,8 @@ mod tests {
         assert!(e.0.contains("console engine only"), "{e}");
         let e = p(&["--render", "pixels", "a.gooey"]).unwrap_err();
         assert!(e.0.contains("unknown render pixels"), "{e}");
+        let e = p(&["--render", "\x1b[2J", "a.gooey"]).unwrap_err();
+        assert!(e.0.contains(r"unknown render \x1b[2J;"), "{e}");
         let e = p(&["a.gooey", "--render"]).unwrap_err();
         assert!(e.0.contains("--render needs"), "{e}");
         let e = p(&["--render", "cells", "--render", "desktop", "a.gooey"]).unwrap_err();
@@ -599,6 +608,8 @@ mod tests {
         assert!(p(&["pull", "a", "b"]).unwrap_err().0.contains(one));
         let bad = "gooey://h/a is not gooey://<host>[:<port>]/<name>:<tag> or gooey://<host>[:<port>]/<name>@sha256:<hex>";
         assert!(p(&["pull", "gooey://h/a"]).unwrap_err().0.contains(bad));
+        let shown = p(&["pull", "gooey://h/\x1b[2J"]).unwrap_err().0;
+        assert!(shown.contains(r"gooey://h/\x1b[2J is not"), "{shown}");
     }
 
     #[test]

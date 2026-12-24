@@ -192,6 +192,28 @@ func TestATreeReadErrorIsWrittenOnce(t *testing.T) {
 	}
 }
 
+// A tree read error's text is escaped on stderr: it can carry a
+// document's text, and stderr reaches a terminal outside the renderer.
+func TestATreeReadErrorIsWrittenEscaped(t *testing.T) {
+	out := &lockedBuffer{}
+	errOut = out
+	t.Cleanup(func() { errOut = os.Stderr })
+	h := newFakeHost(func(fn func()) { fn() }, func() *gooey.Composer { panic("x\x1b]0;pwn\x07\r\u009b\xff") })
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		Loop(ctx, h, nil, "t", "", func(string) {}, func() []string { return nil })
+	}()
+	time.Sleep(20 * pace)
+	cancel()
+	<-ended
+	got := out.String()
+	if !strings.Contains(got, `x\x1b]0;pwn\x07\x0d\u009b\xff`) || strings.ContainsAny(got, "\x1b\x07\r\u009b") {
+		t.Fatalf("the error is not escaped: %q", got)
+	}
+}
+
 // hinted is a component of an app's own whose hints JSON cannot all hold.
 type hinted struct {
 	components.TextBox

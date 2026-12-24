@@ -27,6 +27,7 @@ import (
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/control"
+	"github.com/WonderForgeLabs/gooey/hosts/player/internal/escape"
 	"github.com/WonderForgeLabs/gooey/hosts/player/load"
 	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
 	"github.com/WonderForgeLabs/gooey/input"
@@ -521,10 +522,11 @@ var errOut io.Writer = os.Stderr
 // App with Quit, as its quit key does, and the events taken with it are
 // not applied: each waits on the UI goroutine, which would hold the close
 // back. A tree read that fails is written to stderr once for each new
-// error, and so is a hint JSON cannot hold, which the tree goes without.
-// render is the page's markup.PageSettings.Render. Loop returns when ctx
-// is done or the app has quit; end ctx only once the app's run loop is
-// over (control.Bridge.Until).
+// error, and so is a hint JSON cannot hold, which the tree goes without;
+// controls in either are escaped (escape.Controls), as the text can be a
+// document's. render is the page's markup.PageSettings.Render. Loop
+// returns when ctx is done or the app has quit; end ctx only once the
+// app's run loop is over (control.Bridge.Until).
 func Loop(ctx context.Context, app Host, mctx *markup.Context, title, render string, publish func(tree string), take func() []string) {
 	svc := control.NewService(app, mctx)
 	bridge := control.NewBridge(app.Post, 0).Until(ctx.Done())
@@ -580,7 +582,7 @@ func Loop(ctx context.Context, app Host, mctx *markup.Context, title, render str
 			problem = lastErr // no tree yet says nothing about the last error
 		}
 		if problem != "" && problem != lastErr {
-			fmt.Fprintln(errOut, "gooey: view:", problem)
+			fmt.Fprintln(errOut, "gooey: view:", escape.Controls(problem))
 		}
 		lastErr = problem
 		select {

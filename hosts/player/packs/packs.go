@@ -12,8 +12,8 @@ import (
 	"path"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
+	"github.com/WonderForgeLabs/gooey/hosts/player/internal/escape"
 	"github.com/WonderForgeLabs/gooey/markup"
 )
 
@@ -252,35 +252,10 @@ func loadError(d markup.PackageDecl, source string, err error) error {
 	return errors.New(EscapeControls(fmt.Sprintf(`package "%s" (%s): %s`, d.ID, d.Source, msg)))
 }
 
-// EscapeControls writes each C0 control, DEL and byte that is not
-// UTF-8 in s as \xNN and each C1 control as \u00NN, so text from a pack
-// or the host puts no terminal control on a screen it reaches outside
-// the renderer (a load error, the player's stderr). An invalid byte is
-// escaped because a lone 0x9B is CSI on a terminal that does not read
-// UTF-8. Escaping twice changes nothing more.
-func EscapeControls(s string) string {
-	if utf8.ValidString(s) && !strings.ContainsFunc(s, isControl) {
-		return s
-	}
-	var b strings.Builder
-	for i := 0; i < len(s); {
-		r, n := utf8.DecodeRuneInString(s[i:])
-		switch {
-		case r == utf8.RuneError && n == 1:
-			fmt.Fprintf(&b, `\x%02x`, s[i])
-		case r < 0x20 || r == 0x7f:
-			fmt.Fprintf(&b, `\x%02x`, r)
-		case r >= 0x80 && r <= 0x9f:
-			fmt.Fprintf(&b, `\u%04x`, r)
-		default:
-			b.WriteString(s[i : i+n])
-		}
-		i += n
-	}
-	return b.String()
-}
-
-func isControl(r rune) bool { return r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) }
+// EscapeControls is escape.Controls: text from a pack or the host puts no
+// terminal control on a screen it reaches outside the renderer (a load
+// error, the player's stderr).
+func EscapeControls(s string) string { return escape.Controls(s) }
 
 // Forget removes every markup provider Register registered. The run's
 // record of loaded packages stays, because the host still holds them:

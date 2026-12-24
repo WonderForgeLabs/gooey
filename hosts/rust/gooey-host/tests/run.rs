@@ -1,6 +1,36 @@
 use gooey_host::process;
 use gooey_host::{Options, run};
 
+/// The binary's error names its argument escaped: a terminal reading it
+/// moves no cursor and sets no title.
+#[test]
+fn the_binary_escapes_an_argument_in_its_error() {
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_gooey-host"))
+        .arg("missing\x1b]0;pwn\x07\r.wasm")
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains(r"reading missing\x1b]0;pwn\x07\x0d.wasm"),
+        "{err:?}"
+    );
+    assert!(!err.contains(['\x1b', '\x07', '\r']), "{err:?}");
+}
+
+/// A directory that cannot be preopened is named escaped.
+#[test]
+fn a_preopen_error_names_the_directory_escaped() {
+    let wat = r#"(module (memory (export "memory") 1) (func (export "_start")))"#;
+    let opts = Options {
+        dir: Some("/no such dir\x1b[2J".into()),
+        ..Options::default()
+    };
+    let err = format!("{:#}", run(wat.as_bytes(), opts).unwrap_err());
+    assert!(err.contains(r"opening /no such dir\x1b[2J"), "{err:?}");
+}
+
 #[test]
 fn proc_exit_code_is_the_result() {
     let wat = r#"(module

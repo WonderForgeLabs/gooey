@@ -50,6 +50,79 @@ fn a_missing_file_is_a_usage_error_naming_the_path() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("missing.gooey"));
 }
 
+/// `err` holds `escaped` and no raw control: a terminal reading it moves
+/// no cursor, sets no title and rings no bell.
+fn assert_escaped(err: &[u8], escaped: &str) {
+    let text = String::from_utf8_lossy(err);
+    assert!(text.contains(escaped), "{escaped} not in {text:?}");
+    let raw = text
+        .chars()
+        .find(|&c| c != '\n' && (c.is_control() || c == '\u{fffd}'));
+    assert_eq!(raw, None, "a raw control in {text:?}");
+}
+
+#[test]
+fn an_argument_with_an_escape_is_escaped_in_the_usage_error() {
+    let out = gooey(&["--bad\x1b[2J\x07"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_escaped(&out.stderr, r"unknown option --bad\x1b[2J\x07");
+}
+
+#[test]
+fn a_file_name_with_an_escape_is_escaped_in_the_usage_error() {
+    let out = gooey(&["missing\x1b]0;pwn\x07\r.gooey"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_escaped(&out.stderr, r"missing\x1b]0;pwn\x07\x0d.gooey");
+}
+
+/// The player's own stderr on `--check` reaches the terminal escaped: a
+/// template error quotes the document's text, here a C1 CSI (XML refuses
+/// a character reference to ESC, not to U+009B).
+#[test]
+fn check_escapes_the_players_stderr() {
+    let dir = Scratch::new("check-c1");
+    let doc = dir.0.join("c1.gooey");
+    std::fs::write(
+        &doc,
+        r#"<Gooey xmlns="wonderforge.io/gooey/2026"><Text>{{.X&#x9b;[2J}}</Text></Gooey>"#,
+    )
+    .unwrap();
+    let out = gooey(&["--check", doc.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_escaped(&out.stderr, r"\u009b[2J");
+}
+
+/// A document the player cannot read, named with an ESC: the player's
+/// error names it, escaped on the way out. Root reads any file, so the
+/// test says so and checks nothing there.
+#[cfg(unix)]
+#[test]
+fn check_escapes_an_unreadable_documents_name() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: geteuid only reads this process's effective user id.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: root reads a mode 000 file");
+        return;
+    }
+    let dir = Scratch::new("check-mode000");
+    let doc = dir.0.join("secret\x1b[2J.gooey");
+    std::fs::write(&doc, "<Gooey/>").unwrap();
+    std::fs::set_permissions(&doc, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let out = gooey(&["--check", doc.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_escaped(&out.stderr, r"secret\x1b[2J.gooey");
+}
+
 #[test]
 fn a_directory_is_a_usage_error() {
     let out = gooey(&["src"]);
