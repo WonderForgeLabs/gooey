@@ -188,7 +188,7 @@ func TestBothPaintPathsClipToTheComponent(t *testing.T) {
 		{"a run before its rect", "LLLLRRRRRR", func() Component {
 			return &twoUp{a: victim(), b: &overflowing{r: 'R', under: 4}, split: 4}
 		}},
-		{"a wide glyph across each edge", "", func() Component {
+		{"a wide glyph across each edge", "LLLL      ", func() Component {
 			return &twoUp{a: victim(), b: &wideOver{}, split: 4}
 		}},
 		{"an image wider than its rect", "    RRRRRR", func() Component {
@@ -219,7 +219,7 @@ func TestBothPaintPathsClipToTheComponent(t *testing.T) {
 			if a, b := spans(one), spans(kept); !slices.Equal(a, b) {
 				t.Errorf("the images disagree: gooey.Compose %+v, Composer.Frame %+v", a, b)
 			}
-			if got := render.RowText(one.Cells, 0); tc.want != "" && got != tc.want {
+			if got := render.RowText(one.Cells, 0); got != tc.want {
 				t.Errorf("gooey.Compose painted %q, want %q", got, tc.want)
 			}
 			if got := one.Cells.ClipRect(); got != (render.Rect{W: 10, H: 1}) {
