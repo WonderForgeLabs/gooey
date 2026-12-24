@@ -1,7 +1,8 @@
 # What a WASM pack may reach
 
 - **Status:** contract for the grants, for the capabilities `env`, `fs`,
-  `net` and `exec`, and for asking on the screen.
+  `net` and `exec`, for asking on the screen, and for one pack calling
+  another.
 - **Builds on:** `docs/specs/2026-12-21-gooey-packs-wasm.md` (the packs
   spec) §1 Rulings 1 and 4, §7 and §11.
 
@@ -44,6 +45,7 @@ gooey --allow PACKAGE=env:NAME[,NAME…] page.gooey
 gooey --allow PACKAGE=fs:DIR page.gooey
 gooey --allow PACKAGE=net:ORIGIN[,ORIGIN…] page.gooey
 gooey --allow 'PACKAGE=exec:NAME=PROGRAM[ ARG…][ ...]' page.gooey
+gooey --allow PACKAGE=pack:PACKAGE page.gooey
 ```
 
 `--allow` may be repeated, and works with a run and with `--check`.
@@ -72,8 +74,8 @@ committed file is not what it writes.
 |---|---|
 | `input.package` | the package's `Id` |
 | `input.digest` | its file's digest, `sha256:<hex>` |
-| `input.capability` | `env`, `fs`, `net` or `exec` |
-| `input.resource` | what is asked for: the variable's name, the directory as the grant writes it, the origin a request goes to, or the command's name; `null` at load, which asks whether there is any grant |
+| `input.capability` | `env`, `fs`, `net`, `exec` or `pack` |
+| `input.resource` | what is asked for: the variable's name, the directory as the grant writes it, the origin a request goes to, the command's name, or the `Id` or the digest of the package to call; `null` at load, which asks whether there is any grant |
 | `input.arguments` | for `exec`, what the page adds after the command's own arguments; `null` for the rest |
 | `data.grants` | `[{package, capability, scope, command}]`; `scope` lists each resource, so an empty one allows nothing; `command` is `{program, args, more}` for `exec` and `null` for the rest |
 
@@ -271,6 +273,7 @@ chooses only what is wanted:
 | `fs:docs` | a folder that exists, relative to the page's, every link followed | read the files in `/home/me/pages/docs` |
 | `net:https://a.example` | origins, as §4.3 writes them | send requests to https://a.example |
 | `exec:log=git log ...` | a program by its name or its whole path; it starts in the page's folder | run the command `git log`, and whatever the page adds after it, in `/home/me/pages` |
+| `pack:acme:words` | another package of the page (§6) | use the package acme:words |
 
 A control character, and one that draws nothing or turns the reading order
 round, is shown as its number. A page may ask for 16 things of at most 1024
@@ -294,3 +297,103 @@ each pack's digest and everything it wants are the same; else gooey asks
 again. A changed page that wants the same of the same packs is not asked about
 again: what its packs can reach has not changed. `gooey settings
 --forget-access` forgets every page's answer.
+
+## 6. One pack calling another
+
+The owner's decisions of 2026-12-24 (#792): packs may call each other, through
+grants; what `docs/wasm.md` described before, where none could, stays as
+strict mode.
+
+**How it is written.** The pack that is called exports an interface of its
+own, beside `gooey:pack/functions`. The pack that calls it imports the same
+interface. The page declares both, the one that is called first:
+
+```xml
+<Gooey.Packages>
+  <Package Id="acme:words" Mode="wasm" Source="words.wasm" Digest="sha256:…"/>
+  <Package Id="acme:invoice" Mode="wasm" Source="invoice.wasm" Digest="sha256:…">
+    <Want Access="pack:acme:words"/>
+  </Package>
+</Gooey.Packages>
+```
+
+The import is the pack's declaration of what it needs. The page decides which
+bytes answer it, and pins them. An import whose namespace is neither `gooey`
+nor `wasi` is matched, by its whole name and version, to the one package above
+it that exports that interface.
+
+**The grant** is `pack`, and it is for one pair: `acme:invoice=pack:acme:words`
+lets the first call the second. Each side is an `Id` or a digest. It is
+decided at the load, and a pack without it does not load. In a longer chain
+each pack has its own: that A may call B, and B may call C, does not let A
+call C.
+
+**A call gives the caller nothing but the answer.** The pack that is called
+runs in a store of its own, and neither sees the other's memory. In this
+version it may reach nothing: a pack that imports a capability cannot be
+called by another, whatever it was granted. So a chain cannot reach more than
+its first pack.
+
+**What crosses** is any value WIT has but a resource, a stream and a future:
+the host passes each on as it is, and both sides must declare the same types.
+It holds a value while it passes it on, a list as 32 bytes or so an element,
+under the same 4 MiB as other results: a `list<u8>` of more than about
+100 KiB does not fit, and a string of that size does.
+
+**Limits** are the first pack's, for the whole chain:
+
+- A call and all it leads to use one `call_fuel` or `event_fuel`, one deadline
+  and one `memory_bytes`. A pack that is called is started inside the call, on
+  the same fuel.
+- A chain is at most `chain` (8) packages deep, counted when the last one
+  loads. Each uses the thread's stack, up to wasmtime's 512 KiB.
+- A cycle cannot load: a package goes below the ones it uses.
+- A failure anywhere ends the whole call and counts against the first pack.
+  Its message names the package it happened in.
+
+An instance belongs to the instance that called it, and ends with it. Two
+packs that call a third have one each. None keeps anything between calls, as
+the packs spec §3 says of every pack.
+
+**Load errors**, after the source's name:
+
+| Trigger | Text |
+|---|---|
+| No grant | `calls the package "<id>", which this package is not allowed to do; to allow it, start gooey with --allow …` |
+| The other package imports a capability | `calls the package "<id>", which <what it does>; a package that another one calls may reach nothing yet` |
+| No package above offers it, or a cycle | `uses <interface>, which no package above it in the page offers; a package goes below the ones it uses, and two cannot use each other` |
+| Two offer it | `uses <interface>, which both "<id>" and "<id>" offer` |
+| A chain past `chain` | `calls "<id>", which makes <n> packages that call each other; there may be at most <limit>` |
+| A function is missing, is no function, or has another type | `uses <interface>: <what differs>` |
+
+**Strict mode.** No pack calls another: such an import is
+`forbidden-import`, as it was before this section. The person who starts gooey
+turns it on with `--strict`, or `GOOEY_STRICT=1` for a double click; an
+embedding program with `PackPolicy::strict`; and a page, for itself, with
+`<Gooey.Packages Strict="true">`. Nothing in a page turns it off: any other
+value of `Strict` is a load error, and a page without it changes nothing. It
+is a mode of the run. A page edited to ask for it while it is open says to
+restart gooey.
+
+**What a call costs** beside the packs' own work, measured on 2026-12-24 with
+two small Rust components and wasmtime 52 on x64, each way the caller getting a
+string back:
+
+| String | Joined with `wac plug` | Through the host |
+|---|---|---|
+| 16 B | 0.2 µs | 1.6 µs |
+| 1 KiB | 2.5 µs | 4.5 µs |
+| 64 KiB | 96 µs | 173 µs |
+
+So a dependency nobody else needs, and that needs no grants, limits or updates
+of its own, can as well be joined into the pack that uses it when it is built.
+
+**Not built yet** (#792):
+
+- **A pack that reaches something, called by another.** The rule will be that a
+  call reaches something only if every pack in the chain is allowed it. Lending
+  a pack's own access to its callers is a grant of its own, and the question on
+  the screen will say what it opens. A `pack` grant given on the screen names
+  the other package by `Id`; that one must then hold its digest.
+- **A page that calls a pack's own interface**, its types read from the pack.
+- **Loading a pack while the page runs**, by a grant that names where from.

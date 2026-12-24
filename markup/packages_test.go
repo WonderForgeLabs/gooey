@@ -127,6 +127,25 @@ func TestPackageWantsReadsEachWantOfEachPackage(t *testing.T) {
 	}
 }
 
+func TestPackagesStrictIsWhatTheBlockAsksFor(t *testing.T) {
+	for _, tc := range []struct {
+		block string
+		want  bool
+	}{
+		{`<Gooey.Packages Strict="true"/>`, true},
+		{`<Gooey.Packages/>`, false},
+		{``, false},
+	} {
+		got, err := markup.PackagesStrict([]byte(`<Gooey>` + tc.block + `<Text>x</Text></Gooey>`))
+		if err != nil || got != tc.want {
+			t.Errorf("%s: got %v, %v; want %v", tc.block, got, err, tc.want)
+		}
+	}
+	if _, err := markup.PackagesStrict([]byte(`<Gooey><Gooey.Packages Strict="false"/><Text>x</Text></Gooey>`)); err == nil {
+		t.Error("Strict=\"false\" gave no error")
+	}
+}
+
 func TestPackagesRefusesEachBadEntry(t *testing.T) {
 	wasm := func(attrs string) string {
 		return `<Gooey.Packages><Package Id="acme:t/a" Mode="wasm" ` + attrs + `/></Gooey.Packages>`
@@ -138,9 +157,11 @@ func TestPackagesRefusesEachBadEntry(t *testing.T) {
 	dig := func(d string) string { return `Source="a.wasm" Digest="` + d + `"` }
 	for _, tc := range []struct{ name, block, want string }{
 		{"an attribute on the block", `<Gooey.Packages Discovery="auto"><Package Id="acme:t/n"/></Gooey.Packages>`,
-			`<Gooey.Packages> takes no attributes in this version, got Discovery; list each package in a <Package> element`},
+			`<Gooey.Packages> takes no attribute but Strict in this version, got Discovery; list each package in a <Package> element`},
 		{"another attribute on the block", `<Gooey.Packages DefaultMode="wasm"></Gooey.Packages>`,
-			`<Gooey.Packages> takes no attributes in this version, got DefaultMode; list each package in a <Package> element`},
+			`<Gooey.Packages> takes no attribute but Strict in this version, got DefaultMode; list each package in a <Package> element`},
+		{"strict mode turned off", `<Gooey.Packages Strict="false"><Package Id="acme:t/n"/></Gooey.Packages>`,
+			`<Gooey.Packages Strict="false">: a page can only turn strict mode on, with Strict="true"`},
 		{"a child other than Package", `<Gooey.Packages><Module Id="acme:t/a"/></Gooey.Packages>`,
 			`<Gooey.Packages> holds <Package> elements only, got <Module>`},
 		{"text in the block", `<Gooey.Packages> hello <Package Id="acme:t/n"/></Gooey.Packages>`,
@@ -422,7 +443,7 @@ func TestTheFirstFaultInRowOrderIsReported(t *testing.T) {
 	ok := `Source="a.wasm" Digest="` + pkgDigest + `"`
 	for _, tc := range []struct{ name, block, want string }{
 		{"block attribute, then a non-Package child", `<Gooey.Packages Discovery="auto"><Module/></Gooey.Packages>`,
-			`<Gooey.Packages> takes no attributes in this version, got Discovery`},
+			`<Gooey.Packages> takes no attribute but Strict in this version, got Discovery`},
 		{"a non-Package child, then block text", `<Gooey.Packages>hello<Module/></Gooey.Packages>`,
 			`<Gooey.Packages> holds <Package> elements only, got <Module>`},
 		{"block text, then an entry with no Id", `<Gooey.Packages>hello<Package/></Gooey.Packages>`,

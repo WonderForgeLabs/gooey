@@ -78,6 +78,8 @@ var fxFunctions = []packs.Function{
 	{Name: "Shout", Positions: packs.EventPosition},
 }
 
+func (f *fakeHost) Strict() {}
+
 func (f *fakeHost) Load(id, source, digest string) ([]packs.Function, error) {
 	f.loads = append(f.loads, loadCall{id, source, digest})
 	if f.load != nil {

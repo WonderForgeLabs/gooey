@@ -8,11 +8,12 @@
 #
 # input.package     the package's Id in the document
 # input.digest      the digest of the pack's file, "sha256:<hex>"
-# input.capability  "env", "fs", "net" or "exec"
+# input.capability  "env", "fs", "net", "exec" or "pack"
 # input.resource    what the pack asks for: for env, the variable's name;
 #                   for fs, the directory as the grant writes it; for net,
 #                   the request's origin, "https://host[:port]"; for exec,
-#                   the command's name
+#                   the command's name; for pack, the Id or the digest of
+#                   the package it calls
 # input.arguments   for exec, what the page adds after the command's own
 #                   arguments; null for the rest
 # data.grants       [{"package", "capability", "scope": [resource, ...]}];

@@ -169,6 +169,8 @@ func (e *LoadError) message() string {
 // Host is gooey:host/packs: the host loads, checks and calls packs by
 // their document Id.
 type Host interface {
+	// Strict holds the packs loaded after it to strict mode, for the run.
+	Strict()
 	Load(id, source, digest string) ([]Function, error) // *LoadError
 	Check(id, fn string, args []Shape) error            // *Failure
 	Call(id, fn string, args []Value) (Value, error)    // *Failure
@@ -199,10 +201,28 @@ var (
 	// keyed by Id. It is per host because the host is what holds them:
 	// the player has one (witHost), and each test's fake starts empty.
 	runs = map[Host]map[string]loadedPack{}
+	// strict is the hosts told Strict.
+	strict = map[Host]bool{}
 	// registered is the Ids whose markup providers Register registered
 	// and Forget has not yet removed.
 	registered = map[string]bool{}
 )
+
+// Strict holds the run to strict mode, for a page that asks for it. A page
+// that starts to ask after its packages were loaded is refused: they were
+// loaded without it. A page that stops asking changes nothing, and neither
+// does one in a host that is strict already.
+func Strict(h Host) error {
+	if h == nil || strict[h] {
+		return nil
+	}
+	if len(runs[h]) > 0 {
+		return errors.New(`<Gooey.Packages Strict="true">: the packages were loaded without strict mode; restart gooey to load them in it`)
+	}
+	h.Strict()
+	strict[h] = true
+	return nil
+}
 
 // Register first removes the providers the last Register registered
 // (Forget), so the registries hold only the natives when it refuses,

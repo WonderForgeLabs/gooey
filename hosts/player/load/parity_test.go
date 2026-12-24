@@ -59,10 +59,17 @@ type fakeHost struct {
 	loads  []hostLoad
 	result string
 	refuse string
+	strict int
+	onLoad func()
 }
+
+func (f *fakeHost) Strict() { f.strict++ }
 
 func (f *fakeHost) Load(id, source, digest string) ([]packs.Function, error) {
 	f.loads = append(f.loads, hostLoad{id, source, digest})
+	if f.onLoad != nil {
+		f.onLoad()
+	}
 	if id == f.refuse {
 		return nil, &packs.LoadError{Kind: packs.LoadInvalid, Message: "refused by the test"}
 	}
@@ -105,6 +112,56 @@ func TestAPageWithPackagesLoadsThemThroughTheHost(t *testing.T) {
 	want := []hostLoad{{"acme:a", "a.wasm", packDigest}}
 	if !slices.Equal(h.loads, want) {
 		t.Fatalf("the host saw loads %v, want %v", h.loads, want)
+	}
+}
+
+// strictly is page with its block asking for strict mode.
+func strictly(page fstest.MapFS) fstest.MapFS {
+	src := strings.Replace(string(page["page.gooey"].Data), "<Gooey.Packages>", `<Gooey.Packages Strict="true">`, 1)
+	return fstest.MapFS{"page.gooey": {Data: []byte(src)}}
+}
+
+func TestAPageCanTurnStrictModeOnBeforeItsPackagesLoad(t *testing.T) {
+	t.Cleanup(packs.Forget)
+	page := packPage(`<Text>x</Text>`)
+	h := &fakeHost{}
+	h.onLoad = func() {
+		if h.strict != 1 {
+			t.Error("a package was loaded before strict mode was on")
+		}
+	}
+	content, _, err := load.Document(strictly(page), "page.gooey", gooey.NewDispatcher(), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := content.Build(); err != nil {
+		t.Fatal(err)
+	}
+	if h.strict != 1 || len(h.loads) != 1 {
+		t.Errorf("strict %d times, %d loads; want 1 and 1", h.strict, len(h.loads))
+	}
+	plain := &fakeHost{}
+	if _, _, err := load.Document(page, "page.gooey", gooey.NewDispatcher(), plain); err != nil || plain.strict != 0 {
+		t.Errorf("a page that does not ask: strict %d times, err %v", plain.strict, err)
+	}
+}
+
+// The packages of the page on screen were loaded without strict mode, so
+// the edit that asks for it says to restart, as a changed Digest does.
+func TestAReloadThatAsksForStrictModeNeedsARestart(t *testing.T) {
+	t.Cleanup(packs.Forget)
+	page := packPage(`<Text>x</Text>`)
+	h := &fakeHost{}
+	content, _, err := load.Document(page, "page.gooey", gooey.NewDispatcher(), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page["page.gooey"] = strictly(page)["page.gooey"]
+	if _, err := content.Build(); err == nil || !strings.Contains(err.Error(), "restart gooey") {
+		t.Errorf("got %v", err)
+	}
+	if h.strict != 0 {
+		t.Error("the host was told")
 	}
 }
 

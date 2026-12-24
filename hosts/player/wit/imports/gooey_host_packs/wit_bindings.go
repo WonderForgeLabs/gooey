@@ -41,7 +41,7 @@ const (
 	LoadError_NotFound       uint8 = 1
 	LoadError_DigestMismatch uint8 = 2
 	// The component imports an interface the host does not grant a
-	// pack: its name, with its version.
+	// pack, and no other pack may offer: its name, with its version.
 	LoadError_ForbiddenImport uint8 = 3
 	// A bad digest, too many packages, not a regular file, too large,
 	// not a component, a feature the host turns off, another contract
@@ -227,6 +227,15 @@ func MakeCallFailureBusy(value string) CallFailure {
 type FinishedCall struct {
 	Call   uint64
 	Answer witTypes.Result[gooey_pack_types.Value, CallFailure]
+}
+
+//go:wasmimport gooey:host/packs@0.1.0 strict
+func wasm_import_strict()
+
+func Strict() {
+
+	wasm_import_strict()
+
 }
 
 //go:wasmimport gooey:host/packs@0.1.0 load

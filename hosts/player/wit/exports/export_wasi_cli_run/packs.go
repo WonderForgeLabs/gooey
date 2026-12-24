@@ -16,6 +16,8 @@ import (
 // nothing else.
 type witHost struct{}
 
+func (witHost) Strict() { hostpacks.Strict() }
+
 func (witHost) Load(id, source, digest string) ([]packs.Function, error) {
 	res := hostpacks.Load(id, source, digest)
 	if res.IsErr() {
