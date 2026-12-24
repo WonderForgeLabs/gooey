@@ -34,11 +34,7 @@ func numDoc(body string) string {
 }
 
 func numLine(b *render.Buffer, y, w int) string {
-	var sb strings.Builder
-	for x := 0; x < w; x++ {
-		sb.WriteRune(b.At(x, y).Rune)
-	}
-	return strings.TrimRight(sb.String(), " ")
+	return strings.TrimRight(render.SpanText(b, 0, y, w), " ")
 }
 
 // scalarCase is one bindable type: a source handle, the text it should

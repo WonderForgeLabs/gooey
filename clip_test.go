@@ -74,13 +74,13 @@ func TestAComponentCannotPaintOverItsNeighboursCells(t *testing.T) {
 	// The half that must still work. A clip that also rejected legitimate
 	// writes would satisfy the assertion below while breaking every
 	// component in the framework, so it is checked first.
-	if got := rowOf(f.Cells, 0, 4, 10); got != "RRRRRR" {
+	if got := render.SpanText(f.Cells, 4, 0, 6); got != "RRRRRR" {
 		t.Fatalf("the overflowing component painted %q inside its OWN bounds, want %q — "+
 			"the clip is rejecting writes it should accept", got, "RRRRRR")
 	}
 	// The half #357 is about: cells 0..3 belong to a component that has
 	// already painted and is now clean.
-	if got := rowOf(f.Cells, 0, 0, 4); got != "LLLL" {
+	if got := render.SpanText(f.Cells, 0, 0, 4); got != "LLLL" {
 		t.Errorf("cells 0..3 are %q, want %q — the right component painted over its "+
 			"neighbour. Those cells are clean, so nothing will ever repaint them", got, "LLLL")
 	}
@@ -227,15 +227,6 @@ func TestBothPaintPathsClipToTheComponent(t *testing.T) {
 			}
 		})
 	}
-}
-
-// rowOf reads cells [x0,x1) of row y as a string.
-func rowOf(b *render.Buffer, y, x0, x1 int) string {
-	out := make([]rune, 0, x1-x0)
-	for x := x0; x < x1; x++ {
-		out = append(out, b.At(x, y).Rune)
-	}
-	return string(out)
 }
 
 // The clip must be put BACK after every Render, and the failure mode if

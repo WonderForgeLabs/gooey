@@ -1,6 +1,7 @@
 package control
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/WonderForgeLabs/gooey"
@@ -53,5 +54,44 @@ func TestTreeCarriesSemantics(t *testing.T) {
 	if img.SemanticValue.Kind != KindAny ||
 		string(img.SemanticValue.JSON) != `{"mediaType":"image/png","name":"photo.png"}` {
 		t.Errorf("image semantic value = %+v", img.SemanticValue)
+	}
+}
+
+// The plain screen is what an agent reads, so it holds the text and not the
+// buffer's continuation markers (#516). An island is cut out of the page, so a
+// wide glyph on its edge is a blank, in both forms.
+func TestScreenReadsWideGlyphs(t *testing.T) {
+	island := &components.Text{Content: components.Str("界 e\u0301x")}
+	root := &components.HStack{Children: []gooey.Component{
+		&components.Text{Content: components.Str("世|")}, island,
+	}}
+	c := gooey.NewComposer(root, 12, 2)
+	c.Frame()
+	host := composerHost{c: c}
+	bind := &markup.Context{Named: map[string]gooey.Component{"Isle": island}}
+
+	if got, err := NewService(host, bind).Screen(false); err != nil || got != "世|界 e\u0301x\n" {
+		t.Errorf("the page reads %q, %v", got, err)
+	}
+	guest := NewScopedService(host, bind, Island("Isle"))
+	if got, err := guest.Screen(false); err != nil || strings.TrimRight(got, "\n") != "界 e\u0301x" {
+		t.Errorf("the island reads %q, %v", got, err)
+	}
+	if got, err := guest.Screen(true); err != nil || !strings.Contains(got, "界 e\u0301x") {
+		t.Errorf("the styled island reads %q, %v", got, err)
+	}
+
+	for _, tc := range []struct {
+		r    gooey.Rect
+		want string
+	}{
+		{gooey.Rect{X: 1, W: 3, H: 1}, " |"},
+		{gooey.Rect{X: -1, W: 4, H: 1}, " 世|"},
+		{gooey.Rect{X: 10, Y: 1, W: 4, H: 2}, "\n"},
+		{gooey.Rect{W: -1, H: 1}, ""},
+	} {
+		if got := plainText(cropped(c.Cells(), tc.r)); got != tc.want {
+			t.Errorf("the crop %+v reads %q, want %q", tc.r, got, tc.want)
+		}
 	}
 }

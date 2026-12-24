@@ -9,6 +9,7 @@ import (
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/prop"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // The two markup forms of #92 on one page: the child form on a Button
@@ -99,18 +100,18 @@ func TestTooltipShowsFromPureMarkup(t *testing.T) {
 	}
 	c := gooey.NewComposer(root, 40, 5)
 	c.Frame()
-	before := markupScreen(c, 40, 5)
+	before := render.BufferText(c.Cells())
 
 	c.HandleMouse(input.MouseEvent{Kind: input.MouseMove, X: 2, Y: 0})
 	c.Frame()
-	after := markupScreen(c, 40, 5)
+	after := render.BufferText(c.Cells())
 	if !strings.Contains(after, " write the file ") || !strings.Contains(after, "ctrl+s") {
 		t.Fatalf("the tooltip (with hint) is not on screen:\n%s", after)
 	}
 
 	c.HandleMouse(input.MouseEvent{Kind: input.MouseMove, X: 30, Y: 4})
 	c.Frame()
-	if got := markupScreen(c, 40, 5); got != before {
+	if got := render.BufferText(c.Cells()); got != before {
 		t.Fatalf("dismissing the tooltip left a scar.\nbefore:\n%s\nafter:\n%s", before, got)
 	}
 }
@@ -160,15 +161,4 @@ func TestTooltipShorthandDoesNotCrossTheControlBoundary(t *testing.T) {
 	if tip.Text.Get() != "a card" {
 		t.Fatalf("instance tooltip text = %q", tip.Text.Get())
 	}
-}
-
-func markupScreen(c *gooey.Composer, w, h int) string {
-	var sb strings.Builder
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			sb.WriteRune(c.Cells().At(x, y).Rune)
-		}
-		sb.WriteByte('\n')
-	}
-	return sb.String()
 }

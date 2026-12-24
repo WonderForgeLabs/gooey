@@ -14,6 +14,7 @@ import (
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // pageRead is the canonical read page; the other pages vary only the
@@ -96,7 +97,7 @@ func TestReadDeliversFileIntoTarget(t *testing.T) {
 // bound to {{.Out}} repaints because it read the property the handler
 // Set, with nothing in the provider knowing a Text exists.
 func TestReadResultRepaintsTheBoundComponent(t *testing.T) {
-	fsys := fstest.MapFS{"a.txt": {Data: []byte("PAYLOAD")}}
+	fsys := fstest.MapFS{"a.txt": {Data: []byte("世界 PAYLOAD")}}
 	h := build(t, fshandlers.New(fsys), pageRead)
 	h.path.Set("a.txt")
 	h.comp.Frame() // paint everything once
@@ -106,7 +107,7 @@ func TestReadResultRepaintsTheBoundComponent(t *testing.T) {
 	if painted != 1 {
 		t.Fatalf("repainted %d components, want exactly the bound Text", painted)
 	}
-	if out := frameString(frame, 60, 6); !strings.Contains(out, "PAYLOAD") {
+	if out := render.BufferText(frame.Cells); !strings.Contains(out, "世界 PAYLOAD") {
 		t.Fatalf("result never reached the screen:\n%s", out)
 	}
 }
@@ -498,15 +499,4 @@ func TestAllNamesPinsTheInventory(t *testing.T) {
 			t.Fatalf("constant %d is %q, want %q", i, want[i], lit)
 		}
 	}
-}
-
-func frameString(f *gooey.Frame, cols, rows int) string {
-	var sb strings.Builder
-	for y := 0; y < rows; y++ {
-		for x := 0; x < cols; x++ {
-			sb.WriteRune(f.Cells.At(x, y).Rune)
-		}
-		sb.WriteByte('\n')
-	}
-	return sb.String()
 }

@@ -6,6 +6,7 @@ import (
 
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/prop"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // dynBox is the smallest possible Dynamic container: it stacks whatever
@@ -38,12 +39,7 @@ func (d *dynBox) set(kids ...Component) {
 func lbl(s string) *label { return &label{text: prop.NewSource(s)} }
 
 func line(c *Composer, y int) string {
-	b := c.Cells()
-	var sb strings.Builder
-	for x := 0; x < b.W; x++ {
-		sb.WriteRune(b.At(x, y).Rune)
-	}
-	return strings.TrimRight(sb.String(), " ")
+	return strings.TrimRight(render.RowText(c.Cells(), y), " ")
 }
 
 func TestStructuralChangePaintsNewChildrenInTheSameFrame(t *testing.T) {
@@ -53,12 +49,12 @@ func TestStructuralChangePaintsNewChildrenInTheSameFrame(t *testing.T) {
 		t.Fatalf("empty box painted %d, want 1", painted)
 	}
 
-	box.set(lbl("one"), lbl("two"))
+	box.set(lbl("世界 one"), lbl("two"))
 	_, painted := c.Frame()
 	if painted != 2 {
 		t.Fatalf("two new children painted %d nodes, want 2", painted)
 	}
-	if got := line(c, 0); got != "one" {
+	if got := line(c, 0); got != "世界 one" {
 		t.Fatalf("row 0 = %q — a child realized this frame did not paint in it", got)
 	}
 	if got := line(c, 1); got != "two" {

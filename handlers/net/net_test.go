@@ -13,6 +13,7 @@ import (
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 func init() { markup.RegisterHandlers(nethandlers.URI, nethandlers.New()) }
@@ -93,7 +94,7 @@ func TestGetDeliversBodyIntoTarget(t *testing.T) {
 // handler Set, with nothing in the provider knowing a Text exists.
 func TestGetResultRepaintsTheBoundComponent(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte("PAYLOAD"))
+		w.Write([]byte("世界 PAYLOAD"))
 	}))
 	defer srv.Close()
 
@@ -106,7 +107,7 @@ func TestGetResultRepaintsTheBoundComponent(t *testing.T) {
 	if painted != 1 {
 		t.Fatalf("repainted %d components, want exactly the bound Text", painted)
 	}
-	if out := frameString(frame, 60, 6); !strings.Contains(out, "PAYLOAD") {
+	if out := render.BufferText(frame.Cells); !strings.Contains(out, "世界 PAYLOAD") {
 		t.Fatalf("result never reached the screen:\n%s", out)
 	}
 }
@@ -250,15 +251,4 @@ func TestMissingDispatcherIsALoadError(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "Dispatcher") {
 		t.Fatalf("err=%v, want a complaint about the missing Dispatcher", err)
 	}
-}
-
-func frameString(f *gooey.Frame, cols, rows int) string {
-	var sb strings.Builder
-	for y := 0; y < rows; y++ {
-		for x := 0; x < cols; x++ {
-			sb.WriteRune(f.Cells.At(x, y).Rune)
-		}
-		sb.WriteByte('\n')
-	}
-	return sb.String()
 }
