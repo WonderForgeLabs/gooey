@@ -585,6 +585,11 @@ fn a_slow_server_times_out() {
     assert_eq!(cached(cache.path()), Vec::<String>::new());
 }
 
+/// How a page's cannot-reach error ends. A pull reads no page, so its
+/// error does not.
+const PAGE_ADVICE: &str = ". Check that its server is running, or put the package's file beside \
+                           the page and name that file in Source";
+
 #[test]
 fn a_closed_port_cannot_be_reached() {
     let port = std::net::TcpListener::bind("127.0.0.1:0")
@@ -599,14 +604,7 @@ fn a_closed_port_cannot_be_reached() {
         m.starts_with(&format!("{source}: cannot reach 127.0.0.1:{port}: ")),
         "{m}"
     );
-    assert!(
-        m.ends_with(
-            ". Check that its server is running, or put the package's file beside the page and \
-             name that file in Source"
-        ),
-        "{m}"
-    );
-    // A pull reads no page, so it does not speak of one.
+    assert!(m.ends_with(PAGE_ADVICE), "{m}");
     let err = pull(cache.path(), &format!("{source}:v1")).expect_err("the pull fails");
     assert!(
         err.contains(&format!("cannot reach 127.0.0.1:{port}: ")),
@@ -883,6 +881,36 @@ fn pull_error(reply: Reply) -> (String, String) {
     let arg = format!("gooey://127.0.0.1:{}/{NAME}:v1", server.port());
     let err = pull(cache.path(), &arg).expect_err("the pull fails");
     (arg, err)
+}
+
+/// A page and a pull fetch the blob with the same code, and only the
+/// page's error gives the page advice. The blob's response is not HTTP,
+/// which is a cannot-reach error after the pull has read its manifest.
+#[test]
+fn a_pull_whose_blob_fails_does_not_speak_of_a_page() {
+    let body = b"a pack";
+    let digest = digest_of(body);
+    let m = manifest(&[(PACK_MEDIA_TYPES[0], &digest, body.len())]);
+    let server = TestRegistry::start(vec![
+        (manifest_path(NAME, "v1"), Reply::ok(m)),
+        (
+            blob_path(NAME, &digest),
+            Reply::ok(body.to_vec()).header("not a header", "x"),
+        ),
+    ]);
+    let cache = TempDir::new();
+    let source = source(server.port());
+    let reach = format!("cannot reach 127.0.0.1:{}: ", server.port());
+
+    let err = pull(cache.path(), &format!("{source}:v1")).expect_err("the pull fails");
+    assert!(err.contains(&reach), "{err}");
+    assert!(!err.contains("beside the page"), "{err}");
+    let blob = blob_path(NAME, &digest);
+    assert!(server.seen().iter().any(|s| s.path == blob));
+
+    let m = message(load(&policy(cache.path()), &source, &digest));
+    assert!(m.contains(&reach), "{m}");
+    assert!(m.ends_with(PAGE_ADVICE), "{m}");
 }
 
 #[test]
