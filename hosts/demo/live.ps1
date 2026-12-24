@@ -1,7 +1,9 @@
 # live.ps1 GOOEY_DEMO.exe: opens the demo in a Windows console of its own,
 # as a double-click does, types into it, and reads the console's screen
-# back from Windows to check that the results change.
-param([Parameter(Mandatory)][string]$Demo)
+# back from Windows to check that the results change. With -Reach, the page
+# whose packs read a folder, fetch an address and run a command, against
+# the web servers of site_for_demo.py.
+param([Parameter(Mandatory)][string]$Demo, [switch]$Reach)
 $ErrorActionPreference = 'Stop'
 Add-Type @'
 using System;
@@ -74,7 +76,16 @@ function Until([string]$pattern, [int]$seconds) {
 # conhost.exe opens the console window that a double-click opens where
 # Windows Terminal is not the default.
 $exe = (Resolve-Path $Demo).Path
-$console = Start-Process conhost.exe -ArgumentList "`"$exe`"" -PassThru
+$arguments = "`"$exe`""
+$site = $null
+if ($Reach) {
+  $start = [Diagnostics.ProcessStartInfo]::new('python', "`"$PSScriptRoot/site_for_demo.py`"")
+  $start.RedirectStandardInput = $true
+  $start.RedirectStandardOutput = $true
+  $site = [Diagnostics.Process]::Start($start)
+  $arguments += " reach $($site.StandardOutput.ReadLine())/"
+}
+$console = Start-Process conhost.exe -ArgumentList $arguments -PassThru
 $end = (Get-Date).AddSeconds(30)
 do {
   Start-Sleep -Milliseconds 200
@@ -85,6 +96,35 @@ if (-not $p) { throw 'the demo did not start' }
 $null = $p.Handle
 try {
   [Con]::Attach($p.Id)
+  if ($Reach) {
+    function Tab([int]$n) { for ($i = 0; $i -lt $n; $i++) { [Con]::Key([char]9, 9, 0) } }
+    function Type([string]$text) { foreach ($c in $text.ToCharArray()) { [Con]::Key($c, 0, 0) } }
+    function End { [Con]::Key([char]0, 0x23, 0x100) }
+    function Back { [Con]::Key([char]9, 9, 0x10) }
+    $me = (whoami).Trim()
+    Check 'the page opened' ((Until 'Upper\s+TYPE HERE' 180) -match 'Upper\s+TYPE HERE')
+    Check 'env.wasm read USERNAME' ([Con]::Screen() -match "USERNAME $([regex]::Escape($env:USERNAME))")
+    Tab 1; Type ' '
+    Check 'fs.wasm listed the folder: env.wasm is in it' ((Until 'env\.wasm  \d+ bytes' 20) -match 'env\.wasm  \d+ bytes')
+    Tab 1; End; Type '.'; Back; Type ' '
+    Check 'and not the one above it' ((Until 'not a valid path' 20) -match 'not a valid path')
+    Tab 3; Type ' '
+    $s = Until 'hello from the site it may reach' 20
+    Check 'net.wasm got the page' ($s -match 'hello from the site it may reach')
+    Tab 1; End; Type 'away'; Back; Type ' '
+    $s = Until 'this package is not allowed' 20
+    Check 'and is not let through to another site' ($s -match 'this package is not allowed')
+    $site.StandardInput.WriteLine()
+    Check 'which got no request' ($site.StandardOutput.ReadLine() -eq '0')
+    Tab 2; Type ' '
+    $who = "Ran\s+$([regex]::Escape($me))"
+    Check "exec.wasm ran whoami: $me" ((Until $who 20) -match $who)
+    Tab 1; Type ' '; Tab 1; End; Type '!'
+    $s = Until 'RUNS!' 3
+    Check 'while a command runs, typing still works' ($s -match 'RUNS!' -and $s -match $who)
+    Check 'and then its result comes' ((Until 'done, 4 seconds later' 20) -match 'done, 4 seconds later')
+    $lines.Add([Con]::Screen())
+  } else {
   $s = Until 'WONDERFORGE' 180
   $lines.Add($s)
   Check 'the page opened in a Windows console' ($s -match 'Upper\s+WONDERFORGE' -and $s -match '\[x\] condition')
@@ -95,10 +135,12 @@ try {
   $s = [Con]::Screen()
   $lines.Add($s)
   Check 'typing changed Upper and Replace' ($s -match 'Upper\s+WONDERFORGE YO' -and $s -match 'Replace\s+w0nderf0rge y0')
+  }
   [Con]::Key([char]3, 0x43, 8)
   Check 'ctrl+c quits with 0' ($p.WaitForExit(20000) -and $p.ExitCode -eq 0)
 } finally {
   if (-not $p.HasExited) { $p.Kill() }
+  if ($site) { $site.Kill() }
   $lines | ForEach-Object { Write-Host $_ }
 }
 exit $failed

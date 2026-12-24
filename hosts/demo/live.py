@@ -7,9 +7,9 @@ it on Windows."""
 
 import codecs
 import fcntl
-import getpass
 import os
 import pty
+import pwd
 import re
 import select
 import struct
@@ -19,11 +19,13 @@ import time
 
 import site_for_demo
 
+ME = pwd.getpwuid(os.getuid()).pw_name
 REACH = sys.argv[2:] == ["reach"]
 argv = sys.argv[1:2]
 if REACH:
     site = site_for_demo.start()
     argv += ["reach", site + "/"]
+    os.environ.setdefault("USER", "someone")
 pid, tty = pty.fork()
 if pid == 0:
     fcntl.ioctl(0, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 80, 0, 0))
@@ -126,7 +128,7 @@ def until_seen(want, seconds=20):
 def reach():
     who = "type here while a command runs"
     check("the page opened", until("Upper", who.upper(), 180))
-    user = os.environ.get("USER", "(not set)")
+    user = os.environ["USER"]
     check(f"env.wasm read USER, {user}", f"USER   {user}, USERNAME" in screen())
     keys("\t ")  # to the button "list", and press it
     check("fs.wasm listed the folder: env.wasm is in it", until_seen("env.wasm  "))
@@ -138,14 +140,14 @@ def reach():
     check("net.wasm got the page", until("Answer", site_for_demo.TEXT, 20))
     keys("\t\x1b[Faway")  # the address now sends it to another site
     keys("\x1b[Z ")
-    check("and is not let through to another site", until_seen("this package is not allowed to reach"))
+    check("and is not let through to another site", until_seen("this package is not allowed"))
     check("which got no request", site_for_demo.other_requests() == 0)
     keys("\t\t ")  # "who"
-    check(f"exec.wasm ran whoami: {getpass.getuser()}", until("Ran", getpass.getuser(), 20))
+    check(f"exec.wasm ran whoami: {ME}", until("Ran", ME, 20))
     keys("\t ")  # "slow", which takes 4 seconds
     keys("\t\x1b[F!")
     check("while a command runs, typing still works",
-          until("Upper", who.upper() + "!", 3) and shows("Ran") == getpass.getuser())
+          until("Upper", who.upper() + "!", 3) and shows("Ran") == ME)
     check("and then its result comes", until("Ran", "done, 4 seconds later", 20))
 
 

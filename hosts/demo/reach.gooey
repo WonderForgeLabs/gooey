@@ -32,7 +32,7 @@
     <Border Title="fs.wasm: one folder, to read">
       <VStack>
         <HStack Gap="1"><Button Content="list" Click="{{fs:List .Folder | into .Files}}"/><TextBox Prompt="folder: " Text="{{.Folder}}"/></HStack>
-        <Text>{{.FilesError}}</Text>
+        <Text>{{str:Truncate .FilesError `76`}}</Text>
         <ItemsView Items="{{.Files}}" Key="name" Height="3">
           <ItemsView.ItemTemplate><Text>{{.name}}  {{.size}} bytes</Text></ItemsView.ItemTemplate>
         </ItemsView>
