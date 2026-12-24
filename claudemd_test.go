@@ -995,7 +995,9 @@ func TestEveryCitingDocumentIsChecked(t *testing.T) {
 			switch {
 			case path == ".":
 				return nil
-			case strings.HasPrefix(d.Name(), "."), d.Name() == "vendor",
+			// node_modules is untracked: npm ci in clients/web/gooey-react
+			// leaves one, full of other people's documents.
+			case strings.HasPrefix(d.Name(), "."), d.Name() == "vendor", d.Name() == "node_modules",
 				slash == "docs/specs", slash == "presentations":
 				return fs.SkipDir
 			}
@@ -1809,7 +1811,9 @@ func symbolDocs(t *testing.T) []string {
 			switch {
 			case path == ".":
 				return nil
-			case strings.HasPrefix(d.Name(), "."), d.Name() == "vendor",
+			// node_modules is untracked: npm ci in clients/web/gooey-react
+			// leaves one, full of other people's documents.
+			case strings.HasPrefix(d.Name(), "."), d.Name() == "vendor", d.Name() == "node_modules",
 				slash == "docs/specs", slash == "presentations":
 				return fs.SkipDir
 			}

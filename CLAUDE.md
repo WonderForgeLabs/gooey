@@ -271,6 +271,19 @@ under `gooey-host`'s Preview 1 host. `CI=true` makes a test
 that builds Go fail, not skip, when `go` is missing, and a test that needs
 `GOOEY_PACKS_DIR` fail, not skip, when it is unset.
 
+The browser client of `gooey.serve.v1` (`clients/web/gooey-react`, React)
+is TypeScript, so no Go command reaches it, and the page built from it is
+committed in `grpc/web/page`. A change to one without the other is silent
+until CI's `contract` job, which runs this:
+
+```sh
+(cd clients/web/gooey-react && npm ci && npm test && npm run build)
+git diff --exit-code grpc/web/page   # the committed page is what builds
+```
+
+`npm run test:browser` there opens that page in Chrome; its `README.md`
+says how.
+
 `./...` stops at the module boundary, and every nested module it skips has
 to be run on its own. **Discover them — never enumerate them.** A written
 list of module names is stale the first time someone adds one, and the

@@ -878,6 +878,44 @@ jobs:
           npm ci
           npx tsc -p tsconfig.json
 
+      # The React client (clients/web/gooey-react): the client half of the
+      # conformance suite, then the page that grpc/web embeds, built again
+      # and compared with the committed one, then that page in the image's
+      # Chrome against grpc/cmd/webdemo. jsdom needs Node 22.22 or 24.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Web client tests
+        run: |
+          cd clients/web/gooey-react
+          npm ci
+          npm test
+
+      - name: Web page drift
+        run: |
+          npm --prefix clients/web/gooey-react run build
+          git diff --exit-code --stat -- grpc/web/page || {
+            echo "::error::grpc/web/page is not what clients/web/gooey-react builds. Run npm ci and npm run build there, and commit grpc/web/page."
+            exit 1
+          }
+
+      - name: Web page in a browser
+        env:
+          GOOEY_SHOTS: ${{ runner.temp }}/web-page
+          GOOEY_WEBDEMO: ${{ runner.temp }}/webdemo
+        run: |
+          mkdir -p "$GOOEY_SHOTS"
+          go -C grpc build -o "$GOOEY_WEBDEMO" ./cmd/webdemo
+          GOOEY_CHROME=$(command -v google-chrome) npm --prefix clients/web/gooey-react run test:browser
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ !cancelled() }}
+        with:
+          name: web-page-pictures
+          path: ${{ runner.temp }}/web-page
+          if-no-files-found: ignore
+
   # The Rust host (hosts/rust, #634): one Cargo workspace, outside the Go
   # module discovery above. The same steps as eh-homelab/ScadBuddy's `rust`
   # job: the toolchain comes from rust-toolchain.toml, then fmt, clippy and

@@ -1,0 +1,35 @@
+<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack Gap="1">
+    <Text Name="Title">Order a lamp</Text>
+    <Tabs Name="Pages">
+      <Tab Header="Lamp">
+        <VStack Gap="1">
+          <VStack>
+            <Text>Name for the engraving</Text>
+            <TextBox Name="Engraving" Text="{{.Name}}"><Validate Required="true" MinLen="2" MaxLen="12"/></TextBox>
+          </VStack>
+          <VStack>
+            <Text>Size</Text>
+            <Segmented Name="Size" Options="Small|Medium|Large" Selected="{{.Size}}"/>
+          </VStack>
+          <VStack>
+            <Text>Add</Text>
+            <ItemsView Name="Extras" Items="{{.Extras}}" Key="ID" Selected="{{.Extra}}">
+              <ItemsView.ItemTemplate><Text>{{.Text}}</Text></ItemsView.ItemTemplate>
+            </ItemsView>
+          </VStack>
+        </VStack>
+      </Tab>
+      <Tab Header="Delivery">
+        <VStack Gap="1">
+          <Toggle Name="Express" Label="Express" Checked="{{.Express}}"/>
+          <Checkbox Name="Gift" Label="Wrap it as a gift" Checked="{{.Gift}}"/>
+        </VStack>
+      </Tab>
+    </Tabs>
+    <HStack Gap="1">
+      <Button Name="Order" Content="Order" Click="{{serve:Command `order`}}"/>
+      <Button Name="Save" Content="Save for later" Click="{{serve:Command `save`}}"/>
+    </HStack>
+  </VStack>
+</Gooey>

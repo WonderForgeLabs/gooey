@@ -36,6 +36,7 @@ clients through one settle-barriered door.
 | `markup` | XML → tree, bindings, `UserControl`, `Include`, `<x:Property>`, handler and value namespaces |
 | `control` | The in-process control-plane service every remote transport fronts (see [the control plane](#the-control-plane)) |
 | `serve` | Serving a page to a semantic client such as a React or .NET MAUI app: the role set, markup validation for served markup, the semantic tree and its diffs, and the headless `Session` that applies a client's acts ([role set v1](specs/2026-12-19-role-set-v1.md)); `grpc`'s `NewServeServer` is its wire binding ([gooey.serve.v1](specs/2026-12-19-serve-contract.md)) |
+| `grpc/web`, `clients/web/gooey-react` | Serving a page to an ordinary browser: `web.Handler` is the calls of `gooey.serve.v1` over HTTP plus the page that draws them, and the page is built from the React client ([record](specs/2026-12-24-serve-web-client.md)) |
 | `conformance/` | No Go package: the served-UI conformance fixtures that every `gooey.serve.v1` client must agree with, run by `grpc/conformance_test.go` (see its `README.md`) |
 | `format`, `imaging` | Display formatting (plain functions plus computed-property constructors, so a formatted string repaints itself); the image-decode registry (png/jpeg/gif/bmp/ico in core) |
 | `validate`, `settings` | The forms-validation vocabulary over the property graph, and external state — one flat JSON document of dotted keys — as ordinary bindable properties |
