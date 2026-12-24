@@ -1,5 +1,5 @@
 ﻿Microsoft Windows Server 2025 Datacenter 10.0.26100
-gooey.exe sha256 56e7cc8b7696c5498eb525d88d4577cd6d7ff56a02c545fdd8cf2b48c681cd05, 43437568 bytes, signature: NotSigned
+gooey.exe sha256 9c6fb2a48018e72024a9f6fd672b8e65e9eeb1a8a300921ddac7cc5adc9db707, 43441664 bytes, signature: NotSigned
 WebView2 runtime: 158.0.4370.61
 combase.dll in System32: Valid, CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US
 gooey --version: gooey 0.1.0
@@ -20,8 +20,8 @@ saved 2-web-picked.png
 window text: hello.gooey | hello.gooey - Web content | hello, WORLD | world | rush | Small | Medium | Large | read notes.txt | press the button to read notes.txt | tab moves focus · ctrl+c quits
 PASS  the document is drawn in the window
 saved 3-document.png
-after typing: hello.gooey | hello.gooey - Web content | hello, WINDOWS WORLD | windows world | rush | Small | Medium | Large | read notes.txt | press the button to read notes.txt | tab moves focus · ctrl+c quits
-PASS  typing changes the greeting
+after typing: hello.gooey | hello.gooey - Web content | hello, WINDOWSWORLD | windowsworld | rush | Small | Medium | Large | read notes.txt | press the button to read notes.txt | tab moves focus · ctrl+c quits
+FAIL  typing changes the greeting
 saved 4-typed.png
 PASS  the button reads notes.txt
 saved 5-notes.png
@@ -30,4 +30,4 @@ PASS  Console runs the document in a terminal
 saved 6-console.png
 PASS  gooey unregister exits 0
 PASS  both registry entries are gone
-every check passed
+1 checks failed

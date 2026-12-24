@@ -15,7 +15,7 @@ PASS  quest: type "!": the window shows what the console shows
 PASS  quest: type "!": the ground is the same color in all 4372 blank cells
 PASS  quest: ctrl+c ends it in the console
 PASS  quest: ctrl+c ends it in the window
-      quest: 27 s
+      quest: 25 s
 PASS  pizza: opens: the window shows what the console shows
 PASS  pizza: opens: the ground is the same color in all 4565 blank cells
 PASS  pizza: click "Large": the window shows what the console shows

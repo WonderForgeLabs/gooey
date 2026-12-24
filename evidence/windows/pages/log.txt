@@ -1,4 +1,4 @@
-﻿gooey.exe sha256 56e7cc8b7696c5498eb525d88d4577cd6d7ff56a02c545fdd8cf2b48c681cd05
+﻿gooey.exe sha256 9c6fb2a48018e72024a9f6fd672b8e65e9eeb1a8a300921ddac7cc5adc9db707
 PASS  gooey --check colors.gooey
 PASS  colors.gooey runs in a console
 PASS  gooey --check files.gooey

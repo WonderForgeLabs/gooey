@@ -10,7 +10,7 @@ PASS  files: click "details": the window shows what the console shows
 PASS  files: click "details": the ground is the same color in all 4277 blank cells
 PASS  files: ctrl+c ends it in the console
 PASS  files: ctrl+c ends it in the window
-      files: 22 s
+      files: 21 s
 PASS  colors: opens: the window shows what the console shows
 PASS  colors: opens: the ground is the same color in all 4434 blank cells
 PASS  colors: keys tab right right right: the window shows what the console shows
@@ -35,5 +35,5 @@ PASS  budget: keys end backspace: the window shows what the console shows
 PASS  budget: keys end backspace: the ground is the same color in all 4674 blank cells
 PASS  budget: ctrl+c ends it in the console
 PASS  budget: ctrl+c ends it in the window
-      budget: 18 s
+      budget: 19 s
 every check passed (33)
