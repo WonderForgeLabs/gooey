@@ -96,7 +96,9 @@ jobs:
     # exceeds the cap: the container is OOM-killed, so the step records a null
     # conclusion with no logs retained and merge-gate then fails CLOSED on a
     # review that never posted — a red required check with nothing to fix.
-    runs-on: forge-runners-default-vsphere
+    # Set by runs_on in this repo's config in forge. Any reason given
+    # above for another runner is about forge's own runs.
+    runs-on: ubuntu-latest
     # Job-level ceiling above the review step's own 30-minute timeout. A step
     # timeout is enforced by the runner, so a LOST runner (the null-conclusion,
     # no-logs failure above) enforces nothing and the required check would sit
@@ -815,7 +817,9 @@ jobs:
     # Runs claude-code-action (the classification agent), so it belongs on
     # default-vsphere for the same reason as pr-review above — see that job's
     # note. #3030 swept both onto the 2Gi small pool as 'script-shaped'.
-    runs-on: forge-runners-default-vsphere
+    # Set by runs_on in this repo's config in forge. Any reason given
+    # above for another runner is about forge's own runs.
+    runs-on: ubuntu-latest
     permissions:
       contents: read
       # write (not read): the Enforce merge gate step calls `gh pr ready` /
@@ -1417,7 +1421,9 @@ jobs:
     # this job is a single `gh` label-removal call with no agent, no Node and no
     # build toolchain — exactly the script-shaped workload #3030 sized that pool
     # for. Nothing here can approach the 2Gi cap.
-    runs-on: forge-runners-small-vsphere
+    # Set by runs_on in this repo's config in forge. Any reason given
+    # above for another runner is about forge's own runs.
+    runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       pull-requests: write
