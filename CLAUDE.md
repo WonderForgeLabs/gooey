@@ -198,6 +198,18 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 CI=true cargo test --workspace --locked
 ```
 
+The pack registry's end-to-end check runs real `oras` against
+`gooey-registry` and the `gooey` binary, which no test above does. Put
+`oras` on `PATH` (`ci.yml`'s `rust` job installs it, and pins the
+version and its sha256), build `gooey`, and run it from the repo root with
+`GOOEY_PACKS_DIR` still set; it prints `cross-check: ok`
+(`hosts/README.md`, "Pack registry"):
+
+```sh
+(cd hosts/rust && cargo build --locked -p gooey)
+GOOEY_BIN=$PWD/hosts/rust/target/debug/gooey hosts/registry/cross-check.sh
+```
+
 The wasip1-only Go code is invisible to the native `go vet` and `go test`
 above. The `GOOS=wasip1` subshell compiles and vets it (vet skips the
 generated imports and the packs' generated `wit/exports/wit_exports`,

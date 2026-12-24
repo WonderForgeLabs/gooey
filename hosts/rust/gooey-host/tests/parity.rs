@@ -2,7 +2,11 @@
 //! natively, and a document's WASM packages work end to end through the
 //! player (`docs/specs/2026-12-21-gooey-packs-wasm.md` §9, §10). The
 //! packs come from `GOOEY_PACKS_DIR` (`hosts/packs/build.sh`) and the
-//! player from `GOOEY_PLAYER_WASM`.
+//! player from `GOOEY_PLAYER_WASM`. The same page also loads its packs
+//! from a Gooey server (`docs/specs/2026-12-22-gooey-pack-registry.md`),
+//! the test server in `support/registry.rs`.
+
+mod support;
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,6 +15,7 @@ use gooey_host::packs::PackHost;
 use gooey_host::player::gooey::host::packs::{ArgShape, CallError, CallFailure, Host, Value};
 use gooey_host::{MemoryOutputPipe, PackPolicy, PlayerOptions, run_player};
 use sha2::{Digest, Sha256};
+use support::registry::{Reply, TestRegistry, blob_path};
 
 /// The path a variable names, or `None` (with a note) when the variable
 /// is unset. With `CI` set, an unset variable fails the test instead.
@@ -229,6 +234,11 @@ struct Run {
 
 /// Runs the player on `/<file>` in `dir` with `args` before it.
 fn play(wasm: &[u8], dir: &Path, args: &[&str], file: &str) -> Run {
+    play_with(wasm, dir, args, file, PackPolicy::default())
+}
+
+/// [`play`] under the pack policy `packs`.
+fn play_with(wasm: &[u8], dir: &Path, args: &[&str], file: &str, packs: PackPolicy) -> Run {
     let out = MemoryOutputPipe::new(1 << 20);
     let err = MemoryOutputPipe::new(1 << 16);
     let mut argv: Vec<String> = vec!["player".into()];
@@ -239,7 +249,7 @@ fn play(wasm: &[u8], dir: &Path, args: &[&str], file: &str) -> Run {
         env: Vec::new(),
         dir: dir.to_path_buf(),
         processes: None,
-        packs: PackPolicy::default(),
+        packs,
         stdin: None,
         stdout: Some(Box::new(out.clone())),
         stderr: Some(Box::new(err.clone())),
@@ -325,6 +335,137 @@ fn a_native_id_fails_the_check_and_loads_nothing() {
     assert!(
         !run.stderr.contains("str.wasm"),
         "stderr {:?} names the pack's file: it was read",
+        run.stderr
+    );
+}
+
+// The parity page from a Gooey server.
+
+/// A test server holding `str.wasm` as `gooey/str` and `sets.wasm` as
+/// `gooey/sets`, each at its blob path. `str_digest` is the digest the
+/// str blob is served under, so a wrong one serves str's bytes under it.
+fn serve(p: &Packs, str_digest: &str) -> TestRegistry {
+    let read = |name: &str| std::fs::read(p.dir.0.join(name)).unwrap();
+    TestRegistry::start(vec![
+        (
+            blob_path("gooey/str", str_digest),
+            Reply::ok(read("str.wasm")),
+        ),
+        (
+            blob_path("gooey/sets", &p.sets_digest),
+            Reply::ok(read("sets.wasm")),
+        ),
+    ])
+}
+
+/// The parity page with its packages on the server at `port`, the str
+/// entry declaring `str_digest`.
+fn remote_page(p: &Packs, port: u16, str_digest: &str) -> String {
+    parity_page(
+        &[
+            entry(
+                "gooey.dev/packs/str",
+                &format!("gooey://127.0.0.1:{port}/gooey/str"),
+                str_digest,
+            ),
+            entry(
+                "gooey.dev/packs/sets",
+                &format!("gooey://127.0.0.1:{port}/gooey/sets"),
+                &p.sets_digest,
+            ),
+        ],
+        Some(("gooey.dev/packs/str", "gooey.dev/packs/sets")),
+    )
+}
+
+/// A remote policy over the cache at `cache`.
+fn remote(cache: &Path, offline: bool) -> PackPolicy {
+    PackPolicy {
+        remote: true,
+        offline,
+        cache_dir: Some(cache.to_path_buf()),
+        ..PackPolicy::default()
+    }
+}
+
+/// A directory holding only the parity page `page`, whose packs are remote.
+fn page_dir(page: &str) -> TempDir {
+    let dir = TempDir::new();
+    dir.write("parity-page.gooey", page.as_bytes());
+    dir
+}
+
+#[test]
+fn the_parity_page_renders_the_same_from_a_server() {
+    let (Some(wasm), Some(p)) = (player(), str_and_sets()) else {
+        return;
+    };
+    let server = serve(&p, &p.str_digest);
+    let doc = page_dir(&remote_page(&p, server.port(), &p.str_digest));
+    let cache = TempDir::new();
+    let run = play_with(
+        &wasm,
+        &doc.0,
+        &["--snapshot", "80x8"],
+        "parity-page.gooey",
+        remote(&cache.0, false),
+    );
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    assert_eq!(
+        run.stdout,
+        read_repo("hosts/packs/testdata/parity-page.txt")
+    );
+}
+
+#[test]
+fn a_warm_cache_checks_offline_through_the_player() {
+    let (Some(wasm), Some(p)) = (player(), str_and_sets()) else {
+        return;
+    };
+    let server = serve(&p, &p.str_digest);
+    let doc = page_dir(&remote_page(&p, server.port(), &p.str_digest));
+    let cache = TempDir::new();
+    let run = play_with(
+        &wasm,
+        &doc.0,
+        &["--check"],
+        "parity-page.gooey",
+        remote(&cache.0, false),
+    );
+    assert_eq!(run.code, 0, "online, stderr: {}", run.stderr);
+
+    drop(server);
+    let run = play_with(
+        &wasm,
+        &doc.0,
+        &["--check"],
+        "parity-page.gooey",
+        remote(&cache.0, true),
+    );
+    assert_eq!(run.code, 0, "offline, stderr: {}", run.stderr);
+}
+
+#[test]
+fn a_remote_digest_mismatch_fails_the_check_naming_the_url() {
+    let (Some(wasm), Some(p)) = (player(), str_and_sets()) else {
+        return;
+    };
+    let declared = format!("sha256:{}", "0".repeat(64));
+    let server = serve(&p, &declared);
+    let doc = page_dir(&remote_page(&p, server.port(), &declared));
+    let cache = TempDir::new();
+    let run = play_with(
+        &wasm,
+        &doc.0,
+        &["--check"],
+        "parity-page.gooey",
+        remote(&cache.0, false),
+    );
+    assert_eq!(run.code, 1, "stderr: {}", run.stderr);
+    let want = format!("gooey://127.0.0.1:{}/gooey/str has digest", server.port());
+    assert!(
+        run.stderr.contains(&want),
+        "stderr {:?} does not hold {want:?}",
         run.stderr
     );
 }

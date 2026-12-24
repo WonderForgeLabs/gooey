@@ -86,6 +86,7 @@ hosts/packs/target/
 /handlers/temporal/visibilityworker
 /handlers/temporal/wizardui
 /handlers/temporal/wizardworker
+/hosts/registry/gooey-registry
 /howto-custom-draw
 /howto-forms
 /howto-handlers
