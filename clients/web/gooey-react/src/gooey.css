@@ -1,6 +1,7 @@
 /* The look of a surface. A host changes it by setting the --gooey-*
-   properties on .gooey or above it. The four style tokens of the role set
-   are --gooey-accent, --gooey-warn, --gooey-muted and --gooey-success. */
+   properties on .gooey or above it. The style tokens of the role set are
+   --gooey-accent, --gooey-muted, --gooey-success, --gooey-warn and
+   --gooey-fault. */
 
 :root {
   color-scheme: light dark;
@@ -14,7 +15,7 @@
   --gooey-warn: light-dark(#925300, #f1b05a);
   --gooey-muted: light-dark(#55616a, #9aa7b0);
   --gooey-success: light-dark(#1a7040, #6bcf96);
-  --gooey-bad: light-dark(#b0261d, #ff9086);
+  --gooey-fault: light-dark(#b0261d, #ff9086);
   --gooey-font: system-ui, sans-serif;
   /* One cell of a gap, across and down. */
   --gooey-cell-x: 0.5rem;
@@ -31,10 +32,55 @@
 .gooey *, .gooey *::before, .gooey *::after { box-sizing: inherit; }
 .gooey :focus-visible { outline: 2px solid var(--gooey-accent); outline-offset: 2px; }
 
-.gooey [data-gooey-style="accent"] { color: var(--gooey-accent); }
-.gooey [data-gooey-style="warn"] { color: var(--gooey-warn); }
-.gooey [data-gooey-style="muted"] { color: var(--gooey-muted); }
-.gooey [data-gooey-style="success"] { color: var(--gooey-success); }
+/* A style token colors the node that has it and none inside it. */
+.gooey [data-gooey-style="accent"] { --gooey-token: var(--gooey-accent); }
+.gooey [data-gooey-style="muted"] { --gooey-token: var(--gooey-muted); }
+.gooey [data-gooey-style="success"] { --gooey-token: var(--gooey-success); }
+.gooey [data-gooey-style="warn"] { --gooey-token: var(--gooey-warn); }
+.gooey [data-gooey-style="fault"] { --gooey-token: var(--gooey-fault); }
+.gooey-text[data-gooey-style], .gooey .gooey-button[data-gooey-style], .gooey-group[data-gooey-style] > legend,
+.gooey-check-box[data-gooey-style] + span, .gooey .gooey-field-text[data-gooey-style],
+.gooey-choice[data-gooey-style], .gooey-progress[data-gooey-style] > .gooey-progress-value,
+.gooey-tabs[data-gooey-style] > [role="tablist"] { color: var(--gooey-token); }
+.gooey-group[data-gooey-style], .gooey-button[data-gooey-style],
+.gooey-choice[data-gooey-style], .gooey-field-text[data-gooey-style] { border-color: var(--gooey-token); }
+
+/* A condition is a sign beside the text, so that color is never all there is. */
+.gooey-mark { position: relative; white-space: nowrap; }
+.gooey-mark > svg {
+  width: 1.0625em;
+  height: 1.0625em;
+  margin-inline-end: 0.375em;
+  vertical-align: -0.1875em;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.gooey-mark-solid { fill: currentColor; }
+.gooey-mark-cut { stroke: var(--gooey-surface); }
+@media (forced-colors: active) { .gooey-mark-cut { stroke: Canvas; } }
+.gooey-mark[data-gooey-condition="success"] { color: var(--gooey-success); }
+.gooey-mark[data-gooey-condition="warn"] { color: var(--gooey-warn); }
+.gooey-mark[data-gooey-condition="fault"] { color: var(--gooey-fault); }
+/* A control with no text of its own has its sign in front. */
+.gooey-field:has(> .gooey-mark), .gooey-tabs:has(> .gooey-mark) {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+}
+.gooey-field > .gooey-mark ~ .gooey-error { grid-column: 2; }
+.gooey-tabs > .gooey-mark ~ .gooey-tab-page { grid-column: 1 / -1; }
+.gooey-choice > .gooey-mark { padding-inline-end: 0; }
+.gooey-said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: pre;
+}
 
 /* Containers */
 
@@ -140,8 +186,8 @@
   border-radius: 6px;
   background: var(--gooey-surface);
 }
-.gooey-field-text[aria-invalid] { border-color: var(--gooey-bad); }
-.gooey-error { color: var(--gooey-bad); font-size: 0.875rem; }
+.gooey-field-text[aria-invalid] { border-color: var(--gooey-fault); }
+.gooey-error { color: var(--gooey-fault); font-size: 0.875rem; }
 
 .gooey-image { max-width: 100%; height: auto; }
 div.gooey-image {
@@ -163,6 +209,7 @@ div.gooey-image {
   overflow: hidden;
 }
 .gooey-progress-bar { display: block; height: 100%; border-radius: inherit; background: var(--gooey-accent); }
+.gooey-progress[data-gooey-style] .gooey-progress-bar { background: var(--gooey-token); }
 .gooey-progress[aria-busy] .gooey-progress-bar { width: 30%; animation: gooey-busy 1.4s ease-in-out infinite alternate; }
 @keyframes gooey-busy { from { transform: translateX(-20%); } to { transform: translateX(255%); } }
 @media (prefers-reduced-motion: reduce) {
@@ -210,7 +257,7 @@ div.gooey-image {
 }
 /* What may be old looks it, and stays readable. */
 .gooey-body[data-stale] { filter: grayscale(1); opacity: 0.75; }
-.gooey-refusal { border-inline-start: 4px solid var(--gooey-bad); padding: 0.5rem 1rem; }
+.gooey-refusal { border-inline-start: 4px solid var(--gooey-fault); padding: 0.5rem 1rem; }
 .gooey-opening { color: var(--gooey-muted); }
 
 /* The kinds of surface */

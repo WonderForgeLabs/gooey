@@ -1,5 +1,5 @@
 // The drawing: one DOM element, or a small group of them, for each role of
-// role set v1. Every element that stands for a node carries its id in
+// role set v2. Every element that stands for a node carries its id in
 // data-gooey-id.
 
 import {
@@ -18,7 +18,7 @@ import {
   type ReactNode,
 } from "react";
 import { Surface, type SurfaceOptions } from "./surface.ts";
-import { actionName, number, plain, strings, text, type TreeNode } from "./tree.ts";
+import { STYLE_TOKENS, actionName, number, plain, strings, text, type TreeNode } from "./tree.ts";
 import type { Transport } from "./transport.ts";
 
 /** An image node's value: a name in the host's store, never bytes. */
@@ -133,14 +133,40 @@ function Link({ link, ended, answered }: { link: string; ended: string; answered
   );
 }
 
-const STYLES = new Set(["accent", "warn", "muted", "success"]);
+/** The tokens that say how a thing is doing, each with its word and its sign: a tick, a triangle, a cross. */
+const CONDITIONS: Readonly<Record<string, { readonly word: string; readonly sign: ReactNode }>> = {
+  success: { word: "Good", sign: <><circle cx="8" cy="8" r="6.75" /><path d="m5 8.25 2.1 2.1L11.2 6" /></> },
+  warn: { word: "Warning", sign: <><path d="M8 1.75 14.75 14H1.25Z" /><path d="M8 6.25v3.5M8 11.9v.1" /></> },
+  fault: { word: "Fault", sign: <><path className="gooey-mark-solid" d="M5.2 1.25h5.6l3.95 3.95v5.6l-3.95 3.95H5.2L1.25 10.8V5.2Z" /><path className="gooey-mark-cut" d="m5.5 5.5 5 5m0-5-5 5" /></> },
+};
+
+/** The word for how the node is doing, or "" when its style says nothing about that. */
+function condition(n: TreeNode): string {
+  return Object.hasOwn(CONDITIONS, n.style) ? CONDITIONS[n.style]!.word : "";
+}
+
+/**
+ * Says a node's condition without color: a sign to look at and a word to
+ * hear. An element that has a name of its own from labelled hears the word
+ * there, and takes silent here.
+ */
+function Mark({ node, silent }: { node: TreeNode; silent?: boolean }): ReactNode {
+  const word = condition(node);
+  if (word === "") return null;
+  return (
+    <span className="gooey-mark" data-gooey-condition={node.style}>
+      <svg viewBox="0 0 16 16" aria-hidden="true">{CONDITIONS[node.style]!.sign}</svg>
+      {!silent && <span className="gooey-said">{word}: </span>}
+    </span>
+  );
+}
 
 /** What every node's element carries. A style token this client does not know is no token. */
 function base(d: Drawing, n: TreeNode, className: string): Record<string, unknown> {
   return {
     id: d.dom(n.id),
     "data-gooey-id": n.id,
-    "data-gooey-style": STYLES.has(n.style) ? n.style : undefined,
+    "data-gooey-style": STYLE_TOKENS.has(n.style) ? n.style : undefined,
     "aria-busy": n.states.busy || undefined,
     className,
   };
@@ -188,11 +214,14 @@ function Children({ of, style }: { of: TreeNode; style?: (n: TreeNode) => CSSPro
 }
 
 function labelled(n: TreeNode, label: string | undefined): Record<string, string | undefined> {
-  if (n.name !== "") return { "aria-label": n.name };
-  if (label !== undefined) return { "aria-labelledby": label };
+  const word = condition(n);
+  if (n.name === "" && label !== undefined) {
+    return { "aria-labelledby": label, "aria-description": word || undefined };
+  }
   // The markup's Name is better than nothing.
-  const own = /\/n:([^/]*)$/.exec(n.id)?.[1];
-  return { "aria-label": own?.replaceAll("%2F", "/").replaceAll("%25", "%") };
+  const own = /\/n:([^/]*)$/.exec(n.id)?.[1]?.replaceAll("%2F", "/").replaceAll("%25", "%");
+  const name = n.name || own;
+  return { "aria-label": word === "" ? name : name === undefined ? word : `${word}: ${name}` };
 }
 
 function Stack({ node, style }: DrawProps): ReactNode {
@@ -272,9 +301,10 @@ function weight(spec: string): number {
 function Group({ node, style }: DrawProps): ReactNode {
   const d = useDrawing();
   const title = text(node.hints.title) || node.name;
+  const word = condition(node);
   return (
     <fieldset {...base(d, node, "gooey-group")} style={style}>
-      {title !== "" && <legend>{title}</legend>}
+      {(title !== "" || word !== "") && <legend><Mark node={node} />{title}</legend>}
       <Children of={node} />
     </fieldset>
   );
@@ -282,7 +312,7 @@ function Group({ node, style }: DrawProps): ReactNode {
 
 function Text({ node, style }: DrawProps): ReactNode {
   const d = useDrawing();
-  return <div {...base(d, node, "gooey-text")} style={style}>{node.name}</div>;
+  return <div {...base(d, node, "gooey-text")} style={style}><Mark node={node} />{node.name}</div>;
 }
 
 function Button({ node, style }: DrawProps): ReactNode {
@@ -291,7 +321,7 @@ function Button({ node, style }: DrawProps): ReactNode {
     <button type="button" {...base(d, node, "gooey-button")} style={style}
       disabled={node.states.disabled || actionName(node, "invoke") === ""}
       onClick={() => d.surface.invoke(node)}>
-      {node.name}
+      <Mark node={node} />{node.name}
     </button>
   );
 }
@@ -305,7 +335,7 @@ function Check({ node, label, style }: DrawProps): ReactNode {
         {...labelled(node, label)}
         checked={node.states.checked} disabled={node.states.disabled || actionName(node, "set") === ""}
         onChange={() => d.surface.set(node, String(!node.states.checked))} />
-      <span>{node.name}</span>
+      <span><Mark node={node} silent />{node.name}</span>
     </label>
   );
 }
@@ -315,6 +345,7 @@ function Choice({ node, label, style }: DrawProps): ReactNode {
   const selected = number(node.value, -1);
   return (
     <div role="radiogroup" {...base(d, node, "gooey-choice")} {...labelled(node, label)} style={style}>
+      <Mark node={node} silent />
       {strings(node.hints.options).map((o, i) => (
         <label key={i}>
           <input type="radio" name={d.dom(node.id)} value={i} checked={i === selected}
@@ -376,6 +407,7 @@ function Field({ node, label, style }: DrawProps): ReactNode {
   const errorID = `${d.dom(node.id)}\u00a0error`;
   return (
     <div className="gooey-field" style={style}>
+      <Mark node={node} silent />
       <input type="text" autoComplete="off" {...base(d, node, "gooey-field-text")} {...labelled(node, label)}
         value={draft ?? held}
         disabled={node.states.disabled} readOnly={actionName(node, "set") === ""}
@@ -421,7 +453,9 @@ function Progress({ node, label, style }: DrawProps): ReactNode {
     <div role="progressbar" {...base(d, node, "gooey-progress")} {...labelled(node, label)} style={style}
       aria-valuemin={known ? min : undefined} aria-valuemax={known ? max : undefined}
       aria-valuenow={known ? now : undefined}>
-      {node.name !== "" && <span className="gooey-progress-name">{node.name}</span>}
+      {(node.name !== "" || condition(node) !== "") && (
+        <span className="gooey-progress-name"><Mark node={node} silent />{node.name}</span>
+      )}
       {known && <span className="gooey-progress-value">{percent}</span>}
       {(known || node.states.busy) && (
         <span className="gooey-progress-track">
@@ -455,6 +489,7 @@ function Tabs({ node, label, style }: DrawProps): ReactNode {
   };
   return (
     <div {...base(d, node, "gooey-tabs")} style={style}>
+      <Mark node={node} silent />
       <div role="tablist" ref={row} onKeyDown={keys} {...labelled(node, label)}>
         {node.children.map((t, i) => (
           <button key={t.id} type="button" role="tab" {...base(d, t, "gooey-tab")}

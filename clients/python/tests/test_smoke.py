@@ -84,7 +84,7 @@ class ServeContract(unittest.TestCase):
         req = serve_pb2.OpenRequest(
             surface_id="s1",
             hello=serve_pb2.Hello(
-                client="test", role_set_version=1, capabilities=["nfc"]
+                client="test", role_set_version=2, capabilities=["nfc"]
             ),
         )
         parsed = serve_pb2.OpenRequest()

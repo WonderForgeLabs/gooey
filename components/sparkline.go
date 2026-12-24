@@ -52,10 +52,7 @@ func (s *Sparkline) Render(f *gooey.Frame) {
 	rows := min(s.rows(), b.H)
 	for i, v := range vs {
 		v = clampF(v, 0, 100)
-		st := thresholdStyle(int(v))
-		if s.Style != nil {
-			st = s.Style.Get()
-		}
+		st := styleOr(s.Style, thresholdStyle(int(v)))
 		// Split the value across the rows, bottom-up: each row shows the
 		// eighth-of-a-cell remainder of the level that falls inside it.
 		level := v / 100 * float64(rows)

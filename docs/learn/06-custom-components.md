@@ -144,7 +144,7 @@ attribute dialect a built-in speaks:
 | `markup.Bound[T](e, ctx, attr)` | `"{{.Path}}"` → the viewmodel's own `*prop.Property[T]` | load error |
 | `markup.BoundText(e, ctx, attr)` | a literal, `"Hi {{.Who}}!"`, or `{{ns:Func …}}` — always a handle | empty literal |
 | `markup.BoundColor(e, ctx, attr)` | `"#ff8800"` or a bound `render.Color` | `nil` |
-| `markup.BoundStyle(e, ctx)` | `Style="accent"` from `Context.Styles`, or a bound `render.Style` | the zero style |
+| `markup.BoundStyle(e, ctx)` | `Style="accent"` from `Context.Styles`, a bound string that holds such a name, or a bound `render.Style` | the zero style |
 
 `BoundText` is the one worth reaching for by reflex. Matching
 `{{.Path}}` yourself and calling `BindingValue` looks equivalent and is

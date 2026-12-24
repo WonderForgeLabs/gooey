@@ -1,0 +1,217 @@
+{
+  "node": {
+    "children": [
+      {
+        "id": "r/n:accent",
+        "name": "Accent",
+        "role": "text",
+        "states": {},
+        "style": "accent"
+      },
+      {
+        "id": "r/n:muted",
+        "name": "Muted",
+        "role": "text",
+        "states": {},
+        "style": "muted"
+      },
+      {
+        "id": "r/n:success",
+        "name": "Success",
+        "role": "text",
+        "states": {},
+        "style": "success"
+      },
+      {
+        "id": "r/n:warn",
+        "name": "Warn",
+        "role": "text",
+        "states": {},
+        "style": "warn"
+      },
+      {
+        "id": "r/n:fault",
+        "name": "Fault",
+        "role": "text",
+        "states": {},
+        "style": "fault"
+      },
+      {
+        "id": "r/n:own",
+        "name": "The host's own style",
+        "role": "text",
+        "states": {}
+      },
+      {
+        "children": [
+          {
+            "id": "r/n:box/0",
+            "name": "Inside",
+            "role": "text",
+            "states": {}
+          }
+        ],
+        "hints": {
+          "title": {
+            "stringValue": "Box"
+          }
+        },
+        "id": "r/n:box",
+        "name": "Box",
+        "role": "group",
+        "states": {},
+        "style": "warn"
+      },
+      {
+        "hints": {
+          "determinate": {
+            "boolValue": true
+          },
+          "max": {
+            "intValue": "100"
+          },
+          "min": {
+            "intValue": "0"
+          }
+        },
+        "id": "r/n:disk",
+        "name": "Disk",
+        "role": "progress",
+        "states": {},
+        "style": "success",
+        "value": {
+          "intValue": "40"
+        }
+      },
+      {
+        "id": "r/n:erase",
+        "name": "Erase",
+        "role": "button",
+        "states": {},
+        "style": "fault"
+      },
+      {
+        "actions": [
+          {
+            "kind": "set",
+            "name": "Checked"
+          }
+        ],
+        "hints": {
+          "switch": {
+            "boolValue": false
+          }
+        },
+        "id": "r/n:on",
+        "name": "On",
+        "role": "check",
+        "states": {
+          "checked": true
+        },
+        "style": "success",
+        "value": {
+          "boolValue": true
+        }
+      },
+      {
+        "children": [
+          {
+            "children": [
+              {
+                "id": "r/n:rows/k:web/0",
+                "name": "web",
+                "role": "text",
+                "states": {},
+                "style": "success"
+              }
+            ],
+            "hints": {
+              "key": {
+                "stringValue": "web"
+              }
+            },
+            "id": "r/n:rows/k:web",
+            "role": "item",
+            "states": {}
+          },
+          {
+            "children": [
+              {
+                "id": "r/n:rows/k:mail/0",
+                "name": "mail",
+                "role": "text",
+                "states": {},
+                "style": "fault"
+              }
+            ],
+            "hints": {
+              "key": {
+                "stringValue": "mail"
+              }
+            },
+            "id": "r/n:rows/k:mail",
+            "role": "item",
+            "states": {}
+          },
+          {
+            "children": [
+              {
+                "id": "r/n:rows/k:docs/0",
+                "name": "docs",
+                "role": "text",
+                "states": {}
+              }
+            ],
+            "hints": {
+              "key": {
+                "stringValue": "docs"
+              }
+            },
+            "id": "r/n:rows/k:docs",
+            "role": "item",
+            "states": {}
+          }
+        ],
+        "id": "r/n:rows",
+        "role": "list",
+        "states": {}
+      },
+      {
+        "actions": [
+          {
+            "kind": "set",
+            "name": "Text"
+          }
+        ],
+        "hints": {
+          "kind": {
+            "stringValue": "text"
+          }
+        },
+        "id": "r/n:state",
+        "role": "field",
+        "states": {},
+        "value": {
+          "stringValue": "success"
+        }
+      }
+    ],
+    "hints": {
+      "axis": {
+        "stringValue": "vertical"
+      },
+      "gap": {
+        "intValue": "0"
+      }
+    },
+    "id": "r",
+    "role": "stack",
+    "states": {}
+  },
+  "revision": "1",
+  "surface": {
+    "id": "s1",
+    "kind": "page",
+    "version": "1"
+  }
+}

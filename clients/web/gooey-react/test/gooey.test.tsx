@@ -225,9 +225,48 @@ test("a capability runs once for a request, and again in a new session that coun
   await p.unmount();
 });
 
-test("an unknown style token is no token, and a known one is", async () => {
-  const p = await draw(page({ id: "a", role: "text", name: "a", style: "warn" }, { id: "b", role: "text", name: "b", style: "sparkly" }));
-  assert.equal(p.node("a").dataset.gooeyStyle, "warn");
-  assert.equal(p.node("b").dataset.gooeyStyle, undefined);
+test("an unknown style token is no token, and one that is no condition has no sign", async () => {
+  const p = await draw(page(
+    { id: "a", role: "text", name: "a", style: "muted" },
+    { id: "b", role: "text", name: "b", style: "sparkly" },
+    { id: "c", role: "text", name: "c", style: "constructor" }));
+  assert.equal(p.node("a").dataset.gooeyStyle, "muted");
+  for (const id of ["b", "c"]) assert.equal(p.node(id).dataset.gooeyStyle, undefined);
+  assert.equal(p.body.querySelectorAll(".gooey-mark").length, 0);
+  await p.unmount();
+});
+
+test("a condition has a sign to see and a word to hear, on every role", async () => {
+  const bound = { style: "fault", actions: [{ kind: "set", name: "Value" }] };
+  const p = await draw(page(
+    { id: "text", role: "text", name: "Mail", style: "fault" },
+    { id: "blank", role: "text", style: "success" },
+    { id: "button", role: "button", name: "Erase", style: "fault" },
+    { id: "group", role: "group", name: "Disks", style: "warn", children: [{ id: "in", role: "text", name: "in" }] },
+    { id: "bare", role: "group", style: "warn" },
+    { id: "check", role: "check", name: "On", ...bound },
+    { id: "bar", role: "progress", name: "CPU", value: { intValue: "90" }, style: "fault" },
+    { id: "n:field", role: "field", ...bound },
+    { id: "r/n:own", role: "field", ...bound },
+    { id: "label", role: "text", name: "Size" },
+    { id: "choice", role: "choice", ...bound },
+    { id: "tabs", role: "tabs", style: "fault" }));
+  const heard = (id: string): string | null | undefined => {
+    const e = p.node(id);
+    return e.getAttribute("aria-label") ?? (id === "group" || id === "bare" ? e.querySelector("legend") : e)!.textContent;
+  };
+  assert.equal(heard("text"), "Fault: Mail");
+  assert.equal(heard("blank"), "Good: ");
+  assert.equal(heard("button"), "Fault: Erase");
+  assert.equal(heard("group"), "Warning: Disks");
+  assert.equal(heard("bare"), "Warning: ");
+  assert.equal(heard("in"), "in");
+  assert.equal(heard("check"), "Fault: On");
+  assert.equal(heard("bar"), "Fault: CPU");
+  assert.equal(heard("r/n:own"), "Fault: own");
+  // One named by the text before it keeps that name, and has the word beside it.
+  assert.equal(p.node("choice").getAttribute("aria-labelledby"), p.node("label").id);
+  assert.equal(p.node("choice").getAttribute("aria-description"), "Fault");
+  assert.equal(p.body.querySelectorAll(".gooey-mark > svg[aria-hidden=true]").length, 11);
   await p.unmount();
 });

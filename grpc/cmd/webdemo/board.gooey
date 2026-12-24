@@ -1,7 +1,7 @@
 <Gooey xmlns="wonderforge.io/gooey/2026">
   <VStack Gap="1">
     <Text Name="Title">Status board</Text>
-    <Text Name="Summary">{{.Summary}}</Text>
+    <Text Name="Summary" Style="{{.State}}">{{.Summary}}</Text>
     <Border Title="LOAD">
       <VStack>
         <Gauge Name="CPU" Label="CPU" Value="{{.CPU}}"/>
@@ -12,8 +12,8 @@
       <ItemsView Name="Disks" Items="{{.Disks}}" Key="ID">
         <ItemsView.ItemTemplate>
           <VStack>
-            <Gauge Label="{{.Name}}" Value="{{.Used}}"/>
-            <Text>{{.Detail}}</Text>
+            <Gauge Label="{{.Name}}" Value="{{.Used}}" Style="{{.State}}"/>
+            <Text Style="muted">{{.Detail}}</Text>
           </VStack>
         </ItemsView.ItemTemplate>
       </ItemsView>
@@ -23,12 +23,13 @@
         <ItemsView.ItemTemplate>
           <Grid Cols="*,8,24">
             <Text Grid.Col="0">{{.Name}}</Text>
-            <Text Grid.Col="1">{{.Ready}}</Text>
+            <Text Grid.Col="1" Style="{{.State}}">{{.Ready}}</Text>
             <Text Grid.Col="2">{{.Note}}</Text>
           </Grid>
         </ItemsView.ItemTemplate>
       </ItemsView>
     </Border>
-    <Text Name="Read">{{.Read}}</Text>
+    <Text Name="Backup" Style="success">Last night's backup is complete</Text>
+    <Text Name="Read" Style="muted">{{.Read}}</Text>
   </VStack>
 </Gooey>

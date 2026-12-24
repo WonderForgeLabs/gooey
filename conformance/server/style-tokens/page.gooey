@@ -1,0 +1,19 @@
+<Gooey>
+  <Gooey.Resources><Style Key="house" Underline="true"/></Gooey.Resources>
+  <VStack>
+    <Text Name="accent" Style="accent">Accent</Text>
+    <Text Name="muted" Style="muted">Muted</Text>
+    <Text Name="success" Style="success">Success</Text>
+    <Text Name="warn" Style="warn">Warn</Text>
+    <Text Name="fault" Style="fault">Fault</Text>
+    <Text Name="own" Style="house">The host's own style</Text>
+    <Border Name="box" Title="Box" Style="warn"><Text>Inside</Text></Border>
+    <Gauge Name="disk" Label="Disk" Value="{{.Used}}" Style="{{.State}}"/>
+    <Button Name="erase" Content="Erase" Style="fault"/>
+    <Checkbox Name="on" Label="On" Checked="{{.On}}" Style="success"/>
+    <ItemsView Name="rows" Items="{{.Rows}}" Key="ID">
+      <ItemsView.ItemTemplate><Text Style="{{.State}}">{{.Name}}</Text></ItemsView.ItemTemplate>
+    </ItemsView>
+    <TextBox Name="state" Text="{{.State}}"/>
+  </VStack>
+</Gooey>

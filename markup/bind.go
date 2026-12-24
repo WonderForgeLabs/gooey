@@ -2,7 +2,9 @@ package markup
 
 import (
 	"fmt"
+	"strings"
 
+	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/prop"
 	"github.com/WonderForgeLabs/gooey/render"
@@ -107,10 +109,11 @@ func BoundColor(e Element, ctx *Context, attr string) (*prop.Property[render.Col
 	return components.Col(col), nil
 }
 
-// BoundStyle resolves the Style attribute, which accepts either form: a
-// bare name is the static lookup in Context.Styles, and a binding
-// expression yields the viewmodel's own *prop.Property[render.Style]
-// handle. The bound form is what makes a style REACTIVE — a computed
+// BoundStyle resolves the Style attribute, which accepts three forms: a
+// bare name is the static lookup in Context.Styles, a binding to a
+// *prop.Property[string] is that lookup by the name the string holds now,
+// and a binding to a *prop.Property[render.Style] yields the viewmodel's
+// own handle. The last form is what makes a style REACTIVE — a computed
 // style over an accent color repaints the components that read it,
 // through the ordinary property graph, with no styling system involved.
 //
@@ -119,8 +122,63 @@ func BoundColor(e Element, ctx *Context, attr string) (*prop.Property[render.Col
 // wants Bound[render.Style] for it, not a second Style.
 func BoundStyle(e Element, ctx *Context) (*prop.Property[render.Style], error) {
 	raw := e.Attrs["Style"]
+	if name := styleNameHandle(raw, ctx); name != nil {
+		return styleByName(e, ctx, name), nil
+	}
 	if bindRe.MatchString(raw) {
 		return Bound[render.Style](e, ctx, "Style")
 	}
 	return styleHandle(e, ctx, "Style", raw)
+}
+
+// styleNameHandle is the string property a Style is bound to, or nil when
+// raw is no such binding.
+func styleNameHandle(raw string, ctx *Context) *prop.Property[string] {
+	if !wholeBindRe.MatchString(raw) {
+		return nil
+	}
+	v, err := ctx.BindingValue(raw)
+	if err != nil {
+		return nil
+	}
+	h, _ := v.(*prop.Property[string])
+	return h
+}
+
+// styleByName is the look of the style that name holds now, by the rules of
+// styleHandle in the scope e is built in. A literal name that is not there
+// fails the load. This one is data, which comes after the load, so a name
+// that is not there is no style, as the empty one is.
+func styleByName(e Element, ctx *Context, name *prop.Property[string]) *prop.Property[render.Style] {
+	// The scope is popped, and a row's Context changed, long before the
+	// first read.
+	at := &Context{Styles: ctx.Styles, res: ctx.res}
+	made := map[string]*prop.Property[render.Style]{}
+	return prop.NewComputed(func() render.Style {
+		n := name.Get()
+		h, ok := made[n]
+		if !ok {
+			var err error
+			if h, err = styleHandle(e, at, "Style", n); err != nil {
+				return render.Style{}
+			}
+			made[n] = h
+		}
+		return h.Get()
+	})
+}
+
+// applyStyleName records the name of e's style on w, for a semantic client
+// (gooey.Layout.BindStyleName). A style bound as a render.Style has none.
+func applyStyleName(e Element, w gooey.Component, ctx *Context) {
+	raw := e.Attrs["Style"]
+	l := gooey.LayoutOf(w)
+	if raw == "" || l == nil {
+		return
+	}
+	if name := styleNameHandle(raw, ctx); name != nil {
+		l.BindStyleName(name.Get)
+	} else if !strings.Contains(raw, "{{") {
+		l.BindStyleName(func() string { return raw })
+	}
 }

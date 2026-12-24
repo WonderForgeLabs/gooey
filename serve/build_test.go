@@ -11,6 +11,7 @@ import (
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // buildTree builds body with ctx and walks it, naming components from
@@ -541,5 +542,42 @@ func TestServedRowKnowsItIsSelected(t *testing.T) {
 		if box.States.Checked != want {
 			t.Errorf("row %d template sees selected = %v, want %v", i, box.States.Checked, want)
 		}
+	}
+}
+
+// A node carries the name of its style when that is a token: written out,
+// bound, in a row, and whatever look the host gives it.
+func TestAStyleNameIsTheNodesToken(t *testing.T) {
+	state := prop.NewSource("warn")
+	rows := prop.NewSource([]map[string]any{{"ID": "a", "State": "fault"}, {"ID": "b", "State": ""}})
+	n, root := buildTree(t, `<VStack>
+	  <Text Name="own" Style="house">x</Text>
+	  <Text Name="look" Style="{{.Look}}">x</Text>
+	  <Text Name="plain">x</Text>
+	  <Border Name="box" Style="success"><Text Name="in">x</Text></Border>
+	  <Gauge Name="disk" Value="{{.N}}" Style="{{.State}}"/>
+	  <Checkbox Name="check" Checked="{{.On}}" Style="muted"/>
+	  <ItemsView Name="rows" Items="{{.Rows}}" Key="ID">
+	    <ItemsView.ItemTemplate><Text Style="{{.State}}">x</Text></ItemsView.ItemTemplate>
+	  </ItemsView>
+	</VStack>`, &markup.Context{
+		Values: map[string]any{
+			"State": state, "N": prop.NewSource(1), "On": prop.NewSource(true), "Rows": components.RecordsSource(rows),
+			"Look": prop.NewSource(render.Style{Bold: true}),
+		},
+		Styles: map[string]render.Style{"house": {}, "success": {Underline: true}},
+		Named:  map[string]gooey.Component{},
+	})
+	for id, want := range map[string]string{
+		"r/n:own": "", "r/n:look": "", "r/n:plain": "", "r/n:box": "success", "r/n:box/n:in": "",
+		"r/n:disk": "warn", "r/n:check": "muted", "r/n:rows/k:a/0": "fault", "r/n:rows/k:b/0": "",
+	} {
+		if got := mustFind(t, n, id).Style; got != want {
+			t.Errorf("%s has the token %q, want %q", id, got, want)
+		}
+	}
+	state.Set("fault")
+	if got := mustFind(t, Tree(root, nil), "r/4").Style; got != "fault" {
+		t.Errorf("after a change the token is %q", got)
 	}
 }

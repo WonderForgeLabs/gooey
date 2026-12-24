@@ -480,7 +480,7 @@ Overlap is safe under damage tracking: the Composer's z-ordered repaint means th
 | `Value` | **Required binding** to a `*prop.Property[int]`, clamped to 0-100 on read. |
 | `Label` | Text before the bar. Bindable or literal. |
 | `BarWidth` | Preferred width in cells; absent = 34. Anything else — an empty value, a negative, `8px`, a binding — is a load error, not a silent 0. |
-| `Style` | Overrides the threshold ramp entirely when present. |
+| `Style` | Replaces the threshold ramp. No style, an empty bound name included, keeps the ramp. |
 
 ### Sparkline
 
@@ -491,7 +491,7 @@ Overlap is safe under damage tracking: the Composer's z-ordered repaint means th
 | `Values` | **Required binding** to a `*prop.Property[[]float64]`. |
 | `Height` | Rows tall; absent = 1. Anything else — an empty value, a negative, `8px`, a binding — is a load error, not a silent 0. |
 | `BarWidth` | Preferred width in cells; absent = 40. Anything else — an empty value, a negative, `8px`, a binding — is a load error, not a silent 0. |
-| `Style` | Overrides the threshold ramp. |
+| `Style` | Replaces the threshold ramp, as on `Gauge`. |
 
 The series is tail-cropped to the arranged width, so a narrower window shows recent history rather than compressing all of it.
 
@@ -507,7 +507,7 @@ The series is tail-cropped to the arranged width, so a narrower window shows rec
 | `BarWidth` | Preferred width in cells; absent = 34. Anything else — an empty value, a negative, `8px`, a binding — is a load error, not a silent 0. |
 | `Tick` | Animation step, any `time.ParseDuration` string; absent = 80ms. Empty, unparseable, or non-positive is a load error. |
 | `Thresholds` | `"true"` colors the bar with the shared good/warn/crit ramp. Only `"true"` or `"false"`, written literally; anything else, an empty value included, is a load error rather than a silent `"false"`. |
-| `Style` | Overrides the coloring entirely when present. |
+| `Style` | Replaces the coloring, as on `Gauge`. |
 
 ```xml
 <ProgressBar Value="{{.Pct}}" Indeterminate="{{.Busy}}" Label="build " BarWidth="34"/>
@@ -1575,6 +1575,8 @@ Styles: map[string]render.Style{
 
 Be honest about what `Context.Styles` is: a named lookup, not a styling system. A page can declare its own named styles, in lexically scoped blocks, with [resources](#resources-a-palette-a-page-can-declare) — but there is still no inheritance between styles, no per-property overrides on an element (except `Text Bold`), no state sections, and no selectors.
 
+Five names need no registration, because they mean the same on every page: `accent`, `muted`, `success`, `warn` and `fault`. A page or a host that names one gives it its own look. A page served to a browser sends the name too, so the browser can show a fault as a fault ([role set v2](specs/2026-12-24-role-set-v2.md)).
+
 An unknown style name is a **load error** — `no style named "typo" is registered` — not a silent zero style. If you are calling `styleValue`'s logic from your own `Builder`, use the exported `markup.ResolveStyle(e, ctx, "Style", name)` rather than indexing `ctx.Styles` directly; a bare map index yields the zero `Style` on a misspelled name, so the element loads, paints unstyled, and reports nothing. Going through `ResolveStyle` also gets your builder the markup-declared scopes below, which a document author already expects from every built-in.
 
 `Style` also accepts a **binding**, which is a different thing entirely:
@@ -1593,6 +1595,14 @@ accentStyle := prop.NewComputed(func() render.Style {
 ```
 
 Setting `accent` dirties `accentStyle`, which dirties exactly the components that read it while painting, and they repaint. No styling system is involved — it is the ordinary property graph. `cmd/colors` styles its border, title, and swatches this way from the color being edited. `Text Bold="true"` composes over either form.
+
+A binding to a **string** is a name that may change, looked up as a written one is:
+
+```xml
+<Text Style="{{.State}}">{{.Name}}</Text>
+```
+
+With `State` a `*prop.Property[string]` that holds `fault`, the row is drawn in that style, and a `Set` repaints it. Nobody can check data at load, so a string that names no style is no style.
 
 ## Resources: a palette a page can declare
 
@@ -1668,7 +1678,7 @@ A builder resolves its own attributes through the same four functions the built-
 | `markup.Bound[T](e, ctx, attr)` | `"{{.Path}}"` → the viewmodel's own `*prop.Property[T]`, shared two-way | load error |
 | `markup.BoundText(e, ctx, attr)` | a literal, an interpolation like `"Hi {{.Who}}!"`, or a `{{ns:Func …}}` call — always a handle, never nil | empty literal |
 | `markup.BoundColor(e, ctx, attr)` | `"#rgb"`/`"#rrggbb"`, or a bound `render.Color` | `nil` |
-| `markup.BoundStyle(e, ctx)` | `Style="name"` from `Context.Styles`, or a bound `render.Style` | the zero style |
+| `markup.BoundStyle(e, ctx)` | `Style="name"` from `Context.Styles`, a bound string that holds such a name, or a bound `render.Style` | the zero style |
 
 `markup.Bound[bool](e, ctx, "Checked")` is what makes `Checked="{{.Auto}}"` two-way: the builder gets the viewmodel's handle, so `Render` reading it is the repaint dependency and toggling `Set`s the same node.
 

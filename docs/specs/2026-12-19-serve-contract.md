@@ -9,7 +9,7 @@
 A host stores surfaces: markup and values. A thin client, such as a React
 or .NET MAUI app, shows one. The client never sends markup or values. It
 opens a surface by id, draws the semantic tree it gets
-([role set v1](2026-12-19-role-set-v1.md)) with native controls, and sends
+([role set v2](2026-12-24-role-set-v2.md)) with native controls, and sends
 back what the user did. The server builds the page headless with package
 `serve` and answers each act with the diff of the tree.
 
@@ -330,7 +330,7 @@ The rules are `control.v1`'s:
   type or number.
 - A removed field is `reserved`, its number and its name.
 - A new role, hint or style token is a new
-  [role set version](2026-12-19-role-set-v1.md), not a new proto field:
+  [role set version](2026-12-24-role-set-v2.md), not a new proto field:
   `role` is a string and hints are a map. It lands in the server, in both
   clients and in the conformance fixtures together.
 - A new kind of op or of act is a new enum value or oneof case. A client

@@ -27,7 +27,8 @@ const transport = connectTransport({ surface: "status", baseUrl: "/api" }); // w
 - `capabilities` are what the page can do for the markup. The server hears
   their names and refuses markup that needs another.
 - The look is `--gooey-*` CSS properties, listed at the top of
-  `src/gooey.css`. The role set's style tokens are four of them.
+  `src/gooey.css`. The role set's style tokens are five of them;
+  `success`, `warn` and `fault` also draw a sign.
 - A `notification` surface draws as a toast, a `sheet` as a card to close.
 
 The package is not published yet
