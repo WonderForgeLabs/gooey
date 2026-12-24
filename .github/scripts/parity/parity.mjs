@@ -132,7 +132,7 @@ const PLANS = {
   hello: [S({}, { has: ["hello"] }), S(click("rush")), S(click("Large")), S(click("read notes.txt"), { lacks: ["press the button"] }), S(click("name: w")), S(keys("end")), S(type("!"), { has: ["WORLD!"] })],
   // The WASM demo's two pages (hosts/demo).
   page: [
-    S({}, { has: ["Upper     WONDERFORGE", "Concat    Hover Nav Text"] }),
+    S({}, { has: ["Upper     WONDERFORGE", "Concat    Focus Alpha Numeric Punct Space Nav Hover"] }),
     S(click("condition for When")),
     S(click("text: wonder")), S(keys("end")), S(type("d ok"), { has: ["WONDERFORGED OK"], lacks: ["Upper     WONDERFORGE "] }),
   ],
