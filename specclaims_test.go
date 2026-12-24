@@ -384,7 +384,7 @@ func proseFiles(t *testing.T) []string {
 			return err
 		}
 		if d.IsDir() {
-			if proseSkip[filepath.ToSlash(path)] {
+			if proseSkip[filepath.ToSlash(path)] || notOurs(d.Name()) {
 				return fs.SkipDir
 			}
 			return nil
@@ -975,9 +975,9 @@ func TestTheCitationGuardCatchesWhatItIsFor(t *testing.T) {
 				return err
 			}
 			if d.IsDir() {
-				// The two prunes proseSkip makes, plus .git, and NOT
+				// The prunes proseFiles makes, plus .git, and NOT
 				// dot-directories in general — that is the point.
-				if proseSkip[filepath.ToSlash(path)] {
+				if proseSkip[filepath.ToSlash(path)] || notOurs(d.Name()) {
 					return fs.SkipDir
 				}
 				return nil
