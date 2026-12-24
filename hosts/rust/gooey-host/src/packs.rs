@@ -33,6 +33,7 @@ use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView};
 use wasmtime_wasi_io::bytes::Bytes;
 
+use crate::commands::{Children, Command};
 use crate::events::Events;
 use crate::grants::{Capability, DEFAULT_POLICY, Gate, Grant, Package};
 use crate::outbound::Outbound;
@@ -68,7 +69,7 @@ mod capable {
         with: { "gooey:pack/types": crate::player::gooey::pack::types },
     });
 }
-use capable::gooey::host::{environment, files};
+use capable::gooey::host::{commands, environment, files};
 
 /// What one pack may use. Each limit is per pack and per run unless it
 /// says otherwise.
@@ -360,8 +361,17 @@ pub struct PackHost {
     packs: HashMap<String, Loaded>,
     /// The event calls that are running.
     events: Events<Answer>,
+    /// The programs they run.
+    children: Children,
     /// The fetches of `gooey://` sources, made at the first one.
     remote: Option<Remote>,
+}
+
+/// A program a pack runs does not outlive the page.
+impl Drop for PackHost {
+    fn drop(&mut self) {
+        self.children.close();
+    }
 }
 
 impl PackHost {
@@ -385,6 +395,7 @@ impl PackHost {
             compiled: HashSet::new(),
             packs: HashMap::new(),
             events: Events::new(),
+            children: Children::default(),
             remote: None,
         })
     }
@@ -668,6 +679,8 @@ impl PackHost {
             },
             gate: self.gate.clone(),
             files: None,
+            commands: Vec::new(),
+            children: self.children.clone(),
         };
         for &capability in &needs {
             if !asker.gate.allows(&asker.package, capability, None) {
@@ -682,6 +695,14 @@ impl PackHost {
             asker.files = Some(asker.directory().map_err(|e| {
                 LoadError::Refused(format!("{source} {}: {e}", Capability::Fs.does()))
             })?);
+        }
+        if needs.contains(&Capability::Exec) {
+            asker.commands = asker.gate.commands(&asker.package).map_err(|name| {
+                LoadError::Refused(format!(
+                    "{source} {}: it is allowed two commands named {name:?}",
+                    Capability::Exec.does()
+                ))
+            })?;
         }
         let pre = self
             .linker
@@ -802,6 +823,10 @@ impl PackHost {
 
 /// An event call's answer, and the fuel it used.
 type Answer = (Result<Value, CallFailure>, Option<u64>);
+
+/// How long one program a pack runs may take: handlers/exec's
+/// `DefaultTimeout`, and inside `event_time`, so the pack is there to say so.
+const COMMAND_TIME: Duration = Duration::from_secs(30);
 
 /// How long past its time an event call has to end by itself.
 const EVENT_GRACE: Duration = Duration::from_secs(2);
@@ -1075,6 +1100,7 @@ fn pack_linker(engine: &Engine) -> wasmtime::Result<Linker<PackState>> {
     // that `load` let past its grants.
     environment::add_to_linker::<T, HasSelf<T>>(l, |s| s)?;
     files::add_to_linker::<T, HasSelf<T>>(l, |s| s)?;
+    commands::add_to_linker::<T, HasSelf<T>>(l, |s| s)?;
     wasmtime_wasi_http::p2::add_only_http_to_linker_sync(l)?;
     Ok(linker)
 }
@@ -1262,6 +1288,8 @@ struct PackState {
     table: ResourceTable,
     limiter: Limiter,
     stderr: StderrSink,
+    /// The most bytes of a program's stream a pack is given.
+    output_bytes: usize,
     asker: Asker,
     /// When this event call must end. `None` in an instance whose calls
     /// the page waits for, where nothing may wait.
@@ -1290,6 +1318,9 @@ struct Asker {
     /// The directory a pack with [`Capability::Fs`] reads: as its grant
     /// writes it, and what that was at the load.
     files: Option<(String, PathBuf)>,
+    /// The commands a pack with [`Capability::Exec`] was granted.
+    commands: Vec<(String, Command)>,
+    children: Children,
 }
 
 impl Asker {
@@ -1346,6 +1377,7 @@ impl PackState {
                 refused_table: false,
             },
             stderr: StderrSink::new(limits.stderr_bytes),
+            output_bytes: limits.result_bytes,
             http: WasiHttpCtx::new(),
             outbound: Outbound {
                 package: asker.package.clone(),
@@ -1384,6 +1416,50 @@ impl environment::Host for PackState {
 impl files::Host for PackState {
     fn root(&mut self) -> Result<String, String> {
         self.files.clone()
+    }
+}
+
+/// `gooey:host/commands`.
+impl commands::Host for PackState {
+    fn allowed(&mut self) -> Vec<commands::Command> {
+        let allowed = self.asker.commands.iter();
+        allowed
+            .map(|(name, command)| commands::Command {
+                name: name.clone(),
+                takes_arguments: command.more,
+            })
+            .collect()
+    }
+
+    fn run(
+        &mut self,
+        name: String,
+        arguments: Vec<String>,
+        combined: bool,
+    ) -> Result<commands::Output, String> {
+        let shown = cut(&name, 128);
+        let Some(due) = self.due else {
+            return Err("a command runs only for an event, such as a Click".into());
+        };
+        let asker = &self.asker;
+        let command = asker.commands.iter().find(|(n, _)| *n == name);
+        let command = command.filter(|_| asker.gate.allows_run(&asker.package, &name, &arguments));
+        let Some((_, command)) = command else {
+            return Err(format!("this package is not allowed to run {shown:?}"));
+        };
+        if !command.more && !arguments.is_empty() {
+            return Err(format!("{shown:?} takes no more arguments"));
+        }
+        let due = due.min(Instant::now() + COMMAND_TIME);
+        let ran = asker
+            .children
+            .run(command, &arguments, combined, self.output_bytes, due);
+        let out = ran.map_err(|e| format!("{shown}: {e}"))?;
+        Ok(commands::Output {
+            stdout: out.stdout,
+            stderr: out.stderr,
+            ended: out.ended,
+        })
     }
 }
 

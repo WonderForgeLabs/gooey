@@ -1437,3 +1437,144 @@ fn a_server_that_does_not_answer_is_not_waited_for() {
     let got = text(s.event("Get", &[&origin]));
     assert!(got.contains("refused the connection"), "{got}");
 }
+
+/// The exec pack allowed `commands`, each `NAME=PROGRAM…`, as `fx`.
+#[cfg(unix)]
+fn exec_pack(commands: &[&str]) -> Option<Setup> {
+    let allow: Vec<String> = commands.iter().map(|c| format!("fx=exec:{c}")).collect();
+    let allow: Vec<&str> = allow.iter().map(String::as_str).collect();
+    Some(setup("exec", grants(&allow))?.fx())
+}
+
+/// What a page's site gets at its load.
+#[cfg(unix)]
+fn site(s: &mut Setup, args: &[&str]) -> String {
+    let shapes = args.iter().map(|a| match a.strip_prefix('.') {
+        Some(path) => ArgShape::Bound(path.into()),
+        None => ArgShape::Literal(a.to_string()),
+    });
+    match s.host.check("fx".into(), "Run".into(), shapes.collect()) {
+        Ok(()) => "ok".into(),
+        Err(CallFailure::Pack(CallError::BadArguments(m))) => m,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pack_runs_the_commands_it_was_granted_and_no_others() {
+    let Some(mut s) = exec_pack(&[
+        "words=printf %s,%s a b",
+        "say=echo ...",
+        "fail=ls /none/such",
+    ]) else {
+        return;
+    };
+    assert_eq!(site(&mut s, &["words"]), "ok");
+    assert_eq!(text(s.event("Run", &["words"])), "a,b");
+    // An argument is one argument: nothing splits or expands it.
+    assert_eq!(site(&mut s, &["say", "--", ".Text"]), "ok");
+    let odd = "$(id) `id` ; id > x\nand *";
+    assert_eq!(
+        text(s.event("Run", &["say", "--", odd])),
+        format!("{odd}\n")
+    );
+    assert_eq!(
+        text(s.event("Run", &["say", "--", "capture=both"])),
+        "capture=both\n"
+    );
+    // The captures and jq are handlers/exec's own.
+    assert_eq!(
+        site(&mut s, &["fail", "capture=both", "jq=.exit > 0"]),
+        "ok"
+    );
+    assert_eq!(
+        text(s.event("Run", &["fail", "capture=both", "jq=.exit > 0"])),
+        "true"
+    );
+    let failed = text(s.event("Run", &["fail"]));
+    assert!(
+        failed.starts_with("ERROR: fail: exit status ") && failed.contains("/none/such"),
+        "{failed}"
+    );
+
+    // Each refusal at the load, and again at a call that did not ask.
+    assert_eq!(
+        site(&mut s, &["id"]),
+        "command \"id\" is not registered; registered commands: [fail say words]"
+    );
+    assert!(site(&mut s, &["words", "c"]).contains("takes no arguments from markup"));
+    assert!(site(&mut s, &["say", ".Text"]).contains("write `--` before .Text"));
+    assert!(site(&mut s, &[".Name"]).contains("must be a `literal`, not .Name"));
+    let failed = |m: &str| Err(CallFailure::Pack(CallError::Failed(m.into())));
+    same(
+        s.event("Run", &["id"]),
+        failed("this package is not allowed to run \"id\""),
+    );
+    same(
+        s.event("Run", &["words", "c"]),
+        failed("\"words\" takes no more arguments"),
+    );
+    same(
+        s.call("Run", &["words"]),
+        failed("a command runs only for an event, such as a Click"),
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_pack_without_a_command_does_not_load() {
+    let Some(mut s) = setup("exec", grants(&["fx=fs:/"])) else {
+        return;
+    };
+    assert_eq!(
+        refusal(s.load("fx")),
+        "p.wasm runs programs, which this package is not allowed to do; \
+         to allow it, start gooey with --allow fx=exec:NAME=PROGRAM"
+    );
+    let two = grants(&["fx=exec:a=true", "fx=exec:a=false"]);
+    let mut s = setup("exec", two).unwrap();
+    assert_eq!(
+        refusal(s.load("fx")),
+        "p.wasm runs programs: it is allowed two commands named \"a\""
+    );
+}
+
+/// A program ends with the page that ran it, and with what it started.
+#[cfg(unix)]
+#[test]
+fn a_program_does_not_outlive_the_host() {
+    let dir = TempDir::new();
+    let pid = dir.0.join("pid");
+    let script = dir.0.join("run.sh");
+    let body = format!(
+        "sleep 600 & echo $! > {}.part; mv {0}.part {0}; wait",
+        pid.display()
+    );
+    std::fs::write(&script, body).unwrap();
+    let Some(mut s) = exec_pack(&[&format!("run=sh {}", script.display())]) else {
+        return;
+    };
+    s.start("Run", &["run"]).unwrap();
+    let end = Instant::now() + Duration::from_secs(60);
+    let sleeper: i32 = loop {
+        if let Ok(pid) = std::fs::read_to_string(&pid) {
+            break pid.trim().parse().unwrap();
+        }
+        assert!(Instant::now() < end, "the program did not start");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    // SAFETY: signal 0 only asks whether the process is there.
+    let there = || unsafe { libc::kill(sleeper, 0) } == 0;
+    assert!(there());
+    drop(s);
+    // Gone, or a zombie no one here can reap; either way it runs no more.
+    let runs = || {
+        let stat = std::fs::read_to_string(format!("/proc/{sleeper}/stat"));
+        there() && !stat.is_ok_and(|s| s.contains(") Z "))
+    };
+    while runs() {
+        assert!(Instant::now() < end, "it outlived the host");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
