@@ -201,8 +201,9 @@ message or call of the contract changed.
   still ends at its TTL.
 - A host changes its store first and calls `SetValues` after. `resolve` may
   read the store just before the change, and the session go live just after
-  the call, so an `Open` under way collects the values set meanwhile and
-  takes them before its first snapshot.
+  the call, so an `Open` under way collects the values set meanwhile, the
+  later value of a name winning, and takes them before its first snapshot.
+  One it cannot take is dropped, and the `Open` goes on.
 - `OnCommand` may call it. That is the ordinary case, a button that changes
   the page, and it runs while the act holds its session. So the history has
   a lock of its own, no host code runs under that lock, and a step is
@@ -376,6 +377,7 @@ generated trees are checked for drift, as for `control.v1`.
 `TestServeServerACommandMaySetValues`,
 `TestServeHistoryKeepsRevisionOrder`,
 `TestServeServerSetValuesDuringAnOpenIsNotLost`,
+`TestServeServerARefusedValueDuringAnOpenIsDropped`,
 `TestServeServerAFailedOpenIsForgotten`,
 `TestServeServerSetValuesDoesNotKeepASessionAlive` and
 `TestServeServerSetValuesWhileClientsAct`.

@@ -145,6 +145,27 @@ func TestServeServerSetValuesDuringAnOpenIsNotLost(t *testing.T) {
 	}
 }
 
+// A value the surface does not take costs the client nothing, opening or
+// open, and does not take the good ones with it.
+func TestServeServerARefusedValueDuringAnOpenIsDropped(t *testing.T) {
+	var h *serveHarness
+	h = newServeHarness(t, func(_ context.Context, id string) (serve.Surface, serve.Config, error) {
+		for _, vals := range []map[string]any{{"Tag": "new"}, {"Who": 7}, {"Nope": "x"}} {
+			if err := h.srv.SetValues(id, vals); err != nil {
+				t.Error(err)
+			}
+		}
+		return h.stored(id)
+	}, nil)
+	o := h.open(t)
+	if got := tagText(o.snap.Node); got != "new" {
+		t.Errorf("the new session shows %q", got)
+	}
+	if got := fieldNode(o.snap.Node).GetValue().GetStringValue(); got != "" {
+		t.Errorf("the refused value is set: %q", got)
+	}
+}
+
 func TestServeServerAFailedOpenIsForgotten(t *testing.T) {
 	h := newServeHarness(t, nil, nil)
 	_, err := h.client.Open(context.Background(), &servev1.OpenRequest{SurfaceId: "nope", Hello: serveHello()})
