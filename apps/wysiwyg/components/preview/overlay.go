@@ -778,15 +778,7 @@ func (o *Overlay) setCluster(f *gooey.Frame, x, y int, cluster string, w int, st
 			return
 		}
 	}
-	// ONE CONVERSION, because this runs per cell per glyph per frame on
-	// the paint path and []rune(cluster) allocates. Raised in review of
-	// #524.
-	runes := []rune(cluster)
-	cell := render.Cell{Rune: runes[0], Style: st}
-	if len(runes) > 1 {
-		cell.Cluster = cluster
-	}
-	f.Cells.SetCell(x, y, cell)
+	f.Cells.SetCell(x, y, render.CellFor(cluster, st))
 	got := f.Cells.At(x, y)
 	// A WRITE THE CLIP DROPPED WHOLE LEAVES NO MARK, which is the other
 	// half of "only name what landed". Buffer.At is buffer-scoped and

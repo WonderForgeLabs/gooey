@@ -40,6 +40,21 @@ type Cell struct {
 	Style   Style
 }
 
+// CellFor is the cell that holds one grapheme cluster, which must not be
+// empty. Cluster is set only when the cluster is more than one rune, as its
+// doc says. A second column is the caller's: see Continuation.
+func CellFor(cluster string, s Style) Cell {
+	c := Cell{Style: s}
+	for i, r := range cluster {
+		if i > 0 {
+			c.Cluster = cluster
+			break
+		}
+		c.Rune = r
+	}
+	return c
+}
+
 // Text is what the terminal receives for this cell: the full cluster when
 // there is one, nothing at all for a continuation (the glyph before it
 // already drew this column), and the plain rune otherwise.
@@ -476,10 +491,7 @@ func (b *Buffer) SetString(x, y int, str string, s Style) {
 			x += max(w, 1)
 			continue
 		}
-		c := Cell{Rune: []rune(cluster)[0], Style: s}
-		if len([]rune(cluster)) > 1 {
-			c.Cluster = cluster
-		}
+		c := CellFor(cluster, s)
 		if w >= 2 {
 			// No room for the second half: drawing it would overflow the
 			// line and put the glyph's tail in column 0 of the next row
