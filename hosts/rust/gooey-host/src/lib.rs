@@ -6,8 +6,10 @@
 //! the demos' path. Neither touches the terminal: [`terminal`] does the
 //! terminal work WASI cannot do, for the binaries.
 
+pub mod packs;
 pub mod player;
 pub mod process;
+pub mod remote;
 pub mod terminal;
 #[cfg(unix)]
 pub mod tty;
@@ -21,6 +23,7 @@ use wasmtime_wasi::cli::AsyncStdinStream;
 use wasmtime_wasi::p1::{self, WasiP1Ctx};
 use wasmtime_wasi::{FsPerms, I32Exit, WasiCtxBuilder};
 
+pub use packs::{PackLimits, PackPolicy};
 pub use player::{PlayerOptions, run_player};
 pub use process::Handoff;
 pub use view::View;

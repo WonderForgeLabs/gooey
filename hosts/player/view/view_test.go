@@ -129,7 +129,7 @@ func start(t *testing.T, dir, name string) *running {
 func startWith(t *testing.T, dir, name string, values map[string]any) *running {
 	t.Helper()
 	p := newPTY(t)
-	content, mctx, err := load.Document(os.DirFS(dir), name, nil)
+	content, mctx, err := load.Document(os.DirFS(dir), name, nil, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -522,7 +522,7 @@ func TestLoadFailureExitsOne(t *testing.T) {
 		published := 0
 		link := &Link{Publish: func(string) { published++ }, Take: func() []string { return nil }}
 		done := make(chan error, 1)
-		go func() { done <- Run(os.DirFS(dir), name, link, gooey.WithTerminal(p.open)) }()
+		go func() { done <- Run(os.DirFS(dir), name, nil, link, gooey.WithTerminal(p.open)) }()
 		select {
 		case err := <-done:
 			if err == nil {
@@ -554,7 +554,7 @@ func TestRunEndsWithNilAfterClose(t *testing.T) {
 		},
 	}
 	done := make(chan error, 1)
-	go func() { done <- Run(os.DirFS("../samples"), "hello.gooey", link, gooey.WithTerminal(p.open)) }()
+	go func() { done <- Run(os.DirFS("../samples"), "hello.gooey", nil, link, gooey.WithTerminal(p.open)) }()
 	select {
 	case err := <-done:
 		if err != nil {
@@ -586,7 +586,7 @@ func TestRunReturnsTheSignalErrorAfterASignal(t *testing.T) {
 		Take: func() []string { return nil },
 	}
 	done := make(chan error, 1)
-	go func() { done <- Run(os.DirFS("../samples"), "hello.gooey", link, gooey.WithTerminal(p.open)) }()
+	go func() { done <- Run(os.DirFS("../samples"), "hello.gooey", nil, link, gooey.WithTerminal(p.open)) }()
 	select {
 	case <-published:
 	case err := <-done:
@@ -635,7 +635,7 @@ func TestRunJoinsTheLoop(t *testing.T) {
 	}
 	done := make(chan bool, 1)
 	go func() {
-		Run(os.DirFS("../samples"), "hello.gooey", link, gooey.WithTerminal(p.open))
+		Run(os.DirFS("../samples"), "hello.gooey", nil, link, gooey.WithTerminal(p.open))
 		done <- inside.Load()
 	}()
 	select {

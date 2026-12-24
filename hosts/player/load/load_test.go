@@ -33,7 +33,7 @@ func page(body string) fstest.MapFS {
 // built tree with its context.
 func build(t *testing.T, fsys fs.FS, disp *gooey.Dispatcher) (gooey.Component, *markup.Context) {
 	t.Helper()
-	content, ctx, err := load.Document(fsys, "page.gooey", disp)
+	content, ctx, err := load.Document(fsys, "page.gooey", disp, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,7 +85,7 @@ func TestUndeclaredNamespaceIsALoadError(t *testing.T) {
 	}
 	for name, fsys := range cases {
 		t.Run(name, func(t *testing.T) {
-			err := load.Check(fsys, "page.gooey")
+			err := load.Check(fsys, "page.gooey", nil)
 			if err == nil || !strings.Contains(err.Error(), "exec") {
 				t.Fatalf("Check = %v, want a load error naming exec", err)
 			}
@@ -101,7 +101,7 @@ func TestNetIsGranted(t *testing.T) {
 	fsys := fstest.MapFS{"page.gooey": {Data: []byte(strings.Replace(head, "<Gooey ", `<Gooey xmlns:net="gooey.dev/handlers/net" `, 1) +
 		`  <x:Property Name="Out" Type="string"/>
   <Button Content="get" Click="{{net:Get ` + "`http://127.0.0.1:1/`" + ` | into .Out}}"/>` + "\n</Gooey>")}}
-	if err := load.Check(fsys, "page.gooey"); err != nil {
+	if err := load.Check(fsys, "page.gooey", nil); err != nil {
 		t.Fatalf("Check = %v, want a page that declares net to load", err)
 	}
 }
@@ -180,10 +180,10 @@ func TestFsReadRefusesAPathOutsideTheRoot(t *testing.T) {
 func TestBadDefaultIsALoadError(t *testing.T) {
 	fsys := page(`  <x:Property Name="Count" Type="int" Default="x"/>
   <Text>{{.Count}}</Text>`)
-	if _, _, err := load.Document(fsys, "page.gooey", gooey.NewDispatcher()); err == nil {
+	if _, _, err := load.Document(fsys, "page.gooey", gooey.NewDispatcher(), nil); err == nil {
 		t.Fatal("Document accepted Type=\"int\" Default=\"x\"")
 	}
-	if err := load.Check(fsys, "page.gooey"); err == nil {
+	if err := load.Check(fsys, "page.gooey", nil); err == nil {
 		t.Fatal("Check accepted Type=\"int\" Default=\"x\"")
 	}
 }
@@ -209,12 +209,12 @@ func TestRequiredDeclarationGetsTheZeroHandle(t *testing.T) {
 
 func TestSampleLoads(t *testing.T) {
 	fsys := os.DirFS("../samples")
-	if err := load.Check(fsys, "hello.gooey"); err != nil {
+	if err := load.Check(fsys, "hello.gooey", nil); err != nil {
 		t.Fatal(err)
 	}
 	// The same page built through markup's own entry point, against the
 	// Context the player gives it, shows its declared defaults.
-	_, ctx, err := load.Document(fsys, "hello.gooey", gooey.NewDispatcher())
+	_, ctx, err := load.Document(fsys, "hello.gooey", gooey.NewDispatcher(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,5 +224,47 @@ func TestSampleLoads(t *testing.T) {
 	}
 	if got := screen(root); !strings.Contains(got, "hello, WORLD") {
 		t.Fatalf("want %q on screen:\n%s", "hello, WORLD", got)
+	}
+}
+
+func TestSnapshotRendersTheFirstFrame(t *testing.T) {
+	fsys := os.DirFS("../samples")
+	got, err := load.Snapshot(fsys, "hello.gooey", nil, 40, 6)
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, _, err := load.Document(fsys, "hello.gooey", gooey.NewDispatcher(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, err := content.Build()
+	if err != nil {
+		t.Fatal(err)
+	}
+	comp := gooey.NewComposer(root, 40, 6)
+	comp.Frame()
+	first, _, _ := strings.Cut(got, "\n")
+	if want := strings.TrimRight(render.RowText(comp.Cells(), 0), " "); first != want {
+		t.Fatalf("snapshot's first line is %q, want %q", first, want)
+	}
+	if !strings.HasSuffix(got, "\n") || strings.HasSuffix(got, "\n\n") {
+		t.Fatalf("snapshot %q does not end in one newline", got)
+	}
+	if n := strings.Count(got, "\n"); n != 6 {
+		t.Fatalf("snapshot has %d lines, want 6:\n%s", n, got)
+	}
+}
+
+func TestParseSize(t *testing.T) {
+	cols, rows, err := load.ParseSize("40x6")
+	if err != nil || cols != 40 || rows != 6 {
+		t.Fatalf("ParseSize(%q) = %d, %d, %v; want 40, 6, nil", "40x6", cols, rows, err)
+	}
+	for _, s := range []string{"0x6", "1001x6", "40", "x6", "40x6x1", "40x", "-1x6", "+4x6", "40X6"} {
+		_, _, err := load.ParseSize(s)
+		want := `--snapshot "` + s + `": want COLSxROWS, each from 1 to 1000`
+		if err == nil || err.Error() != want {
+			t.Errorf("ParseSize(%q) = %v, want %q", s, err, want)
+		}
 	}
 }

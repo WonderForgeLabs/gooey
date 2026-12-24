@@ -1,0 +1,1874 @@
+//! `gooey:host/packs` (`hosts/wit/packs.wit`): the WASM packages a document
+//! declares in `<Gooey.Packages>`. The host reads, checks, limits and runs
+//! each pack in a store of its own; the player only names them
+//! (`docs/specs/2026-12-21-gooey-packs-wasm.md` §7).
+//!
+//! A pack links only [`RUNTIME_IMPORTS`], over a context that grants
+//! nothing, and runs under fuel, an epoch deadline and a store limiter.
+//! Its results are read through raw types, so their sizes are checked
+//! before anything is copied out of its memory.
+
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
+
+use sha2::{Digest, Sha256};
+use wasmtime::component::{
+    Component, ComponentExportIndex, ComponentType, HasData, InstancePre, Lift, Linker, Resource,
+    ResourceTable, TypedFunc, WasmList, WasmStr,
+};
+use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap};
+use wasmtime_wasi::cli::{WasiCli, WasiCliView as _};
+use wasmtime_wasi::clocks::{WasiClocks, WasiClocksCtxView, WasiClocksView as _};
+use wasmtime_wasi::filesystem::{WasiFilesystem, WasiFilesystemView as _};
+use wasmtime_wasi::p2::bindings::{cli, clocks, filesystem, random, sync};
+use wasmtime_wasi::p2::{DynOutputStream, DynPollable, OutputStream, Pollable, StreamResult};
+use wasmtime_wasi::random::WasiRandom;
+use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
+use wasmtime_wasi_io::bytes::Bytes;
+
+use crate::player::gooey::host::packs::{
+    ArgShape, CallError, CallFailure, DigestMismatch, FunctionInfo, Host, LoadError, Value,
+};
+use crate::player::gooey::pack::types::{Color, Positions};
+use crate::process::host_dir;
+use crate::remote::{
+    Remote, SourceUrl, cache_entry, cache_entry_name, cache_escape, cache_root, remove_entry,
+    rewrite_error,
+};
+use oci_client::Reference;
+
+/// The pack world's bindings. `with` maps `gooey:pack/types` to the
+/// player's copy, so one `Value` type serves both sides: the player's
+/// arguments reach the pack's export with no conversion.
+mod pack {
+    wasmtime::component::bindgen!({
+        path: "../../wit",
+        world: "gooey:pack/pack@0.1.0",
+        with: { "gooey:pack/types": crate::player::gooey::pack::types },
+    });
+}
+
+/// What one pack may use. Each limit is per pack and per run unless it
+/// says otherwise.
+#[derive(Clone, Debug)]
+pub struct PackLimits {
+    /// Fuel for each describe, check or call (Ruling 3).
+    pub call_fuel: u64,
+    /// Fuel for starting an instance.
+    pub start_fuel: u64,
+    /// Wall-clock backstop for a start, describe, check or call.
+    pub call_deadline: Duration,
+    /// Total wall time one pack may spend in starts, describes, checks
+    /// and calls in a run (Ruling 6).
+    pub call_time: Duration,
+    /// The total of all linear memories in one instance's store.
+    pub memory_bytes: usize,
+    /// Per store: core instances, memories, tables, and elements per table.
+    pub instances: usize,
+    pub memories: usize,
+    pub tables: usize,
+    pub table_elements: usize,
+    /// The largest pack file the host reads.
+    pub component_bytes: u64,
+    /// WASM packages one run may load.
+    pub packages: usize,
+    /// Functions one describe may list, and the longest name.
+    pub functions: usize,
+    pub name_bytes: usize,
+    /// The largest text, json or image result.
+    pub result_bytes: usize,
+    /// The longest message passed on (cut, not refused).
+    pub message_bytes: usize,
+    /// The most bytes one get-random-bytes call returns.
+    pub random_bytes: u64,
+    /// The stderr kept per call, for trap messages.
+    pub stderr_bytes: usize,
+    /// Failing calls (trapped, out of fuel, out of memory, timed out)
+    /// after which the host disables a pack for the run.
+    pub failures: u32,
+    /// The time to connect to a pack server
+    /// (`docs/specs/2026-12-22-gooey-pack-registry.md`).
+    pub fetch_connect: Duration,
+    /// The time one whole fetch of a pack may take.
+    pub fetch_time: Duration,
+}
+
+impl Default for PackLimits {
+    fn default() -> Self {
+        PackLimits {
+            call_fuel: 100_000_000,
+            start_fuel: 100_000_000,
+            call_deadline: Duration::from_secs(2),
+            call_time: Duration::from_secs(10),
+            memory_bytes: 64 << 20,
+            instances: 64,
+            memories: 8,
+            tables: 16,
+            table_elements: 1 << 20,
+            component_bytes: 32 << 20,
+            packages: 16,
+            functions: 256,
+            name_bytes: 64,
+            result_bytes: 1 << 20,
+            message_bytes: 1024,
+            random_bytes: 4096,
+            stderr_bytes: 4096,
+            failures: 3,
+            fetch_connect: Duration::from_secs(10),
+            fetch_time: Duration::from_secs(60),
+        }
+    }
+}
+
+/// Milestone 1's v0 grant (Ruling 4): WASM packs with the runtime
+/// imports only, or none. Milestone 2's grants are OPA decisions, not
+/// fields here.
+#[derive(Clone, Debug)]
+pub struct PackPolicy {
+    /// `false` refuses every load with `load-error::refused`.
+    pub wasm: bool,
+    pub limits: PackLimits,
+    /// `false` refuses every `gooey://` source with `load-error::refused`
+    /// (`docs/specs/2026-12-22-gooey-pack-registry.md`).
+    pub remote: bool,
+    /// Read the pack cache only: a miss is `load-error::not-found`.
+    pub offline: bool,
+    /// The registries fetched over http: `host` or `host:port`, as
+    /// [`crate::remote::SourceUrl::registry`] writes them; one without a
+    /// port matches any port.
+    pub insecure_registries: Vec<String>,
+    /// The pack cache's root; `None` asks
+    /// [`crate::remote::default_cache_dir`].
+    pub cache_dir: Option<PathBuf>,
+}
+
+impl Default for PackPolicy {
+    fn default() -> Self {
+        PackPolicy {
+            wasm: true,
+            limits: PackLimits::default(),
+            remote: false,
+            offline: false,
+            insecure_registries: Vec::new(),
+            cache_dir: None,
+        }
+    }
+}
+
+/// The WASI interfaces a pack may import, without their versions: the
+/// set a Go pack's runtime imports (spec §2).
+pub const RUNTIME_IMPORTS: &[&str] = &[
+    "wasi:cli/environment",
+    "wasi:cli/exit",
+    "wasi:cli/stdin",
+    "wasi:cli/stdout",
+    "wasi:cli/stderr",
+    "wasi:cli/terminal-input",
+    "wasi:cli/terminal-output",
+    "wasi:cli/terminal-stdin",
+    "wasi:cli/terminal-stdout",
+    "wasi:cli/terminal-stderr",
+    "wasi:io/error",
+    "wasi:io/poll",
+    "wasi:io/streams",
+    "wasi:clocks/monotonic-clock",
+    "wasi:clocks/wall-clock",
+    "wasi:filesystem/types",
+    "wasi:filesystem/preopens",
+    "wasi:random/random",
+];
+
+/// The type-only interface every pack imports.
+pub const TYPES_IMPORT: &str = "gooey:pack/types@0.1.0";
+
+/// Why an import list fails [`check_imports`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ImportProblem<'a> {
+    /// A `gooey:pack/…` import at a version other than 0.1.0: the version.
+    OtherContract(&'a str),
+    /// An import the host does not grant a pack: its name, with its
+    /// version.
+    Forbidden(&'a str),
+}
+
+/// Checks a component's imports, in import order, against what a pack
+/// may import (spec §7.2 step 9). A name passes when it is
+/// [`TYPES_IMPORT`] exactly, or a [`RUNTIME_IMPORTS`] entry followed by
+/// `@0.2.` and digits. The first that does not is the answer: a
+/// `gooey:pack/…` import at another version is
+/// [`ImportProblem::OtherContract`], anything else
+/// [`ImportProblem::Forbidden`].
+pub fn check_imports<'a>(imports: impl IntoIterator<Item = &'a str>) -> Option<ImportProblem<'a>> {
+    for name in imports {
+        if name == TYPES_IMPORT || is_runtime_import(name) {
+            continue;
+        }
+        if let Some((_, version)) = name
+            .strip_prefix("gooey:pack/")
+            .and_then(|rest| rest.split_once('@'))
+            && version != "0.1.0"
+        {
+            return Some(ImportProblem::OtherContract(version));
+        }
+        return Some(ImportProblem::Forbidden(name));
+    }
+    None
+}
+
+fn is_runtime_import(name: &str) -> bool {
+    RUNTIME_IMPORTS.iter().any(|r| {
+        name.strip_prefix(r)
+            .and_then(|v| v.strip_prefix("@0.2."))
+            .is_some_and(|patch| !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+/// The export every pack has (spec §3).
+const FUNCTIONS_EXPORT: &str = "gooey:pack/functions@0.1.0";
+/// How often the ticker advances the pack engine's epoch.
+const TICK: Duration = Duration::from_millis(10);
+/// What the stderr sink tells a pack it may write at once. It accepts any
+/// amount; this only sizes the pack's writes.
+const STDERR_WRITE: usize = 64 << 10;
+
+/// The host's packs: the state `gooey:host/packs` needs.
+pub struct PackHost {
+    /// The host directory that is the player's `/`.
+    root: PathBuf,
+    policy: PackPolicy,
+    engine: Engine,
+    linker: Linker<PackState>,
+    /// Started at the first load that starts an instance.
+    ticker: Option<Ticker>,
+    /// One compile per digest per run (spec §7.2 step 8).
+    components: HashMap<String, Component>,
+    /// Every digest compiled this run, whether its load succeeded or
+    /// not: what `packages` bounds besides the loaded packs (Ruling 17).
+    compiled: HashSet<String>,
+    /// The loaded packs, by document `Id`.
+    packs: HashMap<String, Loaded>,
+    /// The fetches of `gooey://` sources, made at the first one.
+    remote: Option<Remote>,
+}
+
+impl PackHost {
+    /// `root` is the host directory that is the player's `/`.
+    pub fn new(root: PathBuf, policy: PackPolicy) -> wasmtime::Result<PackHost> {
+        let engine = pack_engine()?;
+        let linker = pack_linker(&engine)?;
+        Ok(PackHost {
+            root,
+            policy,
+            engine,
+            linker,
+            ticker: None,
+            components: HashMap::new(),
+            compiled: HashSet::new(),
+            packs: HashMap::new(),
+            remote: None,
+        })
+    }
+
+    /// Spec §7.2 step 4's remote branch, (a) to (g): the bytes of a
+    /// `gooey://` source, from the cache or fetched into it, checked
+    /// against `digest`.
+    fn remote_pack(&mut self, source: &str, digest: &str) -> Result<Vec<u8>, LoadError> {
+        let policy = &self.policy;
+        let limit = policy.limits.component_bytes;
+        if !policy.remote {
+            return Err(LoadError::Refused(format!(
+                "{source}: this host does not fetch packs from a server"
+            )));
+        }
+        let url = SourceUrl::parse(source).ok_or_else(|| {
+            LoadError::Refused(format!(
+                "{source}: a pack's gooey:// Source must be gooey://<host>[:<port>]/<name>"
+            ))
+        })?;
+        let reference = Reference::with_digest(url.registry(), url.name.clone(), digest.into());
+        if let Some(m) = rewrite_error(source, &url, &reference) {
+            return Err(LoadError::Invalid(m));
+        }
+        let root = cache_root(policy).ok_or_else(|| {
+            LoadError::Invalid(format!(
+                "{source}: there is no user cache directory to keep packs in"
+            ))
+        })?;
+        if let Some(m) = cache_escape(&root, source) {
+            return Err(LoadError::Invalid(m));
+        }
+        let entry = cache_entry(&root, digest);
+        let entry_name = cache_entry_name(digest);
+        let place = Place::Cache(&entry_name);
+        match read_pack(&root, &entry, place, limit) {
+            Ok(bytes) if sha256(&bytes) == digest => return Ok(bytes),
+            // Nothing to remove; a concurrent fetch may have just put a
+            // good entry there.
+            Err(LoadError::NotFound(_)) => {}
+            // A corrupted or refused entry is fetched again.
+            _ => remove_entry(&root, digest),
+        }
+        if policy.offline {
+            return Err(LoadError::NotFound(format!(
+                "{source}: {digest} is not in the pack cache, and gooey is offline"
+            )));
+        }
+        let remote =
+            match &mut self.remote {
+                Some(remote) => remote,
+                empty => empty.insert(Remote::new().map_err(|e| {
+                    LoadError::Invalid(format!("{source}: cannot start a fetch: {e}"))
+                })?),
+            };
+        let entry = remote.fetch(policy, &url, source, digest, &root)?;
+        let bytes = read_pack(&root, &entry, place, limit).map_err(|e| {
+            LoadError::Invalid(format!(
+                "{source}: cannot read the pack cache: {}",
+                load_text(e)
+            ))
+        })?;
+        let actual = sha256(&bytes);
+        if actual != digest {
+            return Err(LoadError::DigestMismatch(DigestMismatch {
+                declared: digest.to_string(),
+                actual,
+            }));
+        }
+        Ok(bytes)
+    }
+
+    /// The epoch ticks in `call_deadline`, at least one.
+    fn deadline_ticks(&self) -> u64 {
+        let ticks = self
+            .policy
+            .limits
+            .call_deadline
+            .as_nanos()
+            .div_ceil(TICK.as_nanos());
+        u64::try_from(ticks).unwrap_or(u64::MAX).max(1)
+    }
+}
+
+impl Host for PackHost {
+    /// Spec §7.2's steps, in order; each failure is spec §6.2's host row.
+    fn load(
+        &mut self,
+        id: String,
+        source: String,
+        digest: String,
+    ) -> Result<Vec<FunctionInfo>, LoadError> {
+        let limits = &self.policy.limits;
+        if !self.policy.wasm {
+            return Err(LoadError::Refused(
+                "this host does not grant WASM packages".into(),
+            ));
+        }
+        let new_component = !self.compiled.contains(&digest);
+        if self.packs.len() >= limits.packages
+            || (new_component && self.compiled.len() >= limits.packages)
+        {
+            return Err(LoadError::Invalid(format!(
+                "a document may load at most {} WASM packages",
+                limits.packages
+            )));
+        }
+        if !is_digest(&digest) {
+            return Err(LoadError::Invalid(format!(
+                "digest {digest} must be sha256: and 64 lowercase hex digits"
+            )));
+        }
+        let bytes = if source.starts_with("gooey://") {
+            self.remote_pack(&source, &digest)?
+        } else {
+            let path = is_relative_source(&source)
+                .then(|| host_dir(&self.root, &format!("/{source}")))
+                .flatten()
+                .ok_or_else(|| {
+                    LoadError::Refused(format!(
+                        "{source}: a pack's Source must be a path relative to the document's root"
+                    ))
+                })?;
+            let bytes = read_pack(
+                &self.root,
+                &path,
+                Place::Document(&source),
+                limits.component_bytes,
+            )?;
+            let actual = sha256(&bytes);
+            if actual != digest {
+                return Err(LoadError::DigestMismatch(DigestMismatch {
+                    declared: digest,
+                    actual,
+                }));
+            }
+            bytes
+        };
+        let limits = &self.policy.limits;
+
+        let component = match self.components.get(&digest) {
+            Some(c) => c.clone(),
+            None => {
+                self.compiled.insert(digest.clone());
+                let c = Component::from_binary(&self.engine, &bytes).map_err(|e| {
+                    LoadError::Invalid(format!("{source} is not a WebAssembly component: {e:#}"))
+                })?;
+                self.components.insert(digest, c.clone());
+                c
+            }
+        };
+        let encoding = other_string_encoding(&bytes).map_err(|e| {
+            LoadError::Invalid(format!("{source} is not a WebAssembly component: {e}"))
+        })?;
+        if let Some(encoding) = encoding {
+            return Err(LoadError::Invalid(format!(
+                "{source} uses {encoding} strings; a pack must use utf8"
+            )));
+        }
+        drop(bytes);
+        let ty = component.component_type();
+        match check_imports(ty.imports(&self.engine).map(|(name, _)| name)) {
+            None => {}
+            Some(ImportProblem::OtherContract(v)) => {
+                return Err(LoadError::Invalid(format!(
+                    "{source} is built for gooey:pack@{v}; this host runs gooey:pack@0.1.0"
+                )));
+            }
+            Some(ImportProblem::Forbidden(name)) => {
+                return Err(LoadError::ForbiddenImport(name.into()));
+            }
+        }
+        let pre = self
+            .linker
+            .instantiate_pre(&component)
+            .map_err(|e| LoadError::Invalid(format!("{source} cannot be linked: {e:#}")))?;
+        let no_export = |e: String| {
+            LoadError::Invalid(format!("{source} does not export {FUNCTIONS_EXPORT}: {e}"))
+        };
+        let pre = pack::PackPre::new(pre)
+            .map_err(|e| no_export(format!("{e:#}")))?
+            .instance_pre()
+            .clone();
+        let exports = Exports::of(&component).ok_or_else(|| no_export("no such export".into()))?;
+
+        let ticks = self.deadline_ticks();
+        let engine = &self.engine;
+        self.ticker.get_or_insert_with(|| Ticker::start(engine));
+        let began = Instant::now();
+        let mut live = Live::start(&pre, &exports, limits, ticks)
+            .map_err(|(e, after)| load_failure(&source, &e, &after, limits))?;
+        live.prepare(limits, ticks)
+            .map_err(|e| load_failure(&source, &e, &live.aftermath(), limits))?;
+        let functions = live
+            .describe(limits)
+            .map_err(|e| load_failure(&source, &e, &live.aftermath(), limits))?
+            .map_err(|rule| LoadError::Invalid(format!("{source}: describe: {rule}")))?;
+        let time = began.elapsed();
+
+        // Last, as spec §7.2 step 12 orders it, so a bad file is reported
+        // before a repeated Id. The work above is bounded: the markup
+        // refuses a repeated Id first, and `packages` caps new compiles.
+        if self.packs.contains_key(&id) {
+            return Err(LoadError::Invalid(format!(
+                "package \"{id}\" is already loaded"
+            )));
+        }
+        let mut loaded = Loaded {
+            pre,
+            exports,
+            live: None,
+            failures: 0,
+            time,
+        };
+        loaded.keep(live, limits);
+        self.packs.insert(id, loaded);
+        Ok(functions)
+    }
+
+    fn check(&mut self, id: String, name: String, args: Vec<ArgShape>) -> Result<(), CallFailure> {
+        let ticks = self.deadline_ticks();
+        let limits = &self.policy.limits;
+        let Some(pack) = self.packs.get_mut(&id) else {
+            return Err(CallFailure::NotLoaded(id));
+        };
+        pack.run(&id, limits, ticks, |live| {
+            let (result,) = live.check.call(&mut live.store, (name, args))?;
+            Ok(match result {
+                Ok(()) => Ok(()),
+                Err(e) => Err(CallFailure::Pack(call_error(&e, &live.store, limits)?)),
+            })
+        })
+    }
+
+    fn call(&mut self, id: String, name: String, args: Vec<Value>) -> Result<Value, CallFailure> {
+        let ticks = self.deadline_ticks();
+        let limits = &self.policy.limits;
+        let Some(pack) = self.packs.get_mut(&id) else {
+            return Err(CallFailure::NotLoaded(id));
+        };
+        pack.run(&id, limits, ticks, |live| {
+            let (result,) = live.call.call(&mut live.store, (name, args))?;
+            match result {
+                Ok(v) => value(v, &live.store, limits),
+                Err(e) => Ok(Err(CallFailure::Pack(call_error(&e, &live.store, limits)?))),
+            }
+        })
+    }
+}
+
+/// The text of a load error that `read_pack` gives.
+fn load_text(e: LoadError) -> String {
+    match e {
+        LoadError::Refused(m)
+        | LoadError::NotFound(m)
+        | LoadError::Invalid(m)
+        | LoadError::ForbiddenImport(m)
+        | LoadError::Trapped(m) => m,
+        LoadError::DigestMismatch(d) => format!("has digest {}", d.actual),
+    }
+}
+
+/// `sha256:` and 64 lowercase hex digits.
+fn is_digest(d: &str) -> bool {
+    d.strip_prefix("sha256:").is_some_and(|hex| {
+        hex.len() == 64 && hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
+}
+
+pub(crate) fn sha256(bytes: &[u8]) -> String {
+    let mut out = String::from("sha256:");
+    for b in Sha256::digest(bytes) {
+        out.push_str(&format!("{b:02x}"));
+    }
+    out
+}
+
+/// Slash-separated and relative, with no empty, `.` or `..` element: a
+/// leading `/` makes an empty first element.
+fn is_relative_source(source: &str) -> bool {
+    source
+        .split('/')
+        .all(|part| !matches!(part, "" | "." | ".."))
+}
+
+/// What a [`read_pack`] reads, as its messages name it.
+#[derive(Clone, Copy)]
+pub(crate) enum Place<'a> {
+    /// A document's `Source`, under the document's root.
+    Document(&'a str),
+    /// A cache entry, `sha256/<hex>`, under the cache root.
+    Cache(&'a str),
+}
+
+impl Place<'_> {
+    fn file(&self) -> &str {
+        match self {
+            Place::Document(name) | Place::Cache(name) => name,
+        }
+    }
+
+    fn root(&self) -> &'static str {
+        match self {
+            Place::Document(_) => "the document's root",
+            Place::Cache(_) => "the cache root",
+        }
+    }
+
+    fn outside(&self) -> String {
+        match self {
+            Place::Document(source) => {
+                format!("{source}: a pack's Source must name a file inside the document's root")
+            }
+            Place::Cache(entry) => format!("{entry}: it leads outside the cache root"),
+        }
+    }
+}
+
+/// Spec §7.2 steps 5 and 6: `path` resolved under the canonical root, a
+/// regular file, read once and no further than `limit` bytes.
+pub(crate) fn read_pack(
+    root: &Path,
+    path: &Path,
+    place: Place<'_>,
+    limit: u64,
+) -> Result<Vec<u8>, LoadError> {
+    let name = place.file();
+    let io = |e: std::io::Error| match e.kind() {
+        std::io::ErrorKind::NotFound => {
+            LoadError::NotFound(format!("{name}: no such file in {}", place.root()))
+        }
+        _ => LoadError::Invalid(format!("{name}: {e}")),
+    };
+    let not_regular = || LoadError::Invalid(format!("{name} is not a regular file"));
+    let too_large = |n: u64| {
+        LoadError::Invalid(format!(
+            "{name} is {n} bytes; a pack may be at most {limit}"
+        ))
+    };
+
+    let root = root.canonicalize().map_err(io)?;
+    let path = path.canonicalize().map_err(io)?;
+    if !path.starts_with(&root) {
+        return Err(LoadError::Refused(place.outside()));
+    }
+    let meta = std::fs::metadata(&path).map_err(io)?;
+    if !meta.is_file() {
+        return Err(not_regular());
+    }
+    if meta.len() > limit {
+        return Err(too_large(meta.len()));
+    }
+    let file = open_pack(&root, &path).map_err(io)?;
+    // What was opened is what is read: a file swapped in after the check
+    // above is checked again here, and must be the file checked, which
+    // is inside the root.
+    let opened = file.metadata().map_err(io)?;
+    if !opened.is_file() {
+        return Err(not_regular());
+    }
+    if !same_file(&meta, &opened) {
+        return Err(io(std::io::Error::other(
+            "the file changed between its check and its open",
+        )));
+    }
+    let meta = opened;
+    let mut bytes = Vec::new();
+    file.take(limit.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(io)?;
+    let read = bytes.len() as u64;
+    if read > limit {
+        return Err(too_large(meta.len().max(read)));
+    }
+    Ok(bytes)
+}
+
+/// Opens `path`, which is under `root` (both canonical), for reading. On
+/// unix it walks from `root` one component at a time with `openat` and
+/// `O_NOFOLLOW`, so a directory or the file swapped for a symlink after
+/// the containment check is refused, not followed, and a FIFO swapped in
+/// does not block the open. Elsewhere it opens `path` as it is.
+#[cfg(unix)]
+fn open_pack(root: &Path, path: &Path) -> std::io::Result<std::fs::File> {
+    use std::ffi::CString;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+    use std::os::unix::ffi::OsStrExt;
+
+    let rel = path
+        .strip_prefix(root)
+        .map_err(|_| std::io::Error::other("the path is not under the root"))?;
+    let parts: Vec<_> = rel.components().collect();
+    let mut at = std::fs::File::open(root)?;
+    for (i, part) in parts.iter().enumerate() {
+        let name = CString::new(part.as_os_str().as_bytes())?;
+        let last = if i + 1 == parts.len() {
+            libc::O_NONBLOCK
+        } else {
+            libc::O_DIRECTORY
+        };
+        let flags = libc::O_RDONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | last;
+        // SAFETY: `at` is an open directory and `name` a NUL-terminated
+        // string that outlives the call.
+        let fd = unsafe { libc::openat(at.as_raw_fd(), name.as_ptr(), flags) };
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+        // SAFETY: `fd` was just opened and nothing else owns it.
+        at = std::fs::File::from(unsafe { OwnedFd::from_raw_fd(fd) });
+    }
+    Ok(at)
+}
+
+#[cfg(not(unix))]
+fn open_pack(_root: &Path, path: &Path) -> std::io::Result<std::fs::File> {
+    std::fs::File::open(path)
+}
+
+/// Whether `a` and `b` are one file: on unix the same device and inode.
+#[cfg(unix)]
+fn same_file(a: &std::fs::Metadata, b: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+
+#[cfg(not(unix))]
+fn same_file(_: &std::fs::Metadata, _: &std::fs::Metadata) -> bool {
+    true
+}
+
+/// The pack engine (spec §7.4). The player's engine is separate.
+fn pack_engine() -> wasmtime::Result<Engine> {
+    let mut config = Config::new();
+    config
+        .consume_fuel(true)
+        .epoch_interruption(true)
+        .wasm_backtrace_max_frames(None)
+        .wasm_gc(false)
+        .wasm_function_references(false)
+        .wasm_threads(false)
+        .wasm_stack_switching(false)
+        // These two keep `task.return`, `stream.*`, `future.*` and
+        // `error-context.*` from compiling, so `other_string_encoding` need
+        // not read their string options. Turning either on means extending
+        // that scan.
+        .wasm_component_model_async(false)
+        .wasm_component_model_error_context(false)
+        .wasm_memory64(false);
+    Engine::new(&config)
+}
+
+/// Spec §7.3: the [`RUNTIME_IMPORTS`] interfaces and no others, linked
+/// one by one as `wasmtime_wasi::p2::add_to_linker_with_options_sync`
+/// links them, without its sockets lines. `wasi:clocks/monotonic-clock`
+/// is [`ClockView`], whose clock never waits, and `wasi:cli/stderr` gives
+/// the store's [`StderrSink`].
+fn pack_linker(engine: &Engine) -> wasmtime::Result<Linker<PackState>> {
+    type T = PackState;
+    let mut linker = Linker::new(engine);
+    let l = &mut linker;
+    cli::environment::add_to_linker::<T, WasiCli>(l, T::cli)?;
+    cli::exit::add_to_linker::<T, WasiCli>(l, T::cli)?;
+    cli::stdin::add_to_linker::<T, WasiCli>(l, T::cli)?;
+    cli::stdout::add_to_linker::<T, WasiCli>(l, T::cli)?;
+    cli::stderr::add_to_linker::<T, PackStderr>(l, |s| StderrView {
+        table: &mut s.table,
+        sink: &s.stderr,
+    })?;
+    cli::terminal_input::add_to_linker::<T, WasiCli>(l, T::cli)?;
+    cli::terminal_output::add_to_linker::<T, WasiCli>(l, T::cli)?;
+    cli::terminal_stdin::add_to_linker::<T, WasiCli>(l, T::cli)?;
+    cli::terminal_stdout::add_to_linker::<T, WasiCli>(l, T::cli)?;
+    cli::terminal_stderr::add_to_linker::<T, WasiCli>(l, T::cli)?;
+    wasmtime_wasi_io::bindings::wasi::io::error::add_to_linker::<T, HasIo>(l, |s| &mut s.table)?;
+    sync::io::poll::add_to_linker::<T, HasIo>(l, |s| &mut s.table)?;
+    sync::io::streams::add_to_linker::<T, HasIo>(l, |s| &mut s.table)?;
+    clocks::monotonic_clock::add_to_linker::<T, PackClock>(l, |s| ClockView(s.clocks()))?;
+    clocks::wall_clock::add_to_linker::<T, WasiClocks>(l, T::clocks)?;
+    sync::filesystem::types::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
+    filesystem::preopens::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
+    random::random::add_to_linker::<T, WasiRandom>(l, |s| s.ctx.random())?;
+    Ok(linker)
+}
+
+/// `wasi:clocks/monotonic-clock`'s host: the real clock, with
+/// subscriptions that are ready at once (spec §7.3).
+struct PackClock;
+
+impl HasData for PackClock {
+    type Data<'a> = ClockView<'a>;
+}
+
+struct ClockView<'a>(WasiClocksCtxView<'a>);
+
+impl clocks::monotonic_clock::Host for ClockView<'_> {
+    fn now(&mut self) -> wasmtime::Result<u64> {
+        clocks::monotonic_clock::Host::now(&mut self.0)
+    }
+
+    fn resolution(&mut self) -> wasmtime::Result<u64> {
+        clocks::monotonic_clock::Host::resolution(&mut self.0)
+    }
+
+    fn subscribe_instant(&mut self, _when: u64) -> wasmtime::Result<Resource<DynPollable>> {
+        ready_now(self.0.table)
+    }
+
+    fn subscribe_duration(&mut self, _when: u64) -> wasmtime::Result<Resource<DynPollable>> {
+        ready_now(self.0.table)
+    }
+}
+
+/// A pollable that is ready at once: what a pack's clock subscription
+/// gets, so `time.Sleep` spins on fuel instead of waiting.
+fn ready_now(table: &mut ResourceTable) -> wasmtime::Result<Resource<DynPollable>> {
+    let ready = table.push(Ready)?;
+    wasmtime_wasi::p2::subscribe(table, ready)
+}
+
+struct Ready;
+
+#[wasmtime_wasi::async_trait]
+impl Pollable for Ready {
+    async fn ready(&mut self) {}
+}
+
+/// `wasmtime-wasi`'s private `HasIo`: the `wasi:io` interfaces' host is the
+/// resource table.
+struct HasIo;
+
+impl HasData for HasIo {
+    type Data<'a> = &'a mut ResourceTable;
+}
+
+/// `wasi:cli/stderr`'s host: it hands out the store's [`StderrSink`].
+struct PackStderr;
+
+impl HasData for PackStderr {
+    type Data<'a> = StderrView<'a>;
+}
+
+struct StderrView<'a> {
+    table: &'a mut ResourceTable,
+    sink: &'a StderrSink,
+}
+
+impl cli::stderr::Host for StderrView<'_> {
+    fn get_stderr(&mut self) -> wasmtime::Result<Resource<DynOutputStream>> {
+        let stream: DynOutputStream = Box::new(self.sink.clone());
+        Ok(self.table.push(stream)?)
+    }
+}
+
+/// A pack's stderr (spec §7.3): keeps the first `limit` bytes written since
+/// it was last cleared and drops the rest. It never reports `Closed` and
+/// never traps.
+#[derive(Clone)]
+struct StderrSink(Arc<Mutex<Kept>>);
+
+struct Kept {
+    bytes: Vec<u8>,
+    limit: usize,
+}
+
+impl StderrSink {
+    fn new(limit: usize) -> StderrSink {
+        StderrSink(Arc::new(Mutex::new(Kept {
+            bytes: Vec::new(),
+            limit,
+        })))
+    }
+
+    fn kept(&self) -> MutexGuard<'_, Kept> {
+        self.0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn clear(&self) {
+        self.kept().bytes.clear();
+    }
+
+    /// The first line written that is not blank, without its line ending.
+    fn first_line(&self) -> Option<String> {
+        let kept = self.kept();
+        String::from_utf8_lossy(&kept.bytes)
+            .lines()
+            .map(str::trim_end)
+            .find(|line| !line.trim().is_empty())
+            .map(str::to_owned)
+    }
+}
+
+#[wasmtime_wasi::async_trait]
+impl Pollable for StderrSink {
+    async fn ready(&mut self) {}
+}
+
+impl OutputStream for StderrSink {
+    fn write(&mut self, bytes: Bytes) -> StreamResult<()> {
+        let mut kept = self.kept();
+        let room = kept.limit.saturating_sub(kept.bytes.len());
+        kept.bytes
+            .extend_from_slice(&bytes[..bytes.len().min(room)]);
+        Ok(())
+    }
+
+    fn flush(&mut self) -> StreamResult<()> {
+        Ok(())
+    }
+
+    fn check_write(&mut self) -> StreamResult<usize> {
+        Ok(STDERR_WRITE)
+    }
+}
+
+/// Advances the pack engine's epoch every [`TICK`] until dropped.
+struct Ticker {
+    stop: Option<mpsc::Sender<()>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Ticker {
+    fn start(engine: &Engine) -> Ticker {
+        let (stop, stopped) = mpsc::channel::<()>();
+        let engine = engine.clone();
+        let thread = std::thread::Builder::new()
+            .name("gooey-pack-epoch".into())
+            .spawn(move || {
+                while let Err(RecvTimeoutError::Timeout) = stopped.recv_timeout(TICK) {
+                    engine.increment_epoch();
+                }
+            })
+            .expect("starting the pack epoch thread");
+        Ticker {
+            stop: Some(stop),
+            thread: Some(thread),
+        }
+    }
+}
+
+impl Drop for Ticker {
+    fn drop(&mut self) {
+        drop(self.stop.take());
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// One instance's store data.
+struct PackState {
+    ctx: WasiCtx,
+    table: ResourceTable,
+    limiter: Limiter,
+    stderr: StderrSink,
+}
+
+impl PackState {
+    /// A context that grants nothing (spec §7.3): no arguments, no
+    /// environment, no preopened directory, an empty stdin, stdout
+    /// discarded, the real clocks and random source, and no network.
+    fn new(limits: &PackLimits) -> PackState {
+        let mut wasi = WasiCtxBuilder::new();
+        wasi.max_random_size(limits.random_bytes);
+        PackState {
+            ctx: wasi.build(),
+            table: ResourceTable::new(),
+            limiter: Limiter {
+                memory_bytes: limits.memory_bytes,
+                memory: 0,
+                table_elements: limits.table_elements,
+                instances: limits.instances,
+                memories: limits.memories,
+                tables: limits.tables,
+                refused_memory: false,
+                refused_table: false,
+            },
+            stderr: StderrSink::new(limits.stderr_bytes),
+        }
+    }
+}
+
+impl WasiView for PackState {
+    fn ctx(&mut self) -> WasiCtxView<'_> {
+        WasiCtxView {
+            ctx: &mut self.ctx,
+            table: &mut self.table,
+        }
+    }
+}
+
+/// The store's limits (spec §7.4): linear memory in total across the
+/// store's memories, the store counts, and elements per table. It records
+/// a refused growth.
+struct Limiter {
+    memory_bytes: usize,
+    /// The store's linear memory so far.
+    memory: usize,
+    table_elements: usize,
+    instances: usize,
+    memories: usize,
+    tables: usize,
+    refused_memory: bool,
+    refused_table: bool,
+}
+
+impl Limiter {
+    fn forget_refusals(&mut self) {
+        self.refused_memory = false;
+        self.refused_table = false;
+    }
+}
+
+impl ResourceLimiter for Limiter {
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        let total = self.memory.saturating_sub(current).saturating_add(desired);
+        if total > self.memory_bytes {
+            self.refused_memory = true;
+            return Ok(false);
+        }
+        self.memory = total;
+        Ok(true)
+    }
+
+    fn table_growing(
+        &mut self,
+        _current: usize,
+        desired: usize,
+        _maximum: Option<usize>,
+    ) -> wasmtime::Result<bool> {
+        if desired > self.table_elements {
+            self.refused_table = true;
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn instances(&self) -> usize {
+        self.instances
+    }
+
+    fn memories(&self) -> usize {
+        self.memories
+    }
+
+    fn tables(&self) -> usize {
+        self.tables
+    }
+}
+
+/// The export indices of `gooey:pack/functions@0.1.0`.
+#[derive(Clone, Copy)]
+struct Exports {
+    describe: ComponentExportIndex,
+    check: ComponentExportIndex,
+    call: ComponentExportIndex,
+}
+
+impl Exports {
+    fn of(component: &Component) -> Option<Exports> {
+        let functions = component.get_export_index(None, FUNCTIONS_EXPORT)?;
+        let func = |name| component.get_export_index(Some(&functions), name);
+        Some(Exports {
+            describe: func("describe")?,
+            check: func("check")?,
+            call: func("call")?,
+        })
+    }
+}
+
+/// `function-info`, with its name left in the pack's memory.
+#[derive(ComponentType, Lift)]
+#[component(record)]
+struct RawInfo {
+    name: WasmStr,
+    positions: Positions,
+}
+
+/// `value`, with its strings and bytes left in the pack's memory.
+#[derive(ComponentType, Lift)]
+#[component(variant)]
+enum RawValue {
+    #[component(name = "text")]
+    Text(WasmStr),
+    #[component(name = "int")]
+    Int(i64),
+    #[component(name = "boolean")]
+    Boolean(bool),
+    #[component(name = "float")]
+    Float(f64),
+    #[component(name = "duration")]
+    Duration(i64),
+    #[component(name = "color")]
+    Color(Color),
+    #[component(name = "json")]
+    Json(WasmStr),
+    #[component(name = "image")]
+    Image(WasmList<u8>),
+}
+
+/// `call-error`, with its message left in the pack's memory.
+#[derive(ComponentType, Lift)]
+#[component(variant)]
+enum RawCallError {
+    #[component(name = "unknown-function")]
+    UnknownFunction(WasmStr),
+    #[component(name = "bad-arguments")]
+    BadArguments(WasmStr),
+    #[component(name = "failed")]
+    Failed(WasmStr),
+}
+
+/// A pack that loaded: what starts its instances, and the run's tally.
+struct Loaded {
+    pre: InstancePre<PackState>,
+    exports: Exports,
+    /// `None` after a failure, when the next check or call starts a new
+    /// one, and once the pack is past its call time (`keep`).
+    live: Option<Live>,
+    /// Failing checks and calls this run.
+    failures: u32,
+    /// Wall time in starts, describes, checks and calls this run.
+    time: Duration,
+}
+
+impl Loaded {
+    /// Runs `f` on a live instance, starting one first if the last failed.
+    /// `f`'s `Err` is a wasmtime error: it drops the instance and, unless it
+    /// is a result past the hostcall fuel, counts as a failure. Its
+    /// `Ok(Err(…))` is a failure the instance survives.
+    fn run<R>(
+        &mut self,
+        id: &str,
+        limits: &PackLimits,
+        ticks: u64,
+        f: impl FnOnce(&mut Live) -> wasmtime::Result<Result<R, CallFailure>>,
+    ) -> Result<R, CallFailure> {
+        if self.failures >= limits.failures {
+            return Err(CallFailure::Disabled(format!(
+                "package \"{id}\" failed {} times and is disabled for this run",
+                self.failures
+            )));
+        }
+        if self.time > limits.call_time {
+            return Err(CallFailure::Disabled(format!(
+                "package \"{id}\" used more than {:?} of call time and is disabled for this run",
+                limits.call_time
+            )));
+        }
+        let began = Instant::now();
+        let live = match self.live.take() {
+            Some(live) => Ok(live),
+            None => Live::start(&self.pre, &self.exports, limits, ticks),
+        };
+        let mut live = match live {
+            Ok(live) => live,
+            Err((e, after)) => {
+                self.time += began.elapsed();
+                return Err(self.failed(call_failure(&e, &after, limits)));
+            }
+        };
+        // A growth refused in an earlier call does not make this call's
+        // trap out-of-memory.
+        live.store.data_mut().limiter.forget_refusals();
+        let out = live.prepare(limits, ticks).and_then(|()| f(&mut live));
+        self.time += began.elapsed();
+        match out {
+            Ok(r) => {
+                self.keep(live, limits);
+                r
+            }
+            Err(e) => Err(self.failed(call_failure(&e, &live.aftermath(), limits))),
+        }
+    }
+
+    /// Keeps `live` for the next check or call unless the pack is past its
+    /// call time, so a disabled pack holds no instance. A failure drops
+    /// the instance anyway.
+    fn keep(&mut self, live: Live, limits: &PackLimits) {
+        if self.time <= limits.call_time {
+            self.live = Some(live);
+        }
+    }
+
+    /// Counts `failure` toward `failures`, except a result that was too
+    /// large, and passes it on.
+    fn failed(&mut self, failure: CallFailure) -> CallFailure {
+        if !matches!(failure, CallFailure::ResultTooLarge(_)) {
+            self.failures += 1;
+        }
+        failure
+    }
+}
+
+/// `check`, read raw.
+type CheckFunc = TypedFunc<(String, Vec<ArgShape>), (Result<(), RawCallError>,)>;
+/// `call`, read raw.
+type CallFunc = TypedFunc<(String, Vec<Value>), (Result<RawValue, RawCallError>,)>;
+
+/// An instance and its typed exports.
+struct Live {
+    store: Store<PackState>,
+    describe: TypedFunc<(), (WasmList<RawInfo>,)>,
+    check: CheckFunc,
+    call: CallFunc,
+}
+
+impl Live {
+    /// Starts an instance under `start_fuel` and the deadline. A failure
+    /// comes back with what the store saw.
+    fn start(
+        pre: &InstancePre<PackState>,
+        exports: &Exports,
+        limits: &PackLimits,
+        ticks: u64,
+    ) -> Result<Live, (wasmtime::Error, Aftermath)> {
+        let mut store = Store::new(pre.engine(), PackState::new(limits));
+        store.limiter(|s| &mut s.limiter);
+        store.set_hostcall_fuel(hostcall_fuel(limits));
+        store.set_epoch_deadline(ticks);
+        let started = store.set_fuel(limits.start_fuel).and_then(|()| {
+            let instance = pre.instantiate(&mut store)?;
+            Ok((
+                instance.get_typed_func(&mut store, exports.describe)?,
+                instance.get_typed_func(&mut store, exports.check)?,
+                instance.get_typed_func(&mut store, exports.call)?,
+            ))
+        });
+        match started {
+            Ok((describe, check, call)) => Ok(Live {
+                store,
+                describe,
+                check,
+                call,
+            }),
+            Err(e) => Err((e, Aftermath::of(&store))),
+        }
+    }
+
+    /// Before each describe, check or call: an empty stderr, `call_fuel`
+    /// and a new deadline.
+    fn prepare(&mut self, limits: &PackLimits, ticks: u64) -> wasmtime::Result<()> {
+        self.store.data().stderr.clear();
+        self.store.set_fuel(limits.call_fuel)?;
+        self.store.set_epoch_deadline(ticks);
+        Ok(())
+    }
+
+    fn aftermath(&self) -> Aftermath {
+        Aftermath::of(&self.store)
+    }
+
+    /// Runs `describe` and applies spec §3's rules to the raw list, each
+    /// before its part is copied. `Ok(Err(rule))` is the rule it broke.
+    fn describe(
+        &mut self,
+        limits: &PackLimits,
+    ) -> wasmtime::Result<Result<Vec<FunctionInfo>, String>> {
+        // A list past the hostcall fuel is refused while it is lifted, before
+        // its length can be read: it holds more entries than the fuel covers.
+        let (list,) = match self.describe.call(&mut self.store, ()) {
+            Err(e) if is_hostcall_fuel(&e) => {
+                return Ok(Err(format!(
+                    "lists more than {} functions; a pack may list at most {}",
+                    hostcall_fuel(limits) / size_of::<RawInfo>(),
+                    limits.functions
+                )));
+            }
+            r => r?,
+        };
+        if let Err(rule) = count_rule(list.len(), limits) {
+            return Ok(Err(rule));
+        }
+        let mut seen = HashSet::new();
+        let mut functions = Vec::with_capacity(list.len());
+        for i in 0..list.len() {
+            let info = match list.get(&mut self.store, i) {
+                None => wasmtime::bail!("describe: no entry {i}"),
+                Some(Err(e)) if is_hostcall_fuel(&e) => {
+                    return Ok(Err(format!(
+                        "a name is more than {} bytes; a name may be at most {}",
+                        hostcall_fuel(limits),
+                        limits.name_bytes
+                    )));
+                }
+                Some(info) => info?,
+            };
+            let name = info.name.to_str(&self.store).ok();
+            if let Err(rule) = function_rule(name.as_deref(), info.positions, &seen, limits) {
+                return Ok(Err(rule));
+            }
+            let name = name.unwrap_or_default().into_owned();
+            seen.insert(name.clone());
+            functions.push(FunctionInfo {
+                name,
+                positions: info.positions,
+            });
+        }
+        Ok(Ok(functions))
+    }
+}
+
+/// What a store saw before it failed, for classifying the failure.
+struct Aftermath {
+    refused_memory: bool,
+    refused_table: bool,
+    stderr: Option<String>,
+}
+
+impl Aftermath {
+    fn of(store: &Store<PackState>) -> Aftermath {
+        let s = store.data();
+        Aftermath {
+            refused_memory: s.limiter.refused_memory,
+            refused_table: s.limiter.refused_table,
+            stderr: s.stderr.first_line(),
+        }
+    }
+}
+
+/// `describe`'s list length against spec §3's rules.
+fn count_rule(n: usize, limits: &PackLimits) -> Result<(), String> {
+    if n == 0 {
+        return Err("lists no function".into());
+    }
+    if n > limits.functions {
+        return Err(format!(
+            "lists {n} functions; a pack may list at most {}",
+            limits.functions
+        ));
+    }
+    Ok(())
+}
+
+/// One `describe` entry against spec §3's rules. `name` is `None` when it
+/// is not UTF-8; `seen` holds the names before it.
+fn function_rule(
+    name: Option<&str>,
+    positions: Positions,
+    seen: &HashSet<String>,
+    limits: &PackLimits,
+) -> Result<(), String> {
+    let Some(name) = name else {
+        return Err("a name is not UTF-8".into());
+    };
+    if name.len() > limits.name_bytes {
+        return Err(format!(
+            "a name is {} bytes; a name may be at most {}",
+            name.len(),
+            limits.name_bytes
+        ));
+    }
+    if !is_function_name(name) {
+        return Err(format!("{name} is not a markup function name"));
+    }
+    if seen.contains(name) {
+        return Err(format!("{name} is listed twice"));
+    }
+    if positions == Positions::empty() {
+        return Err(format!("{name} has no position"));
+    }
+    Ok(())
+}
+
+/// Markup's function grammar, `[A-Za-z_][A-Za-z0-9_]*`.
+fn is_function_name(name: &str) -> bool {
+    let mut bytes = name.bytes();
+    bytes
+        .next()
+        .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        && bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_')
+}
+
+/// A pack's `call-error`, its message cut to `message_bytes`.
+fn call_error(
+    e: &RawCallError,
+    store: &Store<PackState>,
+    limits: &PackLimits,
+) -> wasmtime::Result<CallError> {
+    let cut = |m: &WasmStr| -> wasmtime::Result<String> {
+        Ok(cut(&m.to_str(store)?, limits.message_bytes))
+    };
+    Ok(match e {
+        RawCallError::UnknownFunction(m) => CallError::UnknownFunction(cut(m)?),
+        RawCallError::BadArguments(m) => CallError::BadArguments(cut(m)?),
+        RawCallError::Failed(m) => CallError::Failed(cut(m)?),
+    })
+}
+
+/// A pack's result, copied out once its size is checked.
+fn value(
+    v: RawValue,
+    store: &Store<PackState>,
+    limits: &PackLimits,
+) -> wasmtime::Result<Result<Value, CallFailure>> {
+    let too_large = |n: usize| {
+        CallFailure::ResultTooLarge(format!(
+            "the pack returned {n} bytes; a result may be at most {}",
+            limits.result_bytes
+        ))
+    };
+    let text = |s: &WasmStr| -> wasmtime::Result<Result<String, CallFailure>> {
+        let s = s.to_str(store)?;
+        Ok(if s.len() > limits.result_bytes {
+            Err(too_large(s.len()))
+        } else {
+            Ok(s.into_owned())
+        })
+    };
+    Ok(Ok(match v {
+        RawValue::Text(s) => match text(&s)? {
+            Ok(s) => Value::Text(s),
+            Err(e) => return Ok(Err(e)),
+        },
+        RawValue::Json(s) => match text(&s)? {
+            Ok(s) => Value::Json(s),
+            Err(e) => return Ok(Err(e)),
+        },
+        RawValue::Image(bytes) if bytes.len() > limits.result_bytes => {
+            return Ok(Err(too_large(bytes.len())));
+        }
+        RawValue::Image(bytes) => Value::Image(bytes.as_le_slice(store).to_vec()),
+        RawValue::Int(n) => Value::Int(n),
+        RawValue::Boolean(b) => Value::Boolean(b),
+        RawValue::Float(f) => Value::Float(f),
+        RawValue::Duration(d) => Value::Duration(d),
+        RawValue::Color(c) => Value::Color(c),
+    }))
+}
+
+/// What a failed start, describe, check or call was (spec §7.4).
+#[derive(Debug, PartialEq)]
+enum Failure {
+    OutOfFuel,
+    TimedOut,
+    OutOfMemory,
+    /// The pack called `exit` with this code.
+    Exit(i32),
+    /// A string or list the host lifted ran past the hostcall fuel.
+    HostcallFuel,
+    /// Any other failure: its message, spec §4.
+    Trapped(String),
+}
+
+/// Classifies a wasmtime error. `refused` is whether the store's limiter
+/// refused a growth before it.
+fn classify(e: &wasmtime::Error, refused: bool) -> Failure {
+    match e.downcast_ref::<Trap>() {
+        Some(Trap::OutOfFuel) => return Failure::OutOfFuel,
+        Some(Trap::Interrupt) => return Failure::TimedOut,
+        Some(Trap::HostcallFuelExhausted) => return Failure::HostcallFuel,
+        _ => {}
+    }
+    if let Some(exit) = e.downcast_ref::<I32Exit>() {
+        return Failure::Exit(exit.0);
+    }
+    if refused || store_count(e).is_some() {
+        return Failure::OutOfMemory;
+    }
+    Failure::Trapped(trap_text(e))
+}
+
+/// The hostcall fuel of each store (spec §7.4): no string or list a pack
+/// hands the host is lifted past it.
+fn hostcall_fuel(limits: &PackLimits) -> usize {
+    limits.result_bytes.saturating_mul(4)
+}
+
+fn is_hostcall_fuel(e: &wasmtime::Error) -> bool {
+    matches!(e.downcast_ref::<Trap>(), Some(Trap::HostcallFuelExhausted))
+}
+
+/// The first string encoding other than `utf8` that a `canon lift` or
+/// `canon lower` in `bytes` names, nested components and modules included.
+/// The other intrinsics with string options (`task.return`, `stream.*`,
+/// `future.*`, `error-context.*`) are not read: [`pack_engine`] turns
+/// component-model async off, so a component that uses one fails to
+/// compile. Turning async or error-context on means reading them here too.
+fn other_string_encoding(bytes: &[u8]) -> wasmparser::Result<Option<&'static str>> {
+    use wasmparser::{CanonicalFunction, CanonicalOption, Payload};
+    for payload in wasmparser::Parser::new(0).parse_all(bytes) {
+        let Payload::ComponentCanonicalSection(section) = payload? else {
+            continue;
+        };
+        for function in section {
+            let (CanonicalFunction::Lift { options, .. }
+            | CanonicalFunction::Lower { options, .. }) = function?
+            else {
+                continue;
+            };
+            for option in options.iter() {
+                match option {
+                    CanonicalOption::UTF16 => return Ok(Some("utf16")),
+                    CanonicalOption::CompactUTF16 => return Ok(Some("latin1+utf16")),
+                    _ => {}
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+/// The `Display` of the trap in `e`, or else its top-level message.
+fn trap_text(e: &wasmtime::Error) -> String {
+    match e.downcast_ref::<Trap>() {
+        Some(trap) => trap.to_string(),
+        None => e.to_string(),
+    }
+}
+
+/// Which store count the limiter refused, when `e` is that refusal. The
+/// counts are read when the limiter is set, so wasmtime's message is the
+/// only record of which one.
+fn store_count(e: &wasmtime::Error) -> Option<&'static str> {
+    e.chain().find_map(|cause| {
+        let m = cause.to_string();
+        [
+            ("instance count too high", "instances"),
+            ("memory count too high", "memories"),
+            ("table count too high", "tables"),
+        ]
+        .into_iter()
+        .find_map(|(says, which)| m.contains(says).then_some(which))
+    })
+}
+
+/// A trap message with the call's stderr line, each cut (spec §4).
+fn trapped(message: &str, stderr: Option<&str>, limits: &PackLimits) -> String {
+    let mut out = cut(message, limits.message_bytes);
+    if let Some(line) = stderr {
+        out.push_str("; stderr: ");
+        out.push_str(&cut(line, limits.message_bytes));
+    }
+    out
+}
+
+fn call_failure(e: &wasmtime::Error, after: &Aftermath, limits: &PackLimits) -> CallFailure {
+    match classify(e, after.refused_memory || after.refused_table) {
+        Failure::OutOfFuel => CallFailure::OutOfFuel,
+        Failure::TimedOut => CallFailure::TimedOut,
+        Failure::OutOfMemory => CallFailure::OutOfMemory,
+        Failure::Exit(n) => CallFailure::Trapped(format!("exited with code {n}")),
+        // The lift stops at the fuel, so how large the result was is not
+        // known, only that it was more than the fuel.
+        Failure::HostcallFuel => CallFailure::ResultTooLarge(format!(
+            "the pack returned more than {} bytes; a result may be at most {}",
+            hostcall_fuel(limits),
+            limits.result_bytes
+        )),
+        Failure::Trapped(m) => CallFailure::Trapped(trapped(&m, after.stderr.as_deref(), limits)),
+    }
+}
+
+/// A failure while a load starts the pack or runs `describe`: spec §6.2's
+/// two limiter rows, or else `trapped`.
+fn load_failure(
+    source: &str,
+    e: &wasmtime::Error,
+    after: &Aftermath,
+    limits: &PackLimits,
+) -> LoadError {
+    if after.refused_memory {
+        return LoadError::Invalid(format!(
+            "{source} needs more memory than {} bytes to start",
+            limits.memory_bytes
+        ));
+    }
+    if let Some(which) = store_count(e) {
+        let limit = match which {
+            "instances" => limits.instances,
+            "memories" => limits.memories,
+            _ => limits.tables,
+        };
+        return LoadError::Invalid(format!("{source} needs more than {limit} {which} to start"));
+    }
+    LoadError::Trapped(match e.downcast_ref::<I32Exit>() {
+        Some(exit) => format!("exited with code {}", exit.0),
+        None => trapped(&trap_text(e), after.stderr.as_deref(), limits),
+    })
+}
+
+/// `s` cut to at most `max` bytes at a UTF-8 boundary, with `…` appended
+/// when cut.
+fn cut(s: &str, max: usize) -> String {
+    if s.len() <= max {
+        return s.to_owned();
+    }
+    let mut end = max;
+    while !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{}…", &s[..end])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A new empty directory for one test, removed when dropped.
+    struct Scratch(PathBuf);
+
+    impl Scratch {
+        fn new(name: &str) -> Scratch {
+            let dir = std::env::temp_dir()
+                .join(format!("gooey-host-packs-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Scratch(dir)
+        }
+    }
+
+    impl Drop for Scratch {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A host over a scratch directory holding the fixture pack
+    /// (`hosts/packs/build.sh`), with `fx` loaded under `limits`; `None`
+    /// (with a note) when `GOOEY_PACKS_DIR` is unset, a failure with
+    /// `CI` set.
+    fn fixture_host(name: &str, limits: PackLimits) -> Option<(Scratch, PackHost)> {
+        let Some(dir) = std::env::var_os("GOOEY_PACKS_DIR") else {
+            assert!(
+                std::env::var_os("CI").is_none(),
+                "GOOEY_PACKS_DIR is unset; build hosts/packs/build.sh and set it"
+            );
+            eprintln!("skipped: GOOEY_PACKS_DIR is unset; build hosts/packs/build.sh and set it");
+            return None;
+        };
+        let bytes = std::fs::read(PathBuf::from(dir).join("fixture.wasm")).unwrap();
+        let scratch = Scratch::new(name);
+        std::fs::write(scratch.0.join("fixture.wasm"), &bytes).unwrap();
+        let policy = PackPolicy {
+            limits,
+            ..PackPolicy::default()
+        };
+        let mut host = PackHost::new(scratch.0.clone(), policy).unwrap();
+        host.load("fx".into(), "fixture.wasm".into(), sha256(&bytes))
+            .unwrap_or_else(|e| panic!("loading the fixture: {e:?}"));
+        Some((scratch, host))
+    }
+
+    #[test]
+    fn a_pack_disabled_by_its_call_time_keeps_no_instance() {
+        // Over its call time at load: the load's own time is past zero.
+        let limits = PackLimits {
+            call_time: Duration::ZERO,
+            ..PackLimits::default()
+        };
+        let Some((_dir, host)) = fixture_host("over-at-load", limits) else {
+            return;
+        };
+        assert!(
+            host.packs["fx"].live.is_none(),
+            "a pack past its call time at load keeps its instance"
+        );
+
+        // Over its call time after a call that succeeds.
+        let Some((_dir, mut host)) = fixture_host("over-after-call", PackLimits::default()) else {
+            return;
+        };
+        let budget = host.policy.limits.call_time;
+        host.packs.get_mut("fx").unwrap().time = budget;
+        let echoed = host.call("fx".into(), "Echo".into(), vec![Value::Text("a".into())]);
+        assert!(
+            matches!(echoed, Ok(Value::Text(ref t)) if t == "a"),
+            "{echoed:?}"
+        );
+        assert!(
+            host.packs["fx"].live.is_none(),
+            "a call that took the pack past its call time left its instance"
+        );
+    }
+
+    /// A component swapped for a symlink after the containment check is
+    /// not followed out of the root.
+    #[cfg(unix)]
+    #[test]
+    fn the_open_does_not_follow_a_symlink() {
+        let dir = Scratch::new("nofollow");
+        let root = dir.0.canonicalize().unwrap();
+        std::fs::write(root.join("target.wasm"), b"x").unwrap();
+        std::os::unix::fs::symlink(root.join("target.wasm"), root.join("link.wasm")).unwrap();
+        assert!(
+            open_pack(&root, &root.join("link.wasm")).is_err(),
+            "the open followed a symlink"
+        );
+    }
+
+    /// A directory on the way to the component swapped for a symlink
+    /// after the containment check is not followed out of the root.
+    #[cfg(unix)]
+    #[test]
+    fn the_open_does_not_follow_a_symlinked_directory() {
+        let dir = Scratch::new("nofollow-dir");
+        let base = dir.0.canonicalize().unwrap();
+        let (root, outside) = (base.join("root"), base.join("outside"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::write(outside.join("p.wasm"), b"x").unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("sub")).unwrap();
+        assert!(
+            open_pack(&root, &root.join("sub/p.wasm")).is_err(),
+            "the open followed a symlinked directory out of the root"
+        );
+        // A real directory is walked.
+        std::fs::create_dir_all(root.join("real")).unwrap();
+        std::fs::write(root.join("real/p.wasm"), b"x").unwrap();
+        open_pack(&root, &root.join("real/p.wasm")).unwrap();
+    }
+
+    #[test]
+    fn check_imports_names_the_first_ungranted_interface() {
+        assert_eq!(
+            check_imports([
+                "wasi:cli/stdout@0.2.12",
+                "wasi:sockets/tcp@0.2.12",
+                "gooey:host/process@0.1.0",
+            ]),
+            Some(ImportProblem::Forbidden("wasi:sockets/tcp@0.2.12"))
+        );
+        let granted: Vec<String> = RUNTIME_IMPORTS
+            .iter()
+            .map(|r| format!("{r}@0.2.3"))
+            .collect();
+        assert_eq!(
+            check_imports(std::iter::once(TYPES_IMPORT).chain(granted.iter().map(String::as_str))),
+            None
+        );
+        assert_eq!(
+            check_imports(["gooey:pack/types@0.2.0"]),
+            Some(ImportProblem::OtherContract("0.2.0"))
+        );
+        for name in [
+            "gooey:pack/functions@0.1.0",
+            "wasi:cli/stdout@0.3.0",
+            "wasi:cli/stdout",
+            "wasi:cli/stdout@0.2.",
+            "wasi:cli/stdout@0.2.x",
+        ] {
+            assert_eq!(check_imports([name]), Some(ImportProblem::Forbidden(name)));
+        }
+    }
+
+    #[test]
+    fn classify_maps_each_failure() {
+        let e = wasmtime::Error::new;
+        assert_eq!(classify(&e(Trap::OutOfFuel), false), Failure::OutOfFuel);
+        assert_eq!(classify(&e(Trap::OutOfFuel), true), Failure::OutOfFuel);
+        assert_eq!(classify(&e(Trap::Interrupt), false), Failure::TimedOut);
+        assert_eq!(
+            classify(&e(Trap::HostcallFuelExhausted), true),
+            Failure::HostcallFuel
+        );
+        assert_eq!(
+            classify(&e(Trap::UnreachableCodeReached), true),
+            Failure::OutOfMemory
+        );
+        assert_eq!(
+            classify(
+                &wasmtime::Error::msg("resource limit exceeded: instance count too high at 2"),
+                false
+            ),
+            Failure::OutOfMemory
+        );
+        assert_eq!(
+            classify(&wasmtime::Error::new(I32Exit(3)), false),
+            Failure::Exit(3)
+        );
+        assert_eq!(
+            classify(&e(Trap::UnreachableCodeReached), false),
+            Failure::Trapped(Trap::UnreachableCodeReached.to_string())
+        );
+        assert_eq!(
+            classify(&wasmtime::Error::msg("invalid utf-8"), false),
+            Failure::Trapped("invalid utf-8".into())
+        );
+
+        let limits = PackLimits::default();
+        let after = |stderr: Option<&str>| Aftermath {
+            refused_memory: false,
+            refused_table: false,
+            stderr: stderr.map(str::to_owned),
+        };
+        let trapped = call_failure(
+            &e(Trap::UnreachableCodeReached),
+            &after(Some("panic: x")),
+            &limits,
+        );
+        assert!(
+            matches!(&trapped, CallFailure::Trapped(m)
+                if *m == format!("{}; stderr: panic: x", Trap::UnreachableCodeReached)),
+            "{trapped:?}"
+        );
+        assert!(matches!(
+            call_failure(&e(Trap::HostcallFuelExhausted), &after(None), &limits),
+            CallFailure::ResultTooLarge(m)
+                if m == "the pack returned more than 4194304 bytes; a result may be at most 1048576"
+        ));
+        assert!(matches!(
+            call_failure(&wasmtime::Error::new(I32Exit(3)), &after(Some("bye")), &limits),
+            CallFailure::Trapped(m) if m == "exited with code 3"
+        ));
+    }
+
+    #[test]
+    fn describe_rules_refuse_each_bad_list() {
+        let limits = PackLimits {
+            functions: 2,
+            name_bytes: 8,
+            ..PackLimits::default()
+        };
+        assert_eq!(count_rule(0, &limits), Err("lists no function".into()));
+        assert_eq!(count_rule(2, &limits), Ok(()));
+        assert_eq!(
+            count_rule(3, &limits),
+            Err("lists 3 functions; a pack may list at most 2".into())
+        );
+
+        let seen: HashSet<String> = ["Upper".to_owned()].into();
+        let rule = |name, positions| function_rule(name, positions, &seen, &limits);
+        assert_eq!(rule(Some("Lower"), Positions::VALUE), Ok(()));
+        assert_eq!(rule(Some("_a9"), Positions::EVENT), Ok(()));
+        assert_eq!(
+            rule(Some("Truncated"), Positions::VALUE),
+            Err("a name is 9 bytes; a name may be at most 8".into())
+        );
+        for bad in ["", "9a", "a-b", "a.b", "é"] {
+            assert_eq!(
+                rule(Some(bad), Positions::VALUE),
+                Err(format!("{bad} is not a markup function name"))
+            );
+        }
+        assert_eq!(
+            rule(Some("Upper"), Positions::VALUE),
+            Err("Upper is listed twice".into())
+        );
+        assert_eq!(
+            rule(Some("Lower"), Positions::empty()),
+            Err("Lower has no position".into())
+        );
+        assert_eq!(
+            rule(None, Positions::VALUE),
+            Err("a name is not UTF-8".into())
+        );
+    }
+
+    #[test]
+    fn messages_are_cut_at_a_char_boundary() {
+        let long = "é".repeat(1000);
+        assert_eq!(long.len(), 2000);
+        let got = cut(&long, 1024);
+        assert!(got.ends_with('…'), "{got}");
+        let kept = got.strip_suffix('…').unwrap();
+        assert!(kept.len() <= 1024);
+        assert_eq!(kept, "é".repeat(512));
+        let odd = cut(&long, 1023);
+        assert_eq!(odd.strip_suffix('…').unwrap(), "é".repeat(511));
+        assert_eq!(cut("short", 1024), "short");
+        assert_eq!(cut(&"a".repeat(1024), 1024), "a".repeat(1024));
+    }
+
+    #[test]
+    fn digests_and_sources_are_checked_before_any_read() {
+        assert!(is_digest(&format!("sha256:{}", "0a".repeat(32))));
+        for bad in [
+            "sha256:ABC".to_owned(),
+            format!("sha256:{}", "A".repeat(64)),
+            format!("sha256:{}", "0".repeat(63)),
+            format!("sha512:{}", "0".repeat(64)),
+        ] {
+            assert!(!is_digest(&bad), "{bad}");
+        }
+        for good in ["p.wasm", "a/p.wasm", "a/b/p.wasm"] {
+            assert!(is_relative_source(good), "{good}");
+        }
+        for bad in ["", "/p.wasm", "a//p.wasm", "./p.wasm", "a/../p.wasm", "a/"] {
+            assert!(!is_relative_source(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_stderr_sink_keeps_its_limit_and_never_closes() {
+        let mut sink = StderrSink::new(8);
+        sink.write(Bytes::from_static(b"\n  \npanic: boom\n"))
+            .unwrap();
+        sink.write(Bytes::from_static(b"more")).unwrap();
+        assert_eq!(sink.check_write().unwrap(), STDERR_WRITE);
+        assert_eq!(sink.first_line().as_deref(), Some("pani"));
+        sink.clear();
+        assert_eq!(sink.first_line(), None);
+        sink.write(Bytes::from_static(b"x\r\n")).unwrap();
+        assert_eq!(sink.first_line().as_deref(), Some("x"));
+    }
+}

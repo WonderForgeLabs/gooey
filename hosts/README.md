@@ -26,6 +26,7 @@ neither the page nor WebKitGTK.
 `gooey` is one standalone binary. It embeds the player, a Go component
 (`hosts/player`) that exports `wasi:cli/run`, and runs it on the
 `wasmtime` crate. The host protocol is the WIT world `gooey:host` in
+`hosts/wit` (world `player`: it imports `process` and `packs`). The WASI WIT it
 `hosts/wit` (world `player`: it imports `process` and `view`). The WASI WIT it
 depends on is wasmtime-wasi's, in `hosts/wit/deps`.
 
@@ -179,6 +180,142 @@ A double-clicked document has no stderr that anyone reads, so its errors
 show in the window. On Windows, an error from before the window shows in
 a message box.
 
+## WASM packs
+
+A document can run a pack as a WASM component instead of the host's
+native copy. It names the component in `<Gooey.Packages>` by a path
+beside the document (or by a `gooey://` URL, "Pack registry" below) and
+its sha256 digest, and points its `xmlns` prefix
+at the package's Id; the body does not change
+([the contract](../docs/specs/2026-12-21-gooey-packs-wasm.md) §6):
+
+```xml
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:str="gooey.dev/packs/str">
+  <Gooey.Packages>
+    <Package Id="gooey.dev/packs/str" Mode="wasm"
+             Source="str.wasm" Digest="sha256:…"/>
+  </Gooey.Packages>
+  <Text>{{str:Upper `hi`}}</Text>
+</Gooey>
+```
+
+A `wasm` Id may not name a native package: an Id holding
+`gooey.dev/handlers/` or `wonderforge.io/gooey/` is refused, and so is
+one the host registered natively.
+
+- **The pack module** is `hosts/packs`, a Go module of its own (as
+  `hosts/player` is). Each pack's logic is the pure Go core its native
+  provider wraps (`handlers/str/strcore`, `handlers/sets/setscore`), so
+  the two builds give the same results; `packrt` turns a core into the
+  `gooey:pack/functions@0.1.0` export (`hosts/wit/deps/gooey-pack`).
+  `fixture/` is the tests' pack, one function per way a pack can fail.
+- **`build.sh`** builds `str.wasm`, `sets.wasm`, `fixture.wasm` and
+  `digests.txt` (the digests of `str.wasm` and `sets.wasm`) into `$OUT`
+  (default `target/`), and regenerates the
+  committed bindings in `hosts/packs/wit` first. It needs what
+  `hosts/player/build.sh` needs:
+
+  ```sh
+  (cd hosts/packs && OUT=$PWD/target ./build.sh)
+  cat hosts/packs/target/digests.txt   # the Digest values to declare
+  ```
+
+- **What a pack may import:** the type-only `gooey:pack/types@0.1.0`
+  and the WASI interfaces Go's runtime imports, `gooey-host`
+  `packs::RUNTIME_IMPORTS`, at any `0.2` version. Any other import is a
+  load error naming it (`packs::check_imports`). Those interfaces reach
+  nothing: no arguments, environment, preopened directory or network,
+  an empty stdin, stdout discarded, and a clock that never waits, so
+  `time.Sleep` runs the call out of fuel instead of blocking. Only
+  `utf8` string encodings load.
+- **The limits** are `gooey-host` `PackLimits::default`; its fields are
+  the full list. Among them, per pack: fuel per call, a wall-clock
+  deadline per call, a total of call time per run, the memory of one
+  instance, the store's instance, memory and table counts, the file's
+  size, and the size of a result, message and random read; and per run,
+  the number of packages a document may load, which also bounds the
+  components compiled, a failed load's included. A trap, or a call past
+  its fuel, memory or deadline, renders as
+  `ERROR: <prefix>:<Fn>: <message>` where the value goes, and the next
+  call gets a new instance. After `failures` failing calls, or
+  past its total call time, the pack is disabled for the run. A load
+  error stops the document, as any load error does.
+- **Parity.** The player's `--snapshot COLSxROWS` mode (its argv, not
+  `gooey`'s) prints a document's first frame on stdout.
+  `hosts/packs/testdata/parity-page.gooey` is rendered that way natively
+  (`load.TestTheParityPageRendersNatively`) and through `str.wasm` and
+  `sets.wasm` (`gooey-host/tests/parity.rs`), and both must equal
+  `parity-page.txt`.
+
+## Pack registry
+
+A `Source` can also name a pack on a Gooey server:
+`gooey://<host>[:<port>]/<name>`, where `<name>` is an OCI repository
+name ([the design](../docs/specs/2026-12-22-gooey-pack-registry.md); the
+form and its errors are the packs spec's §6.1 and §6.2). The URL holds no
+tag, digest, userinfo, query or fragment. The `Digest` attribute stays
+the pin:
+
+```xml
+<Package Id="gooey.dev/packs/str" Mode="wasm"
+         Source="gooey://packs.lan/gooey/str" Digest="sha256:…"/>
+```
+
+- **The server** is `gooey-registry` (`hosts/registry`, a Go module of
+  its own). It serves a directory that holds one OCI image layout per
+  name, over the read-only OCI distribution API. `-addr` defaults to
+  `127.0.0.1:5000`. Any Go server can mount the same handler,
+  `registry.Handler(root)`, at `/v2/`. It accepts only `GET` and `HEAD`,
+  and sends no CORS headers.
+
+  ```sh
+  (cd hosts/registry && go run ./cmd/gooey-registry -addr 0.0.0.0:5000 /srv/packs)
+  ```
+
+- **Publishing** is `oras push --oci-layout` into that directory, on the
+  server's machine:
+
+  ```sh
+  (cd hosts/packs/target &&
+    oras push --oci-layout /srv/packs/gooey/str:v1 \
+      str.wasm:application/vnd.gooey.pack.v1+wasm)
+  ```
+
+- **`gooey pull gooey://HOST[:PORT]/NAME:TAG`** (or `…/NAME@sha256:<hex>`)
+  reads the manifest, fetches its one pack layer into the cache, and
+  prints the two attributes to declare:
+  `Source="gooey://HOST[:PORT]/NAME" Digest="sha256:…"`. Only a pull reads
+  a tag; a load reads no manifest. A pull always reads the server.
+- **A load** on a cache miss sends one `GET /v2/<name>/blobs/<Digest>`
+  to the host the `Source` names, hashes the bytes as they arrive, and
+  caches them only when they equal `Digest`. It uses `https`, or `http`
+  for a loopback host or a host in `GOOEY_INSECURE_REGISTRIES`
+  (comma-separated `host[:port]`, an IPv6 host in brackets and matched
+  by address; an entry with no port matches every port). A redirect must stay on the `Source`'s scheme, host and port, at
+  most 5 times. A load error names the `Source`.
+- **`--offline`**, or `GOOEY_OFFLINE` set to a value that is not empty
+  and not `0`, reads the cache only. A miss is a load error:
+  `<source>: <digest> is not in the pack cache, and gooey is offline`.
+  `gooey pull` ignores `GOOEY_OFFLINE` and takes no `--offline`: given
+  one, it exits 2 with its usage error.
+- **The cache** is `gooey/packs/sha256/<hex>` under the user cache
+  directory that the `dirs` crate's `cache_dir` gives: `$XDG_CACHE_HOME`
+  or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%`
+  on Windows. Each load checks the entry's digest again, so `gooey`
+  fetches a corrupted entry again and does not run it.
+- **No credentials.** `gooey` sends none. A 401 or 403 is a load error:
+  `<source>: the server asks for credentials; gooey sends none`.
+- **An embedder** opts in: `gooey-host` `PackPolicy::remote` is `false`
+  by default, and the `gooey` binary sets it. `gooey-host` reads no
+  `GOOEY_*` variable; the `gooey` binary fills `offline` and
+  `insecure_registries` from them.
+- **Tests.** `gooey-host/tests/remote.rs` and `gooey/tests/pull.rs` run
+  the fetch, the cache and `gooey pull` against an in-test server, and
+  `gooey-host/tests/parity.rs` renders the parity page from one.
+  `hosts/registry/cross-check.sh` runs the real path: `oras` publishes
+  `str.wasm`, `gooey-registry` serves it, and `gooey` pulls and checks it.
+
 # Running a Gooey app as a WASI module
 
 A Gooey terminal app builds for WASI with the standard Go toolchain and
@@ -235,7 +372,7 @@ every goroutine until a key arrived.
   It does the same steps from C#. .NET's console writes its own
   keypad-mode sequences at start and exit; they are harmless to Gooey.
 
-The Rust host is where the rest of Gooey's own imports (packs, the
+The Rust host is where the rest of Gooey's own imports (the
 network, `$HOME`, a process whose output is captured) and terminal resize
 land (#634).
 
