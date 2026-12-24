@@ -1816,17 +1816,11 @@ markup operations (`SwapMarkup`, `PatchMarkup`, `Validate`, `Styles`,
 `KindPermissionDenied`) so a transport maps them without parsing text —
 gRPC into status codes, MCP into tool errors.
 
-That enumeration is PROSE, and nothing checks it. The guards over the
-tool surface all derive from `v1Tools()` — MCP *tool* names —
-while this list is Go *method* names, so a verb added to `Service` and
-not added here goes unnoticed; `ScreenSize` did exactly that, and the
-sibling row in `docs/specs/2026-08-14-island-grants.md` was updated by
-hand in the same change while this one was not.
-[#532](https://github.com/WonderForgeLabs/gooey/issues/532) is the
-missing instrument and says why it is not a one-liner: three exported
-methods (`Grant`, `Bind`, `VisibleDamage`) are deliberately not remote
-verbs, so the guard needs a derived rule for what belongs rather than an
-exemption list.
+`control.TestTheArchitectureDocListsEveryRemoteMethod` checks that list
+against the code. A method that returns an error is remote, because the
+service can refuse a client's call and has to say why. The exported
+methods that return none (`Grant`, `Bind`, `VisibleDamage`) are helpers
+for the transports and the runtime.
 
 The snapshot serializes the tree without reflection, from the same
 interfaces the Composer and the FocusManager already walk —
