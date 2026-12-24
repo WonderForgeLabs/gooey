@@ -91,7 +91,7 @@ const assessments = await parallel(PRS.map((n) => () => agent(`${RULES}
 
 Assess **PR #${n}** and report its true state.
 
-Gather: draft status, mergeable state, every check with its conclusion, and all three comment surfaces.
+Gather: draft status (and the "Draft reason:" line of the body, if any), labels, base branch, mergeable state, every check with its conclusion, and all three comment surfaces.
 
 **Classify every failure as INFRA or REAL — this is the field that decides what happens next:**
 
@@ -148,12 +148,12 @@ ASSESSMENTS (attempt ${ATTEMPT}):
 ${JSON.stringify(ok, null, 2)}${dropped.length ? `\n\nNOT ASSESSED — the agent for these PRs failed: ${dropped.join(', ')}. Do NOT mark them DONE; set state=ASK and say they were not assessed.` : ''}
 
 Per PR, set **state**:
-- **DONE** — code checks green, a verdict RENDERED, and every finding fixed or explicitly declined. All three. Green alone is not DONE.
+- **DONE** — code checks green, a verdict RENDERED, and every finding fixed or explicitly declined. All three. Green alone is not DONE. Its nextAction is to turn on auto-merge (gh pr merge <n> --auto --squash), unless the PR is on hold (a do-not-merge label, or the owner said so) or its base is not main.
 - **FIX** — there are realFailures or open findings. Name the single next action.
 - **WAIT** — only infra failures, or checks still running. Nothing to do but wait.
-- **ASK** — genuinely ambiguous, or a decision that is not yours: whether to merge, whether to drop a severable PR, whether an unclassifiable failure is infra.
+- **ASK** — genuinely ambiguous, or a decision that is not yours: whether to drop a severable PR, whether an unclassifiable failure is infra.
 
-**readyForReview**: a draft PR whose code checks are green and which has something coherent to look at should usually be marked ready — early feedback is cheaper than late rework. Say so when it applies.
+**readyForReview**: PRs open ready for review. A draft needs a "Draft reason:" line in its body, and waiting for CI or the review is not a reason. A draft with no such line, or whose reason no longer holds, should be marked ready now. Say so when it applies.
 
 **sleepSeconds** — the backoff, and be deliberate:
 - REAL failures present → small (60-300s). There is work to do; sleeping does nothing.
@@ -161,7 +161,7 @@ Per PR, set **state**:
 - INFRA failures, attempt ${ATTEMPT} → back off progressively. Roughly: attempt 1-2 → 900s, 3-4 → 3600s, 5+ → up to **28800s (8 hours)**. These faults recover on their own timescale, and hammering them burns runner capacity other sessions are queued behind.
 - Everything DONE → 0.
 
-**escalate** — put to a human anything that is a decision rather than a task: a merge, dropping a severable PR, a finding you disagree with, or infra that has not recovered after several long waits. When in doubt, escalate: a needless question costs a message, a wrong autonomous call costs a revert.`,
+**escalate** — put to a human anything that is a decision rather than a task: dropping a severable PR, a PR the owner holds, a finding you disagree with, or infra that has not recovered after several long waits. When in doubt, escalate: a needless question costs a message, a wrong autonomous call costs a revert.`,
   { schema: DECIDE_SCHEMA, phase: 'Decide', label: 'decide' })
 
 const done = decision.perPR.filter((p) => p.state === 'DONE').length

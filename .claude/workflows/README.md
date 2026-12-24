@@ -285,9 +285,9 @@ Workflow({ name: 'pr-babysit', args: { prs: [209, 210] } })
 Workflow({ name: 'pr-babysit', args: { prs: [209], attempt: 3 } })
 ```
 
-Open PRs as **drafts** early — a review on a draft costs an edit, a
-review on a finished PR costs a rework — then loop this until every PR
-is DONE. DONE means three things, not one: code checks green, a verdict
+Open PRs early and **ready for review**, not as drafts (CLAUDE.md, "Pull
+requests") — an early review costs an edit, a late one costs a rework —
+then loop this until every PR is DONE. DONE means three things, not one: code checks green, a verdict
 actually **rendered**, and every finding fixed or explicitly declined.
 
 The two traps it encodes are this repo's, learned the expensive way. A
@@ -303,8 +303,9 @@ there is work to do, infra failures back off progressively up to **8
 hours**. These faults recover on their own timescale and hammering them
 burns runner capacity other sessions are queued behind.
 
-Assesses and recommends; never pushes, never merges. Anything that is a
-decision rather than a task — a merge, dropping a severable PR, a
-finding worth disputing — comes back in `escalate`.
+Assesses and recommends; never pushes, never merges. For a DONE PR the
+next action is to turn on auto-merge, which is a task for the caller and
+not a question. Anything that is a decision — dropping a severable PR, a
+finding worth disputing, a PR the owner holds — comes back in `escalate`.
 
 Read-only; 1 agent per PR, plus 1.

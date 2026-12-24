@@ -15,8 +15,10 @@ rules whose violation is *silent*, and the commands that catch it.
   the reason in the body on a line that starts with `Draft reason:`. To wait for CI or for the
   review is not a reason.
 - Turn on auto-merge so the PR merges with no manual step: `gh pr merge <n> --auto --squash`. GitHub
-  does not require the Claude review on this repo, so turn it on when the review has passed for the
-  current commit, not before. For a stacked PR, follow the skill below instead.
+  does not require the Claude review on this repo, so turn it on only when the review has passed: its
+  `[pr-review-summary]` comment gives a verdict on the current commit, and no finding is open. A green
+  `pr-review` check alone is not a pass; the run can post nothing and still exit 0. Do not turn it on
+  for a stacked PR whose base is not `main`; the skill below says how a stack lands.
 - Shepherd each PR you open until it merges (skill `project-ops:shepherding-prs`): fix red checks
   and all review feedback.
 - A PR that the owner holds, in words or with the `do-not-merge` label, stays on hold.
