@@ -170,6 +170,55 @@ if the ref is missing. This lived only inside a failure message and a
 `ci.yml` comment until review of #497 pointed out that "a red suite is
 yours" then costs a contributor the attention that rule exists to buy.
 
+The Rust host (`hosts/rust`, [ADR-001](docs/ADR/001-wasm-core-and-rust-host.md))
+is a Cargo workspace, not a Go module, so neither `./...` nor the discovery
+below reaches it. `gooey` and the host's tests embed the Go player
+component (`hosts/player`), so build that first: `GOOEY_PLAYER_WASM` names
+the file, and the `gooey` crate does not build without it. The host's pack
+tests (`gooey-host/tests/packs.rs`, `parity.rs`) load the WASM packs
+`hosts/packs/build.sh` builds from the directory `GOOEY_PACKS_DIR` names
+(`hosts/README.md`, "WASM packs"). Each `build.sh` script needs
+componentize-go on `PATH` and Go 1.27.1 or later, which the whole
+workspace needs (ADR-001, Consequences). Verify it on its own, as
+`ci.yml`'s `rust` job does, from the repo root:
+
+```sh
+(cd hosts/player && OUT=$PWD/target ./build.sh)
+git diff --exit-code hosts/player/wit   # build.sh regenerates the committed bindings
+(cd hosts/packs && OUT=$PWD/target ./build.sh)
+git diff --exit-code hosts/packs/wit    # and so does this one
+export GOOEY_PLAYER_WASM=$PWD/hosts/player/target/player.wasm
+export GOOEY_PACKS_DIR=$PWD/hosts/packs/target
+(export GOOS=wasip1 GOARCH=wasm && go build -o "$(mktemp -d)/" ./... &&
+  go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/) \
+    $(go list ./hosts/packs/... | grep -v -e /wit/imports/ -e /wit/exports/wit_exports))
+cd hosts/rust
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+CI=true cargo test --workspace --locked
+```
+
+The pack registry's end-to-end check runs real `oras` against
+`gooey-registry` and the `gooey` binary, which no test above does. Put
+`oras` on `PATH` (`ci.yml`'s `rust` job installs it, and pins the
+version and its sha256), build `gooey`, and run it from the repo root with
+`GOOEY_PACKS_DIR` still set; it prints `cross-check: ok`
+(`hosts/README.md`, "Pack registry"):
+
+```sh
+(cd hosts/rust && cargo build --locked -p gooey)
+GOOEY_BIN=$PWD/hosts/rust/target/debug/gooey hosts/registry/cross-check.sh
+```
+
+The wasip1-only Go code is invisible to the native `go vet` and `go test`
+above. The `GOOS=wasip1` subshell compiles and vets it (vet skips the
+generated imports and the packs' generated `wit/exports/wit_exports`,
+whose `unsafe.Pointer` use trips its `unsafeptr` check), and
+`gooey-host/tests/go_wasip1.rs` runs the `host` package's wasip1 tests
+under `gooey-host`'s Preview 1 host. `CI=true` makes a test
+that builds Go fail, not skip, when `go` is missing, and a test that needs
+`GOOEY_PACKS_DIR` fail, not skip, when it is unset.
+
 `./...` stops at the module boundary, and every nested module it skips has
 to be run on its own. **Discover them — never enumerate them.** A written
 list of module names is stale the first time someone adds one, and the
@@ -334,14 +383,14 @@ not a shortcut.
 Inside an evaluating node — a paint node's `Render`, a validator, a style
 computed — `Get` subscribes. Anywhere else — `Measure`/`Arrange`, an event
 handler, a Composer sweep — the identical call is a plain read. Layout runs
-deliberately outside any evaluation context (`composer.go:1106`, in
+deliberately outside any evaluation context (`composer.go:1097`, in
 `Composer.Frame`), which is why `MeasureChild` can sync `Layout.Visibility`
 from a bound source without creating a dependency; the Composer arms a
-separate observer for that (`Composer.armVisibility`, `composer.go:818`).
+separate observer for that (`Composer.armVisibility`, `composer.go:809`).
 
 **Every component's `Render` is its own paint node.** `Composer.build`
-(`composer.go:677`) wraps each `Render` in a `prop.NewComputed`
-(`composer.go:708`), so reading a property while painting *is* the damage
+(`composer.go:678`) wraps each `Render` in a `prop.NewComputed`
+(`composer.go:709`), so reading a property while painting *is* the damage
 declaration — there is no `AffectsRender` and no `InvalidateVisual`. A
 change repaints exactly the components that read it.
 
@@ -394,29 +443,28 @@ were eleven sites of one missing idea — the framework has no single
 record is `docs/specs/2026-08-23-layout-cycle-bounds.md`.
 
 Pre-clearing is the subtle half, and it is no longer a two-case rule
-(`composer.go:711-761`; the design record is the container-backgrounds and
+(`composer.go:712-752`; the design record is the container-backgrounds and
 z-order epic [#26](https://github.com/WonderForgeLabs/gooey/issues/26),
 landed in [PR #88](https://github.com/WonderForgeLabs/gooey/pull/88)):
 
 - leaves pre-clear their bounds — to **the nearest ancestor's background**
   (`clearStyle`), not the terminal default, so a Text in a colored panel
   does not punch a hole;
-- a **hidden leaf pre-clears nothing** and stays uncovered, so it writes
-  no cells and forces nothing above it
-  ([#508](https://github.com/WonderForgeLabs/gooey/issues/508)). Its old
-  glyphs leave the screen through `Composer.Frame`'s visibility sweep on
-  the frame it turns `Hidden`, which clears the rect and calls
-  `restoreUnder`. `gooey.Compose`'s `paintOne` applies the same rule;
+- a **hidden component pre-clears and fills nothing**, leaf or container,
+  and stays uncovered, so it writes no cells and forces nothing above it
+  ([#508](https://github.com/WonderForgeLabs/gooey/issues/508) for a
+  leaf, [#591](https://github.com/WonderForgeLabs/gooey/issues/591) for
+  a container). A clear there would erase any EARLIER sibling it
+  overlaps, and forcing cannot reach that sibling. Its old cells leave
+  the screen through `Composer.Frame`'s visibility sweep on the frame it
+  turns `Hidden`: the sweep clears the rect and calls `restoreUnder`,
+  which also repaints a hidden container's still-visible children.
+  `gooey.Compose`'s `paintOne` applies the same rule;
 - a **chrome-only container pre-clears nothing**, because its bounds
   enclose children whose own clean nodes will not repaint;
-- a **hidden** container and a container with a declared `HasBackground`
-  handle *do* fill their bounds, and are marked `covered` — which makes the
-  z-ordered pass force their subtree to repaint above them in the same
-  frame. For a **hidden** container that fill also erases any EARLIER
-  sibling it overlaps, which forcing cannot reach. That is the #508
-  defect in container form, tracked as
-  [#591](https://github.com/WonderForgeLabs/gooey/issues/591): check
-  that the issue is still open before you read the fill as the contract.
+- a container with a declared `HasBackground` handle *does* fill its
+  bounds, and is marked `covered` — which makes the z-ordered pass force
+  its subtree to repaint above it in the same frame.
 
 **Z-order is document order in TWO layers, and "declare it last" was never
 the second one.** `Composer.orderPaint` walks the tree in depth-first
@@ -444,7 +492,7 @@ about layers and never needed to — none of them paints.
 `docs/specs/2026-09-05-overlay-ranks.md`). `gooey.OverlayRanker` is an
 optional companion to the marker — `OverlayRankPopup` 0,
 `OverlayRankToast` 10, `OverlayRankAdornment` 20, spaced so an app can sit
-between two — and `appendByRank` (`composer.go:481`, a package-level
+between two — and `appendByRank` (`composer.go:482`, a package-level
 function, not a method) buckets by it, so equal ranks
 keep document order and nothing else does. An `Overlay` that does not
 implement it is rank 0, and `overlayRank` **clamps**: a negative rank
@@ -566,7 +614,7 @@ on click. The `fs.FS` seam is what makes `os.DirFS` + watcher (dev) and
 
 **One ordered `input.Event` stream.** Keys and SGR mouse reports arrive
 interleaved on one wire and stay on one ordered stream — ONE channel,
-`evs` (`term/term.go:61`), fed by a single decoder — because two channels
+`evs` (`term/term.go:69`), fed by a single decoder — because two channels
 could reorder them. `FocusManager.Dispatch`
 (`input.go:841`) routes a key in phases, and it **tunnels before it
 bubbles**: every `PreviewKeyHandler` from the root *down* to the focused
@@ -579,7 +627,7 @@ past `HandleKey` still compiles and still passes most tests, and only
 `TestAttachmentKeysPrecedeHost` notices. After the bubble the mnemonics get
 the leftovers, in tree order; only then do tab/shift+tab and an unclaimed
 arrow fall through to focus navigation (`FocusDir`, `input.go:969`).
-`DispatchMouse` (`mouse.go:629`) bubbles the same way from the
+`DispatchMouse` (`mouse.go:630`) bubbles the same way from the
 captor-or-hit component. KeyBindings are scoped by their host component, so
 one only fires while the focused chain passes through it. Focus and hover
 are ordinary source properties (`FocusState`, `input.go:155`; `HoverState`,
@@ -597,7 +645,8 @@ posts a closure (`Dispatcher.Post`, safe anywhere) and the loop runs it
 in the framework will catch a violation.
 
 **No `Screen` teardown may leave a goroutine reading the terminal.**
-`Screen.Restore` (`term/term.go:272`) restores modes, closes the tty, then
+`Screen.Restore` (`term/term.go:283`) restores modes, closes the tty (on
+WASI it stops the read instead: stdin cannot be opened again), then
 **joins** the decoder while draining its channel, bounded by
 `term.DecoderTimeout`, with `Screen.DecoderLeaked` as the tripwire.
 
@@ -884,7 +933,7 @@ case, joining a subprocess `Wait()` rather than a ticker.
 **Never call `Fd()` on the tty.** `os.File.Fd()` puts the file in blocking
 mode and removes it from Go's netpoller; after that a pending `Read` is an
 uninterruptible syscall that `Close` cannot cancel, and `SetReadDeadline`
-fails with `ErrNoDeadline`. `Screen.control` (`term/term.go:104`) routes
+fails with `ErrNoDeadline`. `Screen.control` (`term/term.go:119`) routes
 every ioctl through `SyscallConn().Control` for exactly this reason. The
 bug record, including the A/B evidence and the ordering subtlety that made
 it look intermittent, is `docs/specs/2026-08-10-tty-read-lifecycle.md`.

@@ -26,6 +26,10 @@ recordings/
 # interrupted run leaves a real `package p` that `./...` compiles and
 # `git status` reports. Raised in review of #475.
 citelines*/
+# hosts/player/build.sh writes player.wasm here when OUT is not set.
+hosts/player/target/
+# hosts/packs/build.sh writes the packs and digests.txt here when OUT is not set.
+hosts/packs/target/
 # Built executables. `go build ./...` writes one file per main package into
 # the CURRENT directory, so a main package's binary lands at the root of ITS
 # OWN module — not at the repo root. Every entry below is therefore
@@ -82,6 +86,7 @@ citelines*/
 /handlers/temporal/visibilityworker
 /handlers/temporal/wizardui
 /handlers/temporal/wizardworker
+/hosts/registry/gooey-registry
 /howto-custom-draw
 /howto-forms
 /howto-handlers

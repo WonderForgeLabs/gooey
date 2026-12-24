@@ -1,0 +1,5 @@
+<!-- One literal colour, for the test that the terminal's colour depth
+     reaches the player. -->
+<Gooey>
+  <Border Title="colour" Background="#6c9cff"><Text>on #6c9cff</Text></Border>
+</Gooey>

@@ -64,6 +64,7 @@ import (
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/cmd/internal/demomain"
 	"github.com/WonderForgeLabs/gooey/graphics"
+	"github.com/WonderForgeLabs/gooey/host"
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
@@ -698,12 +699,7 @@ func compiling(name string) {
 // is no longer this function's job: App.Suspend does it for the whole
 // hand-off, which is where it belongs — the browser is not the only
 // program that will ever launch a child onto its terminal.
-func run(dir, name string, args ...string) error {
-	cmd := exec.Command(name, args...)
-	cmd.Dir = dir
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, os.Stdout, os.Stderr
-	return cmd.Run()
-}
+func run(dir, name string, args ...string) error { return host.Run(dir, name, args...) }
 
 // record runs the demo inside asciinema with the same terminal handoff,
 // so what gets captured is the real session: asciinema owns the

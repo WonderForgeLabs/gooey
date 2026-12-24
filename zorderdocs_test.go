@@ -3279,8 +3279,8 @@ var visibilityRule = rulePlane{
 	of:        supersededOfHidden,
 	plane:     planeVisibility,
 	advice: "Hidden renders NO CONTENT and is NOT HIT-TESTED. \"Does not " +
-		"paint\" is wrong in both halves: a hidden CONTAINER still " +
-		"fills its own bounds, and since #465 the hit walk skips a " +
+		"paint\" is wrong in both halves: a hidden CONTAINER's " +
+		"visible children still paint, and since #465 the hit walk skips a " +
 		"hidden NODE, so a press lands on whatever is beneath it. " +
 		"Say \"renders no content\" and say the node is not " +
 		"hit-tested, the way layout.go, docs/architecture.md and " +

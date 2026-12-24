@@ -10,6 +10,8 @@ The apps under `apps/` that this page has no section for (the introduction serie
 go run ./cmd/browser
 ```
 
+Every demo also builds for WASI (`GOOS=wasip1 GOARCH=wasm`) and runs under the Rust host, `gooey-host`, except the few that need a process, the network or `$HOME`. [hosts/README.md](../hosts/README.md) says how to run one and which ones stop at start, with the date it was measured.
+
 ## probe / pixels
 
 ![pixels](media/demos/pixels.gif)

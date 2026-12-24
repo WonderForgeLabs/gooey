@@ -155,7 +155,9 @@ findings were deferred.
 
 To file them in bulk, apply the `claude-make-follow-up-issues` label: a bot
 reads every review surface, groups the findings, files one issue per group, and
-removes the label so it can be re-applied.
+removes the label so it can be re-applied. A run that leaves no open
+`pr-feedback` issue linked from its summary comment is red and stamps the PR
+`failed:pr-follow-up-issues`: those findings are not filed.
 
 **Read every comment surface before merging.** Issue-level comments, inline
 review comments, and thread replies are three different API endpoints, and a

@@ -1,0 +1,8 @@
+[
+  {"gesture": "tap", "node": "r/n:go"},
+  {"gesture": "tap", "node": "r/n:agree"},
+  {"gesture": "input", "node": "r/n:size", "value": "2"},
+  {"gesture": "input", "node": "r/n:who", "value": "bob"},
+  {"gesture": "tap", "node": "r/n:tabs/1", "actNode": "r/n:tabs"},
+  {"gesture": "tap", "node": "r/n:rows/k:b", "actNode": "r/n:rows"}
+]

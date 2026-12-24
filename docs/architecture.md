@@ -35,11 +35,15 @@ clients through one settle-barriered door.
 | `prop`, `input`, `render`, `graphics`, `term` | The layers underneath: property graph, decoded event stream, cell buffer and ANSI, pixel protocols, terminal capabilities |
 | `markup` | XML → tree, bindings, `UserControl`, `Include`, `<x:Property>`, handler and value namespaces |
 | `control` | The in-process control-plane service every remote transport fronts (see [the control plane](#the-control-plane)) |
+| `serve` | Serving a page to a semantic client such as a React or .NET MAUI app: the role set, markup validation for served markup, the semantic tree and its diffs, and the headless `Session` that applies a client's acts ([role set v1](specs/2026-12-19-role-set-v1.md)); `grpc`'s `NewServeServer` is its wire binding ([gooey.serve.v1](specs/2026-12-19-serve-contract.md)) |
+| `conformance/` | No Go package: the served-UI conformance fixtures that every `gooey.serve.v1` client must agree with, run by `grpc/conformance_test.go` (see its `README.md`) |
 | `format`, `imaging` | Display formatting (plain functions plus computed-property constructors, so a formatted string repaints itself); the image-decode registry (png/jpeg/gif/bmp/ico in core) |
 | `validate`, `settings` | The forms-validation vocabulary over the property graph, and external state — one flat JSON document of dotted keys — as ordinary bindable properties |
 | `handlers/net`, `handlers/fs`, `handlers/env`, `handlers/str`, `handlers/sets` | The in-tree capability packs behind markup's namespaces: `net`/`fs` behind handler namespaces (push), `env`/`str`/`sets` behind value namespaces (pull) |
 | `handlers/exec`, `handlers/temporal`, `mcp`, `grpc`, `imagefmt/svg`, `paint`, `packs/*`, `apps/*` | Nested Go modules — heavy dependencies quarantined so `go build ./...` at the root never sees them: the exec and Temporal packs, the MCP and gRPC control-plane transports, SVG rasterization, `paint`'s 2D vector drawing (a graphics library rather than an SDK, but the same doctrine), the `packs/temporal-*` activity packs (one module per Temporal API domain), and the example apps that carry deps of their own. CLAUDE.md's discovery `find` is the authority on the set — the list here is a sample and will go stale |
-| `proto`, `clients` | The `gooey.control.v1` proto contract and the committed generated clients — Go under `grpc/gen`, Python and TypeScript under `clients/` |
+| `host` | The calls Gooey makes into the program that runs it: `host.Run` starts a program attached to the terminal. Native builds call the OS; WASI builds call the runner registered with `host.SetRunner`; the player component (`hosts/player`) registers one over the `gooey:host` `process` import, which needs `gooey --allow-process` |
+| `hosts` | Programs that run a Gooey app built for WASI: `hosts/rust` (`gooey`, the standalone runner of a `.gooey` document; `gooey-host`, the Preview 1 host; both on wasmtime), `hosts/player` (the Go player component `gooey` embeds), and demos for the Wasmtime CLI and .NET. See [hosts/README.md](../hosts/README.md) and [ADR-001](ADR/001-wasm-core-and-rust-host.md) |
+| `proto`, `clients` | The `gooey.control.v1` and `gooey.serve.v1` proto contracts and the committed generated clients — Go under `grpc/gen`, Python and TypeScript under `clients/` |
 
 The dependency runs one way: **`components` imports the root, and the
 root never imports `components`.** That is what makes the component set
@@ -301,20 +305,30 @@ terminal, exploiting the one query every terminal answers:
 
 ```go
 // Kitty query (tiny 1×1 RGB transmit, q=1 → responds if supported),
-// then cell size, then the color capability, then DA1 terminator.
-fmt.Fprint(s.tty, "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\")
-fmt.Fprint(s.tty, "\x1b[16t")
-fmt.Fprint(s.tty, xtgettcapQuery)
-fmt.Fprint(s.tty, "\x1b[c")
+// then cell size, then XTGETTCAP (color), then XTVERSION (tmux
+// check), then DA1 terminator.
+fmt.Fprint(s.writer(), "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\")
+fmt.Fprint(s.writer(), "\x1b[16t")
+fmt.Fprint(s.writer(), xtgettcapQuery)
+fmt.Fprint(s.writer(), xtversionQuery)
+fmt.Fprint(s.writer(), "\x1b[c")
 ```
 
-Four queries go out in one burst: a Kitty graphics probe (a terminal
+The queries go out in one burst: a Kitty graphics probe (a terminal
 that supports the protocol echoes an APC response containing `i=31`),
 XTWINOPS 16 (cell size in pixels, needed for sixel scaling), XTGETTCAP
-for the `RGB`/`Tc` terminfo capability, and DA1 (primary device
-attributes). DA1 is the terminator: terminals answer it
-unconditionally, so whatever arrived before it is the answer set.
-Sixel support is DA1 attribute `4`. iTerm2's protocol has no query, so
+for the `RGB`/`Tc` terminfo capability, XTVERSION (the terminal's name
+and version), and DA1 (primary device attributes). DA1 is the
+terminator: terminals answer it unconditionally, so whatever arrived
+before it is the answer set.
+Sixel support is DA1 attribute `4`, except inside tmux. tmux sets
+attribute `4` when it was built with sixel, whatever the terminal it is
+attached to can show, and draws a placeholder for each image a client
+without sixel cannot show. The XTVERSION reply names tmux, and
+`sixelFrom` then answers no. No query reaches the client's own features,
+so the trade-off is that a tmux client that does support sixel loses
+sixel detection too; `cmd/pixels --mode=sixel` (or `WithGraphics`)
+restores it by naming the protocol outright. iTerm2's protocol has no query, so
 it is detected from `TERM_PROGRAM`/`LC_TERMINAL` environment variables.
 Color depth is a ladder rather than a single answer —
 `colorDepthFrom(osEnv, parseXTGETTCAP(resp))` takes `COLORTERM`, then a
@@ -583,15 +597,12 @@ where the property graph and the component model fuse.
 n.node = prop.NewComputed(func() int {
     n.rev.Get()
     n.covered = false
-    if b, ok := w.(Bounded); ok {
+    // a hidden node writes no cells (#508 leaf, #591 container)
+    if b, ok := w.(Bounded); ok && paintable(w) {
         r := b.Bounds()
         if !isContainer(w) {
-            if paintable(w) { // a hidden leaf clears nothing (#508)
-                fillRect(c.frame.Cells, r, c.clearStyle(n)) // a leaf
-                n.covered = true
-            }
-        } else if !paintable(w) {
-            ... // a hidden container
+            fillRect(c.frame.Cells, r, c.clearStyle(n)) // a leaf
+            n.covered = true
         } else if bp := backgroundProp(w); bp != nil {
             ... // a container with a declared background
         }
@@ -612,7 +623,8 @@ n.node = prop.NewComputed(func() int {
 })
 ```
 
-The pre-clear is three cases and a fall-through, spelled out under
+The pre-clear is a visibility gate, two cases and a fall-through,
+spelled out under
 [damage semantics](#damage-semantics-pre-clear-leaves-fill-backgrounds-repaint-in-z-order)
 below; `c.clearStyle(n)` is what makes it the nearest ancestor's
 background rather than the terminal default.
@@ -655,13 +667,16 @@ read happens inside the leaf's paint node, so the panel's `Background`
 property becomes a dependency of every leaf that clears against it:
 recolor the panel and they all repaint, automatically.
 
-A `Hidden` leaf clears nothing and stays uncovered, so it writes no
-cells and forces nothing above it. Its old glyphs leave the screen
-through the visibility sweep on the frame it turns `Hidden` (see
-`restoreUnder` below). Until
+A `Hidden` component, leaf or container, clears and fills nothing and
+stays uncovered, so it writes no cells and forces nothing above it. Its
+old cells leave the screen through the visibility sweep on the frame it
+turns `Hidden` (see `restoreUnder` below), and that sweep also repaints
+a hidden container's still-visible children. Until
 [#508](https://github.com/WonderForgeLabs/gooey/issues/508) a hidden
-leaf still pre-cleared its rect whenever its node evaluated, and so
-erased a visible sibling beneath it that nothing could repaint.
+leaf still pre-cleared its rect whenever its node evaluated, and until
+[#591](https://github.com/WonderForgeLabs/gooey/issues/591) a hidden
+container still filled its rect. Each erased an earlier sibling beneath
+it that nothing could repaint, because forcing runs forward only.
 `gooey.Compose` applies the same rule in `paintOne`.
 
 A chrome-only container still clears nothing. A `Border`'s bounds
@@ -718,10 +733,11 @@ The paint loop forces a repaint of every node above a rect somebody
 below just painted — the forcing is a `Set` between evaluations, never
 inside one, so the
 evaluation-only-reads discipline holds. The same pass makes overlapping
-`Canvas` children and runtime-hidden containers correct, and two
-exemptions keep the counts tight: a chrome-only container never forces
-its own descendants, and a `Decorator` (a component that owns no cells,
-like the ItemsView row highlight) is never forced from below. All of it
+`Canvas` children correct, and three exemptions keep the counts tight:
+a chrome-only container never forces its own descendants, a `Hidden`
+node writes no cells and so forces nothing, and a `Decorator` (a
+component that owns no cells, like the ItemsView row highlight) is never
+forced from below. All of it
 landed as [PR #88](https://github.com/WonderForgeLabs/gooey/pull/88) (epic
 [#26](https://github.com/WonderForgeLabs/gooey/issues/26)), whose three
 children are the three cases:
@@ -729,7 +745,9 @@ children are the three cases:
 ancestor-aware leaf pre-clear,
 [#28](https://github.com/WonderForgeLabs/gooey/issues/28) the z-ordered
 repaint, [#29](https://github.com/WonderForgeLabs/gooey/issues/29) the
-hidden container.
+hidden container. #29's fill is gone since
+[#591](https://github.com/WonderForgeLabs/gooey/issues/591): the
+visibility sweep erases a container that turns `Hidden`.
 
 ### Layout runs outside the evaluation context
 
@@ -1919,6 +1937,12 @@ own. The committed generated
 clients live in `grpc/gen` (Go) and `clients/` (Python, TypeScript).
 
 ## Designed, not built
+
+Packs as WASM components behind `<Gooey.Packages>`, called through the
+Rust host's bridge and decided by the host's OPA policy — epic
+[#633](https://github.com/WonderForgeLabs/gooey/issues/633), decision
+[ADR-001](ADR/001-wasm-core-and-rust-host.md). What is built: the core
+runs on WASI and `gooey-host` runs it.
 
 `gooey gen` — compiling markup to Go at build time, with a typed
 per-control surface for compile-checked instantiation. `<x:Property>`

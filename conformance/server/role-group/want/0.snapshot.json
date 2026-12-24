@@ -1,0 +1,27 @@
+{
+  "node": {
+    "children": [
+      {
+        "id": "r/0",
+        "name": "inside",
+        "role": "text",
+        "states": {}
+      }
+    ],
+    "hints": {
+      "title": {
+        "stringValue": "Details"
+      }
+    },
+    "id": "r",
+    "name": "Details",
+    "role": "group",
+    "states": {}
+  },
+  "revision": "1",
+  "surface": {
+    "id": "s1",
+    "kind": "page",
+    "version": "1"
+  }
+}

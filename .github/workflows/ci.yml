@@ -73,6 +73,7 @@ jobs:
     outputs:
       matrix: ${{ steps.mods.outputs.matrix }}
       count: ${{ steps.mods.outputs.count }}
+      rust: ${{ steps.rust.outputs.run }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -150,7 +151,7 @@ jobs:
           # EXACT, not a floor: a rename of a suite or its action directory
           # would otherwise leave this green having run nothing. Bump when an
           # action gains or loses a suite.
-          expected=1
+          expected=2
           if [ ${#tests[@]} -ne "$expected" ]; then
             echo "::error::Expected ${expected} composite-action shell test suite(s), found ${#tests[@]}: ${tests[*]:-none}. A suite was added, renamed or removed without updating this guard."
             exit 1
@@ -159,6 +160,62 @@ jobs:
             echo "==> ${t}"
             bash "${t}"
           done
+
+      # The same for .github/scripts: rust-toolchain-pin.yml runs only the
+      # script's --check, weekly, so its own suite runs here. (The review
+      # mirror's assert-review-rendered_test.sh is run by
+      # reviewmirror_test.go, and this glob does not match it.)
+      - name: Run workflow script shell tests
+        run: |
+          shopt -s nullglob
+          tests=(.github/scripts/*.test.sh)
+          # EXACT, as above: bump when a script gains or loses a suite.
+          expected=1
+          if [ ${#tests[@]} -ne "$expected" ]; then
+            echo "::error::Expected ${expected} workflow script shell test suite(s), found ${#tests[@]}: ${tests[*]:-none}. A suite was added, renamed or removed without updating this guard."
+            exit 1
+          fi
+          for t in "${tests[@]}"; do
+            echo "==> ${t}"
+            bash "${t}"
+          done
+
+      # Whether the `rust` job runs. A cold build of wasmtime and cranelift
+      # takes a runner for up to its whole timeout, so a pull request
+      # runs it only when it changes a file under hosts/rust, hosts/player,
+      # hosts/packs, hosts/registry, hosts/wit, markup/testdata,
+      # handlers/*/testdata or vendor/, a Go file, a go.mod or go.sum,
+      # go.work or go.work.sum, or this file. The Go paths are there
+      # because the job builds and vets the whole tree for wasip1, runs the
+      # host package's wasip1 tests, and embeds the player, which imports
+      # the core. hosts/packs (build.sh, the parity page), hosts/registry
+      # (cross-check.sh) and the testdata directories (the shared gooey://
+      # cases and parity cases) hold files the job runs or its tests read.
+      # TestTheRustJobRunsForEveryFileItReadsOutsideItsTree
+      # (rustselector_test.go) finds those files and fails when this
+      # pattern misses one. Every push (main, a tag) runs it. The base
+      # commit is fetched alone because only one checkout in this file may
+      # set fetch-depth
+      # (TestTheLegThatRunsTheRootModuleGetsFullHistory); on a
+      # pull_request HEAD is the merge commit, so the diff is the PR's.
+      - name: Decide whether the rust job runs
+        id: rust
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          if [ "$EVENT" != pull_request ]; then
+            echo "run=true" | tee -a "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          git fetch --no-tags --depth=1 origin "$BASE_SHA"
+          changed=$(git diff --name-only "$BASE_SHA" HEAD)
+          if grep -qE '^(hosts/rust/|hosts/player/|hosts/packs/|hosts/registry/|hosts/wit/|markup/testdata/|handlers/[^/]+/testdata/|vendor/|\.github/workflows/ci\.yml$|go\.work(\.sum)?$)|\.go$|(^|/)go\.(mod|sum)$' <<<"$changed"; then
+            echo "run=true" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "run=false" | tee -a "$GITHUB_OUTPUT"
+          fi
 
       - name: Discover modules
         id: mods
@@ -356,8 +413,9 @@ jobs:
   # must not cancel the vet leg that would have named a different set of
   # modules.
   #
-  # No `go build ./...` anywhere, including the root, where it used to
-  # run: a main package writes an executable into the tree (this repo has
+  # No `go build ./...` in the test matrix, including the root, where it
+  # used to run (the rust job's wasip1 build writes to $RUNNER_TEMP): a
+  # main package writes an executable into the tree (this repo has
   # committed five that way), and `go vet` type-checks every package plus
   # its tests, so it strictly subsumes build as an error detector.
   test:
@@ -818,6 +876,324 @@ jobs:
           cd ../grpc-js
           npm ci
           npx tsc -p tsconfig.json
+
+  # The Rust host (hosts/rust, #634): one Cargo workspace, outside the Go
+  # module discovery above. The same steps as eh-homelab/ScadBuddy's `rust`
+  # job: the toolchain comes from rust-toolchain.toml, then fmt, clippy and
+  # the tests, --locked against the committed Cargo.lock.
+  #
+  # The player comes first: the `gooey` crate embeds hosts/player's
+  # player.wasm (GOOEY_PLAYER_WASM), and its build.rs fails without it, so
+  # even clippy needs it. The same variable switches on the gooey-host tests
+  # that run a document in the player. The player builds with the
+  # Go that go.work names (hosts/player needs 1.27.1 or later) and with
+  # componentize-go,
+  # which is downloaded as a release asset pinned by sha256: `go install`
+  # would fetch its binary unpinned at run time.
+  rust:
+    # GitHub-hosted for the reason given at the first job.
+    runs-on: ubuntu-latest
+    # 45, not 30: the job also builds the player (Go, then componentize-go)
+    # before the Rust steps, which are the 30 minutes the budget was set for.
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: hosts/rust
+    # discover's "Decide whether the rust job runs" step says why.
+    needs: discover
+    if: needs.discover.outputs.rust == 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      # The Go that go.work names, as in the `test` job.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: false
+
+      # A tool the image lacks fails here, by name, not in a later step.
+      - name: Check the tools this job uses
+        run: |
+          for t in curl tar sha256sum go git; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 1; }
+          done
+
+      # The tarball holds one file, the componentize-go binary.
+      - name: Install componentize-go v0.5.4
+        working-directory: .
+        env:
+          COMPONENTIZE_GO_SHA256: 51083f38c1a4b50887e6e53b94aa14fe3b55c3f18faaee0c47c7f136f7417486
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/componentize-go"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/componentize-go.tar.gz" \
+            https://github.com/bytecodealliance/componentize-go/releases/download/v0.5.4/componentize-go-linux-amd64.tar.gz
+          echo "$COMPONENTIZE_GO_SHA256  $dir/componentize-go.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/componentize-go.tar.gz" -C "$dir" componentize-go
+          chmod +x "$dir/componentize-go"   # the archive holds it as 0644
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Build the player
+        working-directory: .
+        run: |
+          set -euo pipefail
+          go version
+          componentize-go --version
+          OUT="$RUNNER_TEMP/player" hosts/player/build.sh
+          echo "GOOEY_PLAYER_WASM=$RUNNER_TEMP/player/player.wasm" >> "$GITHUB_ENV"
+
+      # The packs build with the same Go and componentize-go. The Rust pack
+      # tests read GOOEY_PACKS_DIR; with CI set, an unset one fails them.
+      - name: Build the packs
+        working-directory: .
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/packs" hosts/packs/build.sh
+          echo "GOOEY_PACKS_DIR=$RUNNER_TEMP/packs" >> "$GITHUB_ENV"
+
+      # build.sh regenerates the committed bindings from hosts/wit, so a
+      # world change committed without them fails here.
+      - name: Check the generated bindings
+        working-directory: .
+        run: |
+          set -euo pipefail
+          git diff --exit-code hosts/player/wit hosts/packs/wit
+          untracked=$(git ls-files --others --exclude-standard hosts/player/wit hosts/packs/wit)
+          if [ -n "$untracked" ]; then
+            echo "::error::build.sh wrote bindings that are not committed:"
+            echo "$untracked"
+            exit 1
+          fi
+
+      # The wasip1-only Go code, which the native jobs never compile. vet
+      # skips the generated imports: wit-bindgen's unsafe.Pointer arithmetic
+      # trips vet's unsafeptr check. The root module's own tests do not build
+      # for wasip1 (they need a pty), so it is built, not vetted; the host
+      # package's wasip1 tests run in the Test step below
+      # (gooey-host/tests/go_wasip1.rs).
+      - name: Vet and build the wasip1 Go code
+        working-directory: .
+        env:
+          GOOS: wasip1
+          GOARCH: wasm
+        run: |
+          set -euo pipefail
+          # -o: a main package must not write an executable into the tree.
+          go build -o "$RUNNER_TEMP/wasip1/" ./...
+          pkgs=$(go list ./hosts/player/... | grep -v '/wit/imports/')
+          # The packs' generated wit/exports/wit_exports trips unsafeptr too;
+          # the hand-written export_gooey_pack_functions is still vetted.
+          packs=$(go list ./hosts/packs/... | grep -v -e '/wit/imports/' -e '/wit/exports/wit_exports')
+          # shellcheck disable=SC2086 # one package path per word
+          go vet ./host $pkgs $packs
+
+      # gooey-binaries embeds this very file, so it is built once.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: player-wasm
+          path: ${{ runner.temp }}/player/player.wasm
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gooey-packs
+          path: |
+            ${{ runner.temp }}/packs/str.wasm
+            ${{ runner.temp }}/packs/sets.wasm
+            ${{ runner.temp }}/packs/digests.txt
+          if-no-files-found: error
+
+      # One pin, rust-toolchain.toml's; the action takes it as an input.
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" | tee -a "$GITHUB_OUTPUT"
+
+      # The action has no release tags, and Dependabot may not move this SHA:
+      # rust-toolchain-pin.yml compares it with master weekly.
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-10
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: hosts/rust
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
+      # Builds Go for wasip1 too (tests/go_wasip1.rs, tests/preopen.rs);
+      # with CI set, a missing go fails them rather than skipping.
+      - name: Test
+        run: cargo test --workspace --locked
+
+      # The tarball holds the oras binary and its LICENSE.
+      - name: Install oras v1.5.0
+        working-directory: .
+        env:
+          ORAS_SHA256: a3f9600ede822fa0eacc1160cb27243c1253f62cf2ddada7bebe203c551e6bb6
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/oras"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/oras.tar.gz" \
+            https://github.com/oras-project/oras/releases/download/v1.5.0/oras_1.5.0_linux_amd64.tar.gz
+          echo "$ORAS_SHA256  $dir/oras.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/oras.tar.gz" -C "$dir" oras
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Build gooey
+        run: cargo build --locked -p gooey
+
+      # Publishes str.wasm with oras, serves it with gooey-registry, then
+      # runs `gooey pull` and `gooey --check` against it, online and offline.
+      - name: Pull a pack from gooey-registry
+        working-directory: .
+        env:
+          GOOEY_BIN: hosts/rust/target/debug/gooey
+        run: hosts/registry/cross-check.sh
+
+  # The standalone `gooey` binaries (hosts/rust/gooey): the host with the
+  # player embedded, one static executable per platform, cross-built on the
+  # Linux runner with Zig as the linker (cargo-zigbuild). Zig and
+  # cargo-zigbuild are pinned; Zig's tarball by sha256.
+  gooey-binaries:
+    needs: rust
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ZIG_VERSION: 0.17.1
+      ZIG_SHA256: 3581863e3cbcfd0fce0efc682ce7e9e93da96668a977791d356a26d2a7e9b17a
+      CARGO_ZIGBUILD_VERSION: 0.25.1
+    defaults:
+      run:
+        working-directory: hosts/rust
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      # A tool the image lacks fails here, by name, not in a later step.
+      - name: Check the tools this job uses
+        run: |
+          for t in curl file xz tar sha256sum; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 1; }
+          done
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: player-wasm
+          path: ${{ runner.temp }}/player
+
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" | tee -a "$GITHUB_OUTPUT"
+
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-10
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+
+      # In hosts/rust, so rustup adds them to the toolchain rust-toolchain.toml
+      # names. llvm-tools holds llvm-objdump.
+      - name: Add the targets and llvm-tools
+        run: |
+          set -euo pipefail
+          rustup target add x86_64-unknown-linux-musl x86_64-pc-windows-gnu
+          rustup component add llvm-tools
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: hosts/rust
+
+      # ziglang.org can take minutes to send this file (6 and 11 minutes in
+      # two runs on 2026-12-23), so runs share one download. The checksum is
+      # checked on every run, whether or not the file came from the cache.
+      - uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/zig/zig.tar.xz
+          key: zig-x86_64-linux-${{ env.ZIG_VERSION }}-${{ env.ZIG_SHA256 }}
+
+      - name: Install Zig
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/zig"
+          mkdir -p "$dir"
+          if [ ! -f "$dir/zig.tar.xz" ]; then
+            # A transfer under 10 KB/s for a minute is given up and tried
+            # again; a slow one that still moves is left alone.
+            curl -fsSL --retry 3 --retry-all-errors --connect-timeout 30 \
+              --speed-limit 10240 --speed-time 60 -o "$dir/zig.tar.xz" \
+              "https://ziglang.org/download/${ZIG_VERSION}/zig-x86_64-linux-${ZIG_VERSION}.tar.xz"
+          fi
+          echo "$ZIG_SHA256  $dir/zig.tar.xz" | sha256sum -c -
+          tar -xJf "$dir/zig.tar.xz" -C "$dir"
+          echo "$dir/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
+
+      - name: Install cargo-zigbuild
+        run: cargo install --locked cargo-zigbuild --version "$CARGO_ZIGBUILD_VERSION"
+
+      # RUSTFLAGS only here: `cargo install` above passes no --target, so
+      # Cargo would apply it to proc-macros and build scripts too, and a
+      # static CRT cannot build a proc-macro on a -gnu host.
+      - name: Build for Linux and Windows
+        env:
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: |
+          set -euo pipefail
+          zig version
+          export GOOEY_PLAYER_WASM="$RUNNER_TEMP/player/player.wasm"
+          cargo zigbuild --release --locked -p gooey --target x86_64-unknown-linux-musl
+          cargo zigbuild --release --locked -p gooey --target x86_64-pc-windows-gnu
+
+      - name: Check the Linux binary is static
+        run: |
+          set -euo pipefail
+          out=$(file target/x86_64-unknown-linux-musl/release/gooey)
+          echo "$out"
+          case "$out" in
+            *"statically linked"*|*"static-pie linked"*) ;;
+            *) echo "::error::the Linux gooey is not statically linked"; exit 1 ;;
+          esac
+
+      - name: Check the Windows binary imports only system DLLs
+        run: |
+          set -euo pipefail
+          sysroot=$(rustc --print sysroot)
+          objdump=$(find "$sysroot" -name llvm-objdump -type f | head -n 1)
+          test -n "$objdump"
+          "$objdump" -p target/x86_64-pc-windows-gnu/release/gooey.exe |
+            grep 'DLL Name' | tee "$RUNNER_TEMP/imports.txt"
+          test -s "$RUNNER_TEMP/imports.txt"
+          if grep -Ei 'libgcc|libwinpthread|libstdc\+\+' "$RUNNER_TEMP/imports.txt"; then
+            echo "::error::the Windows gooey imports a GCC runtime DLL"
+            exit 1
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gooey-linux-x64
+          path: hosts/rust/target/x86_64-unknown-linux-musl/release/gooey
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gooey-windows-x64
+          path: hosts/rust/target/x86_64-pc-windows-gnu/release/gooey.exe
+          if-no-files-found: error
 
   image:
     # `modules`, not `test`: an empty matrix leaves `test` SKIPPED, and a
