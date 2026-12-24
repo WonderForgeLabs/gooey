@@ -84,6 +84,10 @@ type Layout struct {
 	// source at defined points (MeasureChild, and the Composer's
 	// visibility observers before layout). See BindVisibility.
 	visSrc func() Visibility
+
+	// styleName, when non-nil, reports the name of the element's style.
+	// See BindStyleName.
+	styleName func() string
 }
 
 // BindVisibility makes p the source of this element's Visibility —
@@ -131,6 +135,24 @@ func (l *Layout) BindVisibilityFunc(get func() Visibility) {
 // plain field is the whole story. The markup patch path uses it to carry
 // a binding onto a rebuilt element that did not restate the attribute.
 func (l *Layout) VisibilitySource() func() Visibility { return l.visSrc }
+
+// BindStyleName records the NAME of the element's style beside the look
+// the component holds: markup's Style="warn" lands here. A component draws
+// a render.Style, which says how it looks and no longer why. A semantic
+// client has its own look and needs the why (package serve sends it as the
+// node's style token).
+//
+// get is a plain read: a name takes part in no layout and no paint.
+func (l *Layout) BindStyleName(get func() string) { l.styleName = get }
+
+// StyleName is the name of the element's style, or "" when it has none or
+// was given a look with no name.
+func (l *Layout) StyleName() string {
+	if l.styleName == nil {
+		return ""
+	}
+	return l.styleName()
+}
 
 // HasLayout is implemented by anything embedding Base.
 type HasLayout interface{ LayoutProps() *Layout }

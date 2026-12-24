@@ -114,9 +114,10 @@ suite asks, and names the role.
   sharing the width, is taken apart on a phone: a sharing cell gets a
   line, and the narrow ones follow it.
 - The first text of a page is drawn as its title. This is the page's
-  stylesheet, not the library's: role set v1 has no heading.
-- The four style tokens are CSS properties. No server sends one yet
-  ([#614](https://github.com/WonderForgeLabs/gooey/issues/614)).
+  stylesheet, not the library's: the role set has no heading.
+- The five style tokens are CSS properties. `success`, `warn` and `fault`
+  also have a sign and a spoken word, so color is never all there is
+  ([role set v2](2026-12-24-role-set-v2.md)).
 
 ## Limits
 

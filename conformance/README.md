@@ -86,6 +86,9 @@ Cases, by what they pin:
   changes only `states` and `value`.
 - `role-grid` gives each track kind: `rows` and `columns` list the
   tracks as markup writes them (`Auto`, `3`, `*`, `2*`).
+- `style-tokens` gives each style token, a style of the host's own, which
+  is not sent, and a bound one that changes: a token, a word that is none,
+  and a token again.
 - `hidden-root` is a page whose root is hidden: the snapshot is a root
   `stack` with no children.
 - `capability-roundtrip` is a device capability: the act's diff carries a
@@ -99,7 +102,7 @@ Cases, by what they pin:
   a capability the hello does not list, and markup the role set does not
   allow (`INTERNAL`: it is the host's markup, so the wire holds no detail).
   `refuse-row-input` is such markup: an input inside an `ItemsView` row,
-  which role set v1 keeps read-only.
+  which the role set keeps read-only.
 
 ## Client cases: `client/<case>/`
 
@@ -119,10 +122,10 @@ To run a case, a client decodes `snapshot.json`, applies each `Diff`'s ops
 in order, and compares the result with `want.dump.json`.
 
 **The dump** is the tree in pre-order as a list of
-`{id, role, name, value, states}`. `value` is the proto JSON of the
+`{id, role, name, value, states, style}`. `value` is the proto JSON of the
 node's `TypedValue`, or `null` when it has none. `states` is the proto
-JSON of its `States`. A client compares these fields of its own model
-for each node, in this order.
+JSON of its `States`. `style` is absent when the node has none. A client
+compares these fields of its own model for each node, in this order.
 
 **Ops** apply in order. `insert` puts `node` (with its subtree) at
 `index` in `parent`. `remove` deletes `id` with its subtree. `move` puts
@@ -151,13 +154,13 @@ answers with a diff, not an error and not a `stale_snapshot`.
 `refuse-unknown-role` is a client case that is not made by the server: a
 `snapshot.json` that has a role outside the role set, and
 `want.refusal.json`: `{reason: "unknown_role", role, node}`. A client
-that draws role set version 1 must refuse to draw the snapshot, and must
+that draws role set version 2 must refuse to draw the snapshot, and must
 say that the role is unknown. It must not skip the node and draw the
 rest. The test checks that the fixture has exactly that one unknown role.
 
 ## What the suite cannot say
 
 A snapshot carries no role set version, and a server accepts a client on
-a newer role set than its own. A client on version 1 that meets a server
+a newer role set than its own. A client on version 2 that meets a server
 on a later version learns it only through an unknown role, which is the
 case above.

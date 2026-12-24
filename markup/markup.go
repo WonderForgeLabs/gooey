@@ -1378,6 +1378,7 @@ func build(e Element, ctx *Context) (gooey.Component, error) {
 	if err := applyLayout(e, w, ctx); err != nil {
 		return nil, err
 	}
+	applyStyleName(e, w, ctx)
 	if err := applyTooltipShorthand(e, w, ctx); err != nil {
 		return nil, err
 	}
@@ -2599,6 +2600,10 @@ func bindText(content string, ctx *Context) (*prop.Property[string], error) {
 // NAME, so rejecting an unknown style VALUE is the same promise applied
 // one level down.
 //
+// The style tokens (gooey.StyleWarn and the others) are the names nobody
+// has to register: they mean the same on every page, and a host or a page
+// that names one gives it its own look.
+//
 // An EMPTY attribute stays valid and means the zero style. Absent and
 // empty are "no style"; only a name that was typed and does not exist is
 // an error.
@@ -2607,6 +2612,9 @@ func styleNamed(e Element, ctx *Context, attr, name string) (render.Style, error
 		return render.Style{}, nil
 	}
 	st, ok := ctx.Styles[name]
+	if !ok {
+		st, ok = components.TokenStyle(name)
+	}
 	if !ok {
 		return render.Style{}, fmt.Errorf("markup: <%s %s=%q>: no style named %q is registered", e.Name, attr, name, name)
 	}

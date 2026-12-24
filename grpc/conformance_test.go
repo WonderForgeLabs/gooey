@@ -503,16 +503,17 @@ type dumpEntry struct {
 	Name   string          `json:"name"`
 	Value  json.RawMessage `json:"value"`
 	States json.RawMessage `json:"states"`
+	Style  string          `json:"style,omitempty"`
 }
 
-// dumpOf is the pre-order list of {id, role, name, value, states} of n,
-// with value and states as the proto JSON of their messages.
+// dumpOf is the pre-order list of {id, role, name, value, states, style} of
+// n, with value and states as the proto JSON of their messages.
 func dumpOf(t *testing.T, n *serve.Node) []byte {
 	t.Helper()
 	var list []dumpEntry
 	var walk func(*serve.Node)
 	walk = func(n *serve.Node) {
-		e := dumpEntry{ID: n.ID, Role: string(n.Role), Name: n.Name, Value: json.RawMessage("null"),
+		e := dumpEntry{ID: n.ID, Role: string(n.Role), Name: n.Name, Style: n.Style, Value: json.RawMessage("null"),
 			States: mustProtoJSON(t, statesToServeProto(n.States))}
 		if tv := serveValueToProto(n.Value); tv != nil {
 			e.Value = mustProtoJSON(t, tv)
@@ -842,7 +843,7 @@ func checkRefusal(t *testing.T, dir string) {
 // draws a node whose role is outside the role set, the empty role
 // included: a client refuses such a snapshot (refuse-unknown-role).
 func TestConformanceCasesCoverTheRoleSet(t *testing.T) {
-	seen := map[string]bool{}
+	seen, styles := map[string]bool{}, map[string]bool{}
 	inSet := map[string]bool{}
 	for _, r := range serve.RoleSetV1() {
 		inSet[string(r)] = true
@@ -858,7 +859,7 @@ func TestConformanceCasesCoverTheRoleSet(t *testing.T) {
 		}
 		var walk func(*servev1.Node)
 		walk = func(n *servev1.Node) {
-			seen[n.Role] = true
+			seen[n.Role], styles[n.Style] = true, true
 			if !inSet[n.Role] {
 				t.Errorf("server case %s: node %s has the role %q, which is outside role set v%d", name, n.Id, n.Role, serve.RoleSetVersion)
 			}
@@ -874,8 +875,13 @@ func TestConformanceCasesCoverTheRoleSet(t *testing.T) {
 			missing = append(missing, string(r))
 		}
 	}
+	for _, s := range serve.StyleTokens() {
+		if !styles[s] {
+			missing = append(missing, "style "+s)
+		}
+	}
 	sort.Strings(missing)
 	if len(missing) > 0 {
-		t.Errorf("no server case draws the roles %v", missing)
+		t.Errorf("no server case draws %v", missing)
 	}
 }

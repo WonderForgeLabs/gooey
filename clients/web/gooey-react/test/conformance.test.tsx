@@ -28,6 +28,7 @@ function dump(root: TreeNode | null): JsonValue[] {
       id: n.id, role: n.role, name: n.name,
       value: n.value === undefined ? null : toJson(TypedValueSchema, n.value),
       states: toJson(StatesSchema, create(StatesSchema, n.states)),
+      ...(n.style === "" ? {} : { style: n.style }),
     });
     n.children.forEach(walk);
   };
@@ -125,9 +126,16 @@ for (const name of cases) {
   });
 }
 
+/** The word each condition is read out as. The other style tokens say nothing. */
+const WORDS: Record<string, string> = { success: "Good", warn: "Warning", fault: "Fault" };
+
 /** What a person, or a screen reader, finds at the node's element. */
 function check(e: HTMLElement, row: JsonObject): void {
   const at = `${row.id} (${row.role})`;
+  const word = WORDS[String(row.style)];
+  // What a text says: the word of its condition, and then its own words.
+  const said = word === undefined ? String(row.name) : `${word}: ${row.name}`;
+  assert.equal(e.dataset.gooeyStyle, row.style, at);
   const states = row.states as JsonObject;
   const value = row.value as JsonObject | null;
   const label = (): string | null | undefined => e.getAttribute("aria-label") ??
@@ -135,18 +143,18 @@ function check(e: HTMLElement, row: JsonObject): void {
   switch (row.role) {
     case "text":
     case "button":
-      assert.equal(e.textContent, row.name, at);
+      assert.equal(e.textContent, said, at);
       break;
     case "tab":
       assert.equal(e.textContent, row.name, at);
       assert.equal(e.getAttribute("aria-selected"), String(states.selected ?? false), at);
       break;
     case "group":
-      assert.equal(e.querySelector(":scope > legend")?.textContent ?? "", row.name, at);
+      assert.equal(e.querySelector(":scope > legend")?.textContent ?? "", said, at);
       break;
     case "check":
       assert.equal((e as HTMLInputElement).checked, states.checked ?? false, at);
-      assert.equal(label(), row.name, at);
+      assert.equal(label(), said, at);
       break;
     case "choice":
       assert.equal([...e.querySelectorAll("input")].findIndex((i) => i.checked), Number(value?.intValue), at);
@@ -159,6 +167,7 @@ function check(e: HTMLElement, row: JsonObject): void {
       }
       break;
     case "progress":
+      if (row.name !== "") assert.equal(label(), said, at);
       if (value?.intValue !== undefined) assert.equal(e.getAttribute("aria-valuenow"), value.intValue, at);
       break;
     case "item":

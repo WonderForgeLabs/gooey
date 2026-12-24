@@ -1,0 +1,5 @@
+[
+  {"nodeId": "r/n:state", "setValue": "fault"},
+  {"nodeId": "r/n:state", "setValue": "nobody named this"},
+  {"nodeId": "r/n:state", "setValue": "warn"}
+]

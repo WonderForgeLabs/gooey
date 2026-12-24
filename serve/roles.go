@@ -15,11 +15,19 @@ package serve
 import "github.com/WonderForgeLabs/gooey"
 
 // RoleSetVersion is the version of the role set a client must draw in
-// full. A new role or hint is a new version
-// (docs/specs/2026-12-19-role-set-v1.md).
-const RoleSetVersion = 1
+// full. A new role, hint or style token is a new version. Version 2 has the
+// roles and hints of version 1 (docs/specs/2026-12-19-role-set-v1.md) and
+// adds the style tokens (docs/specs/2026-12-24-role-set-v2.md).
+const RoleSetVersion = 2
 
-// RoleSetV1 returns every role of version 1. The slice is a new copy on
+// StyleTokens returns every style token: what Node.Style may hold. The
+// slice is a new copy on each call.
+func StyleTokens() []string {
+	return []string{gooey.StyleAccent, gooey.StyleMuted, gooey.StyleSuccess, gooey.StyleWarn, gooey.StyleFault}
+}
+
+// RoleSetV1 returns every role of version 1, which are those of version 2
+// too. The slice is a new copy on
 // each call, so a caller may change it.
 func RoleSetV1() []gooey.Role {
 	return []gooey.Role{

@@ -1,0 +1,161 @@
+[
+  {
+    "id": "r",
+    "name": "",
+    "role": "stack",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:accent",
+    "name": "Accent",
+    "role": "text",
+    "states": {},
+    "style": "accent",
+    "value": null
+  },
+  {
+    "id": "r/n:muted",
+    "name": "Muted",
+    "role": "text",
+    "states": {},
+    "style": "muted",
+    "value": null
+  },
+  {
+    "id": "r/n:success",
+    "name": "Success",
+    "role": "text",
+    "states": {},
+    "style": "success",
+    "value": null
+  },
+  {
+    "id": "r/n:warn",
+    "name": "Warn",
+    "role": "text",
+    "states": {},
+    "style": "warn",
+    "value": null
+  },
+  {
+    "id": "r/n:fault",
+    "name": "Fault",
+    "role": "text",
+    "states": {},
+    "style": "fault",
+    "value": null
+  },
+  {
+    "id": "r/n:own",
+    "name": "The host's own style",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:box",
+    "name": "Box",
+    "role": "group",
+    "states": {},
+    "style": "warn",
+    "value": null
+  },
+  {
+    "id": "r/n:box/0",
+    "name": "Inside",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:disk",
+    "name": "Disk",
+    "role": "progress",
+    "states": {},
+    "style": "warn",
+    "value": {
+      "intValue": "40"
+    }
+  },
+  {
+    "id": "r/n:erase",
+    "name": "Erase",
+    "role": "button",
+    "states": {},
+    "style": "fault",
+    "value": null
+  },
+  {
+    "id": "r/n:on",
+    "name": "On",
+    "role": "check",
+    "states": {
+      "checked": true
+    },
+    "style": "success",
+    "value": {
+      "boolValue": true
+    }
+  },
+  {
+    "id": "r/n:rows",
+    "name": "",
+    "role": "list",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:rows/k:web",
+    "name": "",
+    "role": "item",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:rows/k:web/0",
+    "name": "web",
+    "role": "text",
+    "states": {},
+    "style": "success",
+    "value": null
+  },
+  {
+    "id": "r/n:rows/k:mail",
+    "name": "",
+    "role": "item",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:rows/k:mail/0",
+    "name": "mail",
+    "role": "text",
+    "states": {},
+    "style": "fault",
+    "value": null
+  },
+  {
+    "id": "r/n:rows/k:docs",
+    "name": "",
+    "role": "item",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:rows/k:docs/0",
+    "name": "docs",
+    "role": "text",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:state",
+    "name": "",
+    "role": "field",
+    "states": {},
+    "value": {
+      "stringValue": "warn"
+    }
+  }
+]

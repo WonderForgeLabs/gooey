@@ -74,7 +74,7 @@ async function picture(page: Page, name: string): Promise<void> {
 for (const [at, options] of [["computer", COMPUTER], ["phone", PHONE], ["phone-dark", { ...PHONE, colorScheme: "dark" }]] as const) {
   test(`the board draws at ${at} width, with nothing to press`, () => visit("board", options, async (page) => {
     await page.getByRole("progressbar", { name: "CPU" }).waitFor();
-    await page.getByText("storefront/mail").waitFor();
+    await page.getByText("storefront/mail", { exact: true }).waitFor();
     await page.getByRole("group", { name: "SERVICES" }).waitFor();
     assert.equal(await page.locator("button, input, [tabindex]").count(), 0);
     await picture(page, `board-${at}`);
@@ -117,12 +117,24 @@ test("a value the host changes shows with nobody touching the page", () => visit
   assert.ok(await cpu.evaluate((now, was) => now === was, kept), "the bar was drawn anew, not changed");
 }));
 
+test("a condition the host changes shows its other sign, with nobody touching the page", () => visit("board", COMPUTER, async (page) => {
+  // The board's mail service stops and starts every five readings.
+  const summary = page.locator("[data-gooey-id='r/n:Summary']");
+  for (const _ of [1, 2]) {
+    const down = await summary.getAttribute("data-gooey-style") === "fault";
+    await page.locator(`[data-gooey-id='r/n:Summary'][data-gooey-style=${down ? "warn" : "fault"}]`).waitFor({ timeout: 10_000 });
+    assert.match((await summary.textContent())!, down ? /^Warning: The archive/ : /^Fault: storefront\/mail/);
+    await page.getByRole("group", { name: "SERVICES" }).getByText(down ? "1/1" : "Fault: 0/1", { exact: !down }).first().waitFor();
+    await picture(page, `board-${down ? "warn" : "fault"}`);
+  }
+}));
+
 test("it says when the server is gone, keeps what it had, and comes back by itself", () => visit("board", COMPUTER, async (page) => {
   await server.stop();
   await page.getByText("Not connected. Trying again. What you see is from").waitFor();
-  await page.getByText("storefront/mail").waitFor();
+  await page.getByText("storefront/mail", { exact: true }).waitFor();
   await picture(page, "board-lost");
   await server.start();
   await page.getByText("Not connected").waitFor({ state: "detached", timeout: 20_000 });
-  await page.getByText("storefront/mail").waitFor();
+  await page.getByText("storefront/mail", { exact: true }).waitFor();
 }, false));

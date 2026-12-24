@@ -172,7 +172,9 @@ resolves in one fixed order, checked once at build:
    document's own `<Gooey.Resources>`.
 2. **`Context.Styles`** — the host's Go `map[string]render.Style`, which
    is the **outermost** scope, below every markup-declared one.
-3. **A load error.** A name found in neither is not a silent
+3. **The style tokens**: `accent`, `muted`, `success`, `warn` and `fault`
+   have a look of their own when nobody gives them one.
+4. **A load error.** A name found in none of these is not a silent
    fall-through to "unstyled" — it fails the file that referenced it,
    naming the key.
 

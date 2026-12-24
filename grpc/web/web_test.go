@@ -65,7 +65,7 @@ func post(h http.Handler, rpc, body string, header ...string) *httptest.Response
 	return w
 }
 
-const open = `{"surfaceId":"s","hello":{"client":"t","roleSetVersion":1}}`
+const open = `{"surfaceId":"s","hello":{"client":"t","roleSetVersion":2}}`
 
 func session(t *testing.T, h http.Handler) string {
 	t.Helper()
@@ -102,7 +102,7 @@ func TestErrorsKeepTheirCodeAndNoHostDetail(t *testing.T) {
 	}{
 		{"signed out", "Open", open, "unauthenticated", "sign in", []string{"X-User", ""}},
 		{"someone else", "Open", open, "permission_denied", "not permitted", []string{"X-User", "eve"}},
-		{"no such surface", "Open", `{"surfaceId":"x","hello":{"roleSetVersion":1}}`, "not_found", "", nil},
+		{"no such surface", "Open", `{"surfaceId":"x","hello":{"roleSetVersion":2}}`, "not_found", "", nil},
 		{"old client", "Open", `{"surfaceId":"s","hello":{}}`, "invalid_argument", "role set", nil},
 		{"no such session", "Get", `{"sessionId":"x"}`, "failed_precondition", "call Open", nil},
 		{"no such action", "Act", `{"sessionId":"` + id + `","act":{"nodeId":"r/n:go","invoke":"Fly"}}`, "invalid_argument", "Fly", nil},
@@ -141,7 +141,7 @@ func TestAnotherOriginsPageIsRefused(t *testing.T) {
 
 func TestARequestHasALimit(t *testing.T) {
 	h := host(t, Page{Surface: "s"})
-	body := `{"surfaceId":"` + strings.Repeat("s", maxRequest) + `","hello":{"roleSetVersion":1}}`
+	body := `{"surfaceId":"` + strings.Repeat("s", maxRequest) + `","hello":{"roleSetVersion":2}}`
 	if w := post(h, "Open", body); !strings.Contains(w.Body.String(), "resource_exhausted") {
 		t.Errorf("got %d %.200s", w.Code, w.Body)
 	}

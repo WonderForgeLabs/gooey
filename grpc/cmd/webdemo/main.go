@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/WonderForgeLabs/gooey"
 	gooeygrpc "github.com/WonderForgeLabs/gooey/grpc"
 	"github.com/WonderForgeLabs/gooey/grpc/web"
 	"github.com/WonderForgeLabs/gooey/serve"
@@ -38,7 +39,7 @@ func main() {
 		var values map[string]any
 		switch id {
 		case "board":
-			values = board(time.Now())
+			values = board(time.Now(), *every)
 		case "order":
 			values = order()
 		default:
@@ -56,7 +57,7 @@ func main() {
 	// board the new values. Nobody has to touch the page.
 	go func() {
 		for now := range time.Tick(*every) {
-			if err := srv.SetValues("board", board(now)); err != nil {
+			if err := srv.SetValues("board", board(now, *every)); err != nil {
 				log.Print(err)
 			}
 		}
@@ -80,27 +81,31 @@ func command(surface, name string, args []string) error {
 }
 
 // board is a reading at now. Its numbers are made up: they move with the
-// clock.
-func board(now time.Time) map[string]any {
+// clock, and its mail service stops and starts again every five readings.
+func board(now time.Time, every time.Duration) map[string]any {
 	wave := func(period float64) float64 {
 		return math.Sin(2 * math.Pi * float64(now.UnixMilli()) / 1000 / period)
 	}
-	summary, ready, note := "Everything is running", "1/1", ""
-	if now.Second()%30 < 15 {
-		summary, ready, note = "1 thing needs a look", "0/1", "restarting, 14 times"
+	// A State is a style's name: one of gooey's style tokens, or "" for none.
+	summary, state := "The archive disk is nearly full", gooey.StyleWarn
+	ready, note, mail := "1/1", "", ""
+	if now.UnixNano()/int64(5*every)%2 == 0 {
+		summary, state = "storefront/mail is not running", gooey.StyleFault
+		ready, note, mail = "0/1", "restarting, 14 times", gooey.StyleFault
 	}
 	return map[string]any{
 		"Summary": summary,
+		"State":   state,
 		"CPU":     45 + int(30*wave(47)),
 		"Memory":  70 + int(6*wave(113)),
 		"Disks": []map[string]any{
-			{"ID": "fast", "Name": "fast", "Used": 42, "Detail": "390 of 928 GiB, healthy"},
-			{"ID": "archive", "Name": "archive", "Used": 88, "Detail": "12.8 of 14.5 TiB, healthy"},
+			{"ID": "fast", "Name": "fast", "Used": 42, "State": "", "Detail": "390 of 928 GiB, healthy"},
+			{"ID": "archive", "Name": "archive", "Used": 88, "State": gooey.StyleWarn, "Detail": "12.8 of 14.5 TiB, nearly full"},
 		},
 		"Services": []map[string]any{
-			{"ID": "web", "Name": "storefront/web", "Ready": "3/3", "Note": ""},
-			{"ID": "db", "Name": "storefront/database", "Ready": "1/1", "Note": ""},
-			{"ID": "mail", "Name": "storefront/mail", "Ready": ready, "Note": note},
+			{"ID": "web", "Name": "storefront/web", "Ready": "3/3", "State": "", "Note": ""},
+			{"ID": "db", "Name": "storefront/database", "Ready": "1/1", "State": "", "Note": ""},
+			{"ID": "mail", "Name": "storefront/mail", "Ready": ready, "State": mail, "Note": note},
 		},
 		"Read": "Read at " + now.Format("15:04:05.0"),
 	}

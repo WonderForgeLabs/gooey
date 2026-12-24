@@ -2,6 +2,7 @@ package serve
 
 import (
 	"encoding/json"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -122,7 +123,7 @@ func (w *treeWalk) build(c gooey.Component, id string) *Node {
 		return groupNode(id, nodes)
 	}
 	n := &Node{ID: id, Role: s.Role, Name: s.Name, Value: encodable(s.Value), States: s.States,
-		Hints: copyHints(s.Hints), Style: s.Style, Actions: w.actions(c)}
+		Hints: copyHints(s.Hints), Style: styleToken(c, s), Actions: w.actions(c)}
 	if n.Actions != nil {
 		w.targets[id] = actTarget{node: n, c: c, item: -1}
 	}
@@ -152,6 +153,20 @@ func (w *treeWalk) build(c gooey.Component, id string) *Node {
 		}
 	}
 	return n
+}
+
+// styleToken is the style token of c: what its Semantics says, else the
+// name of the style its markup gave it. A name that is no token is the
+// host's own, and means nothing to a client.
+func styleToken(c gooey.Component, s gooey.Semantics) string {
+	name := s.Style
+	if l := gooey.LayoutOf(c); name == "" && l != nil {
+		name = l.StyleName()
+	}
+	if !slices.Contains(StyleTokens(), name) {
+		return ""
+	}
+	return name
 }
 
 // children builds the nodes of kids, the children of the node id. grid,

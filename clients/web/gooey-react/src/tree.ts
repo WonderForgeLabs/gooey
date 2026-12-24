@@ -12,14 +12,17 @@ import {
   type States,
 } from "@wonderforgelabs/gooey-control-connect/src/gooey/serve/v1/serve_pb.ts";
 
-/** The version of the role set this client draws in full (docs/specs/2026-12-19-role-set-v1.md). */
-export const ROLE_SET_VERSION = 1;
+/** The version of the role set this client draws in full (docs/specs/2026-12-24-role-set-v2.md). */
+export const ROLE_SET_VERSION = 2;
 
 /** Every role of that version. */
 export const ROLES: ReadonlySet<string> = new Set([
   "stack", "grid", "group", "tabs", "tab", "text", "button", "check",
   "choice", "field", "image", "progress", "list", "item",
 ]);
+
+/** Every style token of that version. */
+export const STYLE_TOKENS: ReadonlySet<string> = new Set(["accent", "muted", "success", "warn", "fault"]);
 
 export interface NodeStates {
   readonly disabled: boolean;
