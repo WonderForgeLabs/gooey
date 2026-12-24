@@ -17,7 +17,10 @@ import "sync"
 //
 //	for running {
 //	    if needsFrame { needsFrame = false; … }
+//	    var again <-chan struct{}
+//	    if needsFrame { again = ready } // a closed channel
 //	    select {
+//	    case <-again:
 //	    case <-disp.Wake():
 //	        disp.Drain()
 //	    case ev := <-events:
@@ -25,8 +28,8 @@ import "sync"
 //	    }
 //	}
 //
-// Frame can ask for another frame. App.Run then takes one more ready case
-// in this select instead of waiting, so input still gets its turn.
+// Frame can ask for another frame. The again case draws it without waiting
+// for an event, and input still gets its turn.
 //
 // Drained funcs run on the loop goroutine, so they may Set freely; the
 // Sets mark dependents dirty, the scheduler hook asks for a frame, and
