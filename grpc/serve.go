@@ -66,8 +66,14 @@ func WithMaxSessionsPerSurface(n int) ServeOption { return func(s *ServeServer) 
 // reports all of its values, so the last call wins, and the other
 // session's edits are lost.
 //
-// The session's next act waits until fn returns. fn may call the server's
-// Get, but an Act on the same session from fn deadlocks.
+// The session's next act waits until fn returns or its own context ends;
+// one that gives up has changed nothing. fn may call the server's Get. An
+// Act on the same session from fn waits for fn itself, so it can only fail
+// when its context ends.
+//
+// A handler's result that arrives between acts can move the revision at a
+// Get or a stale act, and neither calls fn. The next act that changes
+// something reports that result's values with its own.
 //
 // ctx ends when the client goes away. Write to a store with
 // context.WithoutCancel(ctx), or a client that disconnects can lose the
@@ -188,10 +194,11 @@ func closeAll(es []*serveEntry) {
 // serveEntry is one session: its serve.Session and the diffs of its
 // recent acts. mu orders acts, so the history is in revision order.
 //
-// notify, held across an act AND its onChange call, puts those calls in
-// revision order. It is taken before mu, never while holding it: an act
-// that waited for notify with mu held would block a Get from the hook that
-// it waits for.
+// notify is a one-slot lock, held across an act AND its onChange call, so
+// that those calls come in revision order. It is a channel so that a wait
+// for it ends with the waiter's context. It is taken before mu, never while
+// holding it: an act that waited for notify with mu held would block a Get
+// from the hook that it waits for. It is nil on a server with no onChange.
 type serveEntry struct {
 	surfaceID string
 	surface   *servev1.Surface
@@ -203,7 +210,7 @@ type serveEntry struct {
 	useElem  *list.Element
 	surfElem *list.Element
 
-	notify sync.Mutex
+	notify chan struct{}
 
 	mu       sync.Mutex
 	history  []*servev1.Diff
@@ -282,6 +289,9 @@ func (s *ServeServer) Open(ctx context.Context, req *servev1.OpenRequest) (*serv
 		sess:      sess,
 		answered:  map[string]bool{},
 	}
+	if s.onChange != nil {
+		e.notify = make(chan struct{}, 1)
+	}
 	dropped, err := s.add(id, e)
 	closeAll(dropped)
 	if err != nil {
@@ -319,9 +329,13 @@ func (s *ServeServer) Act(ctx context.Context, req *servev1.ActRequest) (*servev
 	if err != nil {
 		return nil, err
 	}
-	if s.onChange != nil {
-		e.notify.Lock()
-		defer e.notify.Unlock()
+	if e.notify != nil {
+		select {
+		case e.notify <- struct{}{}:
+			defer func() { <-e.notify }()
+		case <-ctx.Done():
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
 	}
 	resp, change, err := s.act(req.SessionId, e, a)
 	if change != nil {

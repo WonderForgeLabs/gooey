@@ -171,10 +171,17 @@ newer edit. Each reports all of its values, so the last call wins and the
 other session's edits are lost. That is a stated limit.
 
 The hook runs on the goroutine of the `Act` call, after the act. It may
-block, and the session's next act then waits for it. It may call `Get`. An
-`Act` on the same session from the hook deadlocks. The act's context ends
-when the client goes away, so a host writes to its store with
+block, and the session's next act then waits until the hook returns or
+that act's own context ends. An act that gives up has changed nothing. The
+hook may call `Get`. An `Act` on the same session from the hook waits for
+the hook itself, so it can only fail when its context ends. The act's
+context ends when the client goes away, so a host writes to its store with
 `context.WithoutCancel`, or a client that disconnects can lose the write.
+
+A handler's result that arrives between acts can move the revision at a
+`Get` or a stale act, and neither calls the hook. The next act that changes
+something reports that result's values with its own. Until then the store
+holds the older values and revision. That is a stated limit.
 
 ### Authorization
 

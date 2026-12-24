@@ -358,48 +358,92 @@ func TestServeServerOnChangeGetsTheValuesOfEachRevision(t *testing.T) {
 	}
 }
 
+// waitCtx tells when a call starts to wait on its context.
+type waitCtx struct {
+	context.Context
+	waiting func()
+}
+
+func (c waitCtx) Done() <-chan struct{} {
+	c.waiting()
+	return c.Context.Done()
+}
+
 // Two acts race on one session, and the first one's hook is slow. The
-// second hook call must wait for it, or a host that stores each call ends
-// with the older values. A Get must still answer meanwhile, because the
-// hook may call it (#615).
+// second act must wait for it, or a host that stores each hook call ends
+// with the older values. While it waits, a Get still answers, because the
+// hook may call it, and an act whose context ends leaves without a change
+// (#615).
 func TestServeServerOnChangeCallsComeInRevisionOrder(t *testing.T) {
-	entered, release := make(chan int64, 2), make(chan struct{})
-	h := newServeHarness(t, nil, nil, WithOnChange(func(_ context.Context, _ string, _ map[string]any, revision int64) {
-		entered <- revision
+	type call struct {
+		who      any
+		revision int64
+	}
+	calls, release := make(chan call, 3), make(chan struct{})
+	h := newServeHarness(t, nil, nil, WithOnChange(func(_ context.Context, _ string, values map[string]any, revision int64) {
+		calls <- call{values["Who"], revision}
 		<-release
 	}))
 	unblock := sync.OnceFunc(func() { close(release) })
 	defer unblock()
 	o := h.open(t)
 	who := nodeID(t, o.snap.Node, "who")
-	acted := make(chan error, 2)
-	set := func(v string) {
-		_, err := o.act(h, setValueAct(o.snap.Revision, who, v))
-		acted <- err
+	base, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	// act runs on the server directly, so that the server sees waitCtx.
+	act := func(ctx context.Context, v string) (waiting chan struct{}, done chan error) {
+		waiting, done = make(chan struct{}), make(chan error, 1)
+		wctx := waitCtx{ctx, sync.OnceFunc(func() { close(waiting) })}
+		go func() {
+			_, err := h.srv.Act(wctx, &servev1.ActRequest{SessionId: o.id, Act: setValueAct(o.snap.Revision, who, v)})
+			done <- err
+		}()
+		return waiting, done
+	}
+	mustWait := func(waiting chan struct{}) {
+		t.Helper()
+		select {
+		case <-waiting:
+		case c := <-calls:
+			t.Fatalf("the hook ran for %+v while an earlier call had not returned", c)
+		case <-base.Done():
+			t.Fatal("the act does not wait on its context while an earlier hook runs")
+		}
 	}
 
-	go set("ann")
-	first := <-entered
-	go set("bob")
+	_, annDone := act(base, "ann")
+	ann := <-calls
+
+	goneCtx, giveUp := context.WithCancel(base)
+	waiting, goneDone := act(goneCtx, "gone")
+	mustWait(waiting)
+	giveUp()
 	select {
-	case second := <-entered:
-		t.Fatalf("the hook ran for revision %d while its call for revision %d had not returned", second, first)
-	case <-time.After(200 * time.Millisecond):
+	case err := <-goneDone:
+		if status.Code(err) != codes.Canceled {
+			t.Errorf("an act whose client left while it waited gave %v, want CANCELLED", err)
+		}
+	case <-base.Done():
+		t.Fatal("an act whose client left still waits for the hook")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if _, err := h.client.Get(ctx, &servev1.GetRequest{SessionId: o.id}); err != nil {
+
+	waiting, bobDone := act(base, "bob")
+	mustWait(waiting)
+	getCtx, cancelGet := context.WithTimeout(base, 5*time.Second)
+	defer cancelGet()
+	if _, err := h.client.Get(getCtx, &servev1.GetRequest{SessionId: o.id}); err != nil {
 		t.Fatalf("a Get while a hook runs and an act waits: %v", err)
 	}
 
 	unblock()
-	if second := <-entered; second != first+1 {
-		t.Errorf("the hook ran for revision %d after %d, want %d", second, first, first+1)
-	}
-	for range 2 {
-		if err := <-acted; err != nil {
+	for _, done := range []chan error{annDone, bobDone} {
+		if err := <-done; err != nil {
 			t.Error(err)
 		}
+	}
+	if bob, want := <-calls, (call{"bob", ann.revision + 1}); ann.who != "ann" || bob != want {
+		t.Errorf("the hook heard %+v then %+v, want ann then %+v", ann, bob, want)
 	}
 }
 
