@@ -252,6 +252,12 @@ func (Sixel) Encode(out *[]byte, img image.Image, cols, rows, cellW, cellH int) 
 	lo := make([]int, len(palette))
 	hi := make([]int, len(palette))
 	for y0 := 0; y0 < pxH; y0 += 6 {
+		// Between bands only. After the last one it opens a band below the
+		// picture: foot makes the picture that much taller, and scrolls the
+		// whole screen when the picture ends on the bottom row.
+		if y0 > 0 {
+			buf = append(buf, '-') // graphics new line
+		}
 		for dy := 0; dy < 6 && y0+dy < pxH; dy++ {
 			row := (y0 + dy) * pxW
 			bit := byte(1) << dy
@@ -301,7 +307,6 @@ func (Sixel) Encode(out *[]byte, img image.Image, cols, rows, cellW, cellH int) 
 			clear(l[a : b+1])
 			used[reg] = false
 		}
-		buf = append(buf, '-') // next band
 	}
 	buf = append(buf, "\x1b\\"...)
 	*out = buf
