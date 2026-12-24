@@ -57,6 +57,10 @@ func arguments(c *markup.Call, t *Types) ([]argument, error) {
 	return out, nil
 }
 
+// errSeeThrough is for a color with an alpha, which gooey:pack's color has
+// no field for: without this it would cross as the opaque one.
+var errSeeThrough = errors.New("a pack takes no see-through color")
+
 var spelled = [...]string{"text", "an int", "a boolean", "a float", "a duration", "a color", "JSON",
 	"an image, which a page cannot give a pack"}
 
@@ -111,7 +115,13 @@ func reader(a markup.Arg, k Kind) (argument, bool) {
 		}
 	case KindColor:
 		if get, ok := held[render.Color](a.Raw); ok {
-			return always(func() Value { return Value{Kind: k, Color: get()} })
+			return func() (Value, error) {
+				c := get()
+				if c.Translucent() {
+					return Value{}, errSeeThrough
+				}
+				return Value{Kind: k, Color: c}, nil
+			}, true
 		}
 	case KindJSON:
 		if get, ok := plain(a); ok {
@@ -201,7 +211,9 @@ func literal(s string, k Kind) (Value, bool) {
 		d, err = time.ParseDuration(s)
 		v.Int = int64(d)
 	case KindColor:
-		v.Color, err = markup.ParseColor(s)
+		if v.Color, err = markup.ParseColor(s); v.Color.Translucent() {
+			err = errSeeThrough
+		}
 	case KindJSON:
 		v.Text = s
 		return v, json.Valid([]byte(s))

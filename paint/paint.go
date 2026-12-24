@@ -70,12 +70,14 @@ func Canvas(cols, rows, cellW, cellH int) (*gg.Context, error) {
 
 // Color converts a gooey colour to the standard one gg and image/draw
 // take. Nothing is lost: both are 8 bits per channel.
-func Color(c render.Color) color.Color { return color.RGBA{R: c.R, G: c.G, B: c.B, A: 0xff} }
+func Color(c render.Color) color.Color {
+	return color.NRGBA{R: c.R, G: c.G, B: c.B, A: c.Alpha()}
+}
 
 // FromColor is the reverse, for deriving a cell-plane style from a brush.
 func FromColor(c color.Color) render.Color {
-	r, g, b, _ := c.RGBA()
-	return render.RGB(uint8(r>>8), uint8(g>>8), uint8(b>>8))
+	n := color.NRGBAModel.Convert(c).(color.NRGBA) // RGBA() is premultiplied
+	return render.ARGB(n.A, n.R, n.G, n.B)
 }
 
 // Stroke is a pen, spelled the way MAUI spells one. It exists to be
@@ -172,22 +174,27 @@ func ParseBrush(s string) (gg.Pattern, render.Color, error) {
 	return gg.NewSolidPattern(Color(c)), c, nil
 }
 
-// ParseColor reads #rgb or #rrggbb — the one colour literal gooey's
+// ParseColor reads #rgb or #rrggbb, or #argb or #aarrggbb with an alpha
+// in front — the one colour literal gooey's
 // markup already has, kept identical here so a Stroke and a Style are
 // written the same way.
 func ParseColor(s string) (render.Color, error) {
 	h := strings.TrimPrefix(strings.TrimSpace(s), "#")
-	if len(h) == 3 {
-		h = string([]byte{h[0], h[0], h[1], h[1], h[2], h[2]})
+	if len(h) == 3 || len(h) == 4 {
+		wide := make([]byte, 0, 8)
+		for i := range len(h) {
+			wide = append(wide, h[i], h[i])
+		}
+		h = string(wide)
 	}
-	if len(h) != 6 {
-		return render.Color{}, fmt.Errorf("want #rgb or #rrggbb, got %q", s)
+	if len(h) == 6 {
+		h = "ff" + h
 	}
 	n, err := strconv.ParseUint(h, 16, 32)
-	if err != nil {
-		return render.Color{}, fmt.Errorf("want #rgb or #rrggbb, got %q", s)
+	if len(h) != 8 || err != nil {
+		return render.Color{}, fmt.Errorf("want #rgb, #argb, #rrggbb or #aarrggbb, got %q", s)
 	}
-	return render.RGB(uint8(n>>16), uint8(n>>8), uint8(n)), nil
+	return render.ARGB(uint8(n>>24), uint8(n>>16), uint8(n>>8), uint8(n)), nil
 }
 
 // ParseDashArray reads MAUI's StrokeDashArray: comma or space separated

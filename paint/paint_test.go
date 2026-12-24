@@ -103,6 +103,7 @@ func TestColorRoundTrips(t *testing.T) {
 		render.RGB(0xff, 0xff, 0xff),
 		render.RGB(0x6c, 0x9c, 0xff),
 		render.RGB(1, 2, 3),
+		render.ARGB(0x80, 0xff, 0, 7),
 	} {
 		if got := FromColor(Color(c)); got != c {
 			t.Errorf("FromColor(Color(%+v)) = %+v; both sides are 8 bits per "+

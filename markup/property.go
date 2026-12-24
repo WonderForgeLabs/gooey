@@ -245,20 +245,25 @@ func kindNames() []string {
 	return names
 }
 
-// ParseColor reads the one color literal markup has: #rgb or #rrggbb.
+// ParseColor reads the one color literal markup has: #rgb or #rrggbb, or
+// with an alpha in front, as XAML writes it, #argb or #aarrggbb.
 func ParseColor(s string) (render.Color, error) {
 	h := strings.TrimPrefix(strings.TrimSpace(s), "#")
-	if len(h) == 3 {
-		h = string([]byte{h[0], h[0], h[1], h[1], h[2], h[2]})
+	if len(h) == 3 || len(h) == 4 {
+		wide := make([]byte, 0, 8)
+		for i := range len(h) {
+			wide = append(wide, h[i], h[i])
+		}
+		h = string(wide)
 	}
-	if len(h) != 6 {
-		return render.Color{}, fmt.Errorf("want #rgb or #rrggbb")
+	if len(h) == 6 {
+		h = "ff" + h
 	}
 	n, err := strconv.ParseUint(h, 16, 32)
-	if err != nil {
-		return render.Color{}, fmt.Errorf("want #rgb or #rrggbb")
+	if len(h) != 8 || err != nil {
+		return render.Color{}, fmt.Errorf("want #rgb, #argb, #rrggbb or #aarrggbb")
 	}
-	return render.RGB(uint8(n>>16), uint8(n>>8), uint8(n)), nil
+	return render.ARGB(uint8(n>>24), uint8(n>>16), uint8(n>>8), uint8(n)), nil
 }
 
 // Declarations parses src and returns the <x:Property> declarations its

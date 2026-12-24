@@ -292,6 +292,9 @@ func hexOf(c render.Color) string {
 	if !c.Set {
 		return ""
 	}
+	if c.Translucent() {
+		return fmt.Sprintf("#%02x%02x%02x%02x", c.R, c.G, c.B, c.Alpha())
+	}
 	return fmt.Sprintf("#%02x%02x%02x", c.R, c.G, c.B)
 }
 
