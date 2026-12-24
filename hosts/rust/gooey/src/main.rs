@@ -533,7 +533,11 @@ mod tests {
     /// inherit this process's, the player's bytes unescaped.
     #[test]
     fn check_does_not_inherit_the_players_output() {
-        let opts = check_options(std::path::PathBuf::from("."), "/a.gooey".into());
+        let opts = check_options(
+            std::path::PathBuf::from("."),
+            "/a.gooey".into(),
+            PackPolicy::default(),
+        );
         assert!(opts.stderr.is_some());
         assert!(opts.stdout.is_some());
         assert!(opts.stdin.is_none());
