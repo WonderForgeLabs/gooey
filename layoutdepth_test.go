@@ -485,11 +485,29 @@ func TestALayoutFaultSaysWhatItCosts(t *testing.T) {
 		{LayoutFault{Phase: "Arrange", Depth: 513}, "keeps the first result"},
 		{LayoutFault{Phase: "HitTest", Depth: 513}, "or a cycle"},
 		{LayoutFault{Phase: "HitTest", Depth: 513}, "hits nothing"},
+		{LayoutFault{Phase: "Focus"}, "at its first place only"},
+		{LayoutFault{Phase: "Focusable"}, "what a click should focus"},
 		{LayoutFault{Phase: "Compose"}, "one paint node"},
+		{LayoutFault{Phase: "Render"}, "one paint node"},
 	} {
 		if msg := tc.f.Error(); !strings.Contains(msg, tc.want) {
 			t.Errorf("%s: %q is not in the message: %s", tc.f.Phase, tc.want, msg)
+		} else if tc.want != "one paint node" && strings.Contains(msg, "paint node") {
+			t.Errorf("%s: the message speaks of paint: %s", tc.f.Phase, msg)
 		}
+	}
+}
+
+// TestARepeatedComponentKeepsItsFirstFocusPlace is what the Focus message says.
+func TestARepeatedComponentKeepsItsFirstFocusPlace(t *testing.T) {
+	TakeLayoutFault()
+	leaf := &focusLeaf{}
+	m := NewFocusManager(&forkbox{kids: []Component{leaf, leaf}})
+	if f := TakeLayoutFault(); f == nil || f.Phase != "Focus" {
+		t.Fatalf("fault %+v, want a Focus fault", f)
+	}
+	if got := m.Order(); len(got) != 1 || got[0] != Component(leaf) {
+		t.Errorf("focus order %v, want the leaf once", got)
 	}
 }
 

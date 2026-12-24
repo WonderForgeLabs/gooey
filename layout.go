@@ -232,6 +232,10 @@ func (f *LayoutFault) Error() string {
 	switch f.Phase {
 	case "Measure", "Arrange":
 		effect = "Its subtree was not laid out here. Until this is fixed, a component beside it that is measured or arranged twice in one pass keeps the first result."
+	case "Focus":
+		effect = "Focus can reach it at its first place only, so this one is not in the focus order."
+	case "Focusable":
+		effect = "The search for what a click should focus had been through it already, and skipped it here."
 	case "HitTest":
 		why = fmt.Sprintf("the component tree is deeper than MaxLayoutDepth (%d), at depth %d: too deep, or a cycle.", MaxLayoutDepth, f.Depth)
 		effect = "The whole walk was given up, so the pointer hits nothing."
