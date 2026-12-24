@@ -75,7 +75,12 @@ for page in "$dir"/*.gooey; do
     printf 'left out %s: its packs are on another server\n' "$name"
     continue
   fi
-  XDG_CACHE_HOME="$work/of-$name" "$GOOEY_BIN" --check "$work/$name" ||
+  # What the page may reach is for who opens it to say, never the page.
+  case $name in
+    stocks.gooey) set -- --allow gooey.dev/packs/net=net:https://api.coingecko.com ;;
+    *) set -- ;;
+  esac
+  XDG_CACHE_HOME="$work/of-$name" "$GOOEY_BIN" "$@" --check "$work/$name" ||
     fail "$name, with its packs from $source, did not load"
   printf 'loaded %s\n' "$name"
   for pin in $(sed -n 's/.*Digest="\(sha256:[0-9a-f]*\)".*/\1/p' "$work/$name"); do
