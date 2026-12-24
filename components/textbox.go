@@ -844,8 +844,15 @@ func clusterEndAt(runes []rune, i int) int {
 // is reported short, which its own doc records. Raised in review of
 // #521.
 func clusterStartAt(runes []rune, i int) int {
+	at, _ := findClusterStart(runes, i)
+	return at
+}
+
+// findClusterStart is clusterStartAt, and known is false when the lookback
+// gave up. at is then an index inside the cluster, often i itself.
+func findClusterStart(runes []rune, i int) (at int, known bool) {
 	if i <= 0 || i >= len(runes) {
-		return i
+		return i, true
 	}
 	// THE LOOKBACK RETRIES, because one pass cannot tell a boundary from
 	// a re-synchronisation. eachClusterFrom segments from clusterSlack
@@ -872,7 +879,7 @@ func clusterStartAt(runes []rune, i int) int {
 	// a run this file cannot segment gives up after 192 runes and
 	// returns the fragment start — the documented degradation, now
 	// reached only where it is the real answer.
-	at := i
+	at = i
 	for back := clusterSlack; ; back *= 2 {
 		// eachClusterFrom takes the span; the origin is clusterSlack
 		// before it, and the origin is what has to move.
@@ -897,8 +904,11 @@ func clusterStartAt(runes []rune, i int) int {
 		// for, so writing it without the flag made the whole loop a
 		// no-op: measured, clusterStartAt(65) of six 101-rune clusters
 		// answered 65 again.
-		if (found && at > origin) || origin == 0 || back >= spanReach(1, widest) {
-			return at
+		if (found && at > origin) || origin == 0 {
+			return at, true
+		}
+		if back >= spanReach(1, widest) {
+			return at, false
 		}
 	}
 }
@@ -1205,23 +1215,21 @@ func windowFloor(runes []rune, end, reserve, avail int) int {
 // regional indicators. Bounding it is not possible: any bound is a
 // cluster length at which the caret leaves the screen again (#555).
 //
-// Only marks and ZWJ sequences are followed, which are the clusters that
-// a paste can make long. A run of conjoining jamo is not: clusterStartAt
-// then answers far from where the scan stopped, and that is what ok
-// reports.
+// Only marks, joiners and ZWJ sequences are followed, which are the
+// clusters that a paste can make long. A run of conjoining jamo is not: the
+// scan stops inside it, and findClusterStart then finds no boundary.
 //
 // A LONG ZWJ CHAIN CAN COME OUT A FEW COLUMNS SHORT. eachClusterFrom's
 // restart inside "👨 ZWJ 👨 ZWJ …" reports a boundary after a ZWJ that is not
 // one, so the caller's last can be wrong before this function is asked.
 // The window then opens too far right and the caret stays on screen.
 func longClusterStart(runes []rune, end int) (start int, ok bool) {
-	const zwj = 0x200D
+	const zwnj, zwj = 0x200C, 0x200D
 	i := max(end-1, 0)
-	for i > 0 && (runes[i] == zwj || runes[i-1] == zwj || unicode.Is(unicode.M, runes[i])) {
+	for i > 0 && (runes[i] == zwj || runes[i] == zwnj || runes[i-1] == zwj || unicode.Is(unicode.M, runes[i])) {
 		i--
 	}
-	start = clusterStartAt(runes, i)
-	return start, i-start < clusterSlack
+	return findClusterStart(runes, i)
 }
 
 // HandleKey owns text editing while focused. Keys it does not use bubble

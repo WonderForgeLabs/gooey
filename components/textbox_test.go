@@ -1346,6 +1346,7 @@ func TestAValueThatEndsInAnOverlongClusterKeepsItsCaret(t *testing.T) {
 		{zwjChain, xs + strings.Repeat("👨\u200d", 3000) + "👨"},
 		{"only a long cluster", "a" + marks},
 		{"a long cluster with no base", marks},
+		{"marks and ZWNJ", xs + "a" + strings.Repeat("\u0301\u200c", 2500)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runes := []rune(tc.value)
@@ -1376,6 +1377,26 @@ func TestAValueThatEndsInAnOverlongClusterKeepsItsCaret(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// TestALongClusterWithNoKnownStartOpensAtZero is the fallback of
+// longClusterStart. Its scan does not follow conjoining jamo, so it stops
+// inside the run, and an index there is not a boundary: the window would
+// open inside the cluster and paint nothing but the caret.
+func TestALongClusterWithNoKnownStartOpensAtZero(t *testing.T) {
+	jamo := "가" + strings.Repeat("\u11a8", 5000)
+	for _, v := range []string{jamo, strings.Repeat("x", 100) + jamo} {
+		runes := []rune(v)
+		if n := len(clusterBoundaries(runes, len(runes))); n > 102 {
+			t.Fatalf("%d boundaries: the jamo run is not one cluster, so the "+
+				"fallback is not reached", n)
+		}
+		for _, avail := range []int{2, 5, 20} {
+			if got := windowFloor(runes, len(runes), 1, avail); got != 0 {
+				t.Errorf("avail=%d, %d runes: windowFloor says %d, want 0", avail, len(runes), got)
+			}
+		}
 	}
 }
 
