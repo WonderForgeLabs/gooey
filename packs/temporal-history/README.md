@@ -133,8 +133,8 @@ invented ahead of a demo (a history viewer) that needs it.
 
 Standalone-activity *invocation* (a client executing these directly, no
 workflow) needs SDK ≥ 1.41 and server ≥ 1.31. The pack pins
-`go.temporal.io/sdk v1.47.0` and takes its proto types from
-`go.temporal.io/api v1.63.5`. Serving these activities to workflow
+`go.temporal.io/sdk v1.51.0` and takes its proto types from
+`go.temporal.io/api v1.64.3`. Serving these activities to workflow
 callers has no special server floor; both RPCs are long-standing.
 
 Design and decisions:

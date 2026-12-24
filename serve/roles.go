@@ -1,5 +1,15 @@
 // Package serve holds what a server needs to serve a Gooey page to a
-// semantic client: the role set, the surface kinds and markup validation.
+// semantic client: the role set, the surface kinds, markup validation,
+// the semantic tree and its diffs, and the headless Session that applies
+// a client's acts.
+//
+// Sessions share the process's property graph, which package prop does
+// not lock: every session's graph work holds one process-wide lock. No
+// other property graph work may run in the same process while sessions
+// run, such as a terminal App or a control.v1 server
+// (WonderForgeLabs/gooey#607). Config.OnCommand runs after that lock is
+// released, so it must not read prop properties either; it gets its
+// arguments as strings.
 package serve
 
 import "github.com/WonderForgeLabs/gooey"

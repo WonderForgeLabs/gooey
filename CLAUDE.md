@@ -182,6 +182,55 @@ if the ref is missing. This lived only inside a failure message and a
 `ci.yml` comment until review of #497 pointed out that "a red suite is
 yours" then costs a contributor the attention that rule exists to buy.
 
+The Rust host (`hosts/rust`, [ADR-001](docs/ADR/001-wasm-core-and-rust-host.md))
+is a Cargo workspace, not a Go module, so neither `./...` nor the discovery
+below reaches it. `gooey` and the host's tests embed the Go player
+component (`hosts/player`), so build that first: `GOOEY_PLAYER_WASM` names
+the file, and the `gooey` crate does not build without it. The host's pack
+tests (`gooey-host/tests/packs.rs`, `parity.rs`) load the WASM packs
+`hosts/packs/build.sh` builds from the directory `GOOEY_PACKS_DIR` names
+(`hosts/README.md`, "WASM packs"). Each `build.sh` script needs
+componentize-go on `PATH` and Go 1.27.1 or later, which the whole
+workspace needs (ADR-001, Consequences). Verify it on its own, as
+`ci.yml`'s `rust` job does, from the repo root:
+
+```sh
+(cd hosts/player && OUT=$PWD/target ./build.sh)
+git diff --exit-code hosts/player/wit   # build.sh regenerates the committed bindings
+(cd hosts/packs && OUT=$PWD/target ./build.sh)
+git diff --exit-code hosts/packs/wit    # and so does this one
+export GOOEY_PLAYER_WASM=$PWD/hosts/player/target/player.wasm
+export GOOEY_PACKS_DIR=$PWD/hosts/packs/target
+(export GOOS=wasip1 GOARCH=wasm && go build -o "$(mktemp -d)/" ./... &&
+  go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/) \
+    $(go list ./hosts/packs/... | grep -v -e /wit/imports/ -e /wit/exports/wit_exports))
+cd hosts/rust
+cargo fmt --all --check
+cargo clippy --workspace --all-targets --locked -- -D warnings
+CI=true cargo test --workspace --locked
+```
+
+The pack registry's end-to-end check runs real `oras` against
+`gooey-registry` and the `gooey` binary, which no test above does. Put
+`oras` on `PATH` (`ci.yml`'s `rust` job installs it, and pins the
+version and its sha256), build `gooey`, and run it from the repo root with
+`GOOEY_PACKS_DIR` still set; it prints `cross-check: ok`
+(`hosts/README.md`, "Pack registry"):
+
+```sh
+(cd hosts/rust && cargo build --locked -p gooey)
+GOOEY_BIN=$PWD/hosts/rust/target/debug/gooey hosts/registry/cross-check.sh
+```
+
+The wasip1-only Go code is invisible to the native `go vet` and `go test`
+above. The `GOOS=wasip1` subshell compiles and vets it (vet skips the
+generated imports and the packs' generated `wit/exports/wit_exports`,
+whose `unsafe.Pointer` use trips its `unsafeptr` check), and
+`gooey-host/tests/go_wasip1.rs` runs the `host` package's wasip1 tests
+under `gooey-host`'s Preview 1 host. `CI=true` makes a test
+that builds Go fail, not skip, when `go` is missing, and a test that needs
+`GOOEY_PACKS_DIR` fail, not skip, when it is unset.
+
 `./...` stops at the module boundary, and every nested module it skips has
 to be run on its own. **Discover them — never enumerate them.** A written
 list of module names is stale the first time someone adds one, and the
@@ -577,7 +626,7 @@ on click. The `fs.FS` seam is what makes `os.DirFS` + watcher (dev) and
 
 **One ordered `input.Event` stream.** Keys and SGR mouse reports arrive
 interleaved on one wire and stay on one ordered stream — ONE channel,
-`evs` (`term/term.go:61`), fed by a single decoder — because two channels
+`evs` (`term/term.go:69`), fed by a single decoder — because two channels
 could reorder them. `FocusManager.Dispatch`
 (`input.go:841`) routes a key in phases, and it **tunnels before it
 bubbles**: every `PreviewKeyHandler` from the root *down* to the focused
@@ -608,7 +657,8 @@ posts a closure (`Dispatcher.Post`, safe anywhere) and the loop runs it
 in the framework will catch a violation.
 
 **No `Screen` teardown may leave a goroutine reading the terminal.**
-`Screen.Restore` (`term/term.go:272`) restores modes, closes the tty, then
+`Screen.Restore` (`term/term.go:283`) restores modes, closes the tty (on
+WASI it stops the read instead: stdin cannot be opened again), then
 **joins** the decoder while draining its channel, bounded by
 `term.DecoderTimeout`, with `Screen.DecoderLeaked` as the tripwire.
 
@@ -895,7 +945,7 @@ case, joining a subprocess `Wait()` rather than a ticker.
 **Never call `Fd()` on the tty.** `os.File.Fd()` puts the file in blocking
 mode and removes it from Go's netpoller; after that a pending `Read` is an
 uninterruptible syscall that `Close` cannot cancel, and `SetReadDeadline`
-fails with `ErrNoDeadline`. `Screen.control` (`term/term.go:104`) routes
+fails with `ErrNoDeadline`. `Screen.control` (`term/term.go:119`) routes
 every ioctl through `SyscallConn().Control` for exactly this reason. The
 bug record, including the A/B evidence and the ordering subtlety that made
 it look intermittent, is `docs/specs/2026-08-10-tty-read-lifecycle.md`.

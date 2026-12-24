@@ -1,0 +1,57 @@
+[
+  {
+    "fromRevision": "1",
+    "ops": [
+      {
+        "fields": {
+          "states": {
+            "invalid": "invalid format"
+          },
+          "value": {
+            "stringValue": "ab1"
+          }
+        },
+        "id": "r/n:who",
+        "op": "OP_KIND_UPDATE"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "2"
+  },
+  {
+    "fromRevision": "2",
+    "ops": [
+      {
+        "fields": {
+          "states": {},
+          "value": {
+            "stringValue": "abc"
+          }
+        },
+        "id": "r/n:who",
+        "op": "OP_KIND_UPDATE"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "3"
+  },
+  {
+    "fromRevision": "3",
+    "ops": [
+      {
+        "fields": {
+          "states": {
+            "invalid": "required"
+          },
+          "value": {
+            "stringValue": ""
+          }
+        },
+        "id": "r/n:who",
+        "op": "OP_KIND_UPDATE"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "4"
+  }
+]

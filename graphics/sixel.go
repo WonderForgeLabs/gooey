@@ -238,24 +238,46 @@ func (Sixel) Encode(out *[]byte, img image.Image, cols, rows, cellW, cellH int) 
 	// times. Only the registers PRESENT in a band are emitted, in
 	// ascending order: the same image must produce the same bytes, or
 	// damage-tracked flushing sees a change where there is none.
+	//
+	// Each register's row is also BOUNDED: lo and hi are the first and
+	// last column it inks in this band, and only that span is scanned for
+	// runs. The empty sixels either side of it are one run each, so they
+	// are written from their lengths (appendBlank), exactly as appendRLE
+	// would have written them, and only the span is cleared.
 	lines := make([][]byte, len(palette))
 	used := make([]bool, len(palette))
+	lo := make([]int, len(palette))
+	hi := make([]int, len(palette))
 	for y0 := 0; y0 < pxH; y0 += 6 {
 		for dy := 0; dy < 6 && y0+dy < pxH; dy++ {
 			row := (y0 + dy) * pxW
-			for x := 0; x < pxW; x++ {
+			bit := byte(1) << dy
+			for x := 0; x < pxW; {
 				i := row + x
 				if !opaque[i] {
+					x++
 					continue
 				}
+				// One run of this register at a time, so its bounds are
+				// updated once per run rather than once per pixel.
 				reg := idx[i]
+				end := x + 1
+				for end < pxW && opaque[row+end] && idx[row+end] == reg {
+					end++
+				}
 				l := lines[reg]
 				if l == nil {
 					l = make([]byte, pxW)
 					lines[reg] = l
 				}
-				used[reg] = true
-				l[x] |= 1 << dy
+				if !used[reg] {
+					used[reg], lo[reg], hi[reg] = true, x, end-1
+				} else {
+					lo[reg], hi[reg] = min(lo[reg], x), max(hi[reg], end-1)
+				}
+				for ; x < end; x++ {
+					l[x] |= bit
+				}
 			}
 		}
 		first := true
@@ -269,8 +291,11 @@ func (Sixel) Encode(out *[]byte, img image.Image, cols, rows, cellW, cellH int) 
 			first = false
 			buf = append(buf, '#')
 			buf = strconv.AppendInt(buf, int64(reg), 10)
-			buf = appendRLE(buf, l)
-			clear(l)
+			a, b := lo[reg], hi[reg]
+			buf = appendBlank(buf, a)
+			buf = appendRLE(buf, l[a:b+1])
+			buf = appendBlank(buf, pxW-1-b)
+			clear(l[a : b+1])
 			used[reg] = false
 		}
 		buf = append(buf, '-') // next band
@@ -463,6 +488,19 @@ func channelOf(k int32, c int) int {
 		return g
 	}
 	return b
+}
+
+// appendBlank emits n empty sixels the way appendRLE emits a run of them.
+func appendBlank(buf []byte, n int) []byte {
+	if n > 3 {
+		buf = append(buf, '!')
+		buf = strconv.AppendInt(buf, int64(n), 10)
+		return append(buf, 0x3F)
+	}
+	for k := 0; k < n; k++ {
+		buf = append(buf, 0x3F)
+	}
+	return buf
 }
 
 // appendRLE emits sixel data chars (0x3F + bits) with !n run compression.

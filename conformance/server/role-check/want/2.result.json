@@ -1,0 +1,19 @@
+{
+  "diff": {
+    "fromRevision": "2",
+    "ops": [
+      {
+        "fields": {
+          "states": {},
+          "value": {
+            "boolValue": false
+          }
+        },
+        "id": "r/n:wifi",
+        "op": "OP_KIND_UPDATE"
+      }
+    ],
+    "surfaceId": "s1",
+    "toRevision": "3"
+  }
+}

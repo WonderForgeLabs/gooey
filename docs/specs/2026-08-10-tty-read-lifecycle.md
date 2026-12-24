@@ -53,8 +53,8 @@ On top of that:
   `Screen.DecoderLeaked` is the tripwire.
 - The invariant now holds and is tested:
   **no Screen teardown leaves a goroutine reading the terminal**
-  (`term/lifecycle_test.go`, including both halves of the A/B above on
-  a real pty).
+  (`term/lifecycle_test.go`, and both halves of the A/B above on a real
+  pty in `term/lifecycle_linux_test.go`).
 - `Detect`'s read deadline actually works now. It had been failing with
   `ErrNoDeadline` on every run — `Size()` called `Fd()` first — silently
   degrading the probe to one blocking read.

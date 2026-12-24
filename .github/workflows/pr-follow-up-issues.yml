@@ -14,8 +14,10 @@ on:
   pull_request:
     types: [labeled]
 
+# The label is in the group because `labeled` fires for EVERY label. Without
+# it, any second label on the PR cancels a filing run in progress (#554).
 concurrency:
-  group: pr-follow-up-${{ github.event.pull_request.number }}
+  group: pr-follow-up-${{ github.event.pull_request.number }}-${{ github.event.label.name }}
   cancel-in-progress: true
 
 jobs:
@@ -40,8 +42,6 @@ jobs:
       - name: Create Follow-Up Issues
         id: follow-up
         uses: anthropics/claude-code-action@be7b93b1907a4abad570368f3c74b6fe3807510b # v1
-        env:
-          CLAUDE_CODE_EXPERIMENTAL_AGENT_TEAMS: "1"
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           allowed_bots: "claude[bot],copilot[bot]"
@@ -121,13 +121,18 @@ jobs:
 
             **Labels:** Apply `pr-feedback` plus any relevant `area:*` labels matching the files in the group.
 
-            ### Delegate Issue Creation
+            Create every issue yourself, one after the other. Do NOT delegate this to sub-agents: a run that ends before they do files nothing. If `mcp__github__create_issue` is not available, use `gh issue create`.
 
-            After you have completed the review and grouping, delegate the creation of individual GitHub issues to Sonnet sub-agents in parallel (one sub-agent per group). Provide each sub-agent with the exact title, body, and labels.
+            ### Summary Comment (REQUIRED)
 
-            ### Summary Comment
+            After all feedback issues are created, post a single summary comment on the PR. Post it even when you created no new issue, and then link the existing open `pr-feedback` issues that track the findings. The job FAILS if this comment is missing or links no open `pr-feedback` issue.
 
-            After all feedback issues are created, post a single summary comment on the PR listing:
+            Begin the comment with this line exactly, then a blank line. It renders as nothing:
+            ```
+            [follow-up-issues-run-${{ github.run_id }}-${{ github.run_attempt }}]: #
+            ```
+
+            List in it:
             - Total number of findings
             - Number of groups created
             - Links to each created issue with its group title
@@ -148,9 +153,24 @@ jobs:
           label: "failed:pr-follow-up-issues"
           github-token: ${{ github.token }}
 
+      # The step above asks whether the agent FINISHED. Three runs finished
+      # clean having filed nothing (#554), so this one asks what they filed.
+      - name: Verify follow-up issues were filed
+        uses: ./.github/actions/verify-follow-up-filed
+        with:
+          repo: ${{ github.repository }}
+          pr-number: ${{ github.event.pull_request.number }}
+          # A link reference, not an HTML comment: claude-code-action strips
+          # HTML comments from the bodies it posts.
+          marker: "[follow-up-issues-run-${{ github.run_id }}-${{ github.run_attempt }}]: #"
+          label: "failed:pr-follow-up-issues"
+          github-token: ${{ github.token }}
+
+  # Only for the trigger label: this job ran on every label event, and so took
+  # the trigger label off a PR whose filing run had just been cancelled (#554).
   remove-label:
     needs: create-follow-up-issues
-    if: always()
+    if: always() && github.event.label.name == 'claude-make-follow-up-issues'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:

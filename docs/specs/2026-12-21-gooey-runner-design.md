@@ -434,11 +434,12 @@ A document opened by double-click came from anywhere. Following ADR-001
   (`ALACRITTY_SOCKET`, `WEZTERM_EXECUTABLE`, `GHOSTTY_RESOURCES_DIR`)
   that name the user's home directory or uid. Without a colour variable a
   24-bit terminal draws in 256 colours (measured 2026-12-21). **The built
-  code does not do this yet:** a console run (#659, #661) passes every
-  variable of `gooey-host` `terminal::COLOR_ENV` that is set, with its
-  value, and that list follows `term/color.go`, so a change there widens
-  the grant. A markup document cannot read them, because the player
-  grants `env` no names (§4.1). Tracked in
+  code passes more, but no path:** a console run (#659) passes the value
+  of each variable that names a terminal or a version (`gooey-host`
+  `terminal::VALUE_ENV`), and only `1` for each one whose value is a path
+  or an identifier (`terminal::PRESENCE_ENV`). Both lists follow
+  `term/color.go`, so a change there widens the grant. A markup document
+  cannot read them, because the player grants `env` no names (§4.1). See
   [#681](https://github.com/WonderForgeLabs/gooey/issues/681). A window
   run (#661) already passes exactly `COLUMNS=120`, `LINES=40`,
   `TERM=xterm-256color` and `COLORTERM=truecolor`;

@@ -31,3 +31,4 @@ include = ["gooey*"]
 
 [tool.setuptools.package-data]
 "gooey.control.v1" = ["*.pyi", "py.typed"]
+"gooey.serve.v1" = ["*.pyi", "py.typed"]

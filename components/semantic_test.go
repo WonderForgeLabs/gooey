@@ -25,10 +25,10 @@ func TestSemanticsOfStockComponents(t *testing.T) {
 			Hints: map[string]any{"axis": "vertical", "gap": 2}}},
 		{"HStack", &HStack{Gap: 1}, gooey.Semantics{Role: gooey.RoleStack,
 			Hints: map[string]any{"axis": "horizontal", "gap": 1}}},
-		{"Grid", &Grid{Rows: []GridLen{{}, {}}, Cols: []GridLen{{}, {}, {}}}, gooey.Semantics{Role: gooey.RoleGrid,
-			Hints: map[string]any{"rows": 2, "columns": 3}}},
+		{"Grid", &Grid{Rows: []GridLen{Auto(), Star(2)}, Cols: []GridLen{Fixed(10), Star(1), Star(0.5)}}, gooey.Semantics{Role: gooey.RoleGrid,
+			Hints: map[string]any{"rows": []string{"Auto", "2*"}, "columns": []string{"10", "*", "0.5*"}}}},
 		{"GridDefaultTrack", &Grid{}, gooey.Semantics{Role: gooey.RoleGrid,
-			Hints: map[string]any{"rows": 1, "columns": 1}}},
+			Hints: map[string]any{"rows": []string{"*"}, "columns": []string{"*"}}}},
 		{"Border", &Border{Title: Str("Size")}, gooey.Semantics{Role: gooey.RoleGroup, Name: "Size",
 			Hints: map[string]any{"title": "Size"}}},
 		{"Tabs", &Tabs{Items: []TabItem{{Header: Str("a")}, {Header: Str("b")}}, Selected: sel}, gooey.Semantics{
@@ -79,5 +79,19 @@ func TestSemanticsOfStockComponents(t *testing.T) {
 				t.Fatalf("got  %+v\nwant %+v", got, tc.want)
 			}
 		})
+	}
+}
+
+// TestGridLenStringReadsBack: each track length prints as markup writes
+// it, and ParseGridLens reads the printed form back to the same length.
+func TestGridLenStringReadsBack(t *testing.T) {
+	for _, want := range []string{"Auto", "*", "2*", "0.5*", "10", "0"} {
+		ls, err := ParseGridLens(want)
+		if err != nil || len(ls) != 1 {
+			t.Fatalf("ParseGridLens(%q) = %v, %v", want, ls, err)
+		}
+		if got := ls[0].String(); got != want {
+			t.Errorf("ParseGridLens(%q)[0].String() = %q", want, got)
+		}
 	}
 }

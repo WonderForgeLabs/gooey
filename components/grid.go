@@ -23,6 +23,21 @@ func Auto() GridLen          { return GridLen{Auto: true} }
 func Star(w float64) GridLen { return GridLen{Star: w} }
 func Fixed(n int) GridLen    { return GridLen{Fixed: n} }
 
+// String is l as markup writes it: "Auto", "*" for a star of weight 1,
+// "2*" for another weight, and the cell count for a fixed length.
+// ParseGridLens reads it back.
+func (l GridLen) String() string {
+	switch {
+	case l.Auto:
+		return "Auto"
+	case l.Star == 1:
+		return "*"
+	case l.Star != 0:
+		return strconv.FormatFloat(l.Star, 'g', -1, 64) + "*"
+	}
+	return strconv.Itoa(l.Fixed)
+}
+
 // ParseGridLens parses "Auto,2*,10,*" — the markup form.
 func ParseGridLens(s string) ([]GridLen, error) {
 	if strings.TrimSpace(s) == "" {
@@ -93,6 +108,13 @@ func cellOf(w gooey.Component, nRows, nCols int) (r, c, rs, cs int) {
 	rs, cs = max(1, l.RowSpan), max(1, l.ColSpan)
 	rs, cs = min(rs, nRows-r), min(cs, nCols-c)
 	return
+}
+
+// Cell is the cell child occupies: its Grid.Row, Grid.Col, Grid.RowSpan
+// and Grid.ColSpan, clamped into the grid's tracks the way layout clamps
+// them. A span is at least 1.
+func (g *Grid) Cell(child gooey.Component) (row, col, rowSpan, colSpan int) {
+	return cellOf(child, len(g.rows()), len(g.cols()))
 }
 
 // Measure measures every child once (caching its desired size — star-
@@ -302,9 +324,19 @@ func offsets(sizes []int, start int) []int {
 
 func (g *Grid) Render(f *gooey.Frame) {}
 
-// Semantics reports the track counts. A missing definition list is one
-// star track, as in Measure.
+// Semantics reports the tracks: "rows" and "columns" each list their
+// tracks' lengths as markup writes them (GridLen.String), such as
+// ["Auto", "2*", "10"]. A missing definition list is one star track, as
+// in Measure.
 func (g *Grid) Semantics() gooey.Semantics {
 	return gooey.Semantics{Role: gooey.RoleGrid, Hints: map[string]any{
-		"rows": max(len(g.Rows), 1), "columns": max(len(g.Cols), 1)}}
+		"rows": trackSpecs(g.rows()), "columns": trackSpecs(g.cols())}}
+}
+
+func trackSpecs(ls []GridLen) []string {
+	out := make([]string, len(ls))
+	for i, l := range ls {
+		out[i] = l.String()
+	}
+	return out
 }

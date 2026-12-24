@@ -147,6 +147,14 @@ type Context struct {
 	// grant leaking to the others. A control loaded from this context
 	// inherits it.
 	Providers map[string]HandlerProvider
+	// Sealed stops this context reaching the process-global registries:
+	// a handler namespace resolves from Providers only, and no value
+	// namespace resolves at all. A host serving markup it did not write
+	// seals the context, so a namespace registered for its own pages
+	// with RegisterHandlers or RegisterValues is not granted to that
+	// markup. A control or template row built from a sealed context is
+	// sealed too.
+	Sealed bool
 	// Named collects Name="..." components during build — the
 	// code-behind lookup surface (Find[T] reads from this).
 	Named map[string]gooey.Component
@@ -244,6 +252,13 @@ type Context struct {
 	// Empty disables the lookup entirely, which is what every existing app
 	// gets: one document, loaded by the name it was asked for.
 	Variant string
+
+	// LoadedPackages is each WASM package the host loaded this run, keyed
+	// by Id, as its first load declared it
+	// (docs/specs/2026-12-21-gooey-packs-wasm.md §6.1). The page's build
+	// (Build, Load) requires every wasm <Package> entry here with the same
+	// Source and Digest; a control's build does not read it.
+	LoadedPackages map[string]PackageDecl
 
 	// fsys is the file system the current document was LOADED from,
 	// installed by Load (and by control instantiation) for the duration
@@ -363,6 +378,11 @@ type document struct {
 	content  Element
 	settings PageSettings
 	res      *resourceBlock // <Gooey.Resources>; nil when the document declares none
+	// pkgs is the root's <Gooey.Packages> slot as parsed, the zero
+	// Element when there is none. It is read, not checked, here: a page
+	// reads it (packages.go), and a control or include refuses it
+	// (usercontrol.go).
+	pkgs Element
 }
 
 // PageSettings are the declarations that belong to the DOCUMENT rather
@@ -436,7 +456,7 @@ func parseDocument(src []byte) (*document, error) {
 	if len(kids) != 1 {
 		return nil, fmt.Errorf("markup: <Gooey> must have exactly one child")
 	}
-	return &document{ns: ns, decls: decls, content: kids[0], settings: settings, res: res}, nil
+	return &document{ns: ns, decls: decls, content: kids[0], settings: settings, res: res, pkgs: root.Props["Packages"]}, nil
 }
 
 // readGooeyAttrs validates the root's own attributes. xmlns declarations
@@ -978,6 +998,9 @@ func Build(src []byte, ctx *Context) (gooey.Component, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := doc.checkPagePackages(ctx); err != nil {
+		return nil, err
+	}
 	return doc.build(ctx)
 }
 
@@ -1032,6 +1055,9 @@ func Load(fsys fs.FS, name string, ctx *Context) (gooey.Component, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := doc.checkPagePackages(ctx); err != nil {
+		return nil, err
+	}
 	prev := ctx.fsys
 	ctx.fsys = fsys
 	defer func() { ctx.fsys = prev }()
@@ -1048,41 +1074,40 @@ func (ctx *Context) assets() fs.FS {
 	return ctx.Includes
 }
 
-// Watch polls name's ModTime in fsys and rebuilds on change, calling
-// swap with the new tree. Parse/build errors leave the current tree in
-// place. On an immutable FS (embed.FS reports constant zero ModTimes)
-// this is a natural no-op — the same call works in dev and release.
-// Returns a stop function.
-func Watch(fsys fs.FS, name string, ctx *Context, swap func(gooey.Component)) func() {
-	stop := make(chan struct{})
-	go func() {
-		var last time.Time
-		if st, err := fs.Stat(fsys, name); err == nil {
-			last = st.ModTime()
-		}
-		t := time.NewTicker(300 * time.Millisecond)
-		defer t.Stop()
-		for {
-			select {
-			case <-stop:
+// Watch polls name's ModTime in fsys and, on change, rebuilds the tree and
+// calls swap with it. Parse/build errors leave the current tree in place.
+// On an immutable FS (embed.FS reports constant zero ModTimes) this is a
+// natural no-op — the same call works in dev and release.
+//
+// post must run its argument on the UI goroutine: Dispatcher.Post, or a
+// channel the loop reads. The rebuild AND swap both run through it, because
+// a build resolves bindings and writes ctx, and neither may happen on the
+// polling goroutine (#609).
+//
+// Call the returned stop function on the UI goroutine. After it returns,
+// swap is never called again, even for a rebuild already posted. It does
+// not join the polling goroutine: a post that blocks until the loop reads
+// it would deadlock against the loop waiting here.
+func Watch(fsys fs.FS, name string, ctx *Context, post func(func()), swap func(gooey.Component)) func() {
+	stopped := false // read and written on the UI goroutine only
+	stopPoll := WatchAll(fsys, []string{name}, func() {
+		post(func() {
+			if stopped {
 				return
-			case <-t.C:
-				st, err := fs.Stat(fsys, name)
-				if err != nil || !st.ModTime().After(last) {
-					continue
-				}
-				last = st.ModTime()
-				ctx.Named = map[string]gooey.Component{}
-				ctx.Declared = nil
-				w, err := Load(fsys, name, ctx)
-				if err != nil {
-					continue // keep the old tree on bad edits
-				}
-				swap(w)
 			}
-		}
-	}()
-	return func() { close(stop) }
+			ctx.Named = map[string]gooey.Component{}
+			ctx.Declared = nil
+			w, err := Load(fsys, name, ctx)
+			if err != nil {
+				return // keep the old tree on bad edits
+			}
+			swap(w)
+		})
+	})
+	return func() {
+		stopped = true
+		stopPoll()
+	}
 }
 
 // parse builds the element tree and, alongside it, the document's xmlns
@@ -1234,7 +1259,9 @@ func attachProp(parent, e *Element) error {
 	if name == "" || strings.Contains(name, ".") {
 		return fmt.Errorf("markup: <%s> is not a property name", e.Name)
 	}
-	if len(e.Attrs) > 0 {
+	// <Gooey.Packages> is the exception: its attributes are refused by
+	// readPackages (packages.go), with the spec's own message.
+	if len(e.Attrs) > 0 && e.Name != "Gooey.Packages" {
 		return fmt.Errorf("markup: <%s> takes no attributes; it is a slot, not an element", e.Name)
 	}
 	if _, dup := parent.Props[name]; dup {

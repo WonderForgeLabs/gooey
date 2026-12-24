@@ -16,7 +16,7 @@ ctx := &markup.Context{
 tree, err := markup.Load(fsys, "app.gooey", ctx)
 ```
 
-`Load` reads from any `fs.FS` — `os.DirFS` in development, `embed.FS` in release; the loader cannot tell the difference. `markup.Watch` (single file) and `markup.WatchAll` (a set of files) poll ModTimes ([#53](https://github.com/WonderForgeLabs/gooey/issues/53) replaces the polling with filesystem notifications) and rebuild on change, which is the hot-reload path: edit the file while the app runs and the tree rebuilds in place, with all state intact because the viewmodel properties are the durable thing and the tree is disposable (see `cmd/markuplog`, [media/demos/markuplog.gif](media/demos/markuplog.gif)) — focus is the one thing a reload still drops, which is [#52](https://github.com/WonderForgeLabs/gooey/issues/52). On an immutable FS this degrades to a natural no-op. Parse or build errors during a reload leave the current tree in place.
+`Load` reads from any `fs.FS` — `os.DirFS` in development, `embed.FS` in release; the loader cannot tell the difference. `markup.Watch` (single file) and `markup.WatchAll` (a set of files) poll ModTimes ([#53](https://github.com/WonderForgeLabs/gooey/issues/53) replaces the polling with filesystem notifications), which is the hot-reload path. `Watch` rebuilds the tree on change, through a `post` function that you give it, so that the build runs on the UI goroutine; `WatchAll` only signals, and the caller rebuilds. With either one, edit the file while the app runs and the tree rebuilds in place, with all state intact because the viewmodel properties are the durable thing and the tree is disposable (see `cmd/markuplog`, [media/demos/markuplog.gif](media/demos/markuplog.gif)) — focus is the one thing a reload still drops, which is [#52](https://github.com/WonderForgeLabs/gooey/issues/52). On an immutable FS this degrades to a natural no-op. Parse or build errors during a reload leave the current tree in place.
 
 Apps built on `gooey.App` do not call `Load` and `Watch` themselves — they hand the whole arrangement to `markup.Page`:
 
@@ -1382,6 +1382,8 @@ markup.RegisterHandlers(temporalhandlers.URI, temporalhandlers.New(client, "gooe
 
 **Registration is the capability grant.** Markup can only invoke namespaces the host app registered; drop a registration and the same document stops loading, naming the URI it wanted. That is what makes markup loaded from an untrusted `fs.FS` safe to run *for handlers*: a handler URI reaches exactly the capabilities its host chose to hand it, and nothing else — no markup syntax registers a provider or widens a handler grant. A host that serves many documents in one process can grant a namespace to one context alone with `markup.Context.Providers`, which is consulted before the global registry and is inherited by the controls that context loads (`TestContextProviderDoesNotLeakToAnotherContext`).
 
+**A sealed context reaches no global grant.** A context with `Sealed` set never consults the global registries: its handler namespaces come from `Providers` alone and it resolves no value namespace, so markup the host did not write reaches none of the namespaces the host registered for its own pages (`TestASealedContextIgnoresTheGlobalRegistries`).
+
 > **`<Companion>` is the exception, and it is not covered by this grant.** It names a binary directly rather than a registered namespace, so a document that declares one expands what the process does without any Go-side registration. It is enabled by default; `GOOEY_MARKUP_COMPANIONS=0` is the only thing that takes it away, process-wide. "Untrusted `fs.FS` is safe to run" holds for handlers, not for a build that allows companions — see [Companion](#companion). The full doctrine (pack taxonomy, module boundaries, grant scopes) is [docs/specs/2026-08-10-pack-distribution.md](specs/2026-08-10-pack-distribution.md).
 
 ### Grammar
@@ -1500,6 +1502,26 @@ A provider is a typed factory — `NewValue(*markup.Call) (*prop.Property[string
 
 Design record: [docs/specs/2026-08-12-value-namespaces.md](specs/2026-08-12-value-namespaces.md).
 
+### Packages: `<Gooey.Packages>`
+
+A page may declare the packages its namespaces name, and say how each one runs:
+
+```xml
+<Gooey xmlns:str="gooey.dev/packs/str" xmlns:sets="gooey.dev/handlers/sets">
+  <Gooey.Packages>
+    <Package Id="gooey.dev/packs/str" Mode="wasm" Source="packs/str.wasm" Digest="sha256:…"/>
+    <Package Id="gooey.dev/handlers/sets" Mode="native"/>
+  </Gooey.Packages>
+  <Text>{{str:Upper .Who}}</Text>
+</Gooey>
+```
+
+`<Gooey.Packages>` is a property element of the page's root. It takes no attributes and holds `<Package>` elements only; whitespace between them is ignored, and other text is a load error. A `<Package>` takes `Id` (required: the `xmlns` value that names the package), `Mode` (`native` or `wasm`, default `native`), and `Source` and `Digest` (both required for `wasm`, refused for `native`). Each attribute is a literal, and a `<Package>` has no children and no text. `Source` is a path relative to the document's directory, with no `..` and no scheme, or `gooey://<host>[:<port>]/<name>` with no tag or digest (the host fetches it from a Gooey server, the player passes it to the host unchanged, and `Digest` pins it; see [the registry spec](specs/2026-12-22-gooey-pack-registry.md)); `Digest` is `sha256:` and 64 lowercase hex digits. A `wasm` `Id` may not contain `gooey.dev/handlers/` or `wonderforge.io/gooey/`, the prefixes of the host's own packages, anywhere once its case is folded, so `Gooey.dev/handlers/str`, `https://gooey.dev/handlers/str` and `acme:mirror/gooey.dev/handlers/str` are refused too. An `Id` must be named by an `xmlns:` in the page, and no two entries may share one.
+
+A `native` entry names a package the host registered natively as a value or handler provider (an `Id` in `Context.LoadedPackages` is refused), and changes nothing else: the page builds as it would without the entry. A `wasm` entry must be in `Context.LoadedPackages`, the packages the host loaded this run, with the same `Source` and `Digest` as their first load; a changed entry is a load error that asks for a restart. A control or include file may not declare the block. It reaches a package the page declared through its own `xmlns:`, because the provider registries are process-wide. A page with no block builds as before.
+
+When an entry or the block has several faults, the error is the first in the contract's table order. `markup.Packages` reads the block without building, and applies every rule above that needs no registry; `markup.Build` and `markup.Load` apply them again with the registries and `Context.LoadedPackages`. Every load error is in the contract: [docs/specs/2026-12-21-gooey-packs-wasm.md](specs/2026-12-21-gooey-packs-wasm.md) §6.
+
 ## Property elements
 
 Most attributes are strings. Some are markup — a template, and later a declared property. Those use XAML's property-element syntax: a child whose name is `<Parent.Name>`, filed on the parent as a named structured attribute rather than built as a tree child.
@@ -1516,7 +1538,7 @@ The rules are load-time errors, all of them:
 
 - the prefix must name the element it sits inside — `<Grid.ItemTemplate>` inside an `<ItemsView>` is a typo, not a child;
 - the element must accept that property — `<VStack.ItemTemplate>` is rejected, so a misspelling cannot silently vanish;
-- a property element takes no attributes of its own, and may be given only once.
+- a property element takes no attributes of its own (`<Gooey.Packages>` refuses them with its own message), and may be given only once.
 
 A registered custom component is exempt from the second rule: its builder receives the raw `Element`, `Props` and all, and decides for itself — the same latitude it has with attributes.
 
@@ -1585,7 +1607,7 @@ A palette was the one thing a designer edits and the one thing markup could not 
 </Gooey>
 ```
 
-`<Gooey.Resources>` is the root's only property element. `<Resource>` declares a typed value; `<Style>` declares a `render.Style` recipe, either as attributes or as `<Setter>` children that can themselves reference a `Resource` by key. A resource block holds a **list** — any number of `<Resource>` and `<Style>` declarations — unlike `<ItemsView.ItemTemplate>`, which takes exactly one child; how many children a property element may hold is each slot's own rule.
+The root's property elements are `<Gooey.Resources>` and `<Gooey.Packages>` ([Packages](#packages-gooeypackages)). `<Resource>` declares a typed value; `<Style>` declares a `render.Style` recipe, either as attributes or as `<Setter>` children that can themselves reference a `Resource` by key. A resource block holds a **list** — any number of `<Resource>` and `<Style>` declarations — unlike `<ItemsView.ItemTemplate>`, which takes exactly one child; how many children a property element may hold is each slot's own rule.
 
 | Declaration | Vocabulary |
 |---|---|
@@ -1700,7 +1722,7 @@ Context isolation is the contract: `setup(e, parent)` returns the instance's own
 - `parent.Command(e.Attrs["Open"])` resolves an event attribute the same way `Click` does; the control can then hand the command to a component or expose it in its own context (storylist puts `Open` in its context so its markup can hand it to `<ItemsView Activate>`).
 - Literal attributes arrive as plain strings (`Title="stories"`).
 
-Everything a page registers inherits from the parent context when the child leaves it unset — `Styles`, `Components`, `Elements`, `Handlers`, `Rules`, `Providers`, `Declared`, `Includes`, `Dispatcher`, `Dir` and `Variant`. What does NOT cross is `Values` and `Named`: values arrive only through the declared surface, which is what makes a control a contract rather than a macro, and `Named` is scoped per instance (like `x:Name` in templates). That partition is not maintained by hand — `markup.boundaryPartition` (in `markup/boundaryfields_test.go`, which is where both partitions and their guard live) carries a row per field with the reason, and a test fails if `Context` grows a field the partition does not account for ([#314](https://github.com/WonderForgeLabs/gooey/issues/314) is what happens when a list like the one this sentence used to be goes stale: it named four of the ten). Layout attributes on the instance element apply to the instance and are not passed through.
+Everything a page registers inherits from the parent context when the child leaves it unset — `Styles`, `Components`, `Elements`, `Handlers`, `Rules`, `Providers`, `Sealed`, `Declared`, `Includes`, `Dispatcher`, `Dir` and `Variant`. What does NOT cross is `Values`, `Named` and `LoadedPackages`: values arrive only through the declared surface, which is what makes a control a contract rather than a macro, `Named` is scoped per instance (like `x:Name` in templates), and `LoadedPackages` is read by the page's build alone (a control reaches a package through its own `xmlns:` and the process-wide registries). That partition is not maintained by hand — `markup.boundaryPartition` (in `markup/boundaryfields_test.go`, which is where both partitions and their guard live) carries a row per field with the reason, and a test fails if `Context` grows a field the partition does not account for ([#314](https://github.com/WonderForgeLabs/gooey/issues/314) is what happens when a list like the one this sentence used to be goes stale: it named four of the ten). Layout attributes on the instance element apply to the instance and are not passed through.
 
 `Elements` inheriting has a cost, and it is a document that used to load and now does not. A control whose setup registers `Components["Meter"]` privately, on a page that declares `Elements["Meter"]`, is a name present in both maps — one of the two is unreachable, and which one won would depend on the order of the arms that read them, so the loader refuses it rather than picking. The refusal names the control, because at this seam the two registrations have two authors and neither wrote a duplicate. Two ways out: stop registering the private builder and let the declared element through, or declare the control's own under a different name.
 

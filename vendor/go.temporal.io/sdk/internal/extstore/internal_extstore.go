@@ -3,6 +3,7 @@ package extstore
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"sync/atomic"
 	"time"
@@ -34,7 +35,27 @@ type StorageParameters struct {
 	maxDriverOperations      int
 	driverOperationSemaphore *semaphore.Weighted
 
-	logger log.Logger
+	logger    log.Logger
+	namespace string
+
+	// writeEncodedReferences controls whether new storage references are marked and
+	// encoded with the payload codecs. Reading marked references ships first, so every
+	// worker can read them before any worker writes them. Enable by default once that
+	// release has had time to roll out.
+	writeEncodedReferences bool
+}
+
+// WithEncodedReferenceWrites returns a copy of p that marks new storage references
+// and encodes them with the payload codecs.
+func (p StorageParameters) WithEncodedReferenceWrites() StorageParameters {
+	p.writeEncodedReferences = true
+	return p
+}
+
+// WritesEncodedReferences reports whether new storage references are marked and
+// encoded with the payload codecs.
+func (p StorageParameters) WritesEncodedReferences() bool {
+	return p.writeEncodedReferences
 }
 
 // WithOwnDriverOperationLimit returns a copy of p with its own MaxDriverOperations limit,
@@ -51,6 +72,13 @@ func (p StorageParameters) WithOwnDriverOperationLimit() StorageParameters {
 // WithLogger returns a copy of p that logs through logger.
 func (p StorageParameters) WithLogger(logger log.Logger) StorageParameters {
 	p.logger = logger
+	return p
+}
+
+// WithNamespace returns a copy of p that reports namespace to selectors and
+// drivers as the namespace performing the operation.
+func (p StorageParameters) WithNamespace(namespace string) StorageParameters {
+	p.namespace = namespace
 	return p
 }
 
@@ -256,6 +284,12 @@ const metadataEncodingProtoJSON = "json/protobuf"
 // SDK versions. Retained solely for backward-compatible reads.
 const metadataEncodingStorageRefLegacy = "json/external-storage-reference"
 
+var errStorageNotConfigured = errors.New("[TMPRL1105] Externally stored payload encountered but no storage driver is configured")
+
+// metadataReferenceMarker marks every storage reference payload, so a reference
+// can be recognized even after a codec has encoded it.
+const metadataReferenceMarker = "__temporal_external_storage_reference"
+
 // legacyStorageReference is the old wire format retained for backward compatibility
 // with payloads written by earlier prerelease SDK versions.
 type legacyStorageReference struct {
@@ -282,7 +316,7 @@ func storageReferenceToPayload(ref *sdkpb.ExternalStorageReference, storedSizeBy
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal storage reference: %w", err)
 	}
-	return &commonpb.Payload{
+	p := &commonpb.Payload{
 		Metadata: map[string][]byte{
 			metadataEncoding:    []byte(metadataEncodingProtoJSON),
 			metadataMessageType: []byte(externalStorageReferenceMessageType),
@@ -291,7 +325,8 @@ func storageReferenceToPayload(ref *sdkpb.ExternalStorageReference, storedSizeBy
 		ExternalPayloads: []*commonpb.Payload_ExternalPayloadDetails{
 			{SizeBytes: storedSizeBytes},
 		},
-	}, nil
+	}
+	return p, nil
 }
 
 // payloadToStorageReference decodes a storage reference from a payload.
@@ -332,7 +367,12 @@ func (v *externalRetrievalVisitor) WithMessageLimit(ctx context.Context) context
 	return v.params.WithMessageLimit(ctx)
 }
 
-func (v *externalRetrievalVisitor) Visit(ctx *proxy.VisitPayloadsContext, payloads []*commonpb.Payload) ([]*commonpb.Payload, error) {
+func (v *externalRetrievalVisitor) Visit(ctx *proxy.VisitPayloadsContext, payloads []*commonpb.Payload) (_ []*commonpb.Payload, err error) {
+	defer func() {
+		if err != nil {
+			err = &ExternalStorageError{err: err}
+		}
+	}()
 	startTime := time.Now()
 
 	// Identify which payloads are storage references and group them by driver.
@@ -355,7 +395,7 @@ func (v *externalRetrievalVisitor) Visit(ctx *proxy.VisitPayloadsContext, payloa
 		// No storage drivers configured at all — fail immediately with a clear error
 		// rather than passing through an unresolved reference.
 		if len(v.params.driverMap) == 0 {
-			return nil, fmt.Errorf("[TMPRL1105] Externally stored payload encountered but no storage driver is configured")
+			return nil, errStorageNotConfigured
 		}
 
 		ref, err := payloadToStorageReference(p)
@@ -380,11 +420,11 @@ func (v *externalRetrievalVisitor) Visit(ctx *proxy.VisitPayloadsContext, payloa
 
 	// Fan out to each driver concurrently. The errgroup context is used as the
 	// StorageDriverRetrieveContext so a failing driver cancels in-flight siblings.
-	// Intentionally creating an empty context so the retrieval path cannot use ambient
+	// The caller's values are withheld so the retrieval path cannot use ambient
 	// information for determing how to retrieve payloads. Drivers should only use information
 	// from the StorageDriverClaim to retrieve payloads.
 	messageSemaphore := messageSemaphoreFrom(ctx.Context, v.params)
-	eg, egCtx := errgroup.WithContext(context.Background())
+	eg, egCtx := errgroup.WithContext(withoutValues{ctx.Context})
 	limiters := make([]*semaphoreLimiter[StorageDriverClaim], len(driverOrder))
 	sizes := make([]int64, len(driverOrder))
 
@@ -430,6 +470,15 @@ func (v *externalRetrievalVisitor) Visit(ctx *proxy.VisitPayloadsContext, payloa
 	return result, nil
 }
 
+// withoutValues keeps a context's cancellation and deadline but hides its values.
+type withoutValues struct {
+	context.Context
+}
+
+func (withoutValues) Value(any) any {
+	return nil
+}
+
 func NewExternalRetrievalVisitor(params StorageParameters) PayloadVisitor {
 	return &externalRetrievalVisitor{params: params}
 }
@@ -444,7 +493,12 @@ func (v *externalStorageVisitor) WithMessageLimit(ctx context.Context) context.C
 	return v.params.WithMessageLimit(ctx)
 }
 
-func (v *externalStorageVisitor) Visit(ctx *proxy.VisitPayloadsContext, payloads []*commonpb.Payload) ([]*commonpb.Payload, error) {
+func (v *externalStorageVisitor) Visit(ctx *proxy.VisitPayloadsContext, payloads []*commonpb.Payload) (_ []*commonpb.Payload, err error) {
+	defer func() {
+		if err != nil {
+			err = &ExternalStorageError{err: err}
+		}
+	}()
 	startTime := time.Now()
 
 	if v.params.driverSelector == nil {
@@ -462,7 +516,7 @@ func (v *externalStorageVisitor) Visit(ctx *proxy.VisitPayloadsContext, payloads
 
 	result := make([]*commonpb.Payload, len(payloads))
 	target := StorageTargetFromContext(ctx.Context)
-	selectCtx := StorageDriverSelectContext{Context: ctx.Context, Target: target}
+	selectCtx := StorageDriverSelectContext{Context: ctx.Context, Target: target, Namespace: v.params.namespace}
 
 	for i, p := range payloads {
 		if proto.Size(p) < v.params.payloadSizeThreshold {
@@ -512,7 +566,7 @@ func (v *externalStorageVisitor) Visit(ctx *proxy.VisitPayloadsContext, payloads
 		externalCount += len(batch.payloads)
 		limiter := newLimiter[*commonpb.Payload](messageSemaphore, v.params)
 		limiters[i] = limiter
-		storeDrCtx := StorageDriverStoreContext{Context: egCtx, Target: target, Limiter: limiter}
+		storeDrCtx := StorageDriverStoreContext{Context: egCtx, Target: target, Namespace: v.params.namespace, Limiter: limiter}
 		eg.Go(func() error {
 			claims, err := callDriverStore(batch.driver, storeDrCtx, batch.payloads)
 			if err != nil {
@@ -533,6 +587,9 @@ func (v *externalStorageVisitor) Visit(ctx *proxy.VisitPayloadsContext, payloads
 				refPayload, err := storageReferenceToPayload(ref, storedSize)
 				if err != nil {
 					return err
+				}
+				if v.params.writeEncodedReferences {
+					refPayload.Metadata[metadataReferenceMarker] = []byte("true")
 				}
 				result[batch.indices[j]] = refPayload
 			}
