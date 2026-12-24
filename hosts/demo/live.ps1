@@ -101,7 +101,8 @@ try {
     function Send-Text([string]$text) { foreach ($c in $text.ToCharArray()) { [Con]::Key($c, 0, 0) } }
     function Send-End { [Con]::Key([char]0, 0x23, 0x100) }
     function Send-BackTab { [Con]::Key([char]9, 9, 0x10) }
-    $me = (whoami).Trim()
+    # What whoami prints. PowerShell runs no program once its console is gone.
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     Check 'the page opened' ((Until 'Upper\s+TYPE HERE' 180) -match 'Upper\s+TYPE HERE')
     Check 'env.wasm read USERNAME' ([Con]::Screen() -match "USERNAME $([regex]::Escape($env:USERNAME))")
     Send-Tab 1; Send-Text ' '
