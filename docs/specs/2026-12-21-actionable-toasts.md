@@ -34,10 +34,6 @@ take the toast down.
 
 ## Non-goals
 
-- **`Near(target)` anchoring.** A toast placed against a component
-  rather than a corner is deferred. Nothing here blocks it: placement is
-  one function (`ToastHost.Arrange`), and an anchored toast would be a
-  second placement rule beside the corner one, not a change to it.
 - **An opt-out from dismiss-after-run.** The issue asks for none. A
   toast whose action should leave it up is a toast that should be a
   panel.
@@ -215,6 +211,58 @@ stack, inset or cap has no static render effect with no toast up, and
 `TestDeclaredDefaultsAreDiscriminating` refuses a default it cannot
 discriminate. The reference states each absent value in prose instead.
 
+### Pinned toasts: `Near(target)` (#642)
+
+`Show`, `ShowFor`, `ShowWith` and `ShowWithFor` take `...ToastOption`;
+`Near(target)` is the one option. It pins that toast to a component, as
+a second placement rule beside the corner one in `ToastHost.Arrange`.
+
+- **The toast stays in the host, not in the `AdornmentLayer`.** Only
+  placement differs, so the template, timer, pause, focus, pointer and
+  `MaxVisible` rules all still apply, with no second owner to keep in
+  step. The host reuses the layer's two questions about an anchor:
+  `anchorBounds` (does it have a rect) and `visiblyReachable` (is it in
+  the tree and visible). Both are asked every `Arrange`, so a pinned
+  toast follows its target as an adornment does.
+- **It goes below the target, or above when there is no room below.**
+  That is `PlacePopup` with `PopupBelow`, against the host's whole
+  rectangle; `Inset` belongs to the corner stack and does not apply.
+- **A target that cannot be pinned to puts the toast in the corner
+  stack**, in its show order, and the toast pins again when the target
+  is back. A toast is a notification: hiding it because its target is
+  collapsed would lose it, which is the reason the corner exists.
+- **Toasts pinned to one target do not overlap.** Each one placed grows
+  that target's anchor by the rows it covers, so the next goes beyond
+  it.
+- **A pinned toast avoids other toasts by flipping, and only by
+  flipping.** The corner stack is placed first, then pinned toasts,
+  oldest first. One whose place below its target would cover a toast
+  already placed goes above when that side is free. With both sides
+  taken it stays below and overlaps: the host does not search the
+  screen for a free cell, and paint order is show order, so the later
+  toast covers the earlier one.
+- **Pinning allocates nothing per frame.** Layout runs every frame, so
+  the host keeps its pinning scratch between frames and clears it to
+  capacity, so a dismissed toast or a removed target is not kept
+  alive.
+- **`Near(nil)` is the corner**, so a caller with an optional target
+  needs no branch.
+- **The host must be declared after the targets it pins to.** It reads
+  a target's bounds during its own `Arrange`, and layout walks children
+  in document order, so a host declared first reads the previous frame's
+  bounds. The toast then follows a move one frame late, and a target
+  added in the same frame as the show leaves the toast in the corner for
+  one frame. Nothing schedules the correcting frame. The review of #643
+  found this. It is the `AdornmentLayer` problem (#514), and a fix for
+  both (a pass after layout, in the composer) belongs there rather than
+  in the host. Until then the rule is documented and
+  `components.TestAHostDeclaredBeforeItsTargetFollowsAMoveOneFrameLate`
+  pins the lag, so a change that removes it has to change that test.
+- **A pinned toast is never clipped.** `PlacePopup` keeps it inside the
+  host, so only the corner stack can overflow (see Placement
+  vocabulary). A toast the corner clipped while its target was hidden is
+  pinned again, with real bounds, when the target is back.
+
 ### Smaller calls
 
 - A templated toast's frame fills its rectangle with the page
@@ -238,11 +286,17 @@ discriminate. The reference states each absent value in prose instead.
 | A clipped toast is no focus target, and gives up the focus it holds | `components.TestAClippedToastIsNoFocusTarget`, `components.TestFocusLeavesAClippedToastWhenNothingElseTakesIt` |
 | Empty area passes the pointer; buttons take it | `components.TestATemplatedToastPassesItsEmptyAreaAndKeepsItsButtons`, `components.TestAPlainToastPassesThePointerToWhatItCovers`, `TestAPointerSparseSubtreeIsHitOnlyWhereSomethingTakesThePointer` |
 | The watcher is told of focus moves and new pointer cells | `TestAnInputStateWatcherIsToldOfFocusAndPointerMoves` |
+| A pinned toast sits below its target, flips above at the edge, follows a move, and leaves the corner stack alone | `components.TestANearToastSitsBelowItsTarget`, `components.TestANearToastFlipsAboveWhenThereIsNoRoomBelow`, `components.TestANearToastFollowsItsTarget`, `components.TestANearToastLeavesTheCornerStackAlone` |
+| A hidden or removed target puts it in the corner; a visible one pins it again; two on one target do not overlap | `components.TestANearToastFallsBackToTheCornerWhileItsTargetIsHidden`, `components.TestANearToastFallsBackToTheCornerWhenItsTargetLeavesTheTree`, `components.TestToastsPinnedToOneTargetDoNotOverlap`, `components.TestNearNilIsTheCorner` |
+| A pinned toast flips above rather than cover the corner stack or a toast pinned to another target; with both sides taken it stays below | `components.TestAPinnedToastFlipsAboveRatherThanCoverTheCornerStack`, `components.TestToastsPinnedToNeighbouringTargetsDoNotOverlap`, `components.TestAPinnedToastWithBothSidesTakenStaysBelow` |
+| Showing a pinned toast repaints only the toast; a target move, hide or show repaints the target and the toast; idle frames repaint nothing | `components.TestANearToastSitsBelowItsTarget`, `components.TestANearToastFollowsItsTarget`, `components.TestANearToastFallsBackToTheCornerWhileItsTargetIsHidden` (damage counts) |
+| Arranging a pinned toast allocates nothing | `components.TestArrangingAPinnedToastAllocatesNothing` |
+| A host declared before its target follows a move one frame late | `components.TestAHostDeclaredBeforeItsTargetFollowsAMoveOneFrameLate` |
+| A toast clipped in the corner is pinned again when its target comes back | `components.TestAToastClippedInTheCornerIsPlacedWhenItsTargetComesBack` |
 | Markup attributes reach the host; malformed markup is refused | `markup.TestToastHostAttributesReachTheHost`, `markup.TestToastHostRefusesMalformedMarkup` |
 
 ## Deferred
 
-- `Near(target)` anchoring (above).
 - `PointerSparse` on adornments. The marker is general; no adornment
   declares it yet.
 - Scoping a `Button` mnemonic to the toast it sits in.
