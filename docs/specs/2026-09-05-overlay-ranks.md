@@ -169,10 +169,9 @@ of it.
 The paragraph is rewritten rather than deleted because the
 divergence it described was real for the length of a stack, and the
 sentence it replaced is the reason the two paths share a rule instead of
-having two implementations of one. What remains different is
-**clipping**, not order: `Composer.Frame` brackets every `Render` with
-`Cells.Clip(bounds)` and `paintOne` does not
-([#493](https://github.com/WonderForgeLabs/gooey/issues/493)).
+having two implementations of one. Clipping was the last difference, and
+[#493](https://github.com/WonderForgeLabs/gooey/issues/493) closed it:
+`paintOne` brackets `Render` with `Cells.Clip(bounds)` too.
 
 Repaired the way the menu-item-icons spec's row was when its name started
 resolving here: a section titled "what is NOT changed" that outlives the

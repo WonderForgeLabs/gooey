@@ -587,17 +587,13 @@ func (f *Frame) LayoutFault() *LayoutFault { return f.fault }
 // rather than pinning each to a string, so they cannot drift together
 // either.
 //
-// Z-ORDER, THOUGH, AND NOT THE PICTURE — the claim above is scoped on
-// purpose, because two things this path does NOT do are easy to assume
-// from a wider one:
+// IT CLIPS AS Composer DOES (#493): a Render can write only inside its own
+// bounds, in cells and in images. TestBothPaintPathsClipToTheComponent
+// compares the two on components that overrun.
 //
-//   - Composer brackets every Render with Cells.Clip(bounds)
-//     (#357/#409); paintOne does not clip at all, so a component that
-//     overruns its rect reaches a neighbour's cells here and is cut off
-//     there.
-//   - `covered` and everything downstream of it — restoreUnder, the
-//     forced repaint of a filled container's subtree — is damage
-//     bookkeeping, and a one-shot compose has no damage.
+// What this path does not have is `covered` and everything downstream of it —
+// restoreUnder, the forced repaint of a filled container's subtree. That is
+// damage bookkeeping, and a one-shot compose has no damage.
 //
 // THE PRE-CLEAR RULES THEMSELVES ARE MIRRORED, which this comment
 // denied. It said they "have no counterpart here" while paintOne was
@@ -616,11 +612,6 @@ func (f *Frame) LayoutFault() *LayoutFault { return f.fault }
 // see ANY picture difference and not only z-order — the wording this
 // paragraph carried until review of #457, eight lines under an argument
 // that a doc wrong about its own function is worse than a silent one.
-//
-// What no test in the suite pins is the Cells.Clip divergence, because
-// every fixture fills exactly its own rect; a Render that overran b.W
-// would split the paths immediately. Tracked as #493.
-// Narrowed in review of #457, corrected in the round after.
 //
 // It BRACKETS the pass with TakeLayoutFault, and both halves are load
 // bearing because layoutFault is package-level state.
@@ -713,27 +704,15 @@ type paintItem struct {
 // component gets a paint node and only the Render inside it is gated —
 // so the prune was the two paths' last picture difference.
 //
-// BELOW THE ROOT IT BOUGHT NOTHING, with one exception named below.
+// BELOW THE ROOT IT BOUGHT NOTHING.
 // ArrangeChild zeroes a Collapsed child's rect, and a zero rect makes
 // every fill in paintOne a no-op and leaves a Render nothing to write;
 // the subtree beneath it is arranged from that zero rect and is equally
 // empty. The prune was a second belt on a rule the rects already
 // enforce.
 //
-// THE EXCEPTION IS A Render THAT IGNORES ITS RECT, and it widens #493
-// rather than adding a new difference. paintOne does not clip and
-// Composer brackets every Render with Cells.Clip(bounds), so a component
-// writing outside its own rect already splits the two paths anywhere in
-// the tree. What the prune did was mask that ONE region of the input
-// space: beneath a Collapsed container the one-shot walk never reached
-// the overrunning Render at all, so the paths agreed there by not
-// painting rather than by clipping. Removing it makes that region
-// reachable like every other.
-//
-// It is not re-added for that, because the prune bought the agreement at
-// the cost of the root divergence measured above — a blank frame against
-// a painted one, reachable from any fixture — and #493 is the defect
-// that actually needs closing. Raised in review of #456.
+// A Render that ignores its rect changes nothing here: paintOne clips it to
+// the zero rect (#493).
 //
 // AT THE ROOT IT DIVERGED, because Compose and Composer both call
 // root.Arrange directly and bypass the ArrangeChild sandwich, so a
@@ -839,8 +818,9 @@ func collectPaint(w Component, met map[Component]bool, parentOverlay bool, paren
 //     to match Composer. Both only erased an EARLIER sibling they
 //     overlapped, and both paths dropped them together.
 func paintOne(w Component, clear render.Style, f *Frame) {
+	var r Rect // empty without Bounds, as a Composer node's is
 	if b, ok := w.(Bounded); ok {
-		r := b.Bounds()
+		r = b.Bounds()
 		switch {
 		case !paintable(w):
 			// A hidden component writes nothing, as in Composer.build
@@ -865,7 +845,9 @@ func paintOne(w Component, clear render.Style, f *Frame) {
 		}
 	}
 	if paintable(w) {
+		prev := f.Cells.Clip(render.Rect(r))
 		w.Render(f)
+		f.Cells.Unclip(prev)
 	}
 }
 

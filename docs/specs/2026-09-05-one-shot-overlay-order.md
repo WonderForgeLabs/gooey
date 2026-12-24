@@ -317,13 +317,12 @@ rather than the text because `s = s[:0]` appears in `clearToCap`'s own
 doc comment, describing the shape it replaces — a grep reports the
 documentation as a violation.
 
-## What is still not shared
+## What was still not shared
 
 `Composer.build` brackets every `Render` with `Cells.Clip(bounds)`
-(#357/#409); `paintOne` does not clip at all. This is pre-existing and is
-now the **last** picture difference between the paths — a differential
-harness over 400 random trees, comparing glyphs and per-cell background,
-found no other. It is unobservable in this repo because every fixture
-fills exactly its own rect, so pinning it needs a fixture that
-deliberately overruns. Tracked as
-[#493](https://github.com/WonderForgeLabs/gooey/issues/493).
+(#357/#409), and `paintOne` did not clip at all. It was the **last**
+picture difference between the paths — a differential harness over 400
+random trees, comparing glyphs and per-cell background, found no other.
+[#493](https://github.com/WonderForgeLabs/gooey/issues/493) closed it on
+2026-12-24, with fixtures that overrun on purpose
+(`TestBothPaintPathsClipToTheComponent`).

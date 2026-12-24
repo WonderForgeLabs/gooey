@@ -95,10 +95,10 @@ neighbours whose paint nodes did not invalidate, so those cells are
 until something unrelated dirties the victim — seen from the far end as
 "stray characters in a pane that never fixes itself".
 
-It covers every `Render` the Composer (and so every `App`) runs — the
-one-shot `gooey.Compose` path does not clip yet
+It covers every `Render`, on the Composer's path (and so every `App`'s)
+and on the one-shot `gooey.Compose` path
 ([#493](https://github.com/WonderForgeLabs/gooey/issues/493)). It is
-unconditional there rather than opt-in because it is free: the clip is
+unconditional rather than opt-in because it is free: the clip is
 kept inside the buffer by `Clip`, so `Set` tests the clip *instead of*
 the buffer rather than as well as it — the same four comparisons that
 already bounded every write. `Clip` intersects rather than replaces, so
@@ -629,16 +629,8 @@ spelled out under
 below; `c.clearStyle(n)` is what makes it the nearest ancestor's
 background rather than the terminal default.
 
-**The `Cells.Clip` bracket around `Render` was missing from this quote**
-until review of #456, and the block marks its other elisions with `...`
-— so a reader took everything unmarked as complete. That collides with
-`paintOne`'s doc, which says reading the two side by side is the only
-check that they still say the same thing, and with `Compose`'s, which
-names this bracket as one of the two remaining divergences between the
-two paths ([#493](https://github.com/WonderForgeLabs/gooey/issues/493),
-whose whole difficulty is that no fixture overruns its rect). Anyone
-doing that comparison against this quote saw a `Composer.build` that
-does not clip, and concluded the paths already agree.
+`paintOne` has the same `Cells.Clip` bracket for the one-shot path
+([#493](https://github.com/WonderForgeLabs/gooey/issues/493)).
 
 Evaluating the computed *is* painting the component. Because `Render` runs
 inside an evaluation context, every property the component reads while

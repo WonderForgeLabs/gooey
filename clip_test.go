@@ -2,10 +2,12 @@ package gooey
 
 import (
 	"image"
+	"slices"
 	"testing"
 
 	"github.com/WonderForgeLabs/gooey/graphics"
 	"github.com/WonderForgeLabs/gooey/render"
+	"github.com/WonderForgeLabs/gooey/term"
 )
 
 // #357: a component must not be able to write another component's cells.
@@ -144,6 +146,86 @@ func TestAPlacementIsClippedToItsComponentToo(t *testing.T) {
 	if got := ps[0].Img.Bounds().Dx(); got != 40 {
 		t.Errorf("cropped image is %dpx wide, want 40 (4 of 9 cells at 10px) — "+
 			"the cell rect was trimmed but the image was not", got)
+	}
+}
+
+// wideOver writes a two-column glyph across its left edge, and one across its
+// right edge: half of each is its own.
+type wideOver struct{ Base }
+
+func (w *wideOver) Measure(Size) Size { return Size{W: 1, H: 1} }
+func (w *wideOver) Render(f *Frame) {
+	b := w.Bounds()
+	f.Cells.SetString(b.X-1, b.Y, "世", render.Style{})
+	f.Cells.SetString(b.X+b.W-1, b.Y, "界", render.Style{})
+}
+
+// noBounds is a component without a rect, so it owns no cells.
+type noBounds struct{}
+
+func (noBounds) Measure(Size) Size { return Size{W: 2, H: 1} }
+func (noBounds) Arrange(Rect)      {}
+func (noBounds) Render(f *Frame)   { f.Cells.SetString(0, 0, "zz", render.Style{}) }
+
+type withNoBounds struct {
+	Base
+	kids []Component
+}
+
+func (w *withNoBounds) ChildComponents() []Component { return w.kids }
+func (w *withNoBounds) Measure(avail Size) Size      { return avail }
+func (w *withNoBounds) Arrange(r Rect)               { w.Base.Arrange(r); w.kids[0].(*overflowing).Arrange(r) }
+func (w *withNoBounds) Render(*Frame)                {}
+
+// TestBothPaintPathsClipToTheComponent is #493: gooey.Compose did not clip,
+// so it showed cells that Composer cuts off.
+func TestBothPaintPathsClipToTheComponent(t *testing.T) {
+	victim := func() Component { return &overflowing{r: 'L'} }
+	for _, tc := range []struct {
+		name, want string
+		build      func() Component
+	}{
+		{"a run before its rect", "LLLLRRRRRR", func() Component {
+			return &twoUp{a: victim(), b: &overflowing{r: 'R', under: 4}, split: 4}
+		}},
+		{"a wide glyph across each edge", "", func() Component {
+			return &twoUp{a: victim(), b: &wideOver{}, split: 4}
+		}},
+		{"an image wider than its rect", "    RRRRRR", func() Component {
+			return &twoUp{a: &placing{cols: 9, rows: 1}, b: &overflowing{r: 'R'}, split: 4}
+		}},
+		{"a component whose rect is empty", "LLLLLLLLLL", func() Component {
+			return &twoUp{a: victim(), b: &overflowing{r: 'R', under: 4}, split: 10}
+		}},
+		{"a component without bounds", "LLLLLLLLLL", func() Component {
+			return &withNoBounds{kids: []Component{victim(), noBounds{}}}
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			one := Compose(tc.build(), term.Caps{Cols: 10, Rows: 1}, nil)
+			c := NewComposer(tc.build(), 10, 1)
+			t.Cleanup(c.Close)
+			kept, _ := c.Frame()
+			if !slices.Equal(one.Cells.Cells, kept.Cells.Cells) {
+				t.Errorf("the paths disagree:\n  gooey.Compose  %q\n  Composer.Frame %q",
+					render.RowText(one.Cells, 0), render.RowText(kept.Cells, 0))
+			}
+			spans := func(f *Frame) (out []Rect) {
+				for _, p := range f.Placements() {
+					out = append(out, Rect{X: p.Col, Y: p.Row, W: p.Cols, H: p.Rows})
+				}
+				return out
+			}
+			if a, b := spans(one), spans(kept); !slices.Equal(a, b) {
+				t.Errorf("the images disagree: gooey.Compose %+v, Composer.Frame %+v", a, b)
+			}
+			if got := render.RowText(one.Cells, 0); tc.want != "" && got != tc.want {
+				t.Errorf("gooey.Compose painted %q, want %q", got, tc.want)
+			}
+			if got := one.Cells.ClipRect(); got != (render.Rect{W: 10, H: 1}) {
+				t.Errorf("the clip is still %+v after the compose", got)
+			}
+		})
 	}
 }
 
