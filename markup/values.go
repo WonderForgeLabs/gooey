@@ -2,6 +2,7 @@ package markup
 
 import (
 	"fmt"
+	"image"
 	"sort"
 	"sync"
 
@@ -55,6 +56,15 @@ type ValueProvider interface {
 	NewValue(c *Call) (*prop.Property[string], error)
 }
 
+// ImageProvider is a ValueProvider whose functions can also stand where a
+// picture goes: <Image Src="{{ns:Func …}}"/>. NewImage runs at BUILD
+// time, as NewValue does, and its handle repaints the Image when an
+// argument it read changes.
+type ImageProvider interface {
+	ValueProvider
+	NewImage(c *Call) (*prop.Property[image.Image], error)
+}
+
 // ValueFunc adapts a plain function to ValueProvider, for providers
 // with no configuration of their own.
 type ValueFunc func(c *Call) (*prop.Property[string], error)
@@ -106,6 +116,44 @@ func lookupValueProvider(uri string) (ValueProvider, bool) {
 // the document's namespace table and the value registry, then asks the
 // provider for its handle. Every failure here is a load-time failure.
 func (ctx *Context) valueHandle(x *handlerExpr) (*prop.Property[string], error) {
+	p, c, err := ctx.valueCall(x)
+	if err != nil {
+		return nil, err
+	}
+	h, err := p.NewValue(c)
+	if err != nil {
+		return nil, fmt.Errorf("markup: {{%s:%s …}}: %w", x.Prefix, x.Fn, err)
+	}
+	if h == nil {
+		return nil, fmt.Errorf("markup: value provider for %q returned no handle for %s", c.URI, x.Fn)
+	}
+	return h, nil
+}
+
+// imageHandle is valueHandle where a picture goes (<Image Src>): the
+// same lookup and arguments, and a provider that also makes images.
+func (ctx *Context) imageHandle(x *handlerExpr) (*prop.Property[image.Image], error) {
+	p, c, err := ctx.valueCall(x)
+	if err != nil {
+		return nil, err
+	}
+	ip, ok := p.(ImageProvider)
+	if !ok {
+		return nil, fmt.Errorf("markup: {{%s:%s …}} is where a picture goes, but %q provides text only", x.Prefix, x.Fn, c.URI)
+	}
+	h, err := ip.NewImage(c)
+	if err != nil {
+		return nil, fmt.Errorf("markup: {{%s:%s …}}: %w", x.Prefix, x.Fn, err)
+	}
+	if h == nil {
+		return nil, fmt.Errorf("markup: value provider for %q returned no picture handle for %s", c.URI, x.Fn)
+	}
+	return h, nil
+}
+
+// valueCall is what every value position shares: the prefix's provider,
+// and the call with its arguments resolved.
+func (ctx *Context) valueCall(x *handlerExpr) (ValueProvider, *Call, error) {
 	uri, ok := ctx.ns[x.Prefix]
 	if !ok {
 		// TO THE DOCUMENT, not to the root element. A declaration on
@@ -117,7 +165,7 @@ func (ctx *Context) valueHandle(x *handlerExpr) (*prop.Property[string], error) 
 		// element instead. The old wording sent an author following it
 		// to the one place the designer cannot edit. Raised in review
 		// of #501.
-		return nil, fmt.Errorf("markup: undeclared namespace prefix %q — add xmlns:%s=\"…\" to an element of this document", x.Prefix, x.Prefix)
+		return nil, nil, fmt.Errorf("markup: undeclared namespace prefix %q — add xmlns:%s=\"…\" to an element of this document", x.Prefix, x.Prefix)
 	}
 	p, ok := lookupValueProvider(uri)
 	if ctx.Sealed {
@@ -128,17 +176,17 @@ func (ctx *Context) valueHandle(x *handlerExpr) (*prop.Property[string], error) 
 		// that exists but is event-only, so say which half is missing
 		// rather than only which half was asked for.
 		if _, isHandler := ctx.providerFor(uri); isHandler {
-			return nil, fmt.Errorf("markup: {{%s:%s …}} is in a value position, but %q is registered as a HANDLER namespace (event-only): invoke it from an event attribute, as Click=\"{{%s:%s … | into .Target}}\"",
+			return nil, nil, fmt.Errorf("markup: {{%s:%s …}} is in a value position, but %q is registered as a HANDLER namespace (event-only): invoke it from an event attribute, as Click=\"{{%s:%s … | into .Target}}\"",
 				x.Prefix, x.Fn, uri, x.Prefix, x.Fn)
 		}
 		if ctx.Sealed {
-			return nil, fmt.Errorf("markup: namespace %q (prefix %q) is a value namespace, and this context is sealed: it grants none", uri, x.Prefix)
+			return nil, nil, fmt.Errorf("markup: namespace %q (prefix %q) is a value namespace, and this context is sealed: it grants none", uri, x.Prefix)
 		}
-		return nil, fmt.Errorf("markup: namespace %q (prefix %q) has no registered value provider; the host app must call markup.RegisterValues(%q, …). Granted: %v",
+		return nil, nil, fmt.Errorf("markup: namespace %q (prefix %q) has no registered value provider; the host app must call markup.RegisterValues(%q, …). Granted: %v",
 			uri, x.Prefix, uri, RegisteredValues())
 	}
 	if x.Into != "" {
-		return nil, fmt.Errorf("markup: {{%s:%s … | into .%s}}: a value expression delivers its result by BEING the binding — drop the `| into` stage, or move the call to an event attribute",
+		return nil, nil, fmt.Errorf("markup: {{%s:%s … | into .%s}}: a value expression delivers its result by BEING the binding — drop the `| into` stage, or move the call to an event attribute",
 			x.Prefix, x.Fn, x.Into)
 	}
 
@@ -147,20 +195,13 @@ func (ctx *Context) valueHandle(x *handlerExpr) (*prop.Property[string], error) 
 	for i, a := range x.Args {
 		arg, err := ctx.resolveArg(a, typed)
 		if err != nil {
-			return nil, fmt.Errorf("markup: {{%s:%s …}} argument %d: %w", x.Prefix, x.Fn, i+1, err)
+			return nil, nil, fmt.Errorf("markup: {{%s:%s …}} argument %d: %w", x.Prefix, x.Fn, i+1, err)
 		}
 		args[i] = arg
 	}
 
-	h, err := p.NewValue(&Call{
+	return p, &Call{
 		Prefix: x.Prefix, URI: uri, Fn: x.Fn,
 		Args: args, Ctx: ctx, Dispatcher: ctx.Dispatcher,
-	})
-	if err != nil {
-		return nil, fmt.Errorf("markup: {{%s:%s …}}: %w", x.Prefix, x.Fn, err)
-	}
-	if h == nil {
-		return nil, fmt.Errorf("markup: value provider for %q returned no handle for %s", uri, x.Fn)
-	}
-	return h, nil
+	}, nil
 }

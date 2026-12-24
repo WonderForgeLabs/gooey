@@ -432,11 +432,12 @@ Both forms satisfy `gooey.Action`, which is what every event field is typed as, 
 ```xml
 <Image Src="assets/logo.png" Cols="20" Rows="10"/>
 <Image Src="{{.Chart}}" Cols="{{.ChartCols}}" Rows="12"/>
+<Image Src="{{chart:Line .Prices}}" Cols="60" Rows="12"/>
 ```
 
 | Attribute | Meaning |
 |---|---|
-| `Src` | The picture. Required unless `Ref` is set: an `Image` with `Ref` alone loads and paints nothing in the terminal, and one with neither is a load error. A literal is a **file path resolved in the same `fs.FS` the page was loaded from** (`markup.Load`'s FS; inside a UserControl or markup-only control, the control's own FS) and decoded at build time — a missing or undecodable file is a load error naming the path and format, wrapping `*imaging.Error`. A binding shares the viewmodel's `*prop.Property[image.Image]` handle. |
+| `Src` | The picture. Required unless `Ref` is set: an `Image` with `Ref` alone loads and paints nothing in the terminal, and one with neither is a load error. A literal is a **file path resolved in the same `fs.FS` the page was loaded from** (`markup.Load`'s FS; inside a UserControl or markup-only control, the control's own FS) and decoded at build time — a missing or undecodable file is a load error naming the path and format, wrapping `*imaging.Error`. A binding shares the viewmodel's `*prop.Property[image.Image]` handle. A value call, `{{ns:Func …}}`, is a picture that a namespace makes, such as a pack's chart; it is drawn again when an argument changes, and a pack's call that fails draws a red cross. |
 | `Cols`, `Rows` | Required size in cells: a positive int literal, or a binding to an int property. The literal is the **house int rule** — a negative, a zero, a leading `+`, a leading zero or an empty value is a load error, not a silent 0; surrounding whitespace is trimmed, as it is everywhere else. Until [#470](https://github.com/WonderForgeLabs/gooey/pull/470) these two read their value with a bare `strconv.Atoi`, so `Cols="007"` loaded and meant 7 while `Gap="007"` was refused — the same second grammar the `Validate` rules had, in the one pair of attributes a sweep over `Kind` cannot see (they are declared `KindBinding`, and the int is in their `GoType`). |
 | `Ref` | A name for semantic clients, such as `photo.png`. Required unless `Src` is set: a literal or a binding to a string property. It is never painted. The semantic tree reports it with a media type taken from its extension. |
 
@@ -1514,7 +1515,7 @@ The env registration is an **itemized allowlist**, `handlers/exec`'s posture rat
 
 A provider is a typed factory — `NewValue(*markup.Call) (*prop.Property[string], error)` — with no reflection. The `Call` is the same struct handler providers receive, with `Target` left invalid, so a provider serving both sides can tell the positions apart.
 
-**Limits today:** value expressions only work in string positions (element content, `Content`, `Title`, `Label`, `Prompt`, `Frozen`'s `Allow`) — typed attributes such as `Visibility`, `Style` and `Background` resolve through a different path (issue #222). `<Frozen Allow>` is a string position *on purpose*: carrying the category set as text is what lets `sets:Concat` compose it out of literals and bound paths with no new binding machinery, at the cost of an unknown name in a bound value being a fail-closed runtime answer rather than a load error. There is no nesting: ``{{str:Upper env:Get `USER`}}`` does not parse, and composition is issue #223's question, likely answered by #99's converter stages.
+**Limits today:** value expressions work in string positions and in `<Image Src>`, for a provider that also has `NewImage` (`markup.ImageProvider`). The string positions are element content, `Content`, `Title`, `Label`, `Prompt` and `Frozen`'s `Allow`; typed attributes such as `Visibility`, `Style` and `Background` resolve through a different path (issue #222). `<Frozen Allow>` is a string position *on purpose*: carrying the category set as text is what lets `sets:Concat` compose it out of literals and bound paths with no new binding machinery, at the cost of an unknown name in a bound value being a fail-closed runtime answer rather than a load error. There is no nesting: ``{{str:Upper env:Get `USER`}}`` does not parse, and composition is issue #223's question, likely answered by #99's converter stages.
 
 Design record: [docs/specs/2026-08-12-value-namespaces.md](specs/2026-08-12-value-namespaces.md).
 

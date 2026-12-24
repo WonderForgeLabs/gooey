@@ -3,6 +3,8 @@ package packs
 import (
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/markup"
@@ -42,31 +44,83 @@ func registerProviders(h Host, id string, fns []Function) {
 // the host's check, so the pack's own unknown-function message is the
 // error.
 func (p *provider) NewValue(c *markup.Call) (*prop.Property[string], error) {
-	fn, ok := p.fns[c.Fn]
-	if ok && fn.Positions&ValuePosition == 0 {
-		return nil, fmt.Errorf(`{{%s:%s …}} is in a value position, but %s is an event function of package "%s": invoke it from an event attribute`,
-			c.Prefix, c.Fn, c.Fn, p.id)
-	}
-	if err := p.check(c); err != nil {
-		return nil, err
-	}
-	args, err := arguments(c, fn.Types)
+	fn, call, err := p.value(c)
 	if err != nil {
 		return nil, err
 	}
 	if err := showable(c, fn.Types); err != nil {
 		return nil, err
 	}
-	// Every argument is read before the call, inside the computed, so
-	// each one is a dependency whatever the pack does with it.
 	return prop.NewComputed(func() string {
-		vals, err := read(args)
-		if err != nil {
-			return failed(c, err)
-		}
-		v, err := p.h.Call(p.id, c.Fn, vals)
+		v, err := call()
 		return text(c, fn.Types, v, err)
 	}), nil
+}
+
+// NewImage is a value site where a picture goes (<Image Src>). It has no
+// place for an error's text, so a call that fails, or that returns what is
+// not a picture, draws broken and not an empty space.
+func (p *provider) NewImage(c *markup.Call) (*prop.Property[image.Image], error) {
+	fn, call, err := p.value(c)
+	if err != nil {
+		return nil, err
+	}
+	if t := fn.Types; t != nil && t.Returns != KindImage {
+		return nil, fmt.Errorf("%s gives %s, which is no picture", c.Fn, t.Returns)
+	}
+	return prop.NewComputed(func() image.Image {
+		v, err := call()
+		if err != nil || v.Kind != KindImage {
+			return broken
+		}
+		img, err := picture(v)
+		if err != nil {
+			return broken
+		}
+		return img
+	}), nil
+}
+
+// broken is a red cross on black.
+var broken = func() image.Image {
+	const w, h = 64, 32
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			c := color.RGBA{A: 0xff}
+			if d := x - 2*y; (d > -3 && d < 3) || (x+2*y > w-3 && x+2*y < w+3) {
+				c.R = 0xff
+			}
+			img.SetRGBA(x, y, c)
+		}
+	}
+	return img
+}()
+
+// value is what every value site shares: its function, checked, and the
+// call with its arguments.
+func (p *provider) value(c *markup.Call) (Function, func() (Value, error), error) {
+	fn, ok := p.fns[c.Fn]
+	if ok && fn.Positions&ValuePosition == 0 {
+		return fn, nil, fmt.Errorf(`{{%s:%s …}} is in a value position, but %s is an event function of package "%s": invoke it from an event attribute`,
+			c.Prefix, c.Fn, c.Fn, p.id)
+	}
+	if err := p.check(c); err != nil {
+		return fn, nil, err
+	}
+	args, err := arguments(c, fn.Types)
+	if err != nil {
+		return fn, nil, err
+	}
+	// Every argument is read before the call, inside the computed, so
+	// each one is a dependency whatever the pack does with it.
+	return fn, func() (Value, error) {
+		vals, err := read(args)
+		if err != nil {
+			return Value{}, err
+		}
+		return p.h.Call(p.id, c.Fn, vals)
+	}, nil
 }
 
 // NewCommand is an event site. The command runs on the UI goroutine, as
@@ -106,7 +160,7 @@ func (p *provider) NewCommand(c *markup.Call) (gooey.Command, error) {
 // showable is a load error for a function whose result no text can show.
 func showable(c *markup.Call, t *Types) error {
 	if t != nil && t.Returns == KindImage {
-		return fmt.Errorf("%s gives image, which text cannot show; from an event, its result can go into an image property", c.Fn)
+		return fmt.Errorf("%s gives image, which text cannot show; it can be an <Image Src>, and from an event its result can go into an image property", c.Fn)
 	}
 	return nil
 }

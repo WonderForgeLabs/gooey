@@ -155,7 +155,7 @@ func init() {
 			Types: &packrt.Types{Parameters: []packrt.Kind{k}, Returns: k}})
 	}
 	fns = append(fns,
-		packrt.Function{Name: "Dot", Event: true, Types: &packrt.Types{Returns: packrt.KindImage}},
+		packrt.Function{Name: "Dot", Value: true, Event: true, Types: &packrt.Types{Returns: packrt.KindImage}},
 		packrt.Function{Name: "Liar", Event: true, Types: &packrt.Types{Returns: packrt.KindInt}})
 	packrt.Register(packrt.Impl{Functions: fns, Check: check, Call: call})
 }
