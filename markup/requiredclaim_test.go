@@ -1,6 +1,7 @@
 package markup
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -19,8 +20,8 @@ var undeclarable = map[string]string{
 
 // TestEveryBuiltinBuildsFromItsOwnRequiredAttributes checks the claim
 // AttrSpec.Required makes, in both directions (#489): an element written
-// with only its Required attributes loads, and it stops loading when any
-// one of them is left out. A palette and a property grid read Required to
+// with only its Required attributes and slots loads, and it stops loading
+// when any one of them is left out. A palette and a property grid read Required to
 // decide what a new element must carry.
 //
 // The sweeps' probe cannot answer this. It adds a Name to every element
@@ -77,9 +78,23 @@ func TestEveryBuiltinBuildsFromItsOwnRequiredAttributes(t *testing.T) {
 					def.Name, a.Name)
 			}
 		}
+		for i, slot := range def.Slots {
+			if !slot.Required {
+				continue
+			}
+			required++
+			// A copy that does not mark the slot, so the probe leaves it out.
+			unmarked := *def
+			unmarked.Slots = slices.Clone(def.Slots)
+			unmarked.Slots[i].Required = false
+			if build(with(without(&unmarked, ""))) == nil {
+				t.Errorf("<%s.%s> is marked Required, and the element loads without it",
+					def.Name, slot.Name)
+			}
+		}
 	}
 	if required == 0 {
-		t.Fatal("no builtin declares a Required attribute, so half of this test checked nothing")
+		t.Fatal("no builtin declares anything Required, so half of this test checked nothing")
 	}
 	for name := range undeclarable {
 		switch def := elementDefs[name]; {
