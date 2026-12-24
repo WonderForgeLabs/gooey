@@ -615,6 +615,7 @@ wraps each as §5 says):
 | Needs a feature the pack engine turns off (§7.4) | `invalid("<source> is not a WebAssembly component: <error>")` (wasmtime's error names the feature) |
 | A `canon lift` or `canon lower` uses a string encoding other than `utf8` | `invalid("<source> uses <encoding> strings; a pack must use utf8")` |
 | Imports a `gooey:pack/…` interface at a version other than 0.1.0 | `invalid("<source> is built for gooey:pack@<v>; this host runs gooey:pack@0.1.0")` |
+| Imports a capability its package was not granted (docs/specs/2026-12-24-gooey-pack-grants.md) | `refused("<source> <what it does>, which this package is not allowed to do; to allow it, start gooey with --allow …")` |
 | Imports anything else outside §7.3's set (a `gooey:pack/…@0.1.0` interface other than `types` included) | `forbidden-import("<interface name with version>")`, the first in the component's import order |
 | Linking fails (an import whose type does not match the host's) | `invalid("<source> cannot be linked: <error>")` |
 | No `gooey:pack/functions@0.1.0` export | `invalid("<source> does not export gooey:pack/functions@0.1.0: <error>")` |
@@ -698,13 +699,16 @@ pub struct PackLimits {
     /// The time one whole fetch of a pack may take.
     pub fetch_time: Duration,    // default 60 s
 }
-/// Milestone 1's v0 grant (Ruling 4): WASM packs with the runtime
-/// imports only, or none. Milestone 2's grants are OPA decisions, not
-/// fields here.
+/// Whether WASM packs load at all, their limits, and what the person who
+/// started the host lets each package reach.
 pub struct PackPolicy {
     /// `false` refuses every load with `load-error::refused`.
     pub wasm: bool,            // default true (Ruling 1)
     pub limits: PackLimits,
+    /// What each package may reach, and the policy that decides it
+    /// (docs/specs/2026-12-24-gooey-pack-grants.md).
+    pub grants: Vec<Grant>,    // default empty
+    pub decider: Arc<[u8]>,    // default DEFAULT_POLICY
     /// `false` refuses every `gooey://` source with `load-error::refused`
     /// (docs/specs/2026-12-22-gooey-pack-registry.md).
     pub remote: bool,          // default false
@@ -723,9 +727,9 @@ impl Default for PackPolicy { /* the defaults above, limits: default */ }
 pub const RUNTIME_IMPORTS: &[&str];
 /// The type-only interface every pack imports.
 pub const TYPES_IMPORT: &str = "gooey:pack/types@0.1.0";
-/// Why an import list fails §7.2 step 9, or None.
+/// The capabilities an import list needs, or why it fails §7.2 step 9.
 pub enum ImportProblem<'a> { OtherContract(&'a str /* the version */), Forbidden(&'a str /* the name */) }
-pub fn check_imports<'a>(imports: impl IntoIterator<Item = &'a str>) -> Option<ImportProblem<'a>>;
+pub fn check_imports<'a>(imports: impl IntoIterator<Item = &'a str>) -> Result<Vec<Capability>, ImportProblem<'a>>;
 
 pub struct PackHost { /* the pack engine, its epoch ticker (started at the first load), the root, the policy, the loaded packs */ }
 impl PackHost {
@@ -827,7 +831,9 @@ In order, each step's failure being the §6.2 host row:
 
 ### 7.3 What a pack is linked with
 
-The pack's linker holds only the `RUNTIME_IMPORTS` interfaces, linked one
+The pack's linker holds the capability interfaces, each of whose calls
+asks the grants (docs/specs/2026-12-24-gooey-pack-grants.md §4), and
+otherwise only the `RUNTIME_IMPORTS` interfaces, linked one
 by one with wasmtime-wasi's per-interface p2 `add_to_linker` functions
 (the body of `p2::add_to_linker_with_options_sync` without its
 `wasi:sockets` lines; the plan's Task 4 names the public pieces it uses),
@@ -1020,13 +1026,13 @@ func Call(fn string, args []Value) (Value, *Error) // an unlisted fn is UnknownF
 ```
 
 `build.sh` regenerates the bindings with componentize-go 0.5.4,
-`--ignore-toml-files -d ../wit -w gooey:pack/pack@0.1.0 bindings
+`--ignore-toml-files -d ../wit -w gooey:host/capable-pack bindings
 --pkg-name github.com/WonderForgeLabs/gooey/hosts/packs/wit`, tags and
 formats them as `hosts/player/build.sh` does, and builds each pack from
 its own directory (`hosts/packs/<pack>`), so there with `-d ../../wit`,
 and with `GOFLAGS` extended by `-trimpath -buildvcs=false`.
 `digests.txt` has one line per pack a document declares (`str.wasm`,
-`sets.wasm`; not the tests' `fixture.wasm`, whose digest the tests
+`sets.wasm`, `env.wasm`; not the tests' `fixture.wasm`, whose digest the tests
 compute), `sha256:<hex>  <file>`.
 
 ### 8.4 The player's side
@@ -1198,14 +1204,15 @@ functions are listed in the plan's Task 0; the tests name its prefix
 
 - **Capability imports, behind the interceptor (#637).** In milestone 1
   WASM calls pass no interceptor; #637 adds it at the player's provider.
-  `env` needs a `gooey:host/environment` import (`get: func(name:
-  string) -> option<string>`), `fs` `wasi:filesystem` with the host's
+  `env` is done, over `gooey:host/environment`
+  (docs/specs/2026-12-24-gooey-pack-grants.md). `fs` needs
+  `wasi:filesystem` with the host's
   roots as preopens, `net` `wasi:http/outgoing-handler` with the host's
   origin rules, `exec` `gooey:host/process`. `RUNTIME_IMPORTS` stays the
   runtime set; a grant adds named interfaces per package.
-- **Grants are OPA decisions** (Ruling 4): Rego compiled to WASM, run in
-  the host's wasmtime, deciding per package which interfaces it gets and
-  in which environment profile; `PackPolicy` stays the v0 grant.
+- **Grants are OPA decisions** (Ruling 4): done, as
+  docs/specs/2026-12-24-gooey-pack-grants.md. Environment profiles are
+  not: a program that embeds the host can put its own policy in.
   `<Package.Configuration>` with host-supplied secrets comes with them.
 - **Event functions that wait** (`net`, `exec`): a call that does I/O
   cannot run on the UI goroutine under fuel alone; it needs an async

@@ -18,7 +18,7 @@ use gooey_host::escape;
 use gooey_host::packs::PackTrace;
 use gooey_host::remote;
 use gooey_host::terminal::{self, RawTerminal};
-use gooey_host::{MemoryOutputPipe, PackPolicy, PlayerOptions, run_precompiled_player};
+use gooey_host::{Grant, MemoryOutputPipe, PackPolicy, PlayerOptions, run_precompiled_player};
 
 /// The player component, built by `hosts/player/build.sh` and compiled for
 /// this system by build.rs.
@@ -85,17 +85,26 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
             Ok(0)
         }
         Cmd::Pull { reference } => Ok(pull(&reference)),
-        Cmd::Check { file, offline } => {
+        Cmd::Check {
+            file,
+            offline,
+            grants,
+        } => {
             let (dir, guest) = args::document(&file)?;
-            Ok(play(check_options(dir, guest, page_policy(offline)?)))
+            Ok(play(check_options(
+                dir,
+                guest,
+                page_policy(offline, grants)?,
+            )))
         }
         Cmd::Run {
             file,
             engine: Engine::Web,
             render,
             offline,
+            grants,
             ..
-        } => web(&file, render, offline),
+        } => web(&file, render, offline, grants),
         Cmd::Picker { file } => picker(file.as_deref()),
         Cmd::Register => registration(true),
         Cmd::Unregister => registration(false),
@@ -105,13 +114,19 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
             allow_process,
             engine: Engine::Console,
             offline,
+            grants,
             ..
-        } => console(&file, allow_process, offline),
+        } => console(&file, allow_process, offline, grants),
     }
 }
 
 /// The document in this terminal.
-fn console(file: &Path, allow_process: bool, offline: bool) -> Result<u8, Usage> {
+fn console(
+    file: &Path,
+    allow_process: bool,
+    offline: bool,
+    grants: Vec<Grant>,
+) -> Result<u8, Usage> {
     let (dir, guest) = args::document(file)?;
     if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
         return Err(Usage(format!(
@@ -125,7 +140,7 @@ fn console(file: &Path, allow_process: bool, offline: bool) -> Result<u8, Usage>
     } else {
         None
     };
-    let packs = page_policy(offline)?;
+    let packs = page_policy(offline, grants)?;
     let (cols, rows) = terminal::size().map_err(|e| Usage(format!("{e:#}")))?;
     let err = MemoryOutputPipe::new(1 << 20);
     let (processes, stdin) = match grant {
@@ -263,14 +278,19 @@ fn absolute(file: &Path) -> Result<std::path::PathBuf, Usage> {
 
 /// `--engine web`: the document in a window.
 #[cfg(feature = "gui")]
-fn web(file: &Path, render: Option<Render>, offline: bool) -> Result<u8, Usage> {
+fn web(
+    file: &Path,
+    render: Option<Render>,
+    offline: bool,
+    grants: Vec<Grant>,
+) -> Result<u8, Usage> {
     let gui_args = gooey_web::Gui {
         page: PAGE,
         file: Some(absolute(file)?),
         picker: None,
         preset: None,
     };
-    gui(gui_args, render, page_policy(offline)?)
+    gui(gui_args, render, page_policy(offline, grants)?)
 }
 
 /// `--picker`: always through the event loop, so its errors show in the
@@ -285,7 +305,11 @@ fn picker(file: Option<&Path>) -> Result<u8, Usage> {
     let file = file.map(absolute).transpose()?;
     let remembered = engine::config_dir().as_deref().and_then(engine::load);
     // Explorer's command line carries no --offline: GOOEY_OFFLINE does.
-    gui(picker_gui(file, remembered), None, page_policy(false)?)
+    gui(
+        picker_gui(file, remembered),
+        None,
+        page_policy(false, Vec::new())?,
+    )
 }
 
 /// The event loop's arguments for `--picker`.
@@ -316,6 +340,7 @@ fn gui(gui: gooey_web::Gui, render: Option<Render>, packs: PackPolicy) -> ! {
     use std::sync::Arc;
 
     let config = engine::config_dir();
+    let granted_to = gui.file.clone();
     let on_pick = move |file: &Path, pick: &Pick| -> wasmtime::Result<bool> {
         if pick.always
             && let Some(config) = &config
@@ -358,8 +383,8 @@ fn gui(gui: gooey_web::Gui, render: Option<Render>, packs: PackPolicy) -> ! {
             processes: None,
             console_size: None,
             // One policy for every document of this window, so they share
-            // one trace file.
-            packs: packs.clone(),
+            // one trace file, but not the grants.
+            packs: policy_for(&packs, granted_to.as_deref(), file),
             view: Some(view),
             stdin: Some(terminal::no_input()),
             stdout: Some(terminal::no_output()),
@@ -426,7 +451,12 @@ fn gui_exit(result: wasmtime::Result<i32>) -> Result<u8, Usage> {
 }
 
 #[cfg(not(feature = "gui"))]
-fn web(_file: &Path, _render: Option<Render>, _offline: bool) -> Result<u8, Usage> {
+fn web(
+    _file: &Path,
+    _render: Option<Render>,
+    _offline: bool,
+    _grants: Vec<Grant>,
+) -> Result<u8, Usage> {
     Err(no_gui("--engine web"))
 }
 
@@ -475,10 +505,26 @@ fn pack_policy(offline: bool, get: impl Fn(&str) -> Option<String>) -> PackPolic
     }
 }
 
+/// `policy` for `file`. `--allow` was written for the document on the
+/// command line, `granted_to`. A window can be handed others while it is
+/// open (macOS opens a document in the running app), and one of those can
+/// give a package the same `Id`, so it gets no grant.
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+fn policy_for(policy: &PackPolicy, granted_to: Option<&Path>, file: &Path) -> PackPolicy {
+    let mut policy = policy.clone();
+    if granted_to != Some(file) {
+        policy.grants.clear();
+    }
+    policy
+}
+
 /// The policy a document runs under: this process's environment, with the
 /// trace [`TRACE_PACKS`] asks for.
-fn page_policy(offline: bool) -> Result<PackPolicy, Usage> {
-    let policy = pack_policy(offline, |k| std::env::var(k).ok());
+fn page_policy(offline: bool, grants: Vec<Grant>) -> Result<PackPolicy, Usage> {
+    let policy = PackPolicy {
+        grants,
+        ..pack_policy(offline, |k| std::env::var(k).ok())
+    };
     match std::env::var_os(TRACE_PACKS) {
         Some(file) => traced(policy, Path::new(&file)),
         None => Ok(policy),
@@ -700,6 +746,18 @@ mod tests {
         let Usage(m) = refused.unwrap_err();
         assert!(m.starts_with("GOOEY_TRACE_PACKS: "), "{m}");
         assert!(!m.contains('\x1b'), "{m}");
+    }
+
+    #[test]
+    fn a_grant_is_for_the_document_on_the_command_line() {
+        let policy = PackPolicy {
+            grants: vec![Grant::parse("p=env:HOME").unwrap()],
+            ..PackPolicy::default()
+        };
+        let (a, b) = (Path::new("/a.gooey"), Path::new("/b.gooey"));
+        assert_eq!(policy_for(&policy, Some(a), a).grants, policy.grants);
+        assert!(policy_for(&policy, Some(a), b).grants.is_empty());
+        assert!(policy_for(&policy, None, b).grants.is_empty());
     }
 
     #[test]

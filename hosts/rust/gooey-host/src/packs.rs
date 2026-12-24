@@ -4,7 +4,8 @@
 //! (`docs/specs/2026-12-21-gooey-packs-wasm.md` §7).
 //!
 //! A pack links only [`RUNTIME_IMPORTS`], over a context that grants
-//! nothing, and runs under fuel, an epoch deadline and a store limiter.
+//! nothing, and the capabilities its package was granted
+//! ([`crate::grants`]), and runs under fuel, an epoch deadline and a store limiter.
 //! Its results are read through raw types, so their sizes are checked
 //! before anything is copied out of its memory.
 
@@ -18,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use wasmtime::component::{
-    Component, ComponentExportIndex, ComponentType, HasData, InstancePre, Lift, Linker, Resource,
-    ResourceTable, TypedFunc, WasmList, WasmStr,
+    Component, ComponentExportIndex, ComponentType, HasData, HasSelf, InstancePre, Lift, Linker,
+    Resource, ResourceTable, TypedFunc, WasmList, WasmStr,
 };
 use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap};
 use wasmtime_wasi::cli::{WasiCli, WasiCliView as _};
@@ -31,6 +32,7 @@ use wasmtime_wasi::random::WasiRandom;
 use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 use wasmtime_wasi_io::bytes::Bytes;
 
+use crate::grants::{Capability, DEFAULT_POLICY, Gate, Grant, Package};
 use crate::player::gooey::host::packs::{
     ArgShape, CallError, CallFailure, DigestMismatch, FunctionInfo, Host, LoadError, Value,
 };
@@ -52,6 +54,17 @@ mod pack {
         with: { "gooey:pack/types": crate::player::gooey::pack::types },
     });
 }
+
+/// The bindings of the capabilities a pack may import
+/// (`hosts/wit/capabilities.wit`).
+mod capable {
+    wasmtime::component::bindgen!({
+        path: "../../wit",
+        world: "gooey:host/capable-pack@0.1.0",
+        with: { "gooey:pack/types": crate::player::gooey::pack::types },
+    });
+}
+use capable::gooey::host::environment;
 
 /// What one pack may use. Each limit is per pack and per run unless it
 /// says otherwise.
@@ -125,14 +138,20 @@ impl Default for PackLimits {
     }
 }
 
-/// Milestone 1's v0 grant (Ruling 4): WASM packs with the runtime
-/// imports only, or none. Milestone 2's grants are OPA decisions, not
-/// fields here.
+/// What the host lets a document's WASM packs do. By default a pack loads
+/// and reaches nothing but its own memory.
 #[derive(Clone, Debug)]
 pub struct PackPolicy {
     /// `false` refuses every load with `load-error::refused`.
     pub wasm: bool,
     pub limits: PackLimits,
+    /// The capabilities given to packages. Only who starts the host adds
+    /// one: nothing in a document does.
+    pub grants: Vec<Grant>,
+    /// The Open Policy Agent policy that decides from the grants what a
+    /// pack may do, compiled to WebAssembly. It is not asked about a
+    /// resource longer than 4096 bytes: the host refuses that one itself.
+    pub decider: Arc<[u8]>,
     /// `false` refuses every `gooey://` source with `load-error::refused`
     /// (`docs/specs/2026-12-22-gooey-pack-registry.md`).
     pub remote: bool,
@@ -155,6 +174,10 @@ pub struct PackPolicy {
 pub struct PackTrace(Arc<dyn Fn(&PackEvent) + Send + Sync>);
 
 impl PackTrace {
+    pub(crate) fn tell(&self, event: &PackEvent) {
+        (self.0)(event);
+    }
+
     pub fn new(f: impl Fn(&PackEvent) + Send + Sync + 'static) -> PackTrace {
         PackTrace(Arc::new(f))
     }
@@ -166,19 +189,21 @@ impl std::fmt::Debug for PackTrace {
     }
 }
 
-/// One `gooey:host/packs` call the player made, after it was answered.
+/// One `gooey:host/packs` call the player made, after it was answered, or
+/// one decision on what a pack may do.
 /// Its `Display` is one line: every text in it is quoted with its
 /// controls escaped, so a pack cannot forge a line.
 #[derive(Clone, Debug)]
 pub struct PackEvent {
-    /// `load`, `check` or `call`.
+    /// `load`, `check`, `call` or `grant`.
     pub op: &'static str,
     /// The package's document `Id`.
     pub id: String,
     /// `load`: the source and digest. `check` and `call`: the function
-    /// and its arguments.
+    /// and its arguments. `grant`: the capability and the resource.
     pub request: String,
-    /// The answer, as `Debug` prints it.
+    /// The answer, as `Debug` prints it; for `grant`, `allowed` or
+    /// `refused`.
     pub answer: String,
     /// The fuel wasmtime counted for the pack's own code in this check or
     /// call. `None` when no pack code ran.
@@ -204,6 +229,8 @@ impl Default for PackPolicy {
         PackPolicy {
             wasm: true,
             limits: PackLimits::default(),
+            grants: Vec::new(),
+            decider: DEFAULT_POLICY.into(),
             remote: false,
             offline: false,
             insecure_registries: Vec::new(),
@@ -249,16 +276,26 @@ pub enum ImportProblem<'a> {
     Forbidden(&'a str),
 }
 
-/// Checks a component's imports, in import order, against what a pack
-/// may import (spec §7.2 step 9). A name passes when it is
-/// [`TYPES_IMPORT`] exactly, or a [`RUNTIME_IMPORTS`] entry followed by
-/// `@0.2.` and digits. The first that does not is the answer: a
-/// `gooey:pack/…` import at another version is
+/// Reads a component's imports, in import order, against what a pack may
+/// import (spec §7.2 step 9), and returns the capabilities they need, each
+/// once. A name passes when it is [`TYPES_IMPORT`] exactly, a
+/// [`RUNTIME_IMPORTS`] entry followed by `@0.2.` and digits, or a
+/// capability's interface ([`Capability::of_import`]). The first that does
+/// not is the error: a `gooey:pack/…` import at another version is
 /// [`ImportProblem::OtherContract`], anything else
 /// [`ImportProblem::Forbidden`].
-pub fn check_imports<'a>(imports: impl IntoIterator<Item = &'a str>) -> Option<ImportProblem<'a>> {
+pub fn check_imports<'a>(
+    imports: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<Capability>, ImportProblem<'a>> {
+    let mut needs = Vec::new();
     for name in imports {
         if name == TYPES_IMPORT || is_runtime_import(name) {
+            continue;
+        }
+        if let Some(capability) = Capability::of_import(name) {
+            if !needs.contains(&capability) {
+                needs.push(capability);
+            }
             continue;
         }
         if let Some((_, version)) = name
@@ -266,11 +303,11 @@ pub fn check_imports<'a>(imports: impl IntoIterator<Item = &'a str>) -> Option<I
             .and_then(|rest| rest.split_once('@'))
             && version != "0.1.0"
         {
-            return Some(ImportProblem::OtherContract(version));
+            return Err(ImportProblem::OtherContract(version));
         }
-        return Some(ImportProblem::Forbidden(name));
+        return Err(ImportProblem::Forbidden(name));
     }
-    None
+    Ok(needs)
 }
 
 fn is_runtime_import(name: &str) -> bool {
@@ -294,6 +331,8 @@ pub struct PackHost {
     /// The host directory that is the player's `/`.
     root: PathBuf,
     policy: PackPolicy,
+    /// Decides what each pack may do.
+    gate: Gate,
     engine: Engine,
     linker: Linker<PackState>,
     /// Started at the first load that starts an instance.
@@ -314,9 +353,15 @@ impl PackHost {
     pub fn new(root: PathBuf, policy: PackPolicy) -> wasmtime::Result<PackHost> {
         let engine = pack_engine()?;
         let linker = pack_linker(&engine)?;
+        let gate = Gate::new(
+            policy.grants.clone(),
+            policy.decider.clone(),
+            policy.trace.clone(),
+        );
         Ok(PackHost {
             root,
             policy,
+            gate,
             engine,
             linker,
             ticker: None,
@@ -404,14 +449,14 @@ impl PackHost {
         request: Option<String>,
         answer: &Result<T, E>,
     ) {
-        let (Some(PackTrace(tell)), Some(request)) = (&self.policy.trace, request) else {
+        let (Some(trace), Some(request)) = (&self.policy.trace, request) else {
             return;
         };
         let fuel = match op {
             "load" => None,
             _ => self.packs.get(id).and_then(|p| p.fuel),
         };
-        tell(&PackEvent {
+        trace.tell(&PackEvent {
             op,
             id: id.into(),
             request,
@@ -535,7 +580,7 @@ impl PackHost {
                 let c = Component::from_binary(&self.engine, &bytes).map_err(|e| {
                     LoadError::Invalid(format!("{source} is not a WebAssembly component: {e:#}"))
                 })?;
-                self.components.insert(digest, c.clone());
+                self.components.insert(digest.clone(), c.clone());
                 c
             }
         };
@@ -549,15 +594,33 @@ impl PackHost {
         }
         drop(bytes);
         let ty = component.component_type();
-        match check_imports(ty.imports(&self.engine).map(|(name, _)| name)) {
-            None => {}
-            Some(ImportProblem::OtherContract(v)) => {
+        let needs = match check_imports(ty.imports(&self.engine).map(|(name, _)| name)) {
+            Ok(needs) => needs,
+            Err(ImportProblem::OtherContract(v)) => {
                 return Err(LoadError::Invalid(format!(
                     "{source} is built for gooey:pack@{v}; this host runs gooey:pack@0.1.0"
                 )));
             }
-            Some(ImportProblem::Forbidden(name)) => {
+            Err(ImportProblem::Forbidden(name)) => {
                 return Err(LoadError::ForbiddenImport(name.into()));
+            }
+        };
+        // Before the pack is linked or run: one that was not granted what
+        // it imports never starts.
+        let asker = Asker {
+            package: Package {
+                id: id.clone(),
+                digest: digest.clone(),
+            },
+            gate: self.gate.clone(),
+        };
+        for capability in needs {
+            if !asker.gate.allows(&asker.package, capability, None) {
+                return Err(LoadError::Refused(format!(
+                    "{source} {}, which this package is not allowed to do; to allow it, start gooey with {}",
+                    capability.does(),
+                    asker.package.flag(capability.spelled()),
+                )));
             }
         }
         let pre = self
@@ -577,7 +640,7 @@ impl PackHost {
         let engine = &self.engine;
         self.ticker.get_or_insert_with(|| Ticker::start(engine));
         let began = Instant::now();
-        let mut live = Live::start(&pre, &exports, limits, ticks)
+        let mut live = Live::start(&pre, &exports, &asker, limits, ticks)
             .map_err(|(e, after)| load_failure(&source, &e, &after, limits))?;
         live.prepare(limits, ticks)
             .map_err(|e| load_failure(&source, &e, &live.aftermath(), limits))?;
@@ -598,6 +661,7 @@ impl PackHost {
         let mut loaded = Loaded {
             pre,
             exports,
+            asker,
             live: None,
             failures: 0,
             time,
@@ -911,6 +975,9 @@ fn pack_linker(engine: &Engine) -> wasmtime::Result<Linker<PackState>> {
     sync::filesystem::types::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
     filesystem::preopens::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
     random::random::add_to_linker::<T, WasiRandom>(l, |s| s.ctx.random())?;
+    // Capabilities: linked here for every pack, and reached only by one
+    // that `load` let past its grants.
+    environment::add_to_linker::<T, HasSelf<T>>(l, |s| s)?;
     Ok(linker)
 }
 
@@ -1086,13 +1153,21 @@ struct PackState {
     table: ResourceTable,
     limiter: Limiter,
     stderr: StderrSink,
+    asker: Asker,
+}
+
+/// Whose instance a store holds, and who decides what it may do.
+#[derive(Clone)]
+struct Asker {
+    package: Package,
+    gate: Gate,
 }
 
 impl PackState {
     /// A context that grants nothing (spec §7.3): no arguments, no
     /// environment, no preopened directory, an empty stdin, stdout
     /// discarded, the real clocks and random source, and no network.
-    fn new(limits: &PackLimits) -> PackState {
+    fn new(limits: &PackLimits, asker: Asker) -> PackState {
         let mut wasi = WasiCtxBuilder::new();
         wasi.max_random_size(limits.random_bytes);
         PackState {
@@ -1109,7 +1184,29 @@ impl PackState {
                 refused_table: false,
             },
             stderr: StderrSink::new(limits.stderr_bytes),
+            asker,
         }
+    }
+}
+
+/// `gooey:host/environment`. Each name is decided, whatever the load was
+/// told: the grant names variables, not the environment.
+impl environment::Host for PackState {
+    fn get(&mut self, name: String) -> Result<Option<String>, String> {
+        let Asker { package, gate } = &self.asker;
+        if !gate.allows(package, Capability::Env, Some(&name)) {
+            let shown = cut(&name, 128);
+            let granted = gate.granted(package, Capability::Env).join(", ");
+            return Err(format!(
+                "{shown:?} is not a variable this package is allowed to read; allowed: {granted}"
+            ));
+        }
+        Ok(std::env::var_os(name).map(|v| v.to_string_lossy().into_owned()))
+    }
+
+    fn names(&mut self) -> Vec<String> {
+        let Asker { package, gate } = &self.asker;
+        gate.granted(package, Capability::Env)
     }
 }
 
@@ -1252,6 +1349,7 @@ enum RawCallError {
 struct Loaded {
     pre: InstancePre<PackState>,
     exports: Exports,
+    asker: Asker,
     /// `None` after a failure, when the next check or call starts a new
     /// one, and once the pack is past its call time (`keep`).
     live: Option<Live>,
@@ -1291,7 +1389,7 @@ impl Loaded {
         let began = Instant::now();
         let live = match self.live.take() {
             Some(live) => Ok(live),
-            None => Live::start(&self.pre, &self.exports, limits, ticks),
+            None => Live::start(&self.pre, &self.exports, &self.asker, limits, ticks),
         };
         let mut live = match live {
             Ok(live) => live,
@@ -1357,10 +1455,11 @@ impl Live {
     fn start(
         pre: &InstancePre<PackState>,
         exports: &Exports,
+        asker: &Asker,
         limits: &PackLimits,
         ticks: u64,
     ) -> Result<Live, (wasmtime::Error, Aftermath)> {
-        let mut store = Store::new(pre.engine(), PackState::new(limits));
+        let mut store = Store::new(pre.engine(), PackState::new(limits, asker.clone()));
         store.limiter(|s| &mut s.limiter);
         store.set_hostcall_fuel(hostcall_fuel(limits));
         store.set_epoch_deadline(ticks);
@@ -1895,7 +1994,7 @@ mod tests {
                 "wasi:sockets/tcp@0.2.12",
                 "gooey:host/process@0.1.0",
             ]),
-            Some(ImportProblem::Forbidden("wasi:sockets/tcp@0.2.12"))
+            Err(ImportProblem::Forbidden("wasi:sockets/tcp@0.2.12"))
         );
         let granted: Vec<String> = RUNTIME_IMPORTS
             .iter()
@@ -1903,11 +2002,11 @@ mod tests {
             .collect();
         assert_eq!(
             check_imports(std::iter::once(TYPES_IMPORT).chain(granted.iter().map(String::as_str))),
-            None
+            Ok(vec![])
         );
         assert_eq!(
             check_imports(["gooey:pack/types@0.2.0"]),
-            Some(ImportProblem::OtherContract("0.2.0"))
+            Err(ImportProblem::OtherContract("0.2.0"))
         );
         for name in [
             "gooey:pack/functions@0.1.0",
@@ -1916,7 +2015,31 @@ mod tests {
             "wasi:cli/stdout@0.2.",
             "wasi:cli/stdout@0.2.x",
         ] {
-            assert_eq!(check_imports([name]), Some(ImportProblem::Forbidden(name)));
+            assert_eq!(check_imports([name]), Err(ImportProblem::Forbidden(name)));
+        }
+    }
+
+    #[test]
+    fn check_imports_names_the_capabilities_needed() {
+        assert_eq!(
+            check_imports([
+                TYPES_IMPORT,
+                "gooey:host/environment@0.1.0",
+                "wasi:cli/stdout@0.2.12",
+                "gooey:host/environment@0.1.0",
+            ]),
+            Ok(vec![Capability::Env])
+        );
+        // The player's own imports are not a pack's to have.
+        for name in [
+            "gooey:host/packs@0.1.0",
+            "gooey:host/process@0.1.0",
+            "gooey:host/environment@0.2.0",
+        ] {
+            assert_eq!(
+                check_imports(["gooey:host/environment@0.1.0", name]),
+                Err(ImportProblem::Forbidden(name))
+            );
         }
     }
 
