@@ -1,0 +1,889 @@
+//! `PackHost` against the built packs (`hosts/packs/build.sh`, read from
+//! `GOOEY_PACKS_DIR`) and the player component (`GOOEY_PLAYER_WASM`):
+//! loading, the load errors, and every way a call fails
+//! (`docs/specs/2026-12-21-gooey-packs-wasm.md` §6.2, §7).
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
+
+use gooey_host::packs::PackHost;
+use gooey_host::player::gooey::host::packs::{
+    ArgShape, CallError, CallFailure, DigestMismatch, Host, LoadError, Value,
+};
+use gooey_host::player::gooey::pack::types::Positions;
+use gooey_host::{PackLimits, PackPolicy};
+use sha2::{Digest, Sha256};
+
+/// The path a variable names, or `None` (with a note) when the variable
+/// is unset. With `CI` set, an unset variable fails the test instead.
+fn built(var: &str, how: &str) -> Option<PathBuf> {
+    match std::env::var_os(var) {
+        Some(v) => Some(PathBuf::from(v)),
+        None if std::env::var_os("CI").is_some() => panic!("{var} is unset; {how}"),
+        None => {
+            eprintln!("skipped: {var} is unset; {how}");
+            None
+        }
+    }
+}
+
+/// A pack that `hosts/packs/build.sh` built.
+fn pack_file(name: &str) -> Option<PathBuf> {
+    let dir = built("GOOEY_PACKS_DIR", "build hosts/packs/build.sh and set it")?;
+    Some(dir.join(format!("{name}.wasm")))
+}
+
+/// The player component that `hosts/player/build.sh` built.
+fn player_file() -> Option<PathBuf> {
+    built(
+        "GOOEY_PLAYER_WASM",
+        "build hosts/player/build.sh and set it",
+    )
+}
+
+/// A new empty directory, removed when dropped.
+struct TempDir(PathBuf);
+
+impl TempDir {
+    fn new() -> TempDir {
+        static N: AtomicUsize = AtomicUsize::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("gooey-host-packs-{}-{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        TempDir(dir)
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn digest_of(bytes: &[u8]) -> String {
+    let sum = Sha256::digest(bytes);
+    let hex: String = sum.iter().map(|b| format!("{b:02x}")).collect();
+    format!("sha256:{hex}")
+}
+
+/// A directory holding `component` as `p.wasm`, its digest, and a host
+/// rooted there.
+struct Setup {
+    dir: TempDir,
+    digest: String,
+    host: PackHost,
+}
+
+fn setup_file(component: &Path, policy: PackPolicy) -> Setup {
+    let bytes =
+        std::fs::read(component).unwrap_or_else(|e| panic!("reading {}: {e}", component.display()));
+    setup_bytes(&bytes, policy)
+}
+
+fn setup_bytes(bytes: &[u8], policy: PackPolicy) -> Setup {
+    let dir = TempDir::new();
+    std::fs::write(dir.0.join("p.wasm"), bytes).unwrap();
+    let host = PackHost::new(dir.0.clone(), policy).unwrap();
+    Setup {
+        digest: digest_of(bytes),
+        dir,
+        host,
+    }
+}
+
+/// A hand-written pack whose `describe` lists `functions` entries: the
+/// first is `F` (value), the rest are blank. `call` asks for 10,000 more
+/// pages of memory, ignores the refusal and returns `text("ok")`; `check`
+/// traps.
+fn raw_pack(functions: usize) -> Vec<u8> {
+    let wat = RAW_PACK.replace("FUNCTIONS", &functions.to_string());
+    wat::parse_str(&wat).expect("the raw pack's WAT")
+}
+
+/// [`raw_pack`]'s component. It imports only the type-only
+/// `gooey:pack/types@0.1.0` and exports `gooey:pack/functions@0.1.0`,
+/// as a Go pack does. Its memory is 16 MiB, room for a million entries.
+const RAW_PACK: &str = r#"(component
+  (import "gooey:pack/types@0.1.0" (instance $types
+    (type $color (record (field "set" bool) (field "red" u8) (field "green" u8) (field "blue" u8)))
+    (export "color" (type $color' (eq $color)))
+    (type $value (variant (case "text" string) (case "int" s64) (case "boolean" bool)
+      (case "float" f64) (case "duration" s64) (case "color" $color') (case "json" string)
+      (case "image" (list u8))))
+    (export "value" (type $value' (eq $value)))
+    (type $arg (variant (case "literal" string) (case "bound" string)))
+    (export "arg-shape" (type $arg' (eq $arg)))
+    (type $pos (flags "value" "event"))
+    (export "positions" (type $pos' (eq $pos)))
+    (type $info (record (field "name" string) (field "positions" $pos')))
+    (export "function-info" (type $info' (eq $info)))
+    (type $err (variant (case "unknown-function" string) (case "bad-arguments" string) (case "failed" string)))
+    (export "call-error" (type $err' (eq $err)))))
+  (alias export $types "value" (type $value))
+  (alias export $types "arg-shape" (type $arg-shape))
+  (alias export $types "function-info" (type $function-info))
+  (alias export $types "call-error" (type $call-error))
+  (core module $m
+    (memory (export "memory") 256)
+    (global $next (mut i32) (i32.const 1048576))
+    (func (export "realloc") (param i32 i32 i32 i32) (result i32)
+      (local $p i32)
+      (local.set $p (i32.and
+        (i32.add (global.get $next) (i32.sub (local.get 2) (i32.const 1)))
+        (i32.xor (i32.sub (local.get 2) (i32.const 1)) (i32.const -1))))
+      (global.set $next (i32.add (local.get $p) (local.get 3)))
+      (local.get $p))
+    (data (i32.const 16) "\40\00\00\00\01\00\00\00\01")
+    (data (i32.const 64) "F")
+    (data (i32.const 96) "ok")
+    (func (export "describe") (result i32)
+      (i32.store (i32.const 0) (i32.const 16))
+      (i32.store (i32.const 4) (i32.const FUNCTIONS))
+      (i32.const 0))
+    (func (export "check") (param i32 i32 i32 i32) (result i32) unreachable)
+    (func (export "call") (param i32 i32 i32 i32) (result i32)
+      (drop (memory.grow (i32.const 10000)))
+      (i32.store8 (i32.const 128) (i32.const 0))
+      (i32.store8 (i32.const 136) (i32.const 0))
+      (i32.store (i32.const 144) (i32.const 96))
+      (i32.store (i32.const 148) (i32.const 2))
+      (i32.const 128)))
+  (core instance $i (instantiate $m))
+  (func $describe (result (list $function-info))
+    (canon lift (core func $i "describe") (memory (core memory $i "memory")) (realloc (core func $i "realloc"))))
+  (func $check (param "name" string) (param "args" (list $arg-shape)) (result (result (error $call-error)))
+    (canon lift (core func $i "check") (memory (core memory $i "memory")) (realloc (core func $i "realloc"))))
+  (func $call (param "name" string) (param "args" (list $value)) (result (result $value (error $call-error)))
+    (canon lift (core func $i "call") (memory (core memory $i "memory")) (realloc (core func $i "realloc"))))
+  (instance $functions
+    (export "describe" (func $describe))
+    (export "check" (func $check))
+    (export "call" (func $call)))
+  (export "gooey:pack/functions@0.1.0" (instance $functions)))"#;
+
+fn setup(pack: &str, policy: PackPolicy) -> Option<Setup> {
+    Some(setup_file(&pack_file(pack)?, policy))
+}
+
+fn limits(f: impl FnOnce(&mut PackLimits)) -> PackPolicy {
+    let mut policy = PackPolicy::default();
+    f(&mut policy.limits);
+    policy
+}
+
+impl Setup {
+    fn load(&mut self, id: &str) -> Result<Vec<(String, Positions)>, LoadError> {
+        let digest = self.digest.clone();
+        self.host
+            .load(id.into(), "p.wasm".into(), digest)
+            .map(|fs| fs.into_iter().map(|f| (f.name, f.positions)).collect())
+    }
+
+    /// The fixture, loaded as `fx`.
+    fn fx(mut self) -> Setup {
+        self.load("fx").expect("loading the fixture");
+        self
+    }
+
+    fn call(&mut self, name: &str, args: &[&str]) -> Result<Value, CallFailure> {
+        let args = args.iter().map(|a| Value::Text(a.to_string())).collect();
+        self.host.call("fx".into(), name.into(), args)
+    }
+}
+
+/// Asserts that `got` prints as `want` does: the bindings' types derive
+/// `Debug`, not `PartialEq`.
+#[track_caller]
+fn same<T: std::fmt::Debug>(got: T, want: T) {
+    assert_eq!(format!("{got:?}"), format!("{want:?}"));
+}
+
+fn text(r: Result<Value, CallFailure>) -> String {
+    match r {
+        Ok(Value::Text(t)) => t,
+        other => panic!("want a text result, got {other:?}"),
+    }
+}
+
+#[test]
+fn the_limits_admit_every_built_pack() {
+    type Field = fn(&mut PackLimits) -> &mut usize;
+    let fields: [(&str, Field); 3] = [
+        ("instances", |l| &mut l.instances),
+        ("memories", |l| &mut l.memories),
+        ("tables", |l| &mut l.tables),
+    ];
+    for pack in ["str", "sets", "fixture"] {
+        let Some(path) = pack_file(pack) else { return };
+        let loads = |policy: PackPolicy| setup_file(&path, policy).load("p").is_ok();
+        assert!(loads(PackPolicy::default()), "{pack} under the defaults");
+        for (name, field) in fields {
+            let default = *field(&mut PackLimits::default());
+            // The smallest value it loads under, by bisection: it loads
+            // under `hi` and not under `lo`.
+            let (mut lo, mut hi) = (None::<usize>, default);
+            while lo.map_or(0, |l| l + 1) < hi {
+                let mid = lo.map_or(0, |l| (l + hi) / 2);
+                if loads(limits(|l| *field(l) = mid)) {
+                    hi = mid;
+                } else {
+                    lo = Some(mid);
+                }
+            }
+            eprintln!("{pack} needs {name}: {hi} (default {default})");
+            assert!(
+                default >= 2 * hi,
+                "{pack} needs {hi} {name}; the default {default} is less than twice that"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_store_count_limit_is_enforced() {
+    let cases: [(PackPolicy, &str); 3] = [
+        (limits(|l| l.instances = 1), "1 instances"),
+        (limits(|l| l.memories = 0), "0 memories"),
+        (limits(|l| l.tables = 0), "0 tables"),
+    ];
+    for (policy, what) in cases {
+        let Some(mut s) = setup("fixture", policy) else {
+            return;
+        };
+        same(
+            s.load("fx"),
+            Err(LoadError::Invalid(format!(
+                "p.wasm needs more than {what} to start"
+            ))),
+        );
+    }
+}
+
+#[test]
+fn loads_the_fixture_and_describes_it() {
+    let Some(mut s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let fns = s.load("fx").unwrap();
+    let names: Vec<&str> = fns.iter().map(|(n, _)| n.as_str()).collect();
+    for want in [
+        "Echo", "Picky", "Wordy", "Number", "Big", "Mojibake", "Loop", "Sleep", "Panic", "Hungry",
+        "Exit", "Random", "Shout",
+    ] {
+        assert!(names.contains(&want), "{want} is not in {names:?}");
+    }
+    for (name, positions) in &fns {
+        let want = if name == "Shout" {
+            Positions::EVENT
+        } else {
+            Positions::VALUE
+        };
+        assert_eq!(*positions, want, "{name}'s positions");
+    }
+    assert_eq!(text(s.call("Echo", &["a", "b"])), "a,b");
+}
+
+#[test]
+fn check_errors_come_back_as_the_packs_own() {
+    let Some(s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let mut s = s.fx();
+    same(
+        s.host.check(
+            "fx".into(),
+            "Picky".into(),
+            vec![ArgShape::Bound("X".into())],
+        ),
+        Err(CallFailure::Pack(CallError::BadArguments(
+            "Picky takes literals only, got .X".into(),
+        ))),
+    );
+    same(
+        s.host.check(
+            "fx".into(),
+            "Echo".into(),
+            vec![ArgShape::Literal("a".into())],
+        ),
+        Ok(()),
+    );
+    let limit = PackLimits::default().message_bytes;
+    same(
+        s.host.check("fx".into(), "Wordy".into(), Vec::new()),
+        Err(CallFailure::Pack(CallError::BadArguments(
+            "w".repeat(limit) + "…",
+        ))),
+    );
+}
+
+#[test]
+fn a_wrong_digest_is_a_digest_mismatch_naming_both() {
+    let Some(mut s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let declared = format!("sha256:{}", "0".repeat(64));
+    same(
+        s.host.load("fx".into(), "p.wasm".into(), declared.clone()),
+        Err(LoadError::DigestMismatch(DigestMismatch {
+            declared,
+            actual: s.digest.clone(),
+        })),
+    );
+}
+
+#[test]
+fn a_malformed_digest_is_invalid() {
+    let Some(mut s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    same(
+        s.host
+            .load("fx".into(), "p.wasm".into(), "sha256:ABC".into()),
+        Err(LoadError::Invalid(
+            "digest sha256:ABC must be sha256: and 64 lowercase hex digits".into(),
+        )),
+    );
+}
+
+#[test]
+fn a_missing_file_is_not_found() {
+    let dir = TempDir::new();
+    let mut host = PackHost::new(dir.0.clone(), PackPolicy::default()).unwrap();
+    same(
+        host.load("fx".into(), "p.wasm".into(), digest_of(b"")),
+        Err(LoadError::NotFound(
+            "p.wasm: no such file in the document's root".into(),
+        )),
+    );
+}
+
+#[test]
+fn a_non_component_file_is_invalid() {
+    let dir = TempDir::new();
+    std::fs::write(dir.0.join("p.wasm"), "not wasm").unwrap();
+    let mut host = PackHost::new(dir.0.clone(), PackPolicy::default()).unwrap();
+    match host.load("fx".into(), "p.wasm".into(), digest_of(b"not wasm")) {
+        Err(LoadError::Invalid(m)) => assert!(
+            m.starts_with("p.wasm is not a WebAssembly component: "),
+            "{m}"
+        ),
+        other => panic!("want invalid, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_too_large_file_is_invalid() {
+    let dir = TempDir::new();
+    std::fs::write(dir.0.join("p.wasm"), "not wasm").unwrap();
+    std::fs::write(dir.0.join("q.wasm"), "not wasm!").unwrap();
+    let mut host = PackHost::new(dir.0.clone(), limits(|l| l.component_bytes = 8)).unwrap();
+    same(
+        host.load("fx".into(), "q.wasm".into(), digest_of(b"not wasm!")),
+        Err(LoadError::Invalid(
+            "q.wasm is 9 bytes; a pack may be at most 8".into(),
+        )),
+    );
+    // At the limit it is read, and fails as what it is.
+    assert!(matches!(
+        host.load("fx".into(), "p.wasm".into(), digest_of(b"not wasm")),
+        Err(LoadError::Invalid(m)) if m.starts_with("p.wasm is not a WebAssembly component")
+    ));
+}
+
+#[test]
+fn a_source_outside_the_directory_is_refused() {
+    let Some(mut s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    for source in [
+        "../p.wasm",
+        "/p.wasm",
+        "//p.wasm",
+        "a//p.wasm",
+        "./p.wasm",
+        "a/../p.wasm",
+        "",
+    ] {
+        same(
+            s.host.load("fx".into(), source.into(), s.digest.clone()),
+            Err(LoadError::Refused(format!(
+                "{source}: a pack's Source must be a path relative to the document's root"
+            ))),
+        );
+    }
+    #[cfg(unix)]
+    {
+        let outside = TempDir::new();
+        std::fs::copy(s.dir.0.join("p.wasm"), outside.0.join("out.wasm")).unwrap();
+        std::os::unix::fs::symlink(outside.0.join("out.wasm"), s.dir.0.join("link.wasm")).unwrap();
+        same(
+            s.host
+                .load("fx".into(), "link.wasm".into(), s.digest.clone()),
+            Err(LoadError::Refused(
+                "link.wasm: a pack's Source must name a file inside the document's root".into(),
+            )),
+        );
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_fifo_is_not_a_regular_file() {
+    let dir = TempDir::new();
+    let path =
+        std::ffi::CString::new(dir.0.join("p.wasm").into_os_string().into_encoded_bytes()).unwrap();
+    // SAFETY: `path` is a NUL-terminated path that outlives the call.
+    assert_eq!(unsafe { libc::mkfifo(path.as_ptr(), 0o600) }, 0);
+    let mut host = PackHost::new(dir.0.clone(), PackPolicy::default()).unwrap();
+    let start = Instant::now();
+    same(
+        host.load("fx".into(), "p.wasm".into(), digest_of(b"")),
+        Err(LoadError::Invalid("p.wasm is not a regular file".into())),
+    );
+    assert!(start.elapsed() < Duration::from_secs(1));
+    // A directory is not one either.
+    std::fs::create_dir(dir.0.join("d.wasm")).unwrap();
+    same(
+        host.load("fx".into(), "d.wasm".into(), digest_of(b"")),
+        Err(LoadError::Invalid("d.wasm is not a regular file".into())),
+    );
+}
+
+#[test]
+fn a_refused_policy_loads_nothing() {
+    let policy = PackPolicy {
+        wasm: false,
+        ..PackPolicy::default()
+    };
+    let Some(mut s) = setup("fixture", policy) else {
+        return;
+    };
+    same(
+        s.load("fx"),
+        Err(LoadError::Refused(
+            "this host does not grant WASM packages".into(),
+        )),
+    );
+}
+
+#[test]
+fn too_many_packages_are_invalid() {
+    let Some(mut s) = setup("fixture", limits(|l| l.packages = 2)) else {
+        return;
+    };
+    s.load("a").unwrap();
+    s.load("b").unwrap();
+    same(
+        s.load("c"),
+        Err(LoadError::Invalid(
+            "a document may load at most 2 WASM packages".into(),
+        )),
+    );
+}
+
+/// A component compiled for a load that fails still counts toward
+/// `packages` (Ruling 17), so reloads cannot compile and cache an
+/// unbounded number of them.
+#[test]
+fn a_component_compiled_for_a_failed_load_counts_toward_packages() {
+    let (Some(player), Some(fixture)) = (player_file(), pack_file("fixture")) else {
+        return;
+    };
+    let mut s = setup_file(&player, limits(|l| l.packages = 1));
+    match s.load("refused") {
+        Err(LoadError::ForbiddenImport(_)) => {}
+        other => panic!("want forbidden-import, got {other:?}"),
+    }
+    let bytes = std::fs::read(&fixture).unwrap();
+    std::fs::write(s.dir.0.join("q.wasm"), &bytes).unwrap();
+    same(
+        s.host
+            .load("fx".into(), "q.wasm".into(), digest_of(&bytes))
+            .map(|_| ()),
+        Err(LoadError::Invalid(
+            "a document may load at most 1 WASM packages".into(),
+        )),
+    );
+}
+
+#[test]
+fn a_pack_too_big_to_start_is_invalid() {
+    let Some(mut s) = setup("fixture", limits(|l| l.memory_bytes = 2 << 20)) else {
+        return;
+    };
+    same(
+        s.load("fx"),
+        Err(LoadError::Invalid(
+            "p.wasm needs more memory than 2097152 bytes to start".into(),
+        )),
+    );
+}
+
+#[test]
+fn a_component_that_imports_a_host_interface_is_refused() {
+    let Some(player) = player_file() else { return };
+    let mut s = setup_file(&player, PackPolicy::default());
+    match s.load("fx") {
+        Err(LoadError::ForbiddenImport(name)) => {
+            assert!(name.starts_with("gooey:host/"), "{name}")
+        }
+        other => panic!("want forbidden-import, got {other:?}"),
+    }
+}
+
+#[test]
+fn loading_the_same_id_twice_is_invalid() {
+    let Some(mut s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    s.load("fx").unwrap();
+    same(
+        s.load("fx"),
+        Err(LoadError::Invalid(
+            "package \"fx\" is already loaded".into(),
+        )),
+    );
+    // A second id with the same digest, from another file, loads, and both
+    // run.
+    std::fs::copy(s.dir.0.join("p.wasm"), s.dir.0.join("q.wasm")).unwrap();
+    s.host
+        .load("fy".into(), "q.wasm".into(), s.digest.clone())
+        .unwrap();
+    assert_eq!(text(s.call("Echo", &["a"])), "a");
+    assert!(matches!(
+        s.host.call("fy".into(), "Echo".into(), vec![Value::Text("b".into())]),
+        Ok(Value::Text(t)) if t == "b"
+    ));
+}
+
+#[test]
+fn a_call_to_an_unloaded_id_is_not_loaded() {
+    let dir = TempDir::new();
+    let mut host = PackHost::new(dir.0.clone(), PackPolicy::default()).unwrap();
+    same(
+        host.call("fx".into(), "Echo".into(), Vec::new()),
+        Err(CallFailure::NotLoaded("fx".into())),
+    );
+    same(
+        host.check("fx".into(), "Echo".into(), Vec::new()),
+        Err(CallFailure::NotLoaded("fx".into())),
+    );
+}
+
+#[test]
+fn a_looping_call_runs_out_of_fuel_and_the_next_call_works() {
+    let Some(s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let mut s = s.fx();
+    same(s.call("Loop", &[]), Err(CallFailure::OutOfFuel));
+    assert_eq!(text(s.call("Echo", &["a"])), "a");
+}
+
+#[test]
+fn a_sleeping_call_does_not_wait() {
+    let Some(s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let mut s = s.fx();
+    // On a thread of its own, so a clock that waits fails the test instead
+    // of holding it for the hour the fixture sleeps.
+    let (done, got) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let start = Instant::now();
+        let r = s.call("Sleep", &[]);
+        let _ = done.send((r, start.elapsed()));
+    });
+    let (r, took) = match got.recv_timeout(Duration::from_secs(10)) {
+        Ok(got) => got,
+        Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => panic!("the Sleep call panicked"),
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            panic!("Sleep blocked: the clock shadow did not apply")
+        }
+    };
+    same(r, Err(CallFailure::OutOfFuel));
+    assert!(took < Duration::from_secs(1), "Sleep took {took:?}");
+}
+
+#[test]
+fn a_pack_that_fails_three_times_is_disabled() {
+    let Some(s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let mut s = s.fx();
+    for _ in 0..3 {
+        same(s.call("Loop", &[]), Err(CallFailure::OutOfFuel));
+    }
+    let start = Instant::now();
+    let got = s.call("Echo", &["a"]);
+    let took = start.elapsed();
+    same(
+        got,
+        Err(CallFailure::Disabled(
+            "package \"fx\" failed 3 times and is disabled for this run".into(),
+        )),
+    );
+    assert!(took < Duration::from_millis(10), "took {took:?}");
+    same(
+        s.host.check("fx".into(), "Echo".into(), Vec::new()),
+        Err(CallFailure::Disabled(
+            "package \"fx\" failed 3 times and is disabled for this run".into(),
+        )),
+    );
+}
+
+#[test]
+fn a_pack_over_its_call_time_is_disabled() {
+    // The budget is a whole load of the fixture on this machine (compile,
+    // start and describe; the host counts only the last two) plus 100 ms
+    // for the calls, so a slow load does not use it up alone. The failure
+    // count never disables the pack first.
+    let Some(mut probe) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let began = Instant::now();
+    probe.load("fx").unwrap();
+    let budget = began.elapsed() + Duration::from_millis(100);
+    let Some(s) = setup(
+        "fixture",
+        limits(|l| {
+            l.call_time = budget;
+            l.failures = u32::MAX;
+        }),
+    ) else {
+        return;
+    };
+    let mut s = s.fx();
+    // Each Loop runs out of its fuel; their time adds up past the budget.
+    let mut out_of_fuel = 0;
+    let disabled = loop {
+        match s.call("Loop", &[]) {
+            Err(CallFailure::OutOfFuel) => out_of_fuel += 1,
+            other => break other,
+        }
+        assert!(
+            out_of_fuel < 10_000,
+            "10,000 Loop calls and still not disabled"
+        );
+    };
+    assert!(
+        out_of_fuel >= 1,
+        "the pack was disabled before a call ran: the load alone used its call time"
+    );
+    same(
+        disabled,
+        Err(CallFailure::Disabled(format!(
+            "package \"fx\" used more than {budget:?} of call time and is disabled for this run"
+        ))),
+    );
+}
+
+#[test]
+fn a_panic_is_trapped_with_its_stderr_line() {
+    let Some(s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let mut s = s.fx();
+    match s.call("Panic", &[]) {
+        Err(CallFailure::Trapped(m)) => assert!(
+            m.contains("; stderr: panic: assignment to entry in nil map"),
+            "{m}"
+        ),
+        other => panic!("want trapped, got {other:?}"),
+    }
+    // The next call starts a new instance, and its stderr starts empty: a
+    // trap that writes nothing carries no stderr line.
+    assert_eq!(text(s.call("Echo", &["a"])), "a");
+    match s.call("Mojibake", &[]) {
+        Err(CallFailure::Trapped(m)) => assert!(!m.contains("stderr"), "{m}"),
+        other => panic!("want trapped, got {other:?}"),
+    }
+}
+
+/// The fixture's `Exit` is `os.Exit(3)`, but `wasi:cli/exit@0.2.12` takes
+/// only `exit(status: result)`: Go passes `err`, and wasmtime-wasi makes
+/// that `I32Exit(1)` (measured 2026-12-22 with the fixture `build.sh`
+/// builds). The unit test `classify_maps_each_failure` checks that another
+/// code is passed on as written.
+#[test]
+fn an_exit_is_trapped_with_its_code() {
+    let Some(s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let mut s = s.fx();
+    same(
+        s.call("Exit", &[]),
+        Err(CallFailure::Trapped("exited with code 1".into())),
+    );
+}
+
+#[test]
+fn a_hungry_call_is_out_of_memory() {
+    let Some(s) = setup("fixture", limits(|l| l.memory_bytes = 16 << 20)) else {
+        return;
+    };
+    let mut s = s.fx();
+    same(s.call("Hungry", &[]), Err(CallFailure::OutOfMemory));
+    assert_eq!(text(s.call("Echo", &["a"])), "a");
+}
+
+#[test]
+fn an_invalid_utf8_result_is_trapped() {
+    let Some(s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let mut s = s.fx();
+    assert!(
+        matches!(s.call("Mojibake", &[]), Err(CallFailure::Trapped(_))),
+        "Mojibake"
+    );
+}
+
+#[test]
+fn a_large_result_is_too_large() {
+    let Some(s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let mut s = s.fx();
+    same(
+        s.call("Big", &[]),
+        Err(CallFailure::ResultTooLarge(
+            "the pack returned 2097152 bytes; a result may be at most 1048576".into(),
+        )),
+    );
+    assert_eq!(text(s.call("Echo", &["a"])), "a");
+}
+
+#[test]
+fn a_non_text_result_is_passed_on() {
+    let Some(s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let mut s = s.fx();
+    same(s.call("Number", &[]), Ok(Value::Int(7)));
+}
+
+#[test]
+fn a_large_random_read_is_bounded() {
+    let Some(s) = setup("fixture", PackPolicy::default()) else {
+        return;
+    };
+    let mut s = s.fx();
+    match s.call("Random", &[]) {
+        Err(CallFailure::Trapped(m)) => assert!(m.contains("exceeds limit 4096"), "{m}"),
+        other => panic!("want trapped, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_component_with_other_string_encodings_is_refused() {
+    let lift = r#"(component
+      (core module $m
+        (memory (export "memory") 1)
+        (func (export "realloc") (param i32 i32 i32 i32) (result i32) (i32.const 0))
+        (func (export "f") (param i32 i32)))
+      (core instance $i (instantiate $m))
+      (func (export "f") (param "s" string)
+        (canon lift (core func $i "f") (memory (core memory $i "memory"))
+          (realloc (core func $i "realloc")) string-encoding=utf16)))"#;
+    // A lowered import, which is refused before the import check names it.
+    let lower = r#"(component
+      (import "x" (func $x (param "s" string)))
+      (core module $mem (memory (export "memory") 1))
+      (core instance $mi (instantiate $mem))
+      (core func $lx (canon lower (func $x) (memory (core memory $mi "memory"))
+        string-encoding=latin1+utf16))
+      (core module $use (import "" "x" (func (param i32 i32))))
+      (core instance (instantiate $use (with "" (instance (export "x" (func $lx)))))))"#;
+    for (wat, encoding) in [(lift, "utf16"), (lower, "latin1+utf16")] {
+        let mut s = setup_bytes(&wat::parse_str(wat).unwrap(), PackPolicy::default());
+        same(
+            s.load("fx"),
+            Err(LoadError::Invalid(format!(
+                "p.wasm uses {encoding} strings; a pack must use utf8"
+            ))),
+        );
+    }
+}
+
+/// `task.return` takes a string option too, but the scan reads only `canon
+/// lift` and `canon lower`: the pack engine, with component-model async
+/// off, refuses the intrinsic when it compiles (`pack_engine`).
+#[test]
+fn a_component_using_an_async_string_intrinsic_is_refused() {
+    let wat = r#"(component
+      (core module $mem (memory (export "memory") 1))
+      (core instance $mi (instantiate $mem))
+      (core func $ret (canon task.return (result string)
+        (memory (core memory $mi "memory")) string-encoding=utf16)))"#;
+    let mut s = setup_bytes(&wat::parse_str(wat).unwrap(), PackPolicy::default());
+    match s.load("fx") {
+        Err(LoadError::Invalid(m)) => assert!(
+            m.starts_with("p.wasm is not a WebAssembly component: "),
+            "{m}"
+        ),
+        other => panic!("want invalid, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_result_past_the_hostcall_fuel_is_too_large() {
+    // Hostcall fuel is 4 * result_bytes: 1 MiB here, below Big's 2 MiB.
+    let Some(s) = setup("fixture", limits(|l| l.result_bytes = 256 << 10)) else {
+        return;
+    };
+    let mut s = s.fx();
+    for _ in 0..3 {
+        same(
+            s.call("Big", &[]),
+            Err(CallFailure::ResultTooLarge(
+                "the pack returned more than 1048576 bytes; a result may be at most 262144".into(),
+            )),
+        );
+    }
+    // Too large is not a failure: the pack is not disabled.
+    assert_eq!(text(s.call("Echo", &["a"])), "a");
+}
+
+#[test]
+fn a_describe_over_the_function_limit_is_invalid() {
+    let mut s = setup_bytes(&raw_pack(300), PackPolicy::default());
+    same(
+        s.load("raw"),
+        Err(LoadError::Invalid(
+            "p.wasm: describe: lists 300 functions; a pack may list at most 256".into(),
+        )),
+    );
+}
+
+#[test]
+fn a_describe_past_the_hostcall_fuel_is_invalid() {
+    let mut s = setup_bytes(&raw_pack(1_000_000), PackPolicy::default());
+    match s.load("raw") {
+        Err(LoadError::Invalid(m)) => assert!(
+            m.starts_with("p.wasm: describe: lists more than ")
+                && m.ends_with(" functions; a pack may list at most 256"),
+            "{m}"
+        ),
+        other => panic!("want invalid, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_refused_growth_does_not_outlive_its_call() {
+    let mut s = setup_bytes(&raw_pack(1), PackPolicy::default());
+    let fns = s.load("raw").unwrap();
+    same(fns, vec![("F".to_string(), Positions::VALUE)]);
+    // `call` is refused 10,000 pages and returns normally.
+    assert!(matches!(
+        s.host.call("raw".into(), "F".into(), Vec::new()),
+        Ok(Value::Text(t)) if t == "ok"
+    ));
+    // The next trap, on the same instance, is its own, not out-of-memory.
+    match s.host.check("raw".into(), "F".into(), Vec::new()) {
+        Err(CallFailure::Trapped(m)) => assert!(m.contains("unreachable"), "{m}"),
+        other => panic!("want trapped, got {other:?}"),
+    }
+}

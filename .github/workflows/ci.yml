@@ -938,14 +938,23 @@ jobs:
           OUT="$RUNNER_TEMP/player" hosts/player/build.sh
           echo "GOOEY_PLAYER_WASM=$RUNNER_TEMP/player/player.wasm" >> "$GITHUB_ENV"
 
+      # The packs build with the same Go and componentize-go. The Rust pack
+      # tests read GOOEY_PACKS_DIR; with CI set, an unset one fails them.
+      - name: Build the packs
+        working-directory: .
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/packs" hosts/packs/build.sh
+          echo "GOOEY_PACKS_DIR=$RUNNER_TEMP/packs" >> "$GITHUB_ENV"
+
       # build.sh regenerates the committed bindings from hosts/wit, so a
       # world change committed without them fails here.
       - name: Check the generated bindings
         working-directory: .
         run: |
           set -euo pipefail
-          git diff --exit-code hosts/player/wit
-          untracked=$(git ls-files --others --exclude-standard hosts/player/wit)
+          git diff --exit-code hosts/player/wit hosts/packs/wit
+          untracked=$(git ls-files --others --exclude-standard hosts/player/wit hosts/packs/wit)
           if [ -n "$untracked" ]; then
             echo "::error::build.sh wrote bindings that are not committed:"
             echo "$untracked"
@@ -968,14 +977,26 @@ jobs:
           # -o: a main package must not write an executable into the tree.
           go build -o "$RUNNER_TEMP/wasip1/" ./...
           pkgs=$(go list ./hosts/player/... | grep -v '/wit/imports/')
+          # The packs' generated wit/exports/wit_exports trips unsafeptr too;
+          # the hand-written export_gooey_pack_functions is still vetted.
+          packs=$(go list ./hosts/packs/... | grep -v -e '/wit/imports/' -e '/wit/exports/wit_exports')
           # shellcheck disable=SC2086 # one package path per word
-          go vet ./host $pkgs
+          go vet ./host $pkgs $packs
 
       # gooey-binaries embeds this very file, so it is built once.
       - uses: actions/upload-artifact@v4
         with:
           name: player-wasm
           path: ${{ runner.temp }}/player/player.wasm
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gooey-packs
+          path: |
+            ${{ runner.temp }}/packs/str.wasm
+            ${{ runner.temp }}/packs/sets.wasm
+            ${{ runner.temp }}/packs/digests.txt
           if-no-files-found: error
 
       # One pin, rust-toolchain.toml's; the action takes it as an input.

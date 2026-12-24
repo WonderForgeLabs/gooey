@@ -15,6 +15,7 @@ use (
 	./grpc
 	./handlers/exec
 	./handlers/temporal
+	./hosts/packs
 	./hosts/player
 	./imagefmt/svg
 	./mcp
