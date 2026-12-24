@@ -224,6 +224,7 @@ func TestSpanTextReadsAWideGlyphInTheMiddleOfASpan(t *testing.T) {
 	// rather than asserted about. This is the body every one of those
 	// helpers had.
 	var old []rune
+	// rune read on purpose: the wrong answer to compare with.
 	for x := 0; x < 8; x++ {
 		old = append(old, b.At(x, 0).Rune)
 	}
@@ -441,21 +442,15 @@ func TestAnAbsentBufferIsAnsweredThreeDifferentWays(t *testing.T) {
 }
 
 // TestAnOutOfRangeRowOfALiveBufferIsPaddedNotEmpty is the other half of
-// the disagreement above, split out because it is not about an absent
-// buffer and was failing under a name that says it is.
+// the disagreement above, on its own because it is not about an absent
+// buffer, and the test's name is the first line that CI prints.
 //
 // A nil buffer is empty and an out-of-range row of a REAL one is padded;
 // those are different answers to "there is nothing here", so both are
-// chosen rather than one being read off the delegation. This PR split
-// TestANonPositiveWidthIsTheEmptyStringNotBlanks out of the padding test
-// for exactly this reason and wrote the reason down — most of the ways
-// it can go red are about NOT padding, and the first line CI prints is
-// the test's name. These two arms were left behind by that split.
+// chosen rather than one being read off the delegation.
 //
 // The RowText arm is the one that carries weight: it is the pin for the
-// padding contract that makes components' absence assertions honest, and
-// under the old name a failure sent the reader to nil handling. Raised
-// in review of #520.
+// padding contract that makes components' absence assertions honest.
 func TestAnOutOfRangeRowOfALiveBufferIsPaddedNotEmpty(t *testing.T) {
 	b := NewBuffer(4, 1)
 	b.SetString(0, 0, "ab", Style{})
@@ -475,27 +470,11 @@ func TestAnOutOfRangeRowOfALiveBufferIsPaddedNotEmpty(t *testing.T) {
 	// — hands it blanks rather than an error, and an absence assertion
 	// over blanks cannot fail.
 	//
-	// THE FIRST CITATION HERE WAS A COUNTER-EXAMPLE. It named
-	// components/menuicon_test.go, where every RowText off a bounds
-	// rect is immediately guarded by a PRESENCE assertion that fatals
-	// on blanks — TestAnIconItemPlacesItsImageWhenPixelsExist,
+	// components/menuicon_test.go is not an example of that: every RowText
+	// off a bounds rect there is guarded at once by a PRESENCE assertion
+	// that fatals on blanks, as in TestAnIconItemPlacesItsImageWhenPixelsExist,
 	// TestAWideIconRuneDoesNotOverrunItsGutter and
-	// TestAZeroWidthIconRuneDoesNotStealACell, each checked in review
-	// of #520. That file catches the padding rather than hiding it, so
-	// a reader who followed the citation — which is the whole reason
-	// this file writes citations — found the rule refuted by its own
-	// example.
-	//
-	// NAMES, NOT LINE NUMBERS, and here that is not a preference. These
-	// point OUT of render into components, which render cannot import,
-	// so no compiler, test or guard in this tree can see them go stale —
-	// one inserted line in menuicon_test.go would have falsified three
-	// of them in silence. A test name is greppable; :410 is not. Raised
-	// in review of #520, which is also where the citations above were
-	// first written as line numbers. A nil buffer is empty and an out-of-range row of a
-	// REAL one is padded; those are different answers to "there is
-	// nothing here", so both are chosen here rather than one of them
-	// being read off the delegation.
+	// TestAZeroWidthIconRuneDoesNotStealACell.
 	if got, want := RowText(b, 9), "    "; got != want {
 		t.Errorf("RowText on row 9 of a one-row buffer = %q, want %q — blanks of "+
 			"the buffer's width, not empty. A reader that drifted off the surface "+

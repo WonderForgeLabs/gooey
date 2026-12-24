@@ -143,6 +143,19 @@ func TestTheGuestsCaretIsPainted(t *testing.T) {
 	}
 }
 
+func TestTheGuestsWideGlyphsArePainted(t *testing.T) {
+	term := NewTerminal("true", 20, 5)
+	term.Arrange(gooey.Rect{X: 3, Y: 2, W: 20, H: 5})
+	if _, err := term.scr.Write([]byte("$ 世界 e\u0301|")); err != nil {
+		t.Fatal(err)
+	}
+	f := &gooey.Frame{Cells: render.NewBuffer(40, 12)}
+	term.Render(f)
+	if got, want := render.SpanText(f.Cells, 3, 2, 10), "$ 世界 e\u0301| "; got != want {
+		t.Errorf("the hosted row reads %q, want %q", got, want)
+	}
+}
+
 // A guest that hid its cursor must not get one drawn for it: a
 // full-screen program hides the caret while it repaints, and a host that
 // ignored that would paint a caret wherever the last byte happened to

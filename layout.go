@@ -9,6 +9,7 @@ package gooey
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/WonderForgeLabs/gooey/prop"
 )
@@ -44,9 +45,11 @@ const (
 	// step.
 	//
 	// Hidden renders no content and is NOT HIT-TESTED, rather than
-	// "does not paint", which is what this said and is wrong in both
-	// halves. A hidden LEAF still pre-clears its own bounds, so it
-	// erases a visible sibling it overlaps (#508); and since #465
+	// "does not paint", which is what this said. A hidden node writes
+	// no cells of its own: a hidden LEAF since #508 removed its
+	// pre-clear, a hidden CONTAINER since #591 removed its fill. But a
+	// hidden container's Visible children still paint, and the frame a
+	// node turns Hidden clears its old rect. And since #465
 	// FocusManager.HitTest skips a hidden NODE, so a press over a
 	// hidden button lands on whatever is beneath it. Only the node —
 	// a Visible child of a Hidden parent is still hittable.
@@ -81,6 +84,10 @@ type Layout struct {
 	// source at defined points (MeasureChild, and the Composer's
 	// visibility observers before layout). See BindVisibility.
 	visSrc func() Visibility
+
+	// styleName, when non-nil, reports the name of the element's style.
+	// See BindStyleName.
+	styleName func() string
 }
 
 // BindVisibility makes p the source of this element's Visibility —
@@ -128,6 +135,24 @@ func (l *Layout) BindVisibilityFunc(get func() Visibility) {
 // plain field is the whole story. The markup patch path uses it to carry
 // a binding onto a rebuilt element that did not restate the attribute.
 func (l *Layout) VisibilitySource() func() Visibility { return l.visSrc }
+
+// BindStyleName records the NAME of the element's style beside the look
+// the component holds: markup's Style="warn" lands here. A component draws
+// a render.Style, which says how it looks and no longer why. A semantic
+// client has its own look and needs the why (package serve sends it as the
+// node's style token).
+//
+// get is a plain read: a name takes part in no layout and no paint.
+func (l *Layout) BindStyleName(get func() string) { l.styleName = get }
+
+// StyleName is the name of the element's style, or "" when it has none or
+// was given a look with no name.
+func (l *Layout) StyleName() string {
+	if l.styleName == nil {
+		return ""
+	}
+	return l.styleName()
+}
 
 // HasLayout is implemented by anything embedding Base.
 type HasLayout interface{ LayoutProps() *Layout }
@@ -188,8 +213,8 @@ const MaxLayoutDepth = 512
 // LayoutFault is what the framework records instead of dying when a tree
 // cannot be walked. It is a report, not a panic: the walk stops, the
 // subtree below is left alone, and everything above it lays out and
-// paints normally — a localized hole rather than a dead process. Read it
-// with Composer.LayoutFault or App.LayoutFault.
+// paints — a localized hole rather than a dead process, at the price that
+// layoutPath states. Read it with Composer.LayoutFault or App.LayoutFault.
 //
 // A crash is the one failure this framework cannot report through its own
 // error path: a stack overflow is fatal, unrecoverable, and skips
@@ -209,10 +234,11 @@ const MaxLayoutDepth = 512
 //	Focusable — firstFocusable, per click.
 //	Render    — renderTree, the one-shot Compose path.
 //
-// They divide into two detection strategies, and Depth says which. A
-// phase that already keeps a map keyed by component (Compose, Focus)
-// detects the repeat by IDENTITY, which is exact and free, and reports
-// Depth 0. The rest count depth against MaxLayoutDepth.
+// A cycle is detected by IDENTITY and reports Depth 0. Compose, Focus,
+// Focusable and Render refuse a component that the walk has already met.
+// Measure and Arrange refuse one that is its own ancestor; they also count
+// depth against MaxLayoutDepth, for a tree that is too deep without a repeat.
+// HitTest counts depth only, and gives up the whole walk at the cap.
 type LayoutFault struct {
 	Phase string    // which walk stopped; see above
 	At    Component // the component the walk refused to descend into
@@ -220,24 +246,95 @@ type LayoutFault struct {
 }
 
 func (f *LayoutFault) Error() string {
-	if f.Depth == 0 {
-		return fmt.Sprintf("gooey: the %s walk stopped at %T: this component appears more than once in the tree — a cycle, or one instance placed under two parents. Every component gets exactly one paint node, so the second placement cannot be composed and its subtree was skipped.", f.Phase, f.At)
+	why := "this component appears more than once in the tree — a cycle, or one instance placed under two parents."
+	if f.Depth > 0 {
+		why = fmt.Sprintf("the component tree is deeper than MaxLayoutDepth (%d), at depth %d, and no component repeats on the way down.", MaxLayoutDepth, f.Depth)
 	}
-	return fmt.Sprintf("gooey: %s stopped at depth %d in %T: the component tree is deeper than MaxLayoutDepth (%d), which in practice means a cycle — a container that is its own descendant. That subtree was not laid out; the rest of the tree is unaffected.",
-		f.Phase, f.Depth, f.At, MaxLayoutDepth)
+	effect := "Every component gets exactly one paint node, so its subtree was skipped here."
+	switch f.Phase {
+	case "Measure", "Arrange":
+		effect = "Its subtree was not laid out here. Until this is fixed, a component beside it that is measured or arranged twice in one pass keeps the first result."
+	case "Focus":
+		effect = "Focus can reach it at its first place only, so this one is not in the focus order."
+	case "Focusable":
+		effect = "The search for what a click should focus had been through it already, and skipped it here."
+	case "HitTest":
+		why = fmt.Sprintf("the component tree is deeper than MaxLayoutDepth (%d), at depth %d: too deep, or a cycle.", MaxLayoutDepth, f.Depth)
+		effect = "The whole walk was given up, so the pointer hits nothing."
+	}
+	return fmt.Sprintf("gooey: the %s walk stopped at %T: %s %s", f.Phase, f.At, why, effect)
 }
 
-// layoutDepth counts the Measure/Arrange walk's current depth, and
-// layoutFault holds the first fault since it was last taken.
+// layoutPath is the chain of MeasureChild and ArrangeChild calls that are
+// running, outermost first, and layoutFault holds the first fault since it
+// was last taken.
+//
+// THREE BOUNDS, because each one alone leaves a hang (#506). The length is
+// capped at MaxLayoutDepth, which ends each line of descent; a container that
+// is its own child twice has 2^MaxLayoutDepth of them. A component that is on
+// the path already is its own descendant, a cycle, and is refused there; K
+// containers that all hold each other still have about e*(K-1)! paths with no
+// repeat. So from the first fault until the outermost call returns,
+// layoutAfterFault keeps each finished step and answers a repeat from it.
+// Not before a fault: a container may measure a child twice, with different
+// room, and has to get the second answer. After a fault it gets the first one,
+// whatever the room, and a second Arrange is skipped. So a component beside
+// the cycle can have a wrong size until the cycle is gone. The room is not in
+// the key, because a cycle that changes it on each turn would never repeat.
 //
 // Package-level and unlocked, like every property in the framework, and
 // for the same reason: layout runs on the UI goroutine and nowhere else
-// (see App.Run). Both are cheap on the normal path — one increment and
-// one compare per child per pass, no allocation and no map.
+// (see App.Run). The normal path allocates nothing, and the scan is as long
+// as the tree is deep, which is 7 for the deepest one in this repo.
 var (
-	layoutDepth int
-	layoutFault *LayoutFault
+	layoutPath       []layoutStep
+	layoutAfterFault map[layoutStep]Size // nil until a fault
+	layoutFault      *LayoutFault
 )
+
+// layoutStep is one call. The phase is part of it, because a container can
+// measure during Arrange, also a component that is being arranged.
+type layoutStep struct {
+	w       Component
+	arrange bool
+}
+
+// enterLayout puts a call on the path, or refuses it with the size to answer.
+// The caller defers leaveLayout only when ok is true.
+func enterLayout(phase string, w Component) (answer Size, ok bool) {
+	step := layoutStep{w, phase == "Arrange"}
+	if layoutAfterFault != nil { // a lookup in a nil map is not free
+		if answer, done := layoutAfterFault[step]; done {
+			return answer, false
+		}
+	}
+	if slices.Contains(layoutPath, step) {
+		noteIdentityFault(phase, w)
+	} else if len(layoutPath) >= MaxLayoutDepth {
+		noteLayoutFaultAt(phase, w, len(layoutPath)+1)
+	} else {
+		layoutPath = append(layoutPath, step)
+		return Size{}, true
+	}
+	if layoutAfterFault == nil {
+		layoutAfterFault = make(map[layoutStep]Size)
+	}
+	return Size{}, false
+}
+
+// leaveLayout takes the innermost call off the path. size is what it
+// answered, for a Measure.
+func leaveLayout(size *Size) {
+	last := len(layoutPath) - 1
+	if layoutAfterFault != nil {
+		layoutAfterFault[layoutPath[last]] = *size
+	}
+	layoutPath[last] = layoutStep{}
+	layoutPath = layoutPath[:last]
+	if last == 0 {
+		layoutAfterFault = nil
+	}
+}
 
 // TakeLayoutFault returns the fault recorded since the last call and
 // clears it, so a runaway reports once rather than once per level.
@@ -248,63 +345,93 @@ func TakeLayoutFault() *LayoutFault {
 	return f
 }
 
-// noteLayoutFault keeps the FIRST fault of a pass. The deepest is no
-// more informative — every level of a cycle names the same components —
-// and keeping the first means a runaway allocates one record, not one
-// per level.
-func noteLayoutFault(phase string, w Component) {
-	if layoutFault == nil {
-		layoutFault = &LayoutFault{Phase: phase, At: w, Depth: layoutDepth}
-	}
-}
-
-// noteIdentityFault is the identity-detected half: a walk that already
-// keys a map by component found the same one twice. Depth is 0 because
-// these walks do not count one — see LayoutFault.
+// noteIdentityFault is the identity-detected half: a walk met a component
+// that it had already met. Depth is 0, see LayoutFault.
+//
+// Both keep the FIRST fault of a pass. A later one is no more informative,
+// and a runaway then allocates one record, not one per level.
 func noteIdentityFault(phase string, w Component) {
 	if layoutFault == nil {
 		layoutFault = &LayoutFault{Phase: phase, At: w}
 	}
 }
 
-// noteLayoutFaultAt is for the walks that carry their depth in a
-// parameter rather than in layoutDepth — the ones that return from inside
-// a loop, where a deferred decrement would cost a defer per component per
-// mouse event.
+// noteLayoutFaultAt is the half detected by depth.
 func noteLayoutFaultAt(phase string, w Component, depth int) {
 	if layoutFault == nil {
 		layoutFault = &LayoutFault{Phase: phase, At: w, Depth: depth}
 	}
 }
 
+// LateArranger is a component whose placement depends on the bounds of
+// components that are not its children, so on siblings that layout may not
+// have reached yet. It calls DeferArrange from its Arrange and places its
+// children in ArrangeLate, when the whole tree has bounds.
+//
+// AdornmentLayer and ToastHost are the two. Before this they read those
+// bounds in Arrange itself, and a host declared before its target read the
+// bounds of the previous frame, or none (#514).
+type LateArranger interface {
+	Component
+	ArrangeLate()
+}
+
+// lateArrange is the pass in progress's queue. Package-level like
+// layoutPath, and for the same reason.
+var lateArrange []LateArranger
+
+// DeferArrange asks for w.ArrangeLate at the end of the layout pass in
+// progress: the same frame, before anything paints. Late arrangers run in
+// the order they asked, and asking twice in one pass is asking once.
+func DeferArrange(w LateArranger) {
+	for _, q := range lateArrange {
+		if q == w {
+			return
+		}
+	}
+	lateArrange = append(lateArrange, w)
+}
+
+// layoutTree is one whole layout pass, for both paint paths.
+func layoutTree(root Component, cols, rows int) {
+	// A pass that panicked and was recovered (serve closes one session and
+	// keeps the others) leaves its queue behind, and those components are
+	// not in this tree.
+	lateArrange = clearToCap(lateArrange)
+	root.Measure(Size{cols, rows})
+	root.Arrange(Rect{0, 0, cols, rows})
+	for i := 0; i < len(lateArrange); i++ { // ArrangeLate may add to it
+		lateArrange[i].ArrangeLate()
+	}
+	lateArrange = clearToCap(lateArrange)
+}
+
 // MeasureChild measures w within avail, applying margin, explicit
 // size, and visibility, and caches the resulting desired size
 // (margin included) — the XAML Measure pass.
 //
-// It refuses to descend past MaxLayoutDepth, recording a LayoutFault and
-// returning a zero size instead.
+// It refuses a component that is already being measured further up, which is
+// a cycle, and a depth past MaxLayoutDepth. It then records a LayoutFault and
+// returns a zero size. See layoutPath.
 //
-// The decrement is DEFERRED rather than written at each return, and that
+// leaveLayout is DEFERRED rather than written at each return, and that
 // is a priced decision, not a reflex. A deferred call runs during panic
-// unwinding, so a container that panics mid-measure cannot leave the
-// counter climbing and make every later frame report a phantom fault —
+// unwinding, so a container that panics mid-measure cannot leave its
+// step on the path and make every later frame report a phantom fault —
 // and that path is reachable rather than theoretical: Bridge.round
 // (control/bridge.go) recovers a panic from a control-plane closure and
 // lets the process keep running, and ItemsView.Validate measures a
 // throwaway row from exactly there. App.Run's recover re-panics, so it
 // is not the one that matters.
 //
-// The price, measured: 160.1ns/op with the guard against 137.8ns without,
-// for a 7-level pass — about 3ns per call, 0 allocations either way. On a
-// 200-component tree that is well under a microsecond per frame, which is
-// worth paying for a counter that cannot desynchronize.
-func MeasureChild(w Component, avail Size) Size {
-	layoutDepth++
-	defer func() { layoutDepth-- }()
-	if layoutDepth > MaxLayoutDepth {
-		noteLayoutFault("Measure", w)
-		return Size{}
+// The price, measured by BenchmarkMeasureChildDepth7: about 13ns per call, 0
+// allocations. Keeping the path costs 7ns of that over a bare counter. On a
+// 200-component tree it is under 3 microseconds per frame.
+func MeasureChild(w Component, avail Size) (size Size) {
+	if answer, ok := enterLayout("Measure", w); !ok {
+		return answer
 	}
+	defer leaveLayout(&size)
 	l := LayoutOf(w)
 	if l == nil {
 		return w.Measure(avail)
@@ -349,19 +476,17 @@ func MeasureChild(w Component, avail Size) Size {
 // the XAML Arrange pass. Stretch fills the slot; other alignments use
 // the measured desired size.
 //
-// It carries the same MaxLayoutDepth bound as MeasureChild. The issue
+// It carries the same two bounds as MeasureChild. The issue
 // filed for this asked whether Arrange needed it too, having only
 // observed the crash in Measure; it does — a cycle arranges exactly as
 // far as it measures, and an Arrange-only cycle (a container that
 // arranges a child it never measured, which components.go documents as
 // reachable) dies the same way.
 func ArrangeChild(w Component, slot Rect) {
-	layoutDepth++
-	defer func() { layoutDepth-- }()
-	if layoutDepth > MaxLayoutDepth {
-		noteLayoutFault("Arrange", w)
+	if _, ok := enterLayout("Arrange", w); !ok {
 		return
 	}
+	defer leaveLayout(&Size{})
 	l := LayoutOf(w)
 	if l == nil {
 		w.Arrange(slot)
@@ -401,15 +526,15 @@ func ArrangeChild(w Component, slot Rect) {
 	w.Arrange(final)
 }
 
-// paintable reports whether w's Render runs (Visible only). It is not a
-// claim that a non-Visible node leaves the cell plane alone. This
-// sentence used to say that "Hidden and Collapsed elements keep their
-// state but produce no cells" — no longer true, and review of #458
-// round 14 read it against the composer: a hidden LEAF has its bounds
-// pre-cleared before any paintable test (composer.go), so it writes
-// blanks over a sibling beneath it (#508), and a hidden CONTAINER's
-// bounds are filled deliberately. Collapsed is the one that truly
-// contributes nothing, because its bounds are zero. See Hidden's own
+// paintable reports whether w's Render runs (Visible only). The
+// pre-clear and the fill are gated on it too, so a non-Visible node's
+// own paint node writes no cells: #508 gated a hidden LEAF's clear, and
+// #591 a hidden CONTAINER's fill. The cells a node leaves behind when it
+// turns Hidden are the visibility sweep's job, not its paint node's.
+// Review of #458 round 14 found an older form of this sentence false,
+// because the composer then cleared a hidden leaf and filled a hidden
+// container. Collapsed contributes nothing, because its bounds are
+// zero. See Hidden's own
 // contract in the Visibility const block; this function is what hitTest
 // reads, so the two planes ask the visibility question the same way.
 func paintable(w Component) bool {

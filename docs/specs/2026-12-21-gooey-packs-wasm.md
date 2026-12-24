@@ -361,7 +361,7 @@ interface packs {
   variant load-error {
     /// The host's policy does not allow this package, or its source.
     refused(string),
-    /// No file at source.
+    /// No file at source, or, offline, no cached copy of a gooey:// source.
     not-found(string),
     digest-mismatch(digest-mismatch),
     /// The component imports an interface the host does not grant a
@@ -371,7 +371,7 @@ interface packs {
     /// not a component, a feature the host turns off, another contract
     /// version, a link error, no gooey:pack/functions@0.1.0 export, too
     /// little memory or too few instances, memories or tables to start,
-    /// a bad describe, or an id already loaded.
+    /// a bad describe, an id already loaded, or a fetch that failed.
     invalid(string),
     /// It trapped while starting or in describe.
     trapped(string),
@@ -395,9 +395,10 @@ interface packs {
   }
 
   /// Loads the pack at source, a slash-separated path relative to the
-  /// player's root (its `/`), checks its sha256 against digest
-  /// ("sha256:" and 64 lowercase hex digits), and returns what it
-  /// defines.
+  /// player's root (its `/`), or a `gooey://` URL the host fetches
+  /// (docs/specs/2026-12-22-gooey-pack-registry.md), checks its sha256
+  /// against digest ("sha256:" and 64 lowercase hex digits), and returns
+  /// what it defines.
   load: func(id: string, source: string, digest: string) -> result<list<function-info>, load-error>;
   check: func(id: string, name: string, args: list<arg-shape>) -> result<_, call-failure>;
   call: func(id: string, name: string, args: list<value>) -> result<value, call-failure>;
@@ -420,7 +421,8 @@ The player's load error for a failed `load` is `package "<id>"
 | `forbidden-import(name)` | `<source> imports <name>, which this host does not grant a pack` |
 | `trapped(m)` | `the pack trapped while starting: m` |
 
-Here `<source>` is the path the player passed to `load`.
+Here `<source>` is the `source` the player passed to `load`: the joined
+path, or the `gooey://` URL as written.
 
 ## 6. Surface 4: `<Gooey.Packages>` in the document
 
@@ -451,10 +453,12 @@ reserved prefixes.
   the package), `Mode` (`native` or `wasm`; default `native`), `Source`
   and `Digest` (both required for `wasm`, refused for `native`). Each is
   a literal. No child elements and no text.
-- `Source` in milestone 1 is a path relative to the document's
-  directory: `fs.ValidPath` holds, it is not `.`, and it does not start
-  with a scheme (`^[a-z][a-z0-9+.-]*:`). `Digest` is `sha256:` and 64
-  lowercase hex digits.
+- `Source` is a path as before, or `gooey://<host>[:<port>]/<name>` as
+  the registry spec's "The document" says
+  (docs/specs/2026-12-22-gooey-pack-registry.md). A path is relative to
+  the document's directory: `fs.ValidPath` holds, it is not `.`, and it
+  does not start with a scheme (`^[a-z][a-z0-9+.-]*:`). `Digest` is
+  `sha256:` and 64 lowercase hex digits.
 - A `wasm` entry's `Id` may not start with a reserved prefix,
   `gooey.dev/handlers/` or `wonderforge.io/gooey/` (Ruling 2's static
   half; the dynamic half is in §6.2). An `Id` is refused when, folded
@@ -529,12 +533,49 @@ Load errors from markup (each prefixed `markup: `):
 | `native` with `Source` or `Digest` | `<Package Id="<id>" Mode="native"> takes no Source or Digest: a native package is the host's own` |
 | A `native` entry the host has no native provider for | `<Package Id="<id>" Mode="native">: this host has no native package "<id>"` |
 | A `wasm` `Id` under a reserved prefix | `<Package Id="<id>" Mode="wasm">: "<id>" is a native package of this host; a WASM package needs an Id of its own` |
-| `Source` starting with a scheme | `<Package Id="<id>">: Source "<s>": only a file beside the document is supported in this version` |
+| A `gooey://` `Source` not of the form | `<Package Id="<id>">: Source "<s>": a gooey:// Source is gooey://<host>[:<port>]/<name>: <reason>` |
+| `Source` starting with another scheme | `<Package Id="<id>">: Source "<s>": only a file beside the document or a gooey:// URL is supported in this version` |
 | Any other bad `Source` (absolute, `..`, empty, `.`) | `<Package Id="<id>">: Source "<s>" must be a path relative to the document's directory, with no ".."` |
 | A bad `Digest` | `<Package Id="<id>">: Digest "<d>" must be sha256: and 64 lowercase hex digits` |
 | A `wasm` entry the host did not load | `<Package Id="<id>" Mode="wasm">: this host does not load WASM packages` |
 | A `wasm` entry whose `Source` or `Digest` differs from the run's first load of its `Id` | `<Package Id="<id>" Mode="wasm">: the packages changed since gooey started (Source or Digest differs); restart gooey to load them` |
 | A root property element other than the two (`<Gooey.Nope>`) | `<Gooey> does not accept the property element <Gooey.<Name>>; the root's slots are <Gooey.Resources> and <Gooey.Packages>` (replaces today's "the root's only slot is <Gooey.Resources>") |
+
+In the `gooey://` row, `<reason>` is the first that applies, checked in
+this order on the text after `gooey://` (the authority is the text up to
+the first `/`, the path the rest):
+
+1. A `?` or `#` anywhere, or an `@` in the authority:
+   `it takes no user, query or fragment`.
+2. The host (inside `[…]` when the authority starts with `[`, the whole
+   authority when no `]` follows; else up to the first `:`) is not a DNS
+   name (labels `[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?` joined by `.`, at
+   most 253 bytes) or, bracketed, an IPv6 address with no zone:
+   `host "<host>" is not a lowercase DNS name or an IP address`, quoting
+   the host as written, brackets included. Two more hosts are bad, with
+   the same reason (rulings of 2026-12-22,
+   docs/specs/2026-12-22-gooey-pack-registry.md):
+   - A bracketed host followed by anything but nothing or a `:`
+     (`gooey://[::1]x/a`, `gooey://[::1]]/a`); the quoted host is then
+     the whole authority (Ruling 5).
+   - A host a URL parser reads as IPv4, its last label all digits or
+     `0x` and hex digits, that is not a canonical dotted quad: four
+     labels, each `0` or a number from 1 to 255 with no leading zero.
+     So `127.1`, `0x7f.1`, `2130706433`, `127.0.0.01` and `h.0x1` are
+     bad, and `127.0.0.1` is good (Ruling 6).
+3. A `:` after the host whose port is not `[1-9][0-9]{0,4}` up to 65535:
+   `port "<port>" is not a number from 1 to 65535`.
+4. An `@` or `:` in the path:
+   `it takes no tag or digest; the Digest attribute pins the pack`.
+5. The path does not match
+   `^[a-z0-9]+([._-][a-z0-9]+)*(/[a-z0-9]+([._-][a-z0-9]+)*)*$`:
+   `repository "<name>" is not lowercase segments of letters and digits joined by "/", with ".", "_" or "-" inside a segment`.
+6. The path is longer than 255 bytes or has more than 16 segments (the
+   limits `gooey-registry` serves; Ruling 9):
+   `repository "<name>" is longer than 255 bytes or 16 segments`.
+
+`markup/testdata/gooey-sources.json` holds the cases, good and bad, each
+bad one with its reason.
 
 Load errors from the host (§5 `load-error`, in §7.2's order; the player
 wraps each as §5 says):
@@ -544,13 +585,32 @@ wraps each as §5 says):
 | The host's policy refuses WASM packs | `refused("this host does not grant WASM packages")` |
 | More than `packages` loads in one run, or a digest not yet compiled once `packages` digests were compiled in it (Ruling 17) | `invalid("a document may load at most <n> WASM packages")` |
 | `digest` is not `sha256:` and 64 lowercase hex digits | `invalid("digest <d> must be sha256: and 64 lowercase hex digits")` |
+| A gooey:// source and policy.remote is false | `refused("<source>: this host does not fetch packs from a server")` |
+| A gooey:// source that SourceUrl::parse refuses | `refused("<source>: a pack's gooey:// Source must be gooey://<host>[:<port>]/<name>")` |
+| A gooey:// source whose reference.resolve_registry() differs from SourceUrl::registry() | `invalid("<source>: <registry> is not a Gooey server's address; gooey://<registry> is sent to <resolved>")` |
+| No cache root (cache_dir is None and dirs::cache_dir has none) | `invalid("<source>: there is no user cache directory to keep packs in")` |
+| policy.offline and no good cache entry | `not-found("<source>: <digest> is not in the pack cache, and gooey is offline")` |
+| Connect or TLS; `<registry>` is `host[:port]`, an IPv6 host in brackets | `invalid("<source>: cannot reach <registry>: <error>")` |
+| A redirect to another origin | `refused("<source>: the server redirected to <url>; gooey follows a redirect only to <origin>, the Source's own origin")` |
+| A redirect whose `Location` carries a user name or a password | `refused("<source>: the server redirected to a URL with credentials; gooey sends none")` |
+| A sixth redirect | `invalid("<source>: the server redirected more than 5 times")` |
+| 401 or 403 | `refused("<source>: the server asks for credentials; gooey sends none")` |
+| Any other status that is not success | `invalid("<source>: the server answered <code> <reason> for <digest>")` |
+| Streamed past `component_bytes` | `invalid("<source> is more than <limit> bytes; a pack may be at most <limit>")` |
+| The body ends early | `invalid("<source>: the download broke off: <error>")` |
+| The fetch passes fetch_time | `invalid("<source>: the fetch took more than <fetch_time>")` |
+| The cache directory, the part file or the rename fails | `invalid("<source>: cannot write the pack cache: <io error>")` |
+| `Remote::new` cannot build its runtime, or a fetch or pull cannot build its `reqwest::Client` | `invalid("<source>: cannot start a fetch: <error>")` |
+| A status with no canonical reason | `invalid("<source>: the server answered <code> for <digest>")` |
+| The cache's `sha256` directory resolves outside the cache root (checked before any read, removal, request or write) | `invalid("<source>: cannot read the pack cache: it leads outside the cache root")` |
+| Step (g): a read of the new entry that fails other than by digest; `<error>` names the entry `sha256/<hex>` and "the cache root", e.g. `sha256/<hex>: no such file in the cache root` | `invalid("<source>: cannot read the pack cache: <error>")` |
 | `source` is not a slash-separated relative path with no empty, `.` or `..` element (a leading `/` included) | `refused("<source>: a pack's Source must be a path relative to the document's root")` |
 | `source` leads outside the root after canonicalising (a symlink out) | `refused("<source>: a pack's Source must name a file inside the document's root")` |
 | No such file | `not-found("<source>: no such file in the document's root")` |
 | Not a regular file (a directory, a FIFO, a device) after canonicalising | `invalid("<source> is not a regular file")` |
 | Unreadable | `invalid("<source>: <io error>")` |
-| Larger than `component_bytes` | `invalid("<source> is <n> bytes; a pack may be at most <limit>")` |
-| The sha256 differs | `digest-mismatch({declared, actual})` |
+| Larger than `component_bytes` (a file, or a fetch's `Content-Length`) | `invalid("<source> is <n> bytes; a pack may be at most <limit>")` |
+| The sha256 differs (a file, a cache entry or fetched bytes) | `digest-mismatch({declared, actual})` |
 | Not a component | `invalid("<source> is not a WebAssembly component: <error>")` |
 | Needs a feature the pack engine turns off (§7.4) | `invalid("<source> is not a WebAssembly component: <error>")` (wasmtime's error names the feature) |
 | A `canon lift` or `canon lower` uses a string encoding other than `utf8` | `invalid("<source> uses <encoding> strings; a pack must use utf8")` |
@@ -563,6 +623,19 @@ wraps each as §5 says):
 | Traps or runs out of fuel or time while starting or in `describe` (other than the two limiter rows above) | `trapped("<message>")`, as §4 |
 | `describe` breaks a §3 rule | `invalid("<source>: describe: <rule>")`, `<rule>` one of: `lists no function`; `lists <n> functions; a pack may list at most <limit>`; `a name is <n> bytes; a name may be at most <limit>`; `<name> is not a markup function name`; `<name> is listed twice`; `<name> has no position`; `a name is not UTF-8` |
 | An `Id` already loaded | `invalid("package \"<id>\" is already loaded")` |
+
+In the `gooey://` rows (docs/specs/2026-12-22-gooey-pack-registry.md),
+`<origin>` is `https://<registry>`, or `http://<registry>` when
+`allows_http` holds (that milestone's Ruling 3); `<resolved>` is
+`reference.resolve_registry()`, which differs from
+`SourceUrl::registry()` as `docker.io` becomes `index.docker.io` (its
+Ruling 4); and `<fetch_time>` is the limit as `Duration`'s `Debug`
+writes it (`60s`). A transport refusal
+of a `NoRedirect` request or of another origin is the credentials row
+(only a token request does either); any reqwest error before a status
+line that is not a timeout (connect, TLS, a malformed response) is the
+`cannot reach <registry>` row. The digest-mismatch row covers fetched
+bytes too, and then nothing is cached.
 
 Load errors from the player:
 
@@ -619,6 +692,11 @@ pub struct PackLimits {
     /// Failing calls (trapped, out of fuel, out of memory, timed out)
     /// after which the host disables a pack for the run.
     pub failures: u32,         // default 3
+    /// The time to connect to a pack server
+    /// (docs/specs/2026-12-22-gooey-pack-registry.md).
+    pub fetch_connect: Duration, // default 10 s
+    /// The time one whole fetch of a pack may take.
+    pub fetch_time: Duration,    // default 60 s
 }
 /// Milestone 1's v0 grant (Ruling 4): WASM packs with the runtime
 /// imports only, or none. Milestone 2's grants are OPA decisions, not
@@ -627,9 +705,19 @@ pub struct PackPolicy {
     /// `false` refuses every load with `load-error::refused`.
     pub wasm: bool,            // default true (Ruling 1)
     pub limits: PackLimits,
+    /// `false` refuses every `gooey://` source with `load-error::refused`
+    /// (docs/specs/2026-12-22-gooey-pack-registry.md).
+    pub remote: bool,          // default false
+    /// Read the pack cache only: a miss is `load-error::not-found`.
+    pub offline: bool,         // default false
+    /// The registries fetched over http: `host` or `host:port`, as
+    /// `SourceUrl::registry` writes them; one without a port matches any.
+    pub insecure_registries: Vec<String>, // default empty
+    /// The pack cache's root; `None` asks `remote::default_cache_dir()`.
+    pub cache_dir: Option<PathBuf>, // default None
 }
 impl Default for PackLimits { /* the defaults above */ }
-impl Default for PackPolicy { /* wasm: true, limits: default */ }
+impl Default for PackPolicy { /* the defaults above, limits: default */ }
 
 /// The WASI interfaces a pack may import, without their versions.
 pub const RUNTIME_IMPORTS: &[&str];
@@ -661,8 +749,10 @@ them and records what each needed.
 `PlayerOptions` gains `pub packs: PackPolicy`; `run_player` builds a
 `PackHost` from `opts.dir` and it, keeps it in the player's store data,
 and links `gooey:host/packs` and `gooey:host/process` with their
-per-interface `add_to_linker`. `gooey` passes `PackPolicy::default()`
-for both a run and `--check`. The pack bindings come from
+per-interface `add_to_linker`. `gooey` passes `remote: true` and its
+`--offline`, `GOOEY_OFFLINE` and `GOOEY_INSECURE_REGISTRIES` settings for
+a run, `--check` and `gooey pull`
+(docs/specs/2026-12-22-gooey-pack-registry.md). The pack bindings come from
 `bindgen!({ path: "../../wit", world: "gooey:pack/pack@0.1.0", with: {
 "gooey:pack/types": crate::player::gooey::pack::types } })`, so one
 `Value` type serves both sides (§2). `lib.rs` re-exports `PackPolicy`
@@ -673,9 +763,9 @@ and `PackLimits`. The workspace gains three dependencies in
 `wasi:io/error` through `wasmtime_wasi_io::bindings`, which
 wasmtime-wasi does not re-export), used by `gooey-host` as
 `sha2.workspace = true` and `wasmtime-wasi-io.workspace = true`; and
-`serde_json = "1"`, a `gooey-host` dev-dependency
-(`serde_json.workspace = true`) for the tests that read the parity
-cases (§9).
+`serde_json = "1"`, a `gooey-host` dependency
+(`serde_json.workspace = true`), for the tests that read the parity
+cases (§9) and for `gooey pull`'s manifests.
 
 ### 7.2 Loading
 
@@ -687,8 +777,21 @@ In order, each step's failure being the §6.2 host row:
    run, whether their loads succeeded or not (Ruling 17: reloads cannot
    compile and cache an unbounded number of components).
 3. `digest` is `sha256:` and 64 lowercase hex digits.
-4. `source` is slash-separated, relative, and has no empty, `.` or `..`
-   element; then `process::host_dir(root, "/" + source)` maps it.
+4. For a `source` starting `gooey://`
+   (docs/specs/2026-12-22-gooey-pack-registry.md), in order: (a)
+   `policy.remote`; (b) `SourceUrl::parse`, then the rewrite check: a
+   `Reference::with_digest(url.registry(), url.name, digest)` whose
+   `resolve_registry()` differs from `url.registry()` is the rewrite
+   row, before any cache read or request; (c) the cache root, refused with the cache-escape row when its
+   `sha256` directory resolves outside it; (d) read
+   `<root>/sha256/<hex>` through steps 5–7 against the cache root, and a
+   match goes on to step 8 with those bytes; a missing entry stays
+   missing and any other outcome removes the entry; (e) `policy.offline` → the offline row; (f) fetch into the
+   cache; (g) read the new entry through steps 5–7, a mismatch being
+   `digest-mismatch` and any other failure the cache-read row, and go on
+   to step 8 with its bytes. Any other `source` is slash-separated,
+   relative, and has no empty, `.` or `..` element; then
+   `process::host_dir(root, "/" + source)` maps it.
 5. Canonicalise it and require it under the canonical root (a symlink
    out is refused here, as the read-only preopen refuses it for the
    player's own reads); then require a regular file, before opening it.
@@ -946,8 +1049,9 @@ type Host interface {
 // Register refuses, before any Load, a wasm entry whose Id has a
 // provider in either registry (Ruling 2) or that this run loaded with
 // another Source or Digest (Ruling 6). It then loads each wasm entry
-// through h with source path.Join(dir, Source), reusing the functions of
-// an Id this run already loaded, and registers its providers. dir is
+// through h with source path.Join(dir, Source), or Source unchanged when
+// it starts gooey://, reusing the functions of an Id this run already
+// loaded, and registers its providers. dir is
 // path.Dir of the document's name. It returns every package loaded this
 // run, as first declared, for Context.LoadedPackages. A nil h loads
 // nothing.
@@ -962,7 +1066,8 @@ func Forget()
 - **Source.** `Source` is relative to the document's directory; the
   player passes `path.Join(path.Dir(name), Source)` and the host resolves
   that against `/`. They differ for a document below the root
-  (`/sub/page.gooey`).
+  (`/sub/page.gooey`). A `gooey://` `Source` is passed unchanged
+  (docs/specs/2026-12-22-gooey-pack-registry.md).
 - **Text that reaches a terminal.** Pack results drawn into cells are
   made safe by the renderer (gooey#672). Every message built from pack or
   host text that the player writes outside the renderer (load errors,

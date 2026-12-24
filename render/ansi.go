@@ -1,10 +1,8 @@
 package render
 
 import (
-	"fmt"
 	"io"
 	"strconv"
-	"strings"
 )
 
 // Synchronized output (DEC mode 2026): everything between BeginSync and
@@ -63,41 +61,52 @@ func FlushCells(w io.Writer, b *Buffer, depth ColorDepth, sync bool) error {
 	return err
 }
 
-func sgr(s Style, depth ColorDepth) string {
-	parts := []string{"0"}
+// appendSGR appends the SGR sequence that sets exactly style s: a reset,
+// then each attribute and colour it holds.
+//
+// It appends rather than returning a string because it runs once per
+// style change on every flush, and a half-block picture changes style on
+// nearly every cell. Built from fmt.Sprintf and strings.Join, each change
+// allocated; appended, none does. BenchmarkFlushHalfblockFrame measures a
+// frame that is all style changes. The bytes are the same:
+// TestAppendSGRMatchesThePlainSGR keeps the old version as its reference.
+func appendSGR(dst []byte, s Style, depth ColorDepth) []byte {
+	dst = append(dst, "\x1b[0"...)
 	if s.Bold {
-		parts = append(parts, "1")
+		dst = append(dst, ";1"...)
 	}
 	if s.Dim {
-		parts = append(parts, "2")
+		dst = append(dst, ";2"...)
 	}
 	if s.Underline {
-		parts = append(parts, "4")
+		dst = append(dst, ";4"...)
 	}
 	if s.Reverse {
-		parts = append(parts, "7")
+		dst = append(dst, ";7"...)
 	}
 	if s.Fg.Set {
-		parts = append(parts, colorSGR(s.Fg, depth, true))
+		dst = appendColorSGR(append(dst, ';'), s.Fg, depth, true)
 	}
 	if s.Bg.Set {
-		parts = append(parts, colorSGR(s.Bg, depth, false))
+		dst = appendColorSGR(append(dst, ';'), s.Bg, depth, false)
 	}
-	return "\x1b[" + strings.Join(parts, ";") + "m"
+	return append(dst, 'm')
 }
 
-// colorSGR encodes one color as SGR parameters for the given depth.
+// appendColorSGR appends one color as SGR parameters for the given depth.
 // The three forms are genuinely different escape grammars, not a
 // truncation of one another: 38;2;r;g;b, 38;5;idx, and the bare
 // 30-37/90-97 (40-47/100-107 for background) attribute numbers.
-func colorSGR(c Color, depth ColorDepth, fg bool) string {
-	lead := 48
+func appendColorSGR(dst []byte, c Color, depth ColorDepth, fg bool) []byte {
+	lead := int64(48)
 	if fg {
 		lead = 38
 	}
 	switch depth {
 	case Color256:
-		return fmt.Sprintf("%d;5;%d", lead, Quantize256(c))
+		dst = strconv.AppendInt(dst, lead, 10)
+		dst = append(dst, ";5;"...)
+		return strconv.AppendInt(dst, int64(Quantize256(c)), 10)
 	case Color16:
 		i := Quantize16(c)
 		base := 40
@@ -108,8 +117,14 @@ func colorSGR(c Color, depth ColorDepth, fg bool) string {
 			base += 60
 			i -= 8
 		}
-		return strconv.Itoa(base + i)
+		return strconv.AppendInt(dst, int64(base+i), 10)
 	default:
-		return fmt.Sprintf("%d;2;%d;%d;%d", lead, c.R, c.G, c.B)
+		dst = strconv.AppendInt(dst, lead, 10)
+		dst = append(dst, ";2;"...)
+		dst = strconv.AppendUint(dst, uint64(c.R), 10)
+		dst = append(dst, ';')
+		dst = strconv.AppendUint(dst, uint64(c.G), 10)
+		dst = append(dst, ';')
+		return strconv.AppendUint(dst, uint64(c.B), 10)
 	}
 }

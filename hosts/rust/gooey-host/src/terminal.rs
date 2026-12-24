@@ -3,6 +3,8 @@
 
 use std::io::Write;
 use std::sync::Arc;
+#[cfg(unix)]
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use crossterm::terminal;
 use wasmtime::Result;
@@ -62,27 +64,45 @@ fn restore_to(out: &mut impl Write) {
     let _ = terminal::disable_raw_mode();
 }
 
-/// On SIGTERM, SIGHUP or SIGINT, does what dropping a [`RawTerminal`]
+/// On SIGTERM, SIGHUP, SIGINT or SIGQUIT, does what dropping a [`RawTerminal`]
 /// does and exits with 128 plus the signal's number, the code a shell
 /// gives a process that a signal ended. Without it a signal ends the
 /// process with no drop run, and the terminal stays raw, on the alternate
-/// screen and in mouse mode. In raw mode ctrl+c is a key, so SIGINT comes
-/// from `kill`, or from ctrl+c while a child holds the terminal
-/// (`--allow-process`), which ends gooey too (#658). The wait is on a
-/// thread of its own, so a guest that never returns still ends. The guest
-/// keeps running until the exit, so the reset goes out only after
-/// [`take_terminal`] has taken the terminal from it: nothing it writes,
-/// on stdout or stderr, can follow the reset. The signal path prints
-/// nothing of its own.
+/// screen and in mouse mode. In raw mode ctrl+c and `ctrl+\` are keys, so
+/// SIGINT and SIGQUIT come from `kill`. While a child holds the terminal
+/// (`--allow-process`) those two do nothing here, as in `system(3)`: the
+/// terminal sends them to every process in the foreground, and they were
+/// meant for the child (#658). The wait is on a thread of its own, so a guest
+/// that never returns still ends. The guest keeps running until the
+/// exit, so the reset goes out only after [`take_terminal`] has taken the
+/// terminal from it: nothing it writes, on stdout or stderr, can follow
+/// the reset. The signal path prints nothing of its own.
 #[cfg(unix)]
 pub fn restore_on_signal() -> Result<()> {
-    use signal_hook::consts::{SIGHUP, SIGINT, SIGTERM};
-    let mut signals =
-        signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT]).context("signals")?;
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGQUIT, SIGTERM};
+    // Read when the signal arrives, not when the thread wakes: by then the
+    // child can have ended and given the terminal back. Registered before
+    // `Signals`, so it has run when the thread is told.
+    for signo in [SIGINT, SIGQUIT] {
+        // SAFETY: the action only touches atomics.
+        unsafe {
+            signal_hook::low_level::register(signo, || {
+                if !CHILD_HAS_TERMINAL.load(Ordering::SeqCst) {
+                    INTERRUPTED.store(true, Ordering::SeqCst);
+                }
+            })
+        }
+        .context("signals")?;
+    }
+    let mut signals = signal_hook::iterator::Signals::new([SIGTERM, SIGHUP, SIGINT, SIGQUIT])
+        .context("signals")?;
     std::thread::Builder::new()
         .name("gooey-signals".into())
         .spawn(move || {
-            if let Some(signo) = signals.forever().next() {
+            let ends = |&signo: &i32| {
+                !matches!(signo, SIGINT | SIGQUIT) || INTERRUPTED.load(Ordering::SeqCst)
+            };
+            if let Some(signo) = signals.forever().find(ends) {
                 match take_terminal() {
                     Some(mut tty) => restore_to(&mut tty),
                     None => restore(),
@@ -93,6 +113,15 @@ pub fn restore_on_signal() -> Result<()> {
         .context("starting the signal thread")?;
     Ok(())
 }
+
+/// A child has the terminal: between [`TerminalHandoff`]'s `before` and
+/// `after`.
+#[cfg(unix)]
+static CHILD_HAS_TERMINAL: AtomicBool = AtomicBool::new(false);
+
+/// A SIGINT or SIGQUIT arrived while no child had the terminal.
+#[cfg(unix)]
+static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 /// How long [`take_terminal`] waits for a write already under way through
 /// Rust's stdout or stderr to end.
@@ -150,6 +179,189 @@ fn take_terminal() -> Option<std::fs::File> {
 /// reads `COLUMNS` and `LINES` (`term/term_wasip1.go`).
 pub fn size() -> Result<(u16, u16)> {
     terminal::size().context("terminal size")
+}
+
+/// A stdin that never yields a byte and never ends, for a player whose
+/// input arrives through a [`View`](crate::View) instead of a terminal.
+/// An inherited stdin is wrong there: from a desktop launch it is at end
+/// of file, which ends the App, and from a shell it takes the shell's keys.
+pub fn no_input() -> AsyncStdinStream {
+    AsyncStdinStream::new(NoInput)
+}
+
+/// A stdout that takes every write and keeps none, for a player that
+/// draws to a [`View`](crate::View) instead of a terminal: its App still
+/// draws cells, and a fixed buffer such as a memory pipe fills with
+/// redraws and then fails the guest's writes.
+pub fn no_output() -> Box<dyn wasmtime_wasi::cli::StdoutStream + Sync> {
+    Box::new(wasmtime_wasi::p2::pipe::SinkOutputStream)
+}
+
+/// A stderr for a player whose errors the user reads somewhere else (the
+/// Web engine's window): every write goes to this process's stderr, its
+/// controls escaped as it arrives, the line feed kept
+/// ([`escape::Lines`](crate::escape::Lines)), and the last `limit`
+/// bytes, as the player wrote them, are kept in the [`Tail`].
+pub fn stderr_with_tail(limit: usize) -> (Box<dyn wasmtime_wasi::cli::StdoutStream + Sync>, Tail) {
+    tee_with_tail(
+        limit,
+        escaping(|text| {
+            // A stderr that cannot be written (a freed console) loses the
+            // text; the tail still keeps the bytes.
+            let _ = std::io::stderr().write_all(text);
+        }),
+    )
+}
+
+/// A stderr for a player that writes to this process's stderr
+/// (`gooey --check`): [`stderr_with_tail`]'s forwarding, with no tail.
+pub fn escaped_stderr() -> Box<dyn wasmtime_wasi::cli::StdoutStream + Sync> {
+    stderr_with_tail(0).0
+}
+
+/// `forward` behind [`escape::Lines`](crate::escape::Lines): a guest's
+/// stderr is line-oriented, so the line feed stays the line break and
+/// every other control is escaped. A UTF-8 sequence split between two
+/// writes is held back until the rest arrives; what is still held when
+/// the stream drops goes out then, escaped.
+fn escaping(forward: impl Fn(&[u8]) + Send + Sync + 'static) -> impl Fn(&[u8]) + Send + Sync {
+    let escaped = Escaped {
+        lines: std::sync::Mutex::new(crate::escape::Lines::default()),
+        forward,
+    };
+    move |bytes| escaped.write(bytes)
+}
+
+/// [`escaping`]'s state: the stream's escaper and where its text goes.
+struct Escaped<F: Fn(&[u8])> {
+    lines: std::sync::Mutex<crate::escape::Lines>,
+    forward: F,
+}
+
+impl<F: Fn(&[u8])> Escaped<F> {
+    /// Escapes and sends `bytes` with the lock held, so two writers'
+    /// text goes out in the order the escaper took it.
+    fn write(&self, bytes: &[u8]) {
+        let mut lines = self.lines.lock().unwrap_or_else(|e| e.into_inner());
+        let text = lines.push(bytes);
+        if !text.is_empty() {
+            (self.forward)(text.as_bytes());
+        }
+    }
+}
+
+impl<F: Fn(&[u8])> Drop for Escaped<F> {
+    fn drop(&mut self) {
+        let rest = self
+            .lines
+            .get_mut()
+            .unwrap_or_else(|e| e.into_inner())
+            .finish();
+        if !rest.is_empty() {
+            (self.forward)(rest.as_bytes());
+        }
+    }
+}
+
+/// [`stderr_with_tail`] with the forwarding write given.
+fn tee_with_tail(
+    limit: usize,
+    forward: impl Fn(&[u8]) + Send + Sync + 'static,
+) -> (Box<dyn wasmtime_wasi::cli::StdoutStream + Sync>, Tail) {
+    let tail = Tail {
+        limit,
+        bytes: Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
+    };
+    let out = TeeTail {
+        forward: Arc::new(forward),
+        tail: tail.clone(),
+    };
+    (Box::new(out), tail)
+}
+
+/// The last bytes a [`stderr_with_tail`] stream was given; a clone reads
+/// the same bytes.
+#[derive(Clone)]
+pub struct Tail {
+    limit: usize,
+    bytes: Arc<std::sync::Mutex<std::collections::VecDeque<u8>>>,
+}
+
+impl Tail {
+    /// The kept bytes, at most the limit, oldest first. They are the
+    /// player's raw output; a caller that shows them decodes them lossily.
+    pub fn contents(&self) -> Vec<u8> {
+        let bytes = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
+        bytes.iter().copied().collect()
+    }
+
+    fn push(&self, new: &[u8]) {
+        let new = &new[new.len().saturating_sub(self.limit)..];
+        let mut bytes = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
+        let over = (bytes.len() + new.len()).saturating_sub(self.limit);
+        bytes.drain(..over);
+        bytes.extend(new);
+    }
+}
+
+/// Where a [`TeeTail`] sends each write as it arrives.
+type Forward = Arc<dyn Fn(&[u8]) + Send + Sync>;
+
+#[derive(Clone)]
+struct TeeTail {
+    forward: Forward,
+    tail: Tail,
+}
+
+impl wasmtime_wasi::cli::IsTerminal for TeeTail {
+    fn is_terminal(&self) -> bool {
+        false
+    }
+}
+
+impl wasmtime_wasi::cli::StdoutStream for TeeTail {
+    fn async_stream(&self) -> Box<dyn tokio::io::AsyncWrite + Send + Sync> {
+        Box::new(self.clone())
+    }
+}
+
+impl tokio::io::AsyncWrite for TeeTail {
+    fn poll_write(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        (self.forward)(buf);
+        self.tail.push(buf);
+        std::task::Poll::Ready(Ok(buf.len()))
+    }
+
+    fn poll_flush(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        std::task::Poll::Ready(Ok(()))
+    }
+}
+
+struct NoInput;
+
+impl tokio::io::AsyncRead for NoInput {
+    fn poll_read(
+        self: std::pin::Pin<&mut Self>,
+        _: &mut std::task::Context<'_>,
+        _: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        // Never woken: nothing will ever arrive.
+        std::task::Poll::Pending
+    }
 }
 
 /// The variables besides `TERM` that `term/color.go` `colorDepthFrom`
@@ -245,6 +457,7 @@ struct TerminalHandoff {
 #[cfg(unix)]
 impl Handoff for TerminalHandoff {
     fn before(&self) {
+        CHILD_HAS_TERMINAL.store(true, Ordering::SeqCst);
         self.input.pause();
         let _ = terminal::disable_raw_mode();
     }
@@ -252,6 +465,7 @@ impl Handoff for TerminalHandoff {
     fn after(&self) {
         let _ = terminal::enable_raw_mode();
         self.input.resume();
+        CHILD_HAS_TERMINAL.store(false, Ordering::SeqCst);
     }
 }
 
@@ -321,6 +535,90 @@ mod windows_vt {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn no_output_is_a_sink_not_a_terminal() {
+        let out = no_output();
+        assert!(!out.is_terminal());
+        // A sink always has room; a memory pipe reports its remaining capacity.
+        assert!(out.p2_stream().check_write().unwrap() > 0);
+    }
+
+    /// Writes `bytes` through `out`'s async stream, as the guest's
+    /// writes arrive.
+    fn write_through(out: &dyn wasmtime_wasi::cli::StdoutStream, bytes: &[u8]) {
+        let mut w = std::pin::Pin::from(out.async_stream());
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        match w.as_mut().poll_write(&mut cx, bytes) {
+            std::task::Poll::Ready(Ok(n)) => assert_eq!(n, bytes.len()),
+            other => panic!("the write did not complete: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn stderr_with_tail_forwards_every_byte() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let (out, tail) = tee_with_tail(4, move |b| sink.lock().unwrap().extend_from_slice(b));
+        assert!(!out.is_terminal());
+        write_through(&*out, b"load ");
+        write_through(&*out, b"failed\n");
+        assert_eq!(seen.lock().unwrap().as_slice(), b"load failed\n");
+        assert_eq!(tail.contents(), b"led\n");
+    }
+
+    #[test]
+    fn stderr_with_tail_escapes_what_it_forwards_and_keeps_the_bytes() {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = seen.clone();
+        let (out, tail) = tee_with_tail(
+            64,
+            escaping(move |b| sink.lock().unwrap().extend_from_slice(b)),
+        );
+        // ESC, CR, BEL, U+009B split between two writes, an invalid byte.
+        write_through(&*out, b"gooey: \x1b]0;pwn\x07 a\rb\xc2");
+        write_through(&*out, b"\x9b2J \xff\nnext \xe6");
+        assert_eq!(
+            String::from_utf8(seen.lock().unwrap().clone()).unwrap(),
+            "gooey: \\x1b]0;pwn\\x07 a\\x0db\\u009b2J \\xff\nnext "
+        );
+        assert_eq!(
+            tail.contents(),
+            b"gooey: \x1b]0;pwn\x07 a\rb\xc2\x9b2J \xff\nnext \xe6"
+        );
+        // The stream's end lets go of the sequence it cut off.
+        drop(out);
+        assert!(seen.lock().unwrap().ends_with(b"next \\xe6"));
+    }
+
+    #[test]
+    fn stderr_with_tail_keeps_only_the_last_bytes() {
+        let (out, tail) = tee_with_tail(10, |_| {});
+        assert!(tail.contents().is_empty());
+        write_through(&*out, b"abc");
+        assert_eq!(tail.contents(), b"abc");
+        // Writes larger than the limit, many of them: only the last ten
+        // bytes of all of it are kept, and a clone reads the same.
+        for i in 0..100u8 {
+            write_through(&*out, &[b'a' + i % 26; 25]);
+        }
+        write_through(&*out, b"0123456");
+        assert_eq!(tail.clone().contents(), b"vvv0123456");
+        // One write larger than the limit keeps its own end.
+        write_through(&*out, b"................the end");
+        assert_eq!(tail.contents(), b"...the end");
+    }
+
+    #[test]
+    fn no_input_never_yields_and_never_ends() {
+        use tokio::io::AsyncRead;
+        let mut buf = [0u8; 8];
+        let mut read = tokio::io::ReadBuf::new(&mut buf);
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        let polled = std::pin::Pin::new(&mut NoInput).poll_read(&mut cx, &mut read);
+        assert!(polled.is_pending());
+        assert!(read.filled().is_empty());
+    }
 
     #[test]
     fn color_env_names_every_variable_color_go_reads() {

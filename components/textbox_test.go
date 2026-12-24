@@ -1,6 +1,7 @@
 package components
 
 import (
+	"math/rand"
 	"slices"
 	"strings"
 	"testing"
@@ -8,6 +9,7 @@ import (
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/input"
+	"github.com/WonderForgeLabs/gooey/internal/clusterseam"
 	"github.com/WonderForgeLabs/gooey/prop"
 	"github.com/WonderForgeLabs/gooey/render"
 	"github.com/WonderForgeLabs/gooey/term"
@@ -462,8 +464,10 @@ func TestTheScrollWindowIsWalkedNotResummed(t *testing.T) {
 // span until the walk has passed the column asked for, so it never
 // guesses and never touches more than the window shows.
 //
-// Measured on this tree, a 40-column focused field with the caret
-// mid-value, one repaint per frame, 100 frames:
+// The times that found it, before and after that fix, for a 40-column
+// focused field with the caret mid-value, one repaint per frame, 100
+// frames. They are the history of the defect; this test no longer
+// measures time:
 //
 //	  runes   before    after
 //	  1,000    88 µs   103 µs
@@ -471,23 +475,28 @@ func TestTheScrollWindowIsWalkedNotResummed(t *testing.T) {
 //	100,000   558 µs    99 µs
 //	200,000   997 µs    94 µs
 //
-// A RATIO BETWEEN TWO LENGTHS, not a budget in milliseconds, for
-// TestTheScrollWindowIsWalkedNotResummed's reason one file up: the ratio
-// measures the algorithm and a millisecond measures the runner. Before
-// the fix it is 11x for 200x the value; the budget of 4 is 4x above the
-// flat measurement and 2.8x below the defect.
+// A COUNT, NOT A CLOCK (#679). This was a ratio of two wall-clock
+// times, 11x for 200x the value before the fix against a budget of 4x.
+// It went red at 4.1x on a loaded CI runner with nothing broken, the
+// flake TestARepaintDoesNotWalkAZeroWidthRun had first (#620). It now
+// counts the runes one repaint hands to the segmenter, through the
+// clusterseam.Segmented seam, and a bounded walk hands it the same number at
+// 1,000 runes and at 200,000. Measured with Render's bound removed
+// (spanForCols replaced by len(runes)): 100,851 runes against 1,351.
+// The cost is scope: clusterseam.Segmented's doc names the walks it cannot see.
 //
-// THE ROW FIRST, because a budget over a field painting nothing is
-// trivially met — the exact hazard spanForCols introduces, since a span
-// guessed short paints a short row rather than failing.
+// THE ROW FIRST, because two equal counts over a field that paints too
+// little prove nothing — the exact hazard spanForCols introduces, since a
+// span guessed short paints a short row rather than failing.
 func TestARepaintDoesNotWalkTheWholeValue(t *testing.T) {
-	cost := func(n int) (time.Duration, string, string) {
+	cost := func(n int) (int, string, string) {
 		v := prop.NewSource(strings.Repeat("a", n))
 		st := prop.NewSource(render.Style{})
 		tb := &TextBox{Text: v, Style: st}
 		tb.SetFocused(true)
 		tb.setCaret(n / 2)
 		c := gooey.NewComposer(tb, 40, 1)
+		defer c.Close()
 		f, _ := c.Frame()
 		row := render.RowText(f.Cells, 0)
 		// THROUGH THE HELPER, which is the file's one inventory of
@@ -499,17 +508,15 @@ func TestARepaintDoesNotWalkTheWholeValue(t *testing.T) {
 		// the caret is on, and a wide one occupies two. Raised in
 		// review of #521.
 		caret := reversedText(t, f)
-		const frames = 100
-		start := time.Now()
-		for i := range frames {
-			// A REAL REPAINT, not a re-read of a clean node: Render is
-			// a paint node, so a Frame() over an unchanged graph paints
-			// nothing at all and would time the Composer's damage
-			// bookkeeping instead.
-			st.Set(render.Style{Bold: i%2 == 0})
-			c.Frame()
-		}
-		return time.Since(start) / frames, row, caret
+		walked := 0
+		clusterseam.Segmented = func(k int) { walked += k }
+		defer func() { clusterseam.Segmented = nil }()
+		// A REAL REPAINT, not a re-read of a clean node: Render is a
+		// paint node, so a Frame() over an unchanged graph paints
+		// nothing at all and would count nothing.
+		st.Set(render.Style{Bold: true})
+		c.Frame()
+		return walked, row, caret
 	}
 	short, shortRow, shortCaret := cost(1000)
 	long, longRow, longCaret := cost(200000)
@@ -529,12 +536,16 @@ func TestARepaintDoesNotWalkTheWholeValue(t *testing.T) {
 			"short of it would paint a full row with the caret nowhere on screen "+
 			"— which the row assertion above cannot see", shortCaret, longCaret, onCaret)
 	}
-	if long > 4*short {
-		t.Errorf("a repaint costs %v at 200,000 runes against %v at 1,000 — "+
-			"%.1fx for two hundred times the value, want under 4x. Render is "+
+	if long != short {
+		t.Errorf("a repaint segments %d runes at 200,000 runes against %d at "+
+			"1,000; a bounded walk segments the same number for both. Render is "+
 			"segmenting the whole tail rather than the span spanForCols bounds, "+
 			"which is O(len(value)) on the paint path, per keystroke, on the UI "+
-			"goroutine", long, short, float64(long)/float64(short))
+			"goroutine", long, short)
+	}
+	if short == 0 {
+		t.Errorf("a repaint segmented nothing, so clusterseam.Segmented no longer sees " +
+			"Render's walk and this test asserts nothing")
 	}
 }
 
@@ -564,7 +575,7 @@ func TestARepaintDoesNotWalkTheWholeValue(t *testing.T) {
 //
 // BOTH DIRECTIONS, because they had different bills and only one of them
 // was bounded by the offset. Dragging LEFT of the field walks a cluster
-// at a time, and each step called clusterStartAt and caretCols, each of
+// at a time, and each step called clusterStart and caretCols, each of
 // which copied the tail of the value: 21.9ms per motion event at 100,000
 // runes, against 3.74ms for the forward walk. Measured after the fix, on
 // this fixture: 1.1ms forward and 9.3ms left, for all hundred events.
@@ -619,7 +630,7 @@ func TestADragDoesNotWalkTheWholeValue(t *testing.T) {
 // TestADragDoesNotWalkAZeroWidthRun is TestADragDoesNotWalkTheWholeValue
 // over the vocabulary that defeats its bound, and it is the FOURTH walk
 // of this shape on this path — windowFloor's expansion, spanForCols'
-// doubling and clusterStartAt's lookback are the other three, and this
+// doubling and clusterStart's lookback are the other three, and this
 // one had no cap until #521's review.
 //
 // indexAt's forward walk doubles its span until the walk has passed the
@@ -645,7 +656,7 @@ func TestADragDoesNotWalkTheWholeValue(t *testing.T) {
 //
 // THE ANSWER AND THE COST MOVE TOGETHER HERE, and that is deliberate
 // rather than one assertion wearing two hats. Both lengths below are
-// past the cap — (off+1)*clusterSlack is 1344 runes at column 20 — so
+// past the cap — (off+1)*render.ClusterSlack is 1344 runes at column 20 — so
 // the walk stops inside a cluster it cannot finish and answers with
 // that cluster's start, where the uncapped walk reached the end of the
 // value and answered len(runes). Removing the cap therefore changes
@@ -699,7 +710,7 @@ func TestADragDoesNotWalkAZeroWidthRun(t *testing.T) {
 // that cap: BELOW it the walk still reaches the end of the value, and
 // the answer to a click past the last painted column is still the end.
 //
-// The cap is (off+1)*clusterSlack runes, so at column 20 it bites at
+// The cap is (off+1)*render.ClusterSlack runes, so at column 20 it bites at
 // 1344 — a value shorter than that is answered exactly, however many of
 // its runes are zero-width. Without this the cap could be tightened to
 // nothing and only the cost arm above would notice.
@@ -1021,10 +1032,10 @@ func widthVocabulary() []string {
 		strings.Repeat("⚠️", 8),
 		strings.Repeat("é", 10),
 		strings.Repeat("abc"+family+"東⚠️", 3),
-		// LONGER THAN clusterSlack, AND FLAGS, which are two coverage
+		// LONGER THAN render.ClusterSlack, AND FLAGS, which are two coverage
 		// holes in one entry. Every other string here is shorter than
-		// the 64-rune lookback, so eachClusterFrom's re-synchronising
-		// branch — the whole reason clusterSlack exists — was never
+		// the 64-rune lookback, so render.EachClusterFrom's re-synchronising
+		// branch — the whole reason render.ClusterSlack exists — was never
 		// executed by any test in this PR. And a regional-indicator
 		// boundary is the one a lookback cannot re-synchronise on at
 		// all: it is decided by the parity of the run, so a segmenter
@@ -1053,17 +1064,17 @@ func widthVocabulary() []string {
 }
 
 // longClusterVocabulary is widthVocabulary's entries plus one whose
-// CLUSTERS are longer than clusterSlack — a different hole from "a
-// string longer than clusterSlack", which widthVocabulary's flag entry
+// CLUSTERS are longer than render.ClusterSlack — a different hole from "a
+// string longer than render.ClusterSlack", which widthVocabulary's flag entry
 // already covers.
 //
 // Every widthVocabulary cluster is a handful of runes, so windowFloor's
-// and spanForCols' reach — (cols+1)*clusterSlack until review of #521
+// and spanForCols' reach — (cols+1)*render.ClusterSlack until review of #521
 // round 8 — was always ample and no grid could reach the branch where
 // it is not. Four clusters of 101 runes, one column each: at avail 2
 // the leftmost fitting boundary is 202 runes left of `end` and that old
 // arithmetic reached only 192, so this entry fails against it and
-// passes against spanReach's.
+// passes against render.ClusterReach's.
 //
 // SEPARATE FROM widthVocabulary, AND THAT IS A COST DECISION rather
 // than a taxonomy one. TestTheScrollWindowAlwaysOpensOnAClusterBoundary
@@ -1142,7 +1153,7 @@ func clusterCols(runes []rune) int {
 //	indexAt half — catches a span bound sized by the CLICKED column
 //	               (the cap defect above: column 13 answered 808).
 //	paint  half — catches spanForCols' adaptive reach. Replacing the
-//	               `if reach := spanReach(cols, widest)` branch with
+//	               `if reach := render.ClusterReach(cols, widest)` branch with
 //	               `_ = widest` leaves the whole components suite green
 //	               without it: the field paints 14 of 20 columns and
 //	               truncates the thirteenth cluster to 95 runes, a glyph
@@ -1216,16 +1227,16 @@ func TestAClickAnswersTheClusterItsColumnPaints(t *testing.T) {
 // one vocabulary that grid cannot afford — see longClusterVocabulary for
 // why it is not simply an entry there.
 //
-// It found a real one. eachClusterFrom DROPS its own first cluster
-// whenever it re-synchronised, so clusterStartAt's single fixed-lookback
-// pass reported nothing at all for an index more than clusterSlack runes
+// It found a real one. render.EachClusterFrom DROPS its own first cluster
+// whenever it re-synchronised, so clusterStart's single fixed-lookback
+// pass reported nothing at all for an index more than render.ClusterSlack runes
 // into a cluster, and answered the untouched index — an arithmetic
 // number wearing a boundary's name. Measured on six clusters of 101
-// runes: clusterStartAt(65) was 65 and the window opened there, inside
+// runes: clusterStart(65) was 65 and the window opened there, inside
 // the glyph, which is the paint/click disagreement the grid's own doc
 // calls the thing the cluster-boundary design exists to prevent.
-// clusterEndAt(65) was 66 against a cluster ending at 101, one function
-// over and the same fixed span. Both retry now, bounded by spanReach.
+// render.ClusterEnd(65) was 66 against a cluster ending at 101, one function
+// over and the same fixed span. Both retry now, bounded by render.ClusterReach.
 //
 // THE CARETS ARE THE INTERESTING ONES, not a sweep: rune 0 is the
 // cluster's own start, 65 is past the lookback inside the first
@@ -1248,7 +1259,7 @@ func TestTheWindowOpensOnTheStartOfALongCluster(t *testing.T) {
 						"value does not contain, and indexAt would answer a click on "+
 						"column 0 with a different rune", avail, cur, caret, got)
 				}
-				if cs := clusterStartAt(runes, caret); cs < got {
+				if cs := clusterStart(runes, caret); cs < got {
 					t.Errorf("avail=%d cur=%d caret=%d: the window opens at rune %d, "+
 						"right of the caret's own cluster at %d — the user is typing "+
 						"at a position off the left of the field",
@@ -1256,19 +1267,6 @@ func TestTheWindowOpensOnTheStartOfALongCluster(t *testing.T) {
 				}
 			}
 		}
-	}
-	// AND THE TWO PRIMITIVES DIRECTLY, because the window above can be
-	// right for a reason that is not theirs.
-	if got := clusterStartAt(runes, 65); got != 0 {
-		t.Errorf("clusterStartAt(65) = %d, want 0 — 65 is %d runes into a "+
-			"%d-rune cluster, which is more than clusterSlack, so a single "+
-			"fixed lookback re-synchronises inside it and reports nothing",
-			got, 65, marks+1)
-	}
-	if got := clusterEndAt(runes, 65); got != marks+1 {
-		t.Errorf("clusterEndAt(65) = %d, want %d — a cluster longer than "+
-			"clusterSlack does not fit the span this used to walk, so it "+
-			"answered the arithmetic i+1", got, marks+1)
 	}
 }
 
@@ -1314,6 +1312,131 @@ func TestTheWindowFloorIsTheLeftmostFittingClusterBoundary(t *testing.T) {
 	}
 }
 
+// TestAValueThatEndsInAnOverlongClusterKeepsItsCaret is #555: a cluster
+// longer than render.ClusterReach made windowFloor give up and answer 0, whatever
+// stood in front of it, so the window opened at the start of the value
+// and the caret was off the right of the field.
+//
+// The window is checked against the same O(len) oracle as the grid above,
+// and the frame is checked for the caret, which is what the user loses.
+func TestAValueThatEndsInAnOverlongClusterKeepsItsCaret(t *testing.T) {
+	marks := strings.Repeat("\u0301", 5000)
+	xs := strings.Repeat("x", 100)
+	// Only the caret is checked for this one: longClusterStart's doc says
+	// why its window can be a few columns off.
+	const zwjChain = "a long ZWJ chain"
+	for _, tc := range []struct{ name, value string }{
+		{"text, then a long cluster", xs + "a" + marks},
+		{"text on both sides", xs + "a" + marks + "yz"},
+		{"two long clusters", xs + "a" + marks + "b" + marks},
+		{"a wide base", xs + "世" + marks},
+		{"a wide cluster in front", xs + "👨\u200d👩\u200d👧\u200d👦" + "a" + marks},
+		{"a flag in front", xs + "🇺🇸🇺🇸" + "a" + marks},
+		{zwjChain, xs + strings.Repeat("👨\u200d", 3000) + "👨"},
+		{"only a long cluster", "a" + marks},
+		{"a long cluster with no base", marks},
+		{"marks and ZWNJ", xs + "a" + strings.Repeat("\u0301\u200c", 2500)},
+		// The scan for the start must stop where the segmenter does.
+		{"a ZWJ that joins no emoji", xs + "c\u200dd" + marks},
+		{"a ZWJ between text and an emoji", xs + "c\u200d👨" + marks},
+		{"a ZWJ between an emoji and text", xs + "👨\u200dd" + marks},
+		{"two ZWJs", xs + "👨\u200d\u200d👩" + marks},
+		{"a spacing mark before the ZWJ", xs + "👨\u093e\u200d👩" + marks},
+		{"a mark between two ZWJs", xs + "👨\u200d\u0301\u200d👩" + marks},
+		{"a joined pair", xs + "👨🏽\u0301\u200d👩🏽" + marks},
+		{"a spacing mark that extends", xs + "ka\u093e" + marks},
+		{"a spacing mark that does not", xs + "k\u102b" + marks},
+		{"a zero-width space", xs + "a\u200b" + marks},
+		{"tags", xs + "🏴" + strings.Repeat("\U000e0067", 5000)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runes := []rune(tc.value)
+			bs := clusterBoundaries(runes, len(runes))
+			for _, avail := range []int{1, 2, 3, 5, 20} {
+				want := len(runes)
+				for _, b := range bs {
+					if 1+clusterCols(runes[b:]) <= avail {
+						want = b
+						break
+					}
+				}
+				if got := windowFloor(runes, len(runes), 1, avail); got != want && tc.name != zwjChain {
+					t.Errorf("avail=%d: windowFloor says %d, the leftmost fitting "+
+						"cluster boundary is %d", avail, got, want)
+				}
+				// 50 is in the plain text in front, which lost its caret too:
+				// scrollFor clamps every caret to the tail's window.
+				for _, caret := range []int{50, len(runes)} {
+					tb := &TextBox{Text: prop.NewSource(tc.value)}
+					tb.SetFocused(true)
+					tb.setCaret(caret)
+					f := gooey.Compose(tb, term.Caps{Cols: avail, Rows: 1}, nil)
+					if reversedText(t, f) == "" && !strings.Contains(render.RowText(f.Cells, 0), "█") {
+						t.Errorf("avail=%d: a focused field with the caret at %d "+
+							"shows no caret", avail, caret)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestTheCaretSurvivesAnyMixAroundAnOverlongCluster asks the user's question
+// of values nobody chose: the examples above each came from a mix that the
+// one before had missed. The seed is fixed, so a failure repeats.
+func TestTheCaretSurvivesAnyMixAroundAnOverlongCluster(t *testing.T) {
+	alphabet := []rune{'a', 'x', 0x200D, 0x200D, 0x200D, 0x200C, 0x0301, 0x093E,
+		0x102B, 0x094D, 0x0915, '👨', '👩', 0x1F3FD, 0xFE0F, 0x2764, 0x1F1FA,
+		0x1F1F8, 0x200B, 0xE0067, '世', '가', 0x11A8, 0x1100, 0x0600}
+	runs := []string{strings.Repeat("\u0301", 3000),
+		strings.Repeat("\u0301\u200d", 1500), strings.Repeat("\U000e0067", 3000)}
+	r := rand.New(rand.NewSource(1))
+	mix := func(n int) string {
+		out := make([]rune, n)
+		for i := range out {
+			out[i] = alphabet[r.Intn(len(alphabet))]
+		}
+		return string(out)
+	}
+	for range 400 {
+		v := strings.Repeat("x", 30) + mix(1+r.Intn(7)) + runs[r.Intn(len(runs))] + mix(r.Intn(4))
+		runes, avail := []rune(v), 1+r.Intn(13)
+		tb := &TextBox{Text: prop.NewSource(v)}
+		tb.SetFocused(true)
+		tb.setCaret(len(runes))
+		f := gooey.Compose(tb, term.Caps{Cols: avail, Rows: 1}, nil)
+		if !strings.Contains(render.RowText(f.Cells, 0), "█") {
+			t.Errorf("avail=%d: no caret on screen for %d runes that start %U and end %U",
+				avail, len(runes), runes[30:38], runes[len(runes)-4:])
+		}
+		if !slices.Contains(append(clusterBoundaries(runes, len(runes)), len(runes)), tb.scroll) {
+			t.Errorf("avail=%d: the window opens at %d, inside a cluster, for %d runes "+
+				"that start %U and end %U", avail, tb.scroll, len(runes), runes[30:38],
+				runes[len(runes)-4:])
+		}
+	}
+}
+
+// TestALongClusterWithNoKnownStartOpensAtZero is the fallback of
+// longClusterStart. Its scan does not follow conjoining jamo, so it stops
+// inside the run, and an index there is not a boundary: the window would
+// open inside the cluster and paint nothing but the caret.
+func TestALongClusterWithNoKnownStartOpensAtZero(t *testing.T) {
+	jamo := "가" + strings.Repeat("\u11a8", 5000)
+	for _, v := range []string{jamo, strings.Repeat("x", 100) + jamo} {
+		runes := []rune(v)
+		if n := len(clusterBoundaries(runes, len(runes))); n > 102 {
+			t.Fatalf("%d boundaries: the jamo run is not one cluster, so the "+
+				"fallback is not reached", n)
+		}
+		for _, avail := range []int{2, 5, 20} {
+			if got := windowFloor(runes, len(runes), 1, avail); got != 0 {
+				t.Errorf("avail=%d, %d runes: windowFloor says %d, want 0", avail, len(runes), got)
+			}
+		}
+	}
+}
+
 // TestTheScrollWindowAlwaysOpensOnAClusterBoundary pins the property
 // Render and indexAt both depend on and neither can check.
 //
@@ -1345,7 +1468,7 @@ func TestTheScrollWindowAlwaysOpensOnAClusterBoundary(t *testing.T) {
 							"click on column 0 with a different rune",
 							vi, avail, cur, caret, got, v)
 					}
-					if cs := clusterStartAt(runes, caret); cs < got {
+					if cs := clusterStart(runes, caret); cs < got {
 						t.Fatalf("value %d, avail=%d cur=%d caret=%d: the window opens at "+
 							"rune %d, right of the caret's own cluster at %d — the user "+
 							"is typing at a position off the left of the field",
@@ -1677,68 +1800,6 @@ func TestTheCaretSurvivesAWindowThatOpensOnACombiningMark(t *testing.T) {
 	}
 }
 
-// TestAFlagRunSegmentsNoMoreThanItsSlack is a COST assertion shaped as a
-// RATIO, and the shape is the point: a budget in milliseconds measures
-// the runner, a ratio between two runs on the same machine in the same
-// process measures the algorithm.
-//
-// WHAT IS BOUNDED IS THE SEGMENTED SPAN, and the name this replaces
-// claimed more than that. eachClusterFrom walks off a
-// regional-indicator run before it starts, because UAX #29 GB12/GB13
-// decide a flag boundary by the parity of the whole run and a segmenter
-// restarted mid-run pairs every flag from there one rune out. Walking to
-// the run's OWN START restores the parity and makes the SEGMENTED span
-// as long as the run — an O(run) segmentation on the paint path and on
-// every column of a drag. Dropping back to the nearest EVEN offset keeps
-// the parity with the span bounded by clusterSlack.
-//
-// The residual is the walk that FINDS the run's start, and that walk is
-// still O(run) — a rune comparison per step, segmenting nothing. So the
-// cost does grow with the run, and the old assertion's two sample points
-// simply sat on the flat part of that curve. Measured on this tree,
-// 1,000 clusterStartAt calls:
-//
-//	   500 pairs    7.8 ms
-//	 5,000 pairs   10.9 ms   1.4x
-//	50,000 pairs   40.3 ms   3.7x
-//
-// A third grid point reddens the old form, and it went red once here at
-// two — a 4x budget over a 1.4x measurement is a thin margin on a loaded
-// runner, which is the objection this PR's own round 4 made about a
-// sibling.
-//
-// THE CLAIM THAT IS TRUE, AND THE ONE WORTH PINNING: a call costs a scan
-// of the run, not a SEGMENTATION of it. So 100 calls cost less than ONE
-// segmentation of the same run, where the defect made each call cost
-// about one. Measured at 50,000 pairs, three runs: 0.69, 0.70, 0.72 of a
-// segmentation for a hundred calls. The budget of ten is 14x above the
-// measurement and 10x below the defect, and both the numerator and the
-// denominator move with the machine together.
-func TestAFlagRunSegmentsNoMoreThanItsSlack(t *testing.T) {
-	const pairs = 50000
-	runes := []rune(strings.Repeat("\U0001F1FA\U0001F1F8", pairs))
-
-	t0 := time.Now()
-	render.EachCluster(string(runes), func(string, int, int, int) bool { return true })
-	oneSegmentation := time.Since(t0)
-
-	t1 := time.Now()
-	for range 100 {
-		clusterStartAt(runes, len(runes)/2)
-	}
-	hundredCalls := time.Since(t1)
-
-	if hundredCalls > 10*oneSegmentation {
-		t.Errorf("100 clusterStartAt calls into a run of %d flags cost %v "+
-			"against %v to segment that run ONCE — %.1f segmentations for a "+
-			"hundred calls, want under 10. The regional-indicator walk-back is "+
-			"segmenting the run rather than dropping to the nearest even offset "+
-			"in it, which puts an O(run) segmentation on the paint path and on "+
-			"every column of a drag", pairs, hundredCalls, oneSegmentation,
-			float64(hundredCalls)/float64(oneSegmentation))
-	}
-}
-
 // TestAValueThatOpensWithACombiningMarkIsPaintedAndCarets pins the two
 // halves of one refusal: TextBox.Render skipped a zero-width cluster
 // outright, so a value beginning with a combining mark lost that
@@ -2018,16 +2079,16 @@ func TestAnArrowKeyStepsByClusterNotByRune(t *testing.T) {
 // THE ASSERTIONS ARE ON BOUNDARIES, not on particular indices, because
 // which word a class walk picks is not this test's subject and would
 // pin the class table by accident. A position p is a boundary when
-// clusterStartAt(p) == p. Raised in review of #521.
+// clusterStart(p) == p. Raised in review of #521.
 func TestWordMotionAndDoubleClickLandOnClusterBoundaries(t *testing.T) {
 	onBoundary := func(runes []rune, p int) bool {
-		// NO `p == len(runes) ||` HERE: clusterStartAt returns i
+		// NO `p == len(runes) ||` HERE: clusterStart returns i
 		// unchanged for i >= len(runes), so the end already answers
 		// true and the disjunct could never change the answer — the
 		// same dead-branch shape round 9 of this branch wrote down and
 		// round 13 removed from TestADeleteNeverLeavesTheCaretInside
 		// ACluster. Raised in review of #521.
-		return clusterStartAt(runes, p) == p
+		return clusterStart(runes, p) == p
 	}
 	for _, tc := range []struct {
 		name  string
@@ -2044,11 +2105,11 @@ func TestWordMotionAndDoubleClickLandOnClusterBoundaries(t *testing.T) {
 					t.Errorf("wordLeft(%d) = %d, which is inside the cluster "+
 						"starting at %d — a caret there lets typing move the "+
 						"accent onto the typed rune and backspace delete the "+
-						"base", i, got, clusterStartAt(runes, got))
+						"base", i, got, clusterStart(runes, got))
 				}
 				if got := wordRight(runes, i); !onBoundary(runes, got) {
 					t.Errorf("wordRight(%d) = %d, which is inside the cluster "+
-						"starting at %d", i, got, clusterStartAt(runes, got))
+						"starting at %d", i, got, clusterStart(runes, got))
 				}
 			}
 
@@ -2090,11 +2151,11 @@ func TestWordMotionAndDoubleClickLandOnClusterBoundaries(t *testing.T) {
 // The ratio was still a property of the runner's load: it went red at
 // 8.1x and 4.5x on loaded CI runners with nothing broken, after a
 // min-of-5 (#563) and interleaved samples (#571). It now counts the
-// runes one repaint hands to the segmenter, through the segmentedRunes
+// runes one repaint hands to the segmenter, through the clusterseam.Segmented
 // seam, and no runner can move a count. The cost is scope: the seam sees
-// only walks through eachClusterFrom, so an O(n) walk that does not
+// only walks through render.EachClusterFrom, so an O(n) walk that does not
 // segment (a per-rune width sum, the regional-indicator runStart scan)
-// passes this test. segmentedRunes' doc names what it cannot see.
+// passes this test. clusterseam.Segmented's doc names what it cannot see.
 //
 // TWO CARETS, BECAUSE THE TWO BOUNDS GUARD OPPOSITE DIRECTIONS. With
 // the caret at the END the window is already at the tail, and with the
@@ -2111,7 +2172,7 @@ func TestWordMotionAndDoubleClickLandOnClusterBoundaries(t *testing.T) {
 // change could make one of them reachable from only one end.
 func TestARepaintDoesNotWalkAZeroWidthRun(t *testing.T) {
 	// cost is how many runes ONE repaint hands to the segmenter, counted
-	// through segmentedRunes. The repaint is forced by a style change,
+	// through clusterseam.Segmented. The repaint is forced by a style change,
 	// which leaves the value and the caret where they are.
 	cost := func(n, caret int) (int, *gooey.Frame) {
 		v := prop.NewSource("a" + strings.Repeat("\u0301", n))
@@ -2123,15 +2184,15 @@ func TestARepaintDoesNotWalkAZeroWidthRun(t *testing.T) {
 		defer c.Close()
 		c.Frame()
 		walked := 0
-		segmentedRunes = func(k int) { walked += k }
-		defer func() { segmentedRunes = nil }()
+		clusterseam.Segmented = func(k int) { walked += k }
+		defer func() { clusterseam.Segmented = nil }()
 		st.Set(render.Style{Bold: true})
 		f, _ := c.Frame()
 		return walked, f
 	}
 	// A FRAME THAT PAINTS NOTHING IS CHEAP, which is how this test was
 	// green over the injury one level up. windowFloor returned a raw
-	// arithmetic index mid-cluster, Render opened eachClusterFrom inside
+	// arithmetic index mid-cluster, Render opened render.EachClusterFrom inside
 	// that cluster and reported only the skipped fragment — zero-width —
 	// and the field painted the caret block and 19 spaces. That costs
 	// nothing and the ratio held: measured, the caret-at-end arm ran at
@@ -2196,7 +2257,7 @@ func TestARepaintDoesNotWalkAZeroWidthRun(t *testing.T) {
 				tc.name, long, short)
 		}
 		if short == 0 {
-			t.Errorf("with the %s, a repaint segmented nothing, so segmentedRunes "+
+			t.Errorf("with the %s, a repaint segmented nothing, so clusterseam.Segmented "+
 				"no longer sees the walk and this arm asserts nothing", tc.name)
 		}
 	}

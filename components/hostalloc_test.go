@@ -1,48 +1,19 @@
 package components
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/WonderForgeLabs/gooey"
 )
 
-// TestALiveHostCostsAnAllocationPerMotionEvent is the arm the root
-// package cannot write: gooey.TestTheHitWalkAllocatesNothing measures
-// the walk against fixtures in its own package, and components imports
-// gooey, so the two shipped hosts that actually pay this are only
-// reachable from here.
-//
-// The walk allocates nothing of its own. ToastHost.ChildComponents and
-// AdornmentLayer.ChildComponents each build a fresh slice per call, and
-// HitTest runs on every UNCAPTURED motion report — ?1003h sends one per
-// cell crossed — so while either host holds anything the user pays one
-// allocation per cell of UNCAPTURED pointer travel. In cmd/toolkit,
-// apps/wysiwyg and docs/learn/examples/07-app-chrome the host spans
-// every row, so that is the whole screen.
-//
-// A DRAG PAYS NONE OF IT, which is the scope the unqualified sentence
-// here got wrong: under ANY capture DispatchMouse walks for no move at
-// all, so dragging on the wysiwyg canvas past a live tip costs zero.
-// The condition is m.captor == nil, not !m.held — and "under a held
-// capture", which is what this said until review of #458, is a claim
-// NARROWER than the code in a file whose subject is cost claims
-// drifting from the code. Its own example falls outside it: the canvas
-// drag named in the same sentence takes an IMPLICIT capture from the
-// press (apps/wysiwyg/components/preview/preview.go — "THE PRESS
-// ALREADY CAPTURED THIS PANE … No CaptureMouse call is needed"), which
-// is the commonest drag in the framework and the one "held" excludes.
-// The reads that remain are the uncaptured move, the unheld press and
-// the release — the last two not motion events.
-//
-// EMPTY IS GENUINELY ZERO, and that is not a courtesy of the walk:
-// make([]T, 0) returns the zero base and allocates nothing. It is the
-// reason the cost is invisible until a toast is up, and the reason a
-// test that never showed one would have measured 0 and confirmed the
-// wrong sentence. Raised in review of #458; the fix — a stored slice
-// maintained on Show/Dismiss and Add/Remove — is
-// https://github.com/WonderForgeLabs/gooey/issues/513, and it moves the
-// numbers below along with mouse.go, docs/architecture.md and CLAUDE.md.
-func TestALiveHostCostsAnAllocationPerMotionEvent(t *testing.T) {
+// TestALiveHostCostsNothingPerMotionEvent is the arm the root package
+// cannot write: gooey.TestTheHitWalkAllocatesNothing measures the walk
+// against fixtures of its own, and the two hosts are only reachable from
+// here. HitTest runs on every uncaptured motion report, one per cell the
+// pointer crosses, and calls ChildComponents of each container it is over.
+// Both hosts used to build a fresh slice there (#513).
+func TestALiveHostCostsNothingPerMotionEvent(t *testing.T) {
 	t.Run("toast", func(t *testing.T) {
 		host, page, content := toastPage(20, 5)
 		c := gooey.NewComposer(page, 20, 5)
@@ -55,18 +26,13 @@ func TestALiveHostCostsAnAllocationPerMotionEvent(t *testing.T) {
 				"host, so the counts below are a walk that descended through it", hit)
 		}
 		if n := testing.AllocsPerRun(100, func() { m.HitTest(0, 0) }); n != 0 {
-			t.Errorf("an empty ToastHost cost %v allocations per HitTest, want 0 — "+
-				"make([]T, 0) allocates nothing, which is why this cost stays "+
-				"invisible until a toast is shown", n)
+			t.Errorf("an empty ToastHost cost %v allocations per HitTest, want 0", n)
 		}
 
 		host.Show("saved")
 		c.Frame()
-		if n := testing.AllocsPerRun(100, func() { m.HitTest(0, 0) }); n != 1 {
-			t.Errorf("a ToastHost with one live toast cost %v allocations per HitTest, "+
-				"want 1 — the fresh slice ChildComponents builds. If this is now 0, "+
-				"#513 is fixed and mouse.go, docs/architecture.md and CLAUDE.md say "+
-				"otherwise; if it is more, something on the walk grew a second one", n)
+		if n := testing.AllocsPerRun(100, func() { m.HitTest(0, 0) }); n != 0 {
+			t.Errorf("a ToastHost with one live toast cost %v allocations per HitTest, want 0", n)
 		}
 	})
 
@@ -80,10 +46,80 @@ func TestALiveHostCostsAnAllocationPerMotionEvent(t *testing.T) {
 				"count below is measuring the empty case the toast arm already covers")
 		}
 		m := gooey.NewFocusManager(page)
-		if n := testing.AllocsPerRun(100, func() { m.HitTest(0, 0) }); n != 1 {
-			t.Errorf("an AdornmentLayer holding one marker cost %v allocations per "+
-				"HitTest, want 1 — the same fresh slice, at the top rank and for as "+
-				"long as the anchor stays invalid (#513)", n)
+		if n := testing.AllocsPerRun(100, func() { m.HitTest(0, 0) }); n != 0 {
+			t.Errorf("an AdornmentLayer holding one marker cost %v allocations per HitTest, want 0", n)
 		}
 	})
+}
+
+// TestAHostsChildrenFollowEveryChange pins the other half of keeping the
+// slice: each way in and out drops it, and the one a caller already holds
+// stays whole, because a walk can be inside it when a toast goes.
+func TestAHostsChildrenFollowEveryChange(t *testing.T) {
+	check := func(when string, host gooey.Container, want ...gooey.Component) {
+		t.Helper()
+		if got := host.ChildComponents(); !slices.Equal(got, want) {
+			t.Errorf("%s: the children are %v, want %v", when, got, want)
+		}
+	}
+
+	host := &ToastHost{MaxVisible: 2}
+	a := host.ShowFor("a", -1)
+	check("one shown", host, a)
+	b := host.ShowFor("b", -1)
+	check("two shown", host, a, b)
+	held := host.ChildComponents()
+	c := host.ShowFor("c", -1)
+	check("a third pushed the oldest out", host, b, c)
+	host.Dismiss(b)
+	check("one dismissed", host, c)
+	if !slices.Equal(held, []gooey.Component{a, b}) {
+		t.Errorf("the slice handed out earlier became %v", held)
+	}
+
+	stays, leaves := &nilAnchored{}, &nilAnchored{}
+	layer := &AdornmentLayer{}
+	layer.Add(stays)
+	check("one added", layer, stays)
+	layer.Add(leaves)
+	check("two added", layer, stays, leaves)
+	layer.Remove(leaves)
+	check("one removed", layer, stays)
+	layer.Arrange(gooey.Rect{W: 10, H: 5})
+	layer.ArrangeLate()
+	check("the layer dropped the one without an anchor", layer)
+}
+
+// TestASingleChildContainerKeepsItsSlice is the same cost for the containers
+// that are on most pages (#725), and the same two promises: the answer follows
+// Child, and a slice handed out earlier stays as it was.
+func TestASingleChildContainerKeepsItsSlice(t *testing.T) {
+	one, two := &Text{Content: Str("one")}, &Text{Content: Str("two")}
+	border, frozen := &Border{Child: one}, &Frozen{Child: one}
+	seg := &Segmented{Options: Strs([]string{"a"}), Child: one}
+	for _, tc := range []struct {
+		name string
+		w    gooey.Container
+		set  func(gooey.Component)
+	}{
+		{"Border", border, func(c gooey.Component) { border.Child = c }},
+		{"Frozen", frozen, func(c gooey.Component) { frozen.Child = c }},
+		{"Segmented", seg, func(c gooey.Component) { seg.Child = c }},
+	} {
+		held := tc.w.ChildComponents()
+		if n := testing.AllocsPerRun(100, func() { tc.w.ChildComponents() }); n != 0 {
+			t.Errorf("%s: asking for the children allocated %v times, want 0", tc.name, n)
+		}
+		tc.set(two)
+		if got := tc.w.ChildComponents(); !slices.Equal(got, []gooey.Component{two}) {
+			t.Errorf("%s: after Child changed the children are %v, want the new one", tc.name, got)
+		}
+		if !slices.Equal(held, []gooey.Component{one}) {
+			t.Errorf("%s: the slice handed out earlier became %v", tc.name, held)
+		}
+	}
+	seg.Child = nil
+	if got := seg.ChildComponents(); len(got) != 0 {
+		t.Errorf("a Segmented with no Child has the children %v", got)
+	}
 }

@@ -120,7 +120,7 @@ func TestEveryBoundGestureCanActuallyBeProduced(t *testing.T) {
 			// with a message that reads like a real shipped defect.
 			// Found in review of #428.
 			if name := d.Name(); p != root &&
-				(strings.HasPrefix(name, ".") || name == "vendor" || name == "testdata") {
+				(strings.HasPrefix(name, ".") || notOurs(name) || name == "testdata") {
 				return filepath.SkipDir
 			}
 			return nil

@@ -87,6 +87,7 @@ func TestRowTextReadsThroughAWideGlyph(t *testing.T) {
 	// second answer about the same eight cells, free to disagree with
 	// `want`. Raised in review of #502.
 	var runeRead strings.Builder
+	// rune read on purpose: the wrong answer to compare with.
 	for x := 0; x < 8; x++ {
 		runeRead.WriteRune(c.Cells().At(x, 0).Rune)
 	}

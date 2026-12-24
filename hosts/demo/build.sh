@@ -14,7 +14,9 @@ out=$(cd "$out" && pwd)
 OUT="$out" ../player/build.sh
 OUT="$out" ../packs/build.sh
 export GOOEY_PLAYER_WASM="$out/player.wasm"
-(cd ../rust && cargo build --release --locked -p gooey --target-dir "$out/cargo")
+# Without the window, which the demo does not open: it needs the Web
+# engine's page and the system's web view.
+(cd ../rust && cargo build --release --locked --no-default-features -p gooey --target-dir "$out/cargo")
 cp "$out/cargo/release/gooey" "$out/gooey"
 
 python3 - "$out" page.gooey sandbox.gooey <<'PY'

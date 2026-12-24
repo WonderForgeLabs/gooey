@@ -1,0 +1,6 @@
+<Gooey xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack>
+    <Checkbox Name="show" Label="More" Checked="{{.Show}}"/>
+    <TextBox Name="extra" Text="{{.Extra}}" Visibility="{{.Show}}"/>
+  </VStack>
+</Gooey>

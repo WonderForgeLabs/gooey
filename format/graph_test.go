@@ -1,6 +1,7 @@
 package format_test
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/format"
 	"github.com/WonderForgeLabs/gooey/prop"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // The constructors are ordinary computeds, so the contract to prove is
@@ -153,15 +155,16 @@ func TestSprintfAndFunc(t *testing.T) {
 	}
 }
 
+func TestAWideFormattedValueReachesTheScreen(t *testing.T) {
+	n := prop.NewSource(7)
+	c := gooey.NewComposer(&components.Text{Content: format.Sprintf("世界 %d", n)}, 20, 1)
+	f, _ := c.Frame()
+	if got := textRow(f, 0); got != "世界 7" {
+		t.Fatalf("row0 = %q, want %q", got, "世界 7")
+	}
+}
+
 // textRow reads one row of a frame's cell buffer as a trimmed string.
 func textRow(f *gooey.Frame, y int) string {
-	var out []rune
-	for x := 0; x < f.Cells.W; x++ {
-		out = append(out, f.Cells.At(x, y).Rune)
-	}
-	s := string(out)
-	for len(s) > 0 && s[len(s)-1] == ' ' {
-		s = s[:len(s)-1]
-	}
-	return s
+	return strings.TrimRight(render.RowText(f.Cells, y), " ")
 }

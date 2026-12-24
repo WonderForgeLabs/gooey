@@ -59,15 +59,20 @@ type Modal struct {
 	// blocked is asked, not stored: the answer has to be current at the
 	// moment of the re-sync that reads it.
 	blocked func() bool
+
+	kids []gooey.Component // what ChildComponents last returned
 }
 
 func (m *Modal) Frozen() bool { return m.blocked() }
 
 func (m *Modal) ChildComponents() []gooey.Component {
 	if m.child == nil {
-		return nil
+		m.kids = nil
+	} else if len(m.kids) != 1 || m.kids[0] != m.child {
+		// Kept between calls: the hit walk asks on every motion event.
+		m.kids = []gooey.Component{m.child}
 	}
-	return []gooey.Component{m.child}
+	return m.kids
 }
 
 // Measure and Arrange go through MeasureChild/ArrangeChild rather than

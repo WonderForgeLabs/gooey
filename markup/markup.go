@@ -147,6 +147,14 @@ type Context struct {
 	// grant leaking to the others. A control loaded from this context
 	// inherits it.
 	Providers map[string]HandlerProvider
+	// Sealed stops this context reaching the process-global registries:
+	// a handler namespace resolves from Providers only, and no value
+	// namespace resolves at all. A host serving markup it did not write
+	// seals the context, so a namespace registered for its own pages
+	// with RegisterHandlers or RegisterValues is not granted to that
+	// markup. A control or template row built from a sealed context is
+	// sealed too.
+	Sealed bool
 	// Named collects Name="..." components during build — the
 	// code-behind lookup surface (Find[T] reads from this).
 	Named map[string]gooey.Component
@@ -305,6 +313,17 @@ type Context struct {
 	// recursive template, because `controls` cannot: see
 	// MaxTemplateDepth.
 	rowDepth int
+	// wrapCommand, when set, wraps every command InvokeCommand resolves.
+	// A <ToastHost.ToastTemplate> instance sets it to its toast's
+	// wrapper, so that INVOKING an element inside a toast — a click, a
+	// key binding, a menu item, a list's Activate — dismisses that toast
+	// after its command runs, whether the command is bound to the
+	// toast's values, names a code-behind handler or calls a handler
+	// namespace. Change notifications and timer ticks go through Command
+	// and are not wrapped. Nil everywhere else. It reaches everything built inside the toast,
+	// rows and controls included, because a command inside them is
+	// still inside the toast.
+	wrapCommand func(gooey.Action) gooey.Action
 }
 
 // MaxTemplateDepth is how many <ItemsView.ItemTemplate> seams one load
@@ -386,13 +405,19 @@ type PageSettings struct {
 	// terminal whenever the app was started from a script, a recording
 	// pty, or a supervisor.
 	Graphics string
+
+	// Render is how a window draws the page: RenderCells, the cells a
+	// terminal would show, or RenderDesktop, with the page's controls and
+	// text as a desktop's at the places those cells have. Empty means
+	// RenderCells. A terminal has one way to draw and ignores it.
+	Render string
 }
 
 // gooeyAttrs are the attributes <Gooey> itself accepts. Anything else on
 // the root is a load error rather than a silent no-op, for the same
 // reason it is on every other element: an attribute that does nothing
 // looks exactly like one that works.
-var gooeyAttrs = map[string]bool{"Graphics": true}
+var gooeyAttrs = map[string]bool{"Graphics": true, "Render": true}
 
 // graphicsModes is the closed set Graphics accepts. Keep it in step with
 // the encoders a host can install; an unknown value fails at load rather
@@ -401,6 +426,14 @@ var gooeyAttrs = map[string]bool{"Graphics": true}
 var graphicsModes = map[string]bool{
 	"kitty": true, "sixel": true, "iterm2": true, "halfblock": true,
 }
+
+// The values of PageSettings.Render.
+const (
+	RenderCells   = "cells"
+	RenderDesktop = "desktop"
+)
+
+var renderModes = map[string]bool{RenderCells: true, RenderDesktop: true}
 
 // ReadPageSettings parses a document far enough to read its <Gooey>
 // attributes and no further. It builds nothing, binds nothing, and needs
@@ -455,6 +488,11 @@ func readGooeyAttrs(attrs map[string]string) (PageSettings, error) {
 				return s, fmt.Errorf("markup: <Gooey Graphics=%q>: unknown mode; want %s", v, quotedKeys(graphicsModes))
 			}
 			s.Graphics = v
+		case "Render":
+			if !renderModes[v] {
+				return s, fmt.Errorf("markup: <Gooey Render=%q>: unknown mode; want %s", v, quotedKeys(renderModes))
+			}
+			s.Render = v
 		}
 	}
 	return s, nil
@@ -985,6 +1023,24 @@ func Build(src []byte, ctx *Context) (gooey.Component, error) {
 	return doc.build(ctx)
 }
 
+// Parse reads src into its element tree without building anything, so a
+// host can inspect the elements a document uses as they are written. The
+// root is the <Gooey> element; its parse errors are Build's. It does not
+// run checkElementNames, so it says nothing about the context.
+func Parse(src []byte) (Element, error) {
+	root, _, err := parse(src)
+	return root, err
+}
+
+// Namespaces returns src's xmlns prefix → URI table: every prefixed
+// declaration, on any element, merged in document order. It is the
+// table Build resolves the prefix of a {{prefix:Func …}} expression
+// through. Its parse errors are Parse's.
+func Namespaces(src []byte) (map[string]string, error) {
+	_, ns, err := parse(src)
+	return ns, err
+}
+
 // Find retrieves a named component with its concrete type.
 func Find[T gooey.Component](ctx *Context, name string) (T, error) {
 	var zero T
@@ -1037,41 +1093,40 @@ func (ctx *Context) assets() fs.FS {
 	return ctx.Includes
 }
 
-// Watch polls name's ModTime in fsys and rebuilds on change, calling
-// swap with the new tree. Parse/build errors leave the current tree in
-// place. On an immutable FS (embed.FS reports constant zero ModTimes)
-// this is a natural no-op — the same call works in dev and release.
-// Returns a stop function.
-func Watch(fsys fs.FS, name string, ctx *Context, swap func(gooey.Component)) func() {
-	stop := make(chan struct{})
-	go func() {
-		var last time.Time
-		if st, err := fs.Stat(fsys, name); err == nil {
-			last = st.ModTime()
-		}
-		t := time.NewTicker(300 * time.Millisecond)
-		defer t.Stop()
-		for {
-			select {
-			case <-stop:
+// Watch polls name's ModTime in fsys and, on change, rebuilds the tree and
+// calls swap with it. Parse/build errors leave the current tree in place.
+// On an immutable FS (embed.FS reports constant zero ModTimes) this is a
+// natural no-op — the same call works in dev and release.
+//
+// post must run its argument on the UI goroutine: Dispatcher.Post, or a
+// channel the loop reads. The rebuild AND swap both run through it, because
+// a build resolves bindings and writes ctx, and neither may happen on the
+// polling goroutine (#609).
+//
+// Call the returned stop function on the UI goroutine. After it returns,
+// swap is never called again, even for a rebuild already posted. It does
+// not join the polling goroutine: a post that blocks until the loop reads
+// it would deadlock against the loop waiting here.
+func Watch(fsys fs.FS, name string, ctx *Context, post func(func()), swap func(gooey.Component)) func() {
+	stopped := false // read and written on the UI goroutine only
+	stopPoll := WatchAll(fsys, []string{name}, func() {
+		post(func() {
+			if stopped {
 				return
-			case <-t.C:
-				st, err := fs.Stat(fsys, name)
-				if err != nil || !st.ModTime().After(last) {
-					continue
-				}
-				last = st.ModTime()
-				ctx.Named = map[string]gooey.Component{}
-				ctx.Declared = nil
-				w, err := Load(fsys, name, ctx)
-				if err != nil {
-					continue // keep the old tree on bad edits
-				}
-				swap(w)
 			}
-		}
-	}()
-	return func() { close(stop) }
+			ctx.Named = map[string]gooey.Component{}
+			ctx.Declared = nil
+			w, err := Load(fsys, name, ctx)
+			if err != nil {
+				return // keep the old tree on bad edits
+			}
+			swap(w)
+		})
+	})
+	return func() {
+		stopped = true
+		stopPoll()
+	}
 }
 
 // parse builds the element tree and, alongside it, the document's xmlns
@@ -1244,6 +1299,7 @@ func attachProp(parent, e *Element) error {
 // child that silently disappeared.
 var propElements = map[string]map[string]bool{
 	"ItemsView": {"ItemTemplate": true},
+	"ToastHost": {"ToastTemplate": true},
 	"StatusBar": {"Left": true, "Center": true, "Right": true},
 	"Companion": {"Args": true, "Env": true},
 }
@@ -1322,6 +1378,7 @@ func build(e Element, ctx *Context) (gooey.Component, error) {
 	if err := applyLayout(e, w, ctx); err != nil {
 		return nil, err
 	}
+	applyStyleName(e, w, ctx)
 	if err := applyTooltipShorthand(e, w, ctx); err != nil {
 		return nil, err
 	}
@@ -2176,7 +2233,7 @@ func buildMenuBar(e Element, ctx *Context) (gooey.Component, error) {
 			if err := menuItemIcon(ic, ctx, &it); err != nil {
 				return nil, err
 			}
-			cmd, err := ctx.Command(ic.Attrs["Command"])
+			cmd, err := ctx.InvokeCommand(ic.Attrs["Command"])
 			if err != nil {
 				return nil, fmt.Errorf("markup: <MenuItem Command=%q>: %w", ic.Attrs["Command"], err)
 			}
@@ -2268,6 +2325,15 @@ func menuItemIcon(ic Element, ctx *Context, it *components.MenuItem) error {
 		// the count check beside it exists: a glyph that cannot be drawn
 		// is an author mistake, and this is the last place anyone can
 		// still be told about it. Found in review of #455.
+		//
+		// A control is refused by name, because the width no longer finds
+		// it: a cell draws one as a one-column placeholder (#672).
+		if render.IsControl(rs[0]) {
+			return fmt.Errorf(
+				"markup: <MenuItem Text=%q IconRune=%q>: IconRune must be a glyph — %U is a "+
+					"control character, which a cell draws only as a placeholder",
+				it.Text, raw, rs[0])
+		}
 		if render.StringWidth(string(rs[0])) < 1 {
 			return fmt.Errorf(
 				"markup: <MenuItem Text=%q IconRune=%q>: IconRune must be a glyph that occupies "+
@@ -2321,6 +2387,13 @@ func named(e Element, ctx *Context, w gooey.Component, err ...error) (gooey.Comp
 }
 
 var bindRe = regexp.MustCompile(`\{\{\s*\.([A-Za-z0-9_.]+)\s*\}\}`)
+
+// IsBinding reports whether s holds a {{.Path}} binding. It is the test
+// the builders use to read an attribute as a binding rather than a
+// literal: buildImage reads a Src that fails it as a file path, and
+// Command resolves a value that fails it (and is no handler expression)
+// against Context.Handlers.
+func IsBinding(s string) bool { return bindRe.MatchString(s) }
 
 // wholeBindRe is bindRe anchored to the whole value: an attribute that
 // IS one {{.Path}} binding, not one that contains one.
@@ -2527,6 +2600,10 @@ func bindText(content string, ctx *Context) (*prop.Property[string], error) {
 // NAME, so rejecting an unknown style VALUE is the same promise applied
 // one level down.
 //
+// The style tokens (gooey.StyleWarn and the others) are the names nobody
+// has to register: they mean the same on every page, and a host or a page
+// that names one gives it its own look.
+//
 // An EMPTY attribute stays valid and means the zero style. Absent and
 // empty are "no style"; only a name that was typed and does not exist is
 // an error.
@@ -2535,6 +2612,9 @@ func styleNamed(e Element, ctx *Context, attr, name string) (render.Style, error
 		return render.Style{}, nil
 	}
 	st, ok := ctx.Styles[name]
+	if !ok {
+		st, ok = components.TokenStyle(name)
+	}
 	if !ok {
 		return render.Style{}, fmt.Errorf("markup: <%s %s=%q>: no style named %q is registered", e.Name, attr, name, name)
 	}

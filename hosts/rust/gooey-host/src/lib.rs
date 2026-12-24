@@ -6,12 +6,15 @@
 //! the demos' path. Neither touches the terminal: [`terminal`] does the
 //! terminal work WASI cannot do, for the binaries.
 
+pub mod escape;
 pub mod packs;
 pub mod player;
 pub mod process;
+pub mod remote;
 pub mod terminal;
 #[cfg(unix)]
 pub mod tty;
+pub mod view;
 
 use std::path::{Path, PathBuf};
 
@@ -24,6 +27,7 @@ use wasmtime_wasi::{FsPerms, I32Exit, WasiCtxBuilder};
 pub use packs::{PackLimits, PackPolicy};
 pub use player::{PlayerOptions, run_player};
 pub use process::Handoff;
+pub use view::View;
 pub use wasmtime_wasi::p2::pipe::MemoryOutputPipe;
 
 /// What the host gives a module. The module sees these variables and no
@@ -44,7 +48,7 @@ pub struct Options {
 /// (`tests/preopen.rs`).
 pub fn preopen(wasi: &mut WasiCtxBuilder, dir: &Path) -> Result<()> {
     wasi.preopened_dir(dir, "/", FsPerms::ReadOnly)
-        .with_context(|| format!("opening {}", dir.display()))?;
+        .with_context(|| format!("opening {}", escape::path(dir)))?;
     Ok(())
 }
 

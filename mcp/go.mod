@@ -1,9 +1,9 @@
 module github.com/WonderForgeLabs/gooey/mcp
 
-go 1.25.6
+go 1.27.5
 
 require (
-	github.com/WonderForgeLabs/gooey v0.0.0-20260913132232-e5cdb56ececd
+	github.com/WonderForgeLabs/gooey v0.0.0-20261224075343-772f95178a1b
 	github.com/modelcontextprotocol/go-sdk v1.7.0
 )
 

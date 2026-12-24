@@ -19,7 +19,7 @@ import (
 // nothing but this test to hold it.
 const railSelBinding = "{{.ActivitySel}}"
 
-// TestTheRailAndTheSideBarAgreeOnHowManySlotsThereAre closes the seam a
+// TestTheRailAndTheSideBarAgreeSlotForSlot closes the seam a
 // fifth rail slot had to be threaded through twice.
 //
 // activitybar.DefaultIcons declares the rail, and the activitybar tests

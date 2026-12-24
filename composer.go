@@ -51,15 +51,16 @@ import (
 // repaints: when a node paints, every LATER node whose bounds intersect
 // the painted rect is forced to repaint in the same frame — it was (or may
 // have been) painted over, and it is above, so it must go down again on
-// top. Two exemptions keep the damage counts tight: a chrome-only
+// top. Three exemptions keep the damage counts tight: a chrome-only
 // container never forces its own descendants (its chrome never covers
 // their cells — that contract is why containers may skip pre-clearing),
+// a hidden node writes no cells and so forces nothing (#508, #591),
 // and cell-less overlays are never forced from below. A Decorator is
 // re-applied after an underlying repaint; a CellPassthrough is not — and
 // "cell-less" is asked of the instance, since a container carrying a
 // declared Background is filled by the framework and owns its bounds.
-// This is what makes container backgrounds, hidden containers, and
-// overlapping Canvas children all repaint correctly.
+// This is what makes container backgrounds and overlapping Canvas
+// children repaint correctly.
 //
 // The forward pass has a reverse half, restoreUnder: when a rect LEAVES
 // the screen (a component turned non-visible, departed in a re-sync, or
@@ -147,6 +148,9 @@ type Composer struct {
 	// and before painting — layout being exactly when a list decides which
 	// rows exist.
 	structDirty bool
+
+	layingOut bool // Frame is before its re-sync, which takes structDirty
+	forcing   bool // force is running
 
 	startable []Startable          // discovered during the walk, started by Start
 	disp      *Dispatcher          // remembered by Start, so a re-sync can start new arrivals
@@ -318,6 +322,11 @@ func (c *Composer) Root() Component { return c.root }
 // UI goroutine only, and read-only in practice: the Composer paints into
 // this buffer every frame.
 func (c *Composer) Cells() *render.Buffer { return c.frame.Cells }
+
+// Placements is the pixel plane beside Cells: every image the composition
+// shows, in paint order. It is live, not a snapshot, and stays empty when no
+// graphics protocol is set, because an image is then half blocks in Cells.
+func (c *Composer) Placements() []graphics.Placement { return c.frame.Placements() }
 
 // Handle routes one input event — key, mouse or paste — through the tree.
 func (c *Composer) Handle(ev input.Event) bool {
@@ -708,7 +717,17 @@ func (c *Composer) build(w Component, prev map[Component]*paintNode, parent *pai
 	n.node = prop.NewComputed(func() int {
 		n.rev.Get()
 		n.covered = false
-		if b, ok := w.(Bounded); ok {
+		// A HIDDEN node writes no cells: no pre-clear, no fill, no
+		// Render, and it stays uncovered, so it forces nothing above it.
+		// A clear here would write blanks LAST over any EARLIER sibling
+		// it overlaps, and forcing runs forward only, so nothing could
+		// repaint that sibling — #508 for a leaf, #591 for a container.
+		// The node's old cells leave the screen through Frame's
+		// visibility sweep on the frame it turns Hidden: the sweep
+		// clears the old rect, and restoreUnder repaints every paintable
+		// node that intersects it — the earlier siblings, and a hidden
+		// container's still-visible children.
+		if b, ok := w.(Bounded); ok && paintable(w) {
 			r := b.Bounds()
 			if !isContainer(w) {
 				// Leaves pre-clear to the nearest ancestor's background,
@@ -718,13 +737,6 @@ func (c *Composer) build(w Component, prev map[Component]*paintNode, parent *pai
 				// node, so the ancestor's Background property becomes a
 				// dependency: recoloring a panel repaints every leaf
 				// that clears against it, automatically.
-				fillRect(c.frame.Cells, r, c.clearStyle(n))
-				n.covered = true
-			} else if !paintable(w) {
-				// A hidden container's chrome must leave the screen the
-				// same way a hidden leaf's content does. Clearing its
-				// bounds wipes its (still visible) children too — the
-				// z-ordered pass in Frame repaints them above it.
 				fillRect(c.frame.Cells, r, c.clearStyle(n))
 				n.covered = true
 			} else if bp := backgroundProp(w); bp != nil {
@@ -773,11 +785,7 @@ func (c *Composer) build(w Component, prev map[Component]*paintNode, parent *pai
 		n.stamp = c.frameSeq
 		return c.painted
 	})
-	n.node.OnInvalidate(func() {
-		if c.invalid != nil {
-			c.invalid()
-		}
-	})
+	n.node.OnInvalidate(c.request)
 	c.nodes = append(c.nodes, n)
 	c.nodeOf[w] = n
 	c.armVisibility(n)
@@ -816,11 +824,7 @@ func (c *Composer) armVisibility(n *paintNode) {
 		}
 		return 0
 	})
-	n.visObs.OnInvalidate(func() {
-		if c.invalid != nil {
-			c.invalid()
-		}
-	})
+	n.visObs.OnInvalidate(c.request)
 	n.visObs.Get() // arm: record the dependency and sync the field
 }
 
@@ -881,11 +885,7 @@ func (c *Composer) armFrozen(n *paintNode) {
 		return
 	}
 	n.frozenObs = prop.NewComputed(func() Allow { return frozenAllow(n.w) })
-	n.frozenObs.OnInvalidate(func() {
-		if c.invalid != nil {
-			c.invalid()
-		}
-	})
+	n.frozenObs.OnInvalidate(c.request)
 	n.allow = n.frozenObs.Get() // arm: record the dependency and seed the sweep
 }
 
@@ -1010,11 +1010,7 @@ func (c *Composer) armPointer(n *paintNode) {
 		}
 		return 0
 	})
-	n.ptrObs.OnInvalidate(func() {
-		if c.invalid != nil {
-			c.invalid()
-		}
-	})
+	n.ptrObs.OnInvalidate(c.request)
 	n.ptrObs.Get() // arm: record the dependencies
 }
 
@@ -1027,9 +1023,25 @@ func (c *Composer) structureChanged() {
 		return
 	}
 	c.structDirty = true
-	if c.invalid != nil {
+	if !c.layingOut { // else this Frame re-syncs, right after layout
+		c.request()
+	}
+}
+
+// request asks the scheduler for a frame. A request made during Frame is
+// for ANOTHER one, so Frame's own forced repaints, which it draws itself,
+// must not make any: see force.
+func (c *Composer) request() {
+	if c.invalid != nil && !c.forcing {
 		c.invalid()
 	}
+}
+
+// force makes n repaint in the Frame that is running.
+func (c *Composer) force(n *paintNode) {
+	c.forcing = true
+	n.rev.Set(n.rev.Get() + 1)
+	c.forcing = false
 }
 
 // InvalidateStructure tells the composition that the tree's SHAPE changed
@@ -1083,15 +1095,16 @@ func (c *Composer) stopAll() {
 // paint node goes dirty.
 func (c *Composer) OnInvalidate(fn func()) { c.invalid = fn }
 
-// LayoutFault reports the deepest-tree breach seen by any layout pass so
-// far, or nil. Non-nil means some subtree was too deep to walk and was
-// left unlaid — the frame is still valid, just missing that part.
+// LayoutFault reports the first fault that any walk recorded, or nil.
+// Non-nil means some subtree repeats or is too deep, and was not walked —
+// the frame is still valid, just missing that part. See gooey.LayoutFault.
 func (c *Composer) LayoutFault() *LayoutFault { return c.fault }
 
 // Frame lays out, repaints dirty components only, and reports how many
 // components painted.
 func (c *Composer) Frame() (*Frame, int) {
 	c.painted = 0
+	c.layingOut = true
 	// Bound visibility first: re-evaluate each dirty observer (syncing
 	// the Layout field and re-recording its subscription) so the layout
 	// pass and the sweeps below see the bound value. These Gets happen
@@ -1143,15 +1156,14 @@ func (c *Composer) Frame() (*Frame, int) {
 	// Unconditional layout, outside any eval context: reads here are
 	// not recorded as dependencies.
 	//
-	// There is deliberately no `layoutDepth = 0` reset here. It looks
-	// like prudent belt-and-braces and is dead code: MeasureChild and
-	// ArrangeChild decrement with a defer, and a deferred call runs
-	// during panic unwinding too, so the counter is already balanced on
-	// every path out — including the one a reset would supposedly cover.
-	// No edit to the reset can fail a test, which is the definition of a
-	// line that should not be here.
-	c.root.Measure(Size{c.cols, c.rows})
-	c.root.Arrange(Rect{0, 0, c.cols, c.rows})
+	// There is deliberately no reset of layoutPath here. It looks like
+	// prudent belt-and-braces and is dead code: MeasureChild and
+	// ArrangeChild leave the path with a defer, and a deferred call runs
+	// during panic unwinding too, so the path is already empty on every
+	// path out — including the one a reset would supposedly cover. No edit
+	// to the reset can fail a test, which is the definition of a line that
+	// should not be here.
+	layoutTree(c.root, c.cols, c.rows)
 	if f := TakeLayoutFault(); f != nil && c.fault == nil {
 		c.fault = f
 	}
@@ -1160,6 +1172,7 @@ func (c *Composer) Frame() (*Frame, int) {
 	// sweep (which then gives new nodes their first remembered bounds) and
 	// before painting (so a row realized this frame is painted this
 	// frame, not next).
+	c.layingOut = false
 	if c.structDirty {
 		c.structDirty = false
 		c.walkNodes()
@@ -1178,7 +1191,7 @@ func (c *Composer) Frame() (*Frame, int) {
 				// the content it covered used to show through.
 				fillRect(c.frame.Cells, n.bounds, c.clearStyle(n))
 				n.bounds = nb
-				n.rev.Set(n.rev.Get() + 1) // bounds moved → must repaint
+				c.force(n) // bounds moved → must repaint
 				c.restoreUnder(old)
 			}
 		}
@@ -1210,7 +1223,7 @@ func (c *Composer) Frame() (*Frame, int) {
 				n.places = clearToCap(n.places)
 				c.restoreUnder(old)
 			} else {
-				n.rev.Set(n.rev.Get() + 1)
+				c.force(n)
 			}
 		}
 	}
@@ -1234,9 +1247,8 @@ func (c *Composer) Frame() (*Frame, int) {
 	c.over = clearToCap(c.over)
 	for _, n := range c.paint {
 		// A non-paintable node is never forced from below: it has nothing
-		// on screen to restore, and forcing it would run its pre-clear
-		// over cells the restore pass just repainted (a Hidden overlay
-		// keeps its bounds but owns no pixels).
+		// on screen to restore (a Hidden overlay keeps its bounds but
+		// owns no pixels).
 		if n.stamp != c.frameSeq && n.bounds.W > 0 && n.bounds.H > 0 && paintable(n.w) {
 			if !cellPassthrough(n.w) && !decoratesCells(n.w) {
 				for _, p := range c.over {
@@ -1246,12 +1258,20 @@ func (c *Composer) Frame() (*Frame, int) {
 					// A chrome-only container's paint never touches its
 					// descendants' cells — that contract is why it may
 					// skip pre-clearing — so it does not force them.
-					// Covered painters (leaves, filled or hidden
-					// containers) force everything above them.
+					// Covered painters (leaves and containers with a
+					// declared background) force everything above them.
+					// A hidden node is never covered.
 					if !p.covered && isAncestorOf(p, n) {
 						continue
 					}
-					n.rev.Set(n.rev.Get() + 1)
+					// A hidden node's evaluation writes no cells at all
+					// (#508 for a leaf, #591 for a container): no
+					// pre-clear, no fill and no Render, so there is
+					// nothing above it to restore.
+					if !paintable(p.w) {
+						continue
+					}
+					c.force(n)
 					break
 				}
 			}
@@ -1404,7 +1424,7 @@ func (c *Composer) restoreUnder(r Rect) {
 			continue
 		}
 		if intersects(r, n.bounds) {
-			n.rev.Set(n.rev.Get() + 1)
+			c.force(n)
 		}
 	}
 }

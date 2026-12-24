@@ -40,6 +40,21 @@ type Cell struct {
 	Style   Style
 }
 
+// CellFor is the cell that holds one grapheme cluster, which must not be
+// empty. Cluster is set only when the cluster is more than one rune, as its
+// doc says. A second column is the caller's: see Continuation.
+func CellFor(cluster string, s Style) Cell {
+	c := Cell{Style: s}
+	for i, r := range cluster {
+		if i > 0 {
+			c.Cluster = cluster
+			break
+		}
+		c.Rune = r
+	}
+	return c
+}
+
 // Text is what the terminal receives for this cell: the full cluster when
 // there is one, nothing at all for a continuation (the glyph before it
 // already drew this column), and the plain rune otherwise.
@@ -91,9 +106,20 @@ func (c Cell) Width() int {
 	//
 	// Guarded on Cluster being empty as well as on the rune: a cell whose
 	// cluster is "é" holds an ASCII lead and is not what Text()
-	// returns. Control characters and DEL fall through rather than being
-	// assumed, since their width is a terminal's business.
+	// returns. Control characters and DEL fall through to StringWidth,
+	// which counts each as its one-column placeholder (controls.go).
 	if c.Cluster == "" && c.Rune >= 0x20 && c.Rune < 0x7f {
+		return 1
+	}
+	// BOX-DRAWING AND BLOCK FAST PATH, U+2500–U+259F. These are the
+	// runes of every border and of every half-block picture, so after
+	// ASCII they are the commonest cell, and each write asks for the width
+	// three times (once in Set, twice through healSeam). The
+	// segmenter says 1 for all 160 of them — but only while
+	// uniseg.EastAsianAmbiguousWidth is 1, because many of them are East
+	// Asian Ambiguous. A program that sets it to 2 gets the segmenter's
+	// answer, as before.
+	if c.Cluster == "" && c.Rune >= 0x2500 && c.Rune <= 0x259f && uniseg.EastAsianAmbiguousWidth == 1 {
 		return 1
 	}
 	return StringWidth(c.Text())
@@ -218,6 +244,12 @@ func (b *Buffer) SetCell(x, y int, c Cell) {
 	if c.Rune == Continuation {
 		return
 	}
+	// A control character is drawn as its placeholder, never sent to the
+	// terminal (#672; controls.go). Before the width test, because the
+	// placeholder's width is the one the cell occupies. A cluster that
+	// holds two or more controls would be three or more columns, so it
+	// keeps its first two (drawableCell).
+	c = drawableCell(c)
 	// A WIDE RUNE OWNS TWO COLUMNS, so a write has to place both of them.
 	//
 	// Writing only the lead left a wide cell with no Continuation beside
@@ -412,6 +444,10 @@ func (b *Buffer) SetString(x, y int, str string, s Style) {
 	if y < 0 || y >= b.H {
 		return
 	}
+	// Placeholders for control characters BEFORE segmenting (#672;
+	// controls.go): CR LF is one cluster but two placeholders, so
+	// replacing per cluster would put two columns in one cell.
+	str = drawable(str)
 	start := x
 	// uniseg's contract is -1 on the first call and the returned state
 	// thereafter. Passing -1 every time re-derives the break state from
@@ -455,10 +491,7 @@ func (b *Buffer) SetString(x, y int, str string, s Style) {
 			x += max(w, 1)
 			continue
 		}
-		c := Cell{Rune: []rune(cluster)[0], Style: s}
-		if len([]rune(cluster)) > 1 {
-			c.Cluster = cluster
-		}
+		c := CellFor(cluster, s)
 		if w >= 2 {
 			// No room for the second half: drawing it would overflow the
 			// line and put the glyph's tail in column 0 of the next row

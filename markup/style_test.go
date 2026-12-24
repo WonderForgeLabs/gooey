@@ -6,6 +6,7 @@ import (
 	"testing/fstest"
 
 	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/prop"
 	"github.com/WonderForgeLabs/gooey/render"
 )
@@ -139,5 +140,95 @@ func TestABoundStyleIsNotResolvedAsAName(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "no style named") {
 		t.Fatalf("error %q treats a binding as a style name", err)
+	}
+}
+
+// The style tokens need no registration, and a host's own look for one wins.
+func TestAStyleTokenNeedsNoRegistration(t *testing.T) {
+	look := func(ctx *Context, name string) render.Style {
+		t.Helper()
+		root, err := Build([]byte(`<Gooey><Text Style="`+name+`">x</Text></Gooey>`), ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return root.(*components.Text).Style.Get()
+	}
+	for _, name := range gooey.StyleTokens() {
+		if want, ok := components.TokenStyle(name); !ok || look(&Context{}, name) != want {
+			t.Errorf("%s looks like %+v, want %+v", name, look(&Context{}, name), want)
+		}
+	}
+	own := render.Style{Underline: true}
+	if got := look(&Context{Styles: map[string]render.Style{"warn": own}}, "warn"); got != own {
+		t.Errorf("the host's own warn looks like %+v", got)
+	}
+}
+
+// Style bound to a string follows the name the string holds, in the scope
+// the element was built in, and repaints the one component that reads it.
+func TestAStyleBoundToAStringFollowsItsName(t *testing.T) {
+	name := prop.NewSource("house")
+	ctx := &Context{Values: map[string]any{"State": name}}
+	root, err := Build([]byte(`<Gooey><VStack>
+	  <VStack.Resources><Style Key="house" Underline="true"/><Style Key="boxes" TargetType="Border" Bold="true"/></VStack.Resources>
+	  <Text Style="{{.State}}">x</Text><Text>y</Text></VStack></Gooey>`), ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := gooey.NewComposer(root, 4, 2)
+	f, _ := c.Frame()
+	at := func() render.Style { return f.Cells.At(0, 0).Style }
+	if want := (render.Style{Underline: true}); at() != want {
+		t.Errorf("the page's own style paints %+v", at())
+	}
+	fault, _ := components.TokenStyle(gooey.StyleFault)
+	for _, tc := range []struct {
+		name string
+		want render.Style
+	}{{"fault", fault}, {"nobody named this", render.Style{}}, {"house", render.Style{Underline: true}}, {"boxes", render.Style{}}, {"", render.Style{}}} {
+		name.Set(tc.name)
+		var n int
+		if f, n = c.Frame(); n != 1 {
+			t.Errorf("%q repainted %d components, want 1", tc.name, n)
+		}
+		if at() != tc.want {
+			t.Errorf("%q paints %+v, want %+v", tc.name, at(), tc.want)
+		}
+	}
+}
+
+// A gauge whose bound state is empty has no style, and keeps the colors of
+// its thresholds.
+func TestAGaugeWithNoStateKeepsItsThresholds(t *testing.T) {
+	name := prop.NewSource("")
+	paint := func(attr string) func() render.Style {
+		root, err := Build([]byte(`<Gooey><Gauge Value="{{.V}}"`+attr+`/></Gooey>`),
+			&Context{Values: map[string]any{"V": prop.NewSource(90), "State": name}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := gooey.NewComposer(root, 20, 1)
+		return func() render.Style { f, _ := c.Frame(); return f.Cells.At(0, 0).Style }
+	}
+	own, bound := paint("")(), paint(` Style="{{.State}}"`)
+	if own.Fg == (render.Color{}) {
+		t.Fatal("a plain gauge has no color")
+	}
+	good, _ := components.TokenStyle(gooey.StyleSuccess)
+	for _, tc := range []struct {
+		state string
+		want  render.Style
+	}{{"", own}, {"success", good}, {"nobody named this", own}} {
+		name.Set(tc.state)
+		if got := bound(); got != tc.want {
+			t.Errorf("%q paints %+v, want %+v", tc.state, got, tc.want)
+		}
+	}
+}
+
+// Text around the binding would be dropped, so it is no name.
+func TestAStyleIsAWholeName(t *testing.T) {
+	if err := loadStylePage(t, `<Text Style="big-{{.Text}}">x</Text>`); err == nil {
+		t.Fatal("a part of a style name loaded")
 	}
 }

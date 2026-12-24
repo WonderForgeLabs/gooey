@@ -178,6 +178,8 @@ type Figure struct {
 	// shared between apps the way panel's Art cache is.
 	memo    *raster
 	memoKey string
+
+	kids []gooey.Component // what ChildComponents last returned
 }
 
 // raster is one drawn canvas, plus the ring slices when the figure
@@ -919,9 +921,12 @@ func (f *Figure) Attachments() []gooey.Component { return f.attach }
 
 func (f *Figure) ChildComponents() []gooey.Component {
 	if f.Child == nil {
-		return nil
+		f.kids = nil
+	} else if len(f.kids) != 1 || f.kids[0] != f.Child {
+		// Kept between calls: the hit walk asks on every motion event.
+		f.kids = []gooey.Component{f.Child}
 	}
-	return []gooey.Component{f.Child}
+	return f.kids
 }
 
 // inset is how many cells the art claims on each side. Only a ring
@@ -1036,10 +1041,28 @@ func (f *Figure) renderCells(fr *gooey.Frame) {
 func cell(img image.Image, col, row int) (rune, render.Color, bool) {
 	var sr, sg, sb, sa uint64
 	x0, y0 := col*nominalCellW, row*nominalCellH
-	for y := y0; y < y0+nominalCellH; y++ {
-		for x := x0; x < x0+nominalCellW; x++ {
-			r, g, b, a := img.At(x, y).RGBA()
-			sr, sg, sb, sa = sr+uint64(r), sg+uint64(g), sb+uint64(b), sa+uint64(a)
+	// The raster is gg's *image.RGBA, so its bytes are read directly: At
+	// boxed a color.Color for every pixel. BenchmarkCellTier80x24 measures
+	// a paint.
+	// p*0x101 is exactly what color.RGBA.RGBA returns, so the sums are
+	// the same (TestCellReadsTheSameSumsAsAt). Any other image type, or a
+	// cell not wholly inside the picture, still goes through At.
+	if m, ok := img.(*image.RGBA); ok && image.Rect(x0, y0, x0+nominalCellW, y0+nominalCellH).In(m.Rect) {
+		for y := y0; y < y0+nominalCellH; y++ {
+			p := m.Pix[m.PixOffset(x0, y):][:nominalCellW*4]
+			for i := 0; i < len(p); i += 4 {
+				sr += uint64(p[i]) * 0x101
+				sg += uint64(p[i+1]) * 0x101
+				sb += uint64(p[i+2]) * 0x101
+				sa += uint64(p[i+3]) * 0x101
+			}
+		}
+	} else {
+		for y := y0; y < y0+nominalCellH; y++ {
+			for x := x0; x < x0+nominalCellW; x++ {
+				r, g, b, a := img.At(x, y).RGBA()
+				sr, sg, sb, sa = sr+uint64(r), sg+uint64(g), sb+uint64(b), sa+uint64(a)
+			}
 		}
 	}
 	if sa == 0 {

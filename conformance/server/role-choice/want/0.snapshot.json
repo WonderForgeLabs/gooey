@@ -1,0 +1,42 @@
+{
+  "node": {
+    "children": [
+      {
+        "actions": [
+          {
+            "kind": "set",
+            "name": "Selected"
+          }
+        ],
+        "hints": {
+          "options": {
+            "anyJson": "WyJTIiwiTSIsIkwiXQ=="
+          }
+        },
+        "id": "r/n:size",
+        "role": "choice",
+        "states": {},
+        "value": {
+          "intValue": "0"
+        }
+      }
+    ],
+    "hints": {
+      "axis": {
+        "stringValue": "vertical"
+      },
+      "gap": {
+        "intValue": "0"
+      }
+    },
+    "id": "r",
+    "role": "stack",
+    "states": {}
+  },
+  "revision": "1",
+  "surface": {
+    "id": "s1",
+    "kind": "page",
+    "version": "1"
+  }
+}

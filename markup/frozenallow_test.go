@@ -1728,7 +1728,7 @@ func TestAPageAndARowCannotArmTheSameSink(t *testing.T) {
 	}
 }
 
-// TestTheTemplateRefusalNeedSTheListToHaveItems is the CONDITION on the
+// TestTheTemplateRefusalNeedsTheListToHaveItems is the CONDITION on the
 // template cases, and it is here because docs/markup-reference.md stated
 // them without it.
 //

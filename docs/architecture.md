@@ -35,13 +35,16 @@ clients through one settle-barriered door.
 | `prop`, `input`, `render`, `graphics`, `term` | The layers underneath: property graph, decoded event stream, cell buffer and ANSI, pixel protocols, terminal capabilities |
 | `markup` | XML → tree, bindings, `UserControl`, `Include`, `<x:Property>`, handler and value namespaces |
 | `control` | The in-process control-plane service every remote transport fronts (see [the control plane](#the-control-plane)) |
+| `serve` | Serving a page to a semantic client such as a React or .NET MAUI app: the role set, markup validation for served markup, the semantic tree and its diffs, and the headless `Session` that applies a client's acts ([role set v1](specs/2026-12-19-role-set-v1.md), [v2](specs/2026-12-24-role-set-v2.md)); `grpc`'s `NewServeServer` is its wire binding ([gooey.serve.v1](specs/2026-12-19-serve-contract.md)) |
+| `grpc/web`, `clients/web/gooey-react` | Serving a page to an ordinary browser: `web.Handler` is the calls of `gooey.serve.v1` over HTTP plus the page that draws them, and the page is built from the React client ([record](specs/2026-12-24-serve-web-client.md)) |
+| `conformance/` | No Go package: the served-UI conformance fixtures that every `gooey.serve.v1` client must agree with, run by `grpc/conformance_test.go` (see its `README.md`) |
 | `format`, `imaging` | Display formatting (plain functions plus computed-property constructors, so a formatted string repaints itself); the image-decode registry (png/jpeg/gif/bmp/ico in core) |
 | `validate`, `settings` | The forms-validation vocabulary over the property graph, and external state — one flat JSON document of dotted keys — as ordinary bindable properties |
 | `handlers/net`, `handlers/fs`, `handlers/env`, `handlers/str`, `handlers/sets` | The in-tree capability packs behind markup's namespaces: `net`/`fs` behind handler namespaces (push), `env`/`str`/`sets` behind value namespaces (pull) |
 | `handlers/exec`, `handlers/temporal`, `mcp`, `grpc`, `imagefmt/svg`, `paint`, `packs/*`, `apps/*` | Nested Go modules — heavy dependencies quarantined so `go build ./...` at the root never sees them: the exec and Temporal packs, the MCP and gRPC control-plane transports, SVG rasterization, `paint`'s 2D vector drawing (a graphics library rather than an SDK, but the same doctrine), the `packs/temporal-*` activity packs (one module per Temporal API domain), and the example apps that carry deps of their own. CLAUDE.md's discovery `find` is the authority on the set — the list here is a sample and will go stale |
 | `host` | The calls Gooey makes into the program that runs it: `host.Run` starts a program attached to the terminal. Native builds call the OS; WASI builds call the runner registered with `host.SetRunner`; the player component (`hosts/player`) registers one over the `gooey:host` `process` import, which needs `gooey --allow-process` |
 | `hosts` | Programs that run a Gooey app built for WASI: `hosts/rust` (`gooey`, the standalone runner of a `.gooey` document; `gooey-host`, the Preview 1 host; both on wasmtime), `hosts/player` (the Go player component `gooey` embeds), and demos for the Wasmtime CLI and .NET. See [hosts/README.md](../hosts/README.md) and [ADR-001](ADR/001-wasm-core-and-rust-host.md) |
-| `proto`, `clients` | The `gooey.control.v1` proto contract and the committed generated clients — Go under `grpc/gen`, Python and TypeScript under `clients/` |
+| `proto`, `clients` | The `gooey.control.v1` and `gooey.serve.v1` proto contracts and the committed generated clients — Go under `grpc/gen`, Python and TypeScript under `clients/` |
 
 The dependency runs one way: **`components` imports the root, and the
 root never imports `components`.** That is what makes the component set
@@ -92,10 +95,10 @@ neighbours whose paint nodes did not invalidate, so those cells are
 until something unrelated dirties the victim — seen from the far end as
 "stray characters in a pane that never fixes itself".
 
-It covers every `Render` the Composer (and so every `App`) runs — the
-one-shot `gooey.Compose` path does not clip yet
+It covers every `Render`, on the Composer's path (and so every `App`'s)
+and on the one-shot `gooey.Compose` path
 ([#493](https://github.com/WonderForgeLabs/gooey/issues/493)). It is
-unconditional there rather than opt-in because it is free: the clip is
+unconditional rather than opt-in because it is free: the clip is
 kept inside the buffer by `Clip`, so `Set` tests the clip *instead of*
 the buffer rather than as well as it — the same four comparisons that
 already bounded every write. `Clip` intersects rather than replaces, so
@@ -303,20 +306,30 @@ terminal, exploiting the one query every terminal answers:
 
 ```go
 // Kitty query (tiny 1×1 RGB transmit, q=1 → responds if supported),
-// then cell size, then the color capability, then DA1 terminator.
-fmt.Fprint(s.tty, "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\")
-fmt.Fprint(s.tty, "\x1b[16t")
-fmt.Fprint(s.tty, xtgettcapQuery)
-fmt.Fprint(s.tty, "\x1b[c")
+// then cell size, then XTGETTCAP (color), then XTVERSION (tmux
+// check), then DA1 terminator.
+fmt.Fprint(s.writer(), "\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\")
+fmt.Fprint(s.writer(), "\x1b[16t")
+fmt.Fprint(s.writer(), xtgettcapQuery)
+fmt.Fprint(s.writer(), xtversionQuery)
+fmt.Fprint(s.writer(), "\x1b[c")
 ```
 
-Four queries go out in one burst: a Kitty graphics probe (a terminal
+The queries go out in one burst: a Kitty graphics probe (a terminal
 that supports the protocol echoes an APC response containing `i=31`),
 XTWINOPS 16 (cell size in pixels, needed for sixel scaling), XTGETTCAP
-for the `RGB`/`Tc` terminfo capability, and DA1 (primary device
-attributes). DA1 is the terminator: terminals answer it
-unconditionally, so whatever arrived before it is the answer set.
-Sixel support is DA1 attribute `4`. iTerm2's protocol has no query, so
+for the `RGB`/`Tc` terminfo capability, XTVERSION (the terminal's name
+and version), and DA1 (primary device attributes). DA1 is the
+terminator: terminals answer it unconditionally, so whatever arrived
+before it is the answer set.
+Sixel support is DA1 attribute `4`, except inside tmux. tmux sets
+attribute `4` when it was built with sixel, whatever the terminal it is
+attached to can show, and draws a placeholder for each image a client
+without sixel cannot show. The XTVERSION reply names tmux, and
+`sixelFrom` then answers no. No query reaches the client's own features,
+so the trade-off is that a tmux client that does support sixel loses
+sixel detection too; `cmd/pixels --mode=sixel` (or `WithGraphics`)
+restores it by naming the protocol outright. iTerm2's protocol has no query, so
 it is detected from `TERM_PROGRAM`/`LC_TERMINAL` environment variables.
 Color depth is a ladder rather than a single answer —
 `colorDepthFrom(osEnv, parseXTGETTCAP(resp))` takes `COLORTERM`, then a
@@ -476,27 +489,26 @@ own methods in the FrameworkElement behavior — the "sandwich":
   `Start`/`Center`/`End` use the cached desired size and position it
   inside the slot. Only then does `w.Arrange` run with the final rect.
 
-`MeasureChild` and `ArrangeChild` stop at `MaxLayoutDepth` (512) and
-record a `LayoutFault` instead of recursing further, so a constructible
-markup cycle costs one frame rather than the process
+`MeasureChild` and `ArrangeChild` refuse a component that is already on
+their path, and stop at `MaxLayoutDepth` (512). Both record a
+`LayoutFault` instead of recursing further, so a constructible markup
+cycle costs one frame rather than the process
 ([#216](https://github.com/WonderForgeLabs/gooey/issues/216)). Layout is
 only two of the seven walks over `ChildComponents` that a cycle used to
 kill, and the first to die was `Composer.build`, which runs *before*
 layout exists and wedges the heap rather than the stack — so capping
-here alone would have turned the original crash into a hang. Compose and
-Focus detect the repeat by identity (they already key a map by
-component); Measure, Arrange, HitTest, Focusable and Render count depth.
+here alone would have turned the original crash into a hang.
 
-Counting depth is weaker than it sounds, and this page said otherwise
-until #458. A cap bounds the length of a path, not the number of them,
-so a cycle that BRANCHES — a container that is its own child twice —
-costs a number of visits exponential in the cap. `HitTest` carries a
-whole-walk abort as well, which it needed once the ranked overlay layer
-removed its early return on a hit; `Measure`, `Arrange`, `Focusable` and
-`Render` do not, and measurably do not return
-([#506](https://github.com/WonderForgeLabs/gooey/issues/506)). For those
-four the recorded fault is the trap rather than the reassurance: it says
-"handled" while the walk continues.
+Six of the seven detect a cycle by identity. Compose, Focus, Focusable
+and Render refuse a component that the walk has already met. `Measure`
+and `Arrange` cannot, because a container may measure a child twice; they
+refuse one that is its own ancestor. That bounds each path and not the
+number of paths, so after the first fault they also answer a repeated call
+from the first one, until the outermost call returns. Until
+[#506](https://github.com/WonderForgeLabs/gooey/issues/506) four of these
+only counted depth, and on a container that is its own child twice they
+did not return. `HitTest` counts depth and gives up the whole walk at the
+cap.
 
 A control that includes itself is usually caught earlier still, as a load
 error naming the loop — but not through a row seam.
@@ -585,13 +597,12 @@ where the property graph and the component model fuse.
 n.node = prop.NewComputed(func() int {
     n.rev.Get()
     n.covered = false
-    if b, ok := w.(Bounded); ok {
+    // a hidden node writes no cells (#508 leaf, #591 container)
+    if b, ok := w.(Bounded); ok && paintable(w) {
         r := b.Bounds()
         if !isContainer(w) {
             fillRect(c.frame.Cells, r, c.clearStyle(n)) // a leaf
             n.covered = true
-        } else if !paintable(w) {
-            ... // a hidden container
         } else if bp := backgroundProp(w); bp != nil {
             ... // a container with a declared background
         }
@@ -612,21 +623,14 @@ n.node = prop.NewComputed(func() int {
 })
 ```
 
-The pre-clear is three cases and a fall-through, spelled out under
+The pre-clear is a visibility gate, two cases and a fall-through,
+spelled out under
 [damage semantics](#damage-semantics-pre-clear-leaves-fill-backgrounds-repaint-in-z-order)
 below; `c.clearStyle(n)` is what makes it the nearest ancestor's
 background rather than the terminal default.
 
-**The `Cells.Clip` bracket around `Render` was missing from this quote**
-until review of #456, and the block marks its other elisions with `...`
-— so a reader took everything unmarked as complete. That collides with
-`paintOne`'s doc, which says reading the two side by side is the only
-check that they still say the same thing, and with `Compose`'s, which
-names this bracket as one of the two remaining divergences between the
-two paths ([#493](https://github.com/WonderForgeLabs/gooey/issues/493),
-whose whole difficulty is that no fixture overruns its rect). Anyone
-doing that comparison against this quote saw a `Composer.build` that
-does not clip, and concluded the paths already agree.
+`paintOne` has the same `Cells.Clip` bracket for the one-shot path
+([#493](https://github.com/WonderForgeLabs/gooey/issues/493)).
 
 Evaluating the computed *is* painting the component. Because `Render` runs
 inside an evaluation context, every property the component reads while
@@ -654,6 +658,18 @@ a colored panel repaints without punching a default-colored hole. The
 read happens inside the leaf's paint node, so the panel's `Background`
 property becomes a dependency of every leaf that clears against it:
 recolor the panel and they all repaint, automatically.
+
+A `Hidden` component, leaf or container, clears and fills nothing and
+stays uncovered, so it writes no cells and forces nothing above it. Its
+old cells leave the screen through the visibility sweep on the frame it
+turns `Hidden` (see `restoreUnder` below), and that sweep also repaints
+a hidden container's still-visible children. Until
+[#508](https://github.com/WonderForgeLabs/gooey/issues/508) a hidden
+leaf still pre-cleared its rect whenever its node evaluated, and until
+[#591](https://github.com/WonderForgeLabs/gooey/issues/591) a hidden
+container still filled its rect. Each erased an earlier sibling beneath
+it that nothing could repaint, because forcing runs forward only.
+`gooey.Compose` applies the same rule in `paintOne`.
 
 A chrome-only container still clears nothing. A `Border`'s bounds
 enclose its child; if a title change cleared the whole border rect, the
@@ -709,10 +725,11 @@ The paint loop forces a repaint of every node above a rect somebody
 below just painted — the forcing is a `Set` between evaluations, never
 inside one, so the
 evaluation-only-reads discipline holds. The same pass makes overlapping
-`Canvas` children and runtime-hidden containers correct, and two
-exemptions keep the counts tight: a chrome-only container never forces
-its own descendants, and a `Decorator` (a component that owns no cells,
-like the ItemsView row highlight) is never forced from below. All of it
+`Canvas` children correct, and three exemptions keep the counts tight:
+a chrome-only container never forces its own descendants, a `Hidden`
+node writes no cells and so forces nothing, and a `Decorator` (a
+component that owns no cells, like the ItemsView row highlight) is never
+forced from below. All of it
 landed as [PR #88](https://github.com/WonderForgeLabs/gooey/pull/88) (epic
 [#26](https://github.com/WonderForgeLabs/gooey/issues/26)), whose three
 children are the three cases:
@@ -720,7 +737,9 @@ children are the three cases:
 ancestor-aware leaf pre-clear,
 [#28](https://github.com/WonderForgeLabs/gooey/issues/28) the z-ordered
 repaint, [#29](https://github.com/WonderForgeLabs/gooey/issues/29) the
-hidden container.
+hidden container. #29's fill is gone since
+[#591](https://github.com/WonderForgeLabs/gooey/issues/591): the
+visibility sweep erases a container that turns `Hidden`.
 
 ### Layout runs outside the evaluation context
 
@@ -728,9 +747,16 @@ hidden container.
 touching the graph:
 
 ```go
-c.root.Measure(Size{c.cols, c.rows})
-c.root.Arrange(Rect{0, 0, c.cols, c.rows})
+layoutTree(c.root, c.cols, c.rows)   // Measure, Arrange, then the late arrangers
 ```
+
+A component that is placed against another component's bounds, rather than
+in its parent's, cannot do it in its own `Arrange`: layout walks children
+in document order, and the other one may not have bounds yet. It
+implements `gooey.LateArranger`, asks with `gooey.DeferArrange`, and is
+called when the whole tree is arranged, in the same frame.
+`AdornmentLayer` and `ToastHost` do
+([#514](https://github.com/WonderForgeLabs/gooey/issues/514)).
 
 Two reasons, both deliberate. First, layout at terminal scale is cheap —
 the POC does not need `AffectsMeasure`-style layout invalidation, and
@@ -993,6 +1019,7 @@ the Composer does, owned via `Composer.Focus()`) holds the focus order
 (tree order, filtered to focus stops), the parent map, and the
 `KeyBinding` lists per component. `FocusNext`/`FocusPrev` move in tree
 order with wrapping, skipping anything inside a `Collapsed` subtree.
+`ClearFocus` leaves nothing focused; keys then start at the root.
 
 ### Routed dispatch
 
@@ -1203,9 +1230,10 @@ that reports most of them. Corrected in review of #458.
 
 For the motion reports that DO walk, it allocates whatever
 `ChildComponents` allocates, and
-`ToastHost` and `AdornmentLayer` both build a fresh slice per call, so
-the zero is the walk's and not the frame's while either holds anything
-([#513](https://github.com/WonderForgeLabs/gooey/issues/513)). What the
+a container should keep the slice it returns rather than build one per
+call, as the shipped ones do
+([#513](https://github.com/WonderForgeLabs/gooey/issues/513),
+[#725](https://github.com/WonderForgeLabs/gooey/issues/725)). What the
 walk gave up is the early exit on a hit: an earlier sibling can out-rank
 a later one, so every subtree whose bounds contain the point is visited.
 Bounds still prune at every node, which is where the work was.
@@ -1663,7 +1691,7 @@ in the editor instead of failing the build.
 `Type="any"` is the boundary, and it is not a defect in `AbsentValue`:
 the absent-optional answer for `any` is a `*prop.Property[any]`, and
 every consumer one level down wants the concrete handle
-(`<Text Style="{{.Tint}}">` needs `*prop.Property[render.Style]`), so a
+(`<Text Style="{{.Tint}}">` needs a `render.Style` or a string), so a
 defining document that uses the escape hatch does not build in the
 designer. A `Declaration` does not know its consumer, so giving those a
 preview would be a separate decision rather than a fix here;
@@ -1788,17 +1816,11 @@ markup operations (`SwapMarkup`, `PatchMarkup`, `Validate`, `Styles`,
 `KindPermissionDenied`) so a transport maps them without parsing text —
 gRPC into status codes, MCP into tool errors.
 
-That enumeration is PROSE, and nothing checks it. The guards over the
-tool surface all derive from `v1Tools()` — MCP *tool* names —
-while this list is Go *method* names, so a verb added to `Service` and
-not added here goes unnoticed; `ScreenSize` did exactly that, and the
-sibling row in `docs/specs/2026-08-14-island-grants.md` was updated by
-hand in the same change while this one was not.
-[#532](https://github.com/WonderForgeLabs/gooey/issues/532) is the
-missing instrument and says why it is not a one-liner: three exported
-methods (`Grant`, `Bind`, `VisibleDamage`) are deliberately not remote
-verbs, so the guard needs a derived rule for what belongs rather than an
-exemption list.
+`control.TestTheArchitectureDocListsEveryRemoteMethod` checks that list
+against the code. A method that returns an error is remote, because the
+service can refuse a client's call and has to say why. The exported
+methods that return none (`Grant`, `Bind`, `VisibleDamage`) are helpers
+for the transports and the runtime.
 
 The snapshot serializes the tree without reflection, from the same
 interfaces the Composer and the FocusManager already walk —

@@ -52,6 +52,7 @@ fn draw(player: &[u8], folder: &Folder, name: &str) -> Result<Shot, String> {
             })),
             ..PackPolicy::default()
         },
+        view: None,
         stdin: None,
         stdout: Some(Box::new(out.clone())),
         stderr: Some(Box::new(err.clone())),

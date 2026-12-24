@@ -1,6 +1,7 @@
 package components
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -1108,4 +1109,82 @@ func TestAFrozenFieldsMarkerTracksItsErrorWhileFrozen(t *testing.T) {
 	// identity check watches is the error going empty and back, which
 	// arranges this popup to a zero rect and out of it again.
 	settleAndHold(t, c, m, kept, "the error going empty and coming back")
+}
+
+// The message of a field that arrives on a live page is added during the
+// re-sync, inside a frame, so it needs one more, and the composer has to ask
+// for it (#723). The frame that then shows it is the last: what a frame
+// repaints by itself is not a reason for another.
+func TestAFieldThatArrivesInvalidAsksForTheFrameThatShowsItsMessage(t *testing.T) {
+	field := &TextBox{Text: prop.NewSource("x"), Error: prop.NewSource("bad")}
+	field.Attach(&ValidationMarker{})
+	layer := &AdornmentLayer{}
+	page := &Canvas{Children: []gooey.Component{&Text{Content: Str("t")}, layer}}
+	c := gooey.NewComposer(page, 30, 6)
+	t.Cleanup(c.Close)
+	asked := false
+	c.OnInvalidate(func() { asked = true })
+	c.Frame()
+
+	page.Children[0] = field
+	c.InvalidateStructure()
+	var asks []bool
+	for asked && len(asks) < 5 {
+		asked = false
+		c.Frame()
+		asks = append(asks, asked)
+	}
+	if ads := layer.Adornments(); len(ads) != 1 || ads[0].(gooey.Bounded).Bounds().W == 0 {
+		t.Errorf("after %d frames the page is settled and the message is not shown", len(asks))
+	}
+	if !slices.Equal(asks, []bool{true, false}) {
+		t.Errorf("the frames asked for another: %v, want the first only", asks)
+	}
+}
+
+// Moving a component repaints it, and what it uncovered, in the same frame.
+func TestAMoveDoesNotAskForASecondFrame(t *testing.T) {
+	a, b := &Text{Content: Str("one")}, &Text{Content: Str("two")}
+	c := gooey.NewComposer(&Canvas{Children: []gooey.Component{a, b}}, 30, 6)
+	t.Cleanup(c.Close)
+	c.Frame()
+	asked := false
+	c.OnInvalidate(func() { asked = true })
+	gooey.LayoutOf(b).Top = 3
+	if _, n := c.Frame(); n == 0 {
+		t.Fatal("the move repainted nothing, so this test checks nothing")
+	}
+	if asked {
+		t.Error("a move asked for a second frame, which would repaint nothing")
+	}
+}
+
+// hidesWithAnchor is nilAnchored with an anchor to lose.
+type hidesWithAnchor struct {
+	nilAnchored
+	to gooey.Component
+}
+
+func (h *hidesWithAnchor) Anchor() gooey.Component { return h.to }
+
+// A host that drops a child during layout is re-synced in the same frame.
+func TestAChildDroppedInLayoutDoesNotAskForASecondFrame(t *testing.T) {
+	anchor := &Text{Content: Str("t")}
+	layer := &AdornmentLayer{}
+	c := gooey.NewComposer(&Canvas{Children: []gooey.Component{anchor, layer}}, 30, 6)
+	t.Cleanup(c.Close)
+	c.Frame()
+	ad := &hidesWithAnchor{to: anchor}
+	layer.Add(ad)
+	c.Frame()
+	asked := false
+	c.OnInvalidate(func() { asked = true })
+	gooey.LayoutOf(anchor).Visibility = gooey.Hidden
+	c.Frame()
+	if ad.orphans != 1 {
+		t.Fatalf("the adornment was dropped %d times, want once, in the frame under test", ad.orphans)
+	}
+	if asked {
+		t.Error("a drop during layout asked for a second frame")
+	}
 }

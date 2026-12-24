@@ -7,6 +7,7 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+use gooey_host::escape;
 use gooey_host::terminal::{self, RawTerminal};
 use gooey_host::{MemoryOutputPipe, PackPolicy, PlayerOptions, exit_code, run_player};
 use sha2::{Digest, Sha256};
@@ -72,9 +73,9 @@ fn page(source: &str) -> String {
 fn write_files(dir: &Path) -> Result<(), String> {
     let put = |name: &str, bytes: &[u8]| {
         let path = dir.join(name);
-        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", path.display()))
+        std::fs::write(&path, bytes).map_err(|e| format!("{}: {e}", escape::path(&path)))
     };
-    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", escape::path(dir)))?;
     put("page.gooey", page(PAGE).as_bytes())?;
     put("sandbox.gooey", page(SANDBOX).as_bytes())?;
     put("str.wasm", STR)?;
@@ -89,7 +90,7 @@ struct Folder(PathBuf);
 impl Folder {
     fn new(name: &str) -> Result<Folder, String> {
         let dir = std::env::temp_dir().join(format!("gooey-demo-{}-{name}", std::process::id()));
-        std::fs::create_dir(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        std::fs::create_dir(&dir).map_err(|e| format!("{}: {e}", escape::path(&dir)))?;
         let folder = Folder(dir);
         write_files(&folder.0)?;
         Ok(folder)
@@ -125,6 +126,7 @@ fn open(name: &str) -> Result<u8, String> {
         dir: folder.0.clone(),
         processes: None,
         packs: PackPolicy::default(),
+        view: None,
         stdin: None,
         stdout: None,
         stderr: Some(Box::new(err.clone())),
@@ -135,7 +137,8 @@ fn open(name: &str) -> Result<u8, String> {
     let raw = RawTerminal::enter().map_err(|e| format!("{e:#}"))?;
     let ended = run_player(PLAYER, options);
     drop(raw);
-    let _ = std::io::stderr().write_all(&err.contents());
+    // The player's text, not the demo's: escaped, as gooey does.
+    let _ = std::io::stderr().write_all(escape::lines(err.contents()).as_bytes());
     match ended.map_err(|e| format!("{e:#}"))? {
         0 => Ok(0),
         code => Err(format!("the page ended with exit code {}", exit_code(code))),

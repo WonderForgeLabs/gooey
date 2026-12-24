@@ -3,7 +3,7 @@ package strcore_test
 import (
 	"encoding/json"
 	"os"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,10 +27,10 @@ type parityFile struct {
 }
 
 func TestStrcoreNamesAreTheInventory(t *testing.T) {
-	if !reflect.DeepEqual(strcore.Pack.Names, strcore.AllNames()) {
+	if !slices.Equal(strcore.Pack.Names, strcore.AllNames()) {
 		t.Fatalf("Pack.Names = %v, AllNames() = %v", strcore.Pack.Names, strcore.AllNames())
 	}
-	if !reflect.DeepEqual(strcore.Pack.Names, strhandlers.AllNames()) {
+	if !slices.Equal(strcore.Pack.Names, strhandlers.AllNames()) {
 		t.Fatalf("Pack.Names = %v, the native inventory = %v", strcore.Pack.Names, strhandlers.AllNames())
 	}
 }

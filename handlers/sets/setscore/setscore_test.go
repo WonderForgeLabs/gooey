@@ -3,7 +3,7 @@ package setscore_test
 import (
 	"encoding/json"
 	"os"
-	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -27,10 +27,10 @@ type parityFile struct {
 }
 
 func TestSetscoreNamesAreTheInventory(t *testing.T) {
-	if !reflect.DeepEqual(setscore.Pack.Names, setscore.AllNames()) {
+	if !slices.Equal(setscore.Pack.Names, setscore.AllNames()) {
 		t.Fatalf("Pack.Names = %v, AllNames() = %v", setscore.Pack.Names, setscore.AllNames())
 	}
-	if !reflect.DeepEqual(setscore.Pack.Names, sethandlers.AllNames()) {
+	if !slices.Equal(setscore.Pack.Names, sethandlers.AllNames()) {
 		t.Fatalf("Pack.Names = %v, the native inventory = %v", setscore.Pack.Names, sethandlers.AllNames())
 	}
 }

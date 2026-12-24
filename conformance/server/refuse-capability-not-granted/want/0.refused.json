@@ -1,0 +1,6 @@
+{
+  "error": {
+    "code": "INVALID_ARGUMENT",
+    "message": "serve: <Gooey> declares xmlns:nfc=\"wonderforge.io/gooey/cap/nfc\", which this session does not grant; a served document may declare wonderforge.io/gooey/serve and wonderforge.io/gooey/cap/<capability> for a capability the client listed"
+  }
+}

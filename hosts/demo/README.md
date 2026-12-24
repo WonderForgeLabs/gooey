@@ -70,8 +70,9 @@ the player's own `str` and `sets` instead of the packs, 7 of the 19 fail
 
 ## What it does not show
 
-- **The web page host.** This is the terminal. A window that shows a Gooey
-  page is separate work (`gooey-web`).
+- **The window.** This is the terminal, and `build.sh` builds `gooey`
+  without its window. `gooey --engine web` shows the same page in one
+  ([hosts/README.md](../README.md)).
 - **The whole of the player's own code in WASM, function by function.** The
   checkbox check shows that the bytes in `player.wasm` draw the page. It
   does not trace calls inside the player.

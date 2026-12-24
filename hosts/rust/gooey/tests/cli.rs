@@ -50,6 +50,79 @@ fn a_missing_file_is_a_usage_error_naming_the_path() {
     assert!(String::from_utf8_lossy(&out.stderr).contains("missing.gooey"));
 }
 
+/// `err` holds `escaped` and no raw control: a terminal reading it moves
+/// no cursor, sets no title and rings no bell.
+fn assert_escaped(err: &[u8], escaped: &str) {
+    let text = String::from_utf8_lossy(err);
+    assert!(text.contains(escaped), "{escaped} not in {text:?}");
+    let raw = text
+        .chars()
+        .find(|&c| c != '\n' && (c.is_control() || c == '\u{fffd}'));
+    assert_eq!(raw, None, "a raw control in {text:?}");
+}
+
+#[test]
+fn an_argument_with_an_escape_is_escaped_in_the_usage_error() {
+    let out = gooey(&["--bad\x1b[2J\x07"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_escaped(&out.stderr, r"unknown option --bad\x1b[2J\x07");
+}
+
+#[test]
+fn a_file_name_with_an_escape_is_escaped_in_the_usage_error() {
+    let out = gooey(&["missing\x1b]0;pwn\x07\r.gooey"]);
+    assert_eq!(out.status.code(), Some(2));
+    assert_escaped(&out.stderr, r"missing\x1b]0;pwn\x07\x0d.gooey");
+}
+
+/// The player's own stderr on `--check` reaches the terminal escaped: a
+/// template error quotes the document's text, here a C1 CSI (XML refuses
+/// a character reference to ESC, not to U+009B).
+#[test]
+fn check_escapes_the_players_stderr() {
+    let dir = Scratch::new("check-c1");
+    let doc = dir.0.join("c1.gooey");
+    std::fs::write(
+        &doc,
+        r#"<Gooey xmlns="wonderforge.io/gooey/2026"><Text>{{.X&#x9b;[2J}}</Text></Gooey>"#,
+    )
+    .unwrap();
+    let out = gooey(&["--check", doc.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_escaped(&out.stderr, r"\u009b[2J");
+}
+
+/// A document the player cannot read, named with an ESC: the player's
+/// error names it, escaped on the way out. Root reads any file, so the
+/// test says so and checks nothing there.
+#[cfg(unix)]
+#[test]
+fn check_escapes_an_unreadable_documents_name() {
+    use std::os::unix::fs::PermissionsExt;
+    // SAFETY: geteuid only reads this process's effective user id.
+    if unsafe { libc::geteuid() } == 0 {
+        eprintln!("skipped: root reads a mode 000 file");
+        return;
+    }
+    let dir = Scratch::new("check-mode000");
+    let doc = dir.0.join("secret\x1b[2J.gooey");
+    std::fs::write(&doc, "<Gooey/>").unwrap();
+    std::fs::set_permissions(&doc, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let out = gooey(&["--check", doc.to_str().unwrap()]);
+    assert_eq!(
+        out.status.code(),
+        Some(1),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_escaped(&out.stderr, r"secret\x1b[2J.gooey");
+}
+
 #[test]
 fn a_directory_is_a_usage_error() {
     let out = gooey(&["src"]);
@@ -225,4 +298,183 @@ fn colorterm_truecolor_reaches_the_player() {
     let _ = run.child.kill();
     let _ = run.child.wait();
     assert!(drawn, "no 24-bit background:\n{:?}", run.dump());
+}
+
+/// A scratch directory for one test, removed when it drops.
+struct Scratch(std::path::PathBuf);
+
+impl Scratch {
+    fn new(name: &str) -> Scratch {
+        let d = std::env::temp_dir().join(format!("gooey-cli-{}-{name}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        Scratch(d)
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// gooey with `HOME` and the per-user directories inside `home`, so
+/// nothing reaches the real user's settings or registration.
+fn gooey_at(home: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsStr)]) -> Output {
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_gooey"));
+    cmd.args(args)
+        .current_dir(env!("CARGO_MANIFEST_DIR"))
+        .stdin(Stdio::null())
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join("config"))
+        .env("XDG_DATA_HOME", home.join("data"))
+        .env("APPDATA", home.join("config"));
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    cmd.output().unwrap()
+}
+
+#[test]
+fn settings_forget_removes_the_remembered_engine() {
+    let home = Scratch::new("forget");
+    // Nothing remembered yet: still fine.
+    let out = gooey_at(&home.0, &["settings", "--forget"], &[]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    let engine = home.0.join("config").join("gooey").join("engine");
+    std::fs::create_dir_all(engine.parent().unwrap()).unwrap();
+    std::fs::write(&engine, "web\n").unwrap();
+    let out = gooey_at(&home.0, &["settings", "--forget"], &[]);
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(0), "{err}");
+    assert!(!engine.exists());
+}
+
+/// A console-only gooey refuses what needs a window, naming the console
+/// engine, and registers nothing.
+#[cfg(not(feature = "gui"))]
+#[test]
+fn without_the_gui_the_window_commands_are_usage_errors() {
+    let home = Scratch::new("nogui");
+    for args in [&["--engine", "web", HELLO][..], &["--picker", HELLO]] {
+        let out = gooey_at(&home.0, args, &[]);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("--engine console"), "{args:?}: {err}");
+    }
+    for args in [["register"], ["unregister"]] {
+        let out = gooey_at(&home.0, &args, &[]);
+        assert_eq!(out.status.code(), Some(2), "{args:?}");
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("no GUI"), "{args:?}: {err}");
+    }
+    assert!(!home.0.join("data").exists(), "registration files written");
+}
+
+/// A fake program `name` in `bin` that appends its name and each argument
+/// in brackets, one line per run, to `out`.
+#[cfg(all(feature = "gui", target_os = "linux"))]
+fn recorder(bin: &std::path::Path, name: &str, out: &std::path::Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::create_dir_all(bin).unwrap();
+    let p = bin.join(name);
+    std::fs::write(
+        &p,
+        format!(
+            "#!/bin/sh\n{{ printf '%s' '{name}'; for a in \"$@\"; do printf ' [%s]' \"$a\"; done; echo; }} >> '{}'\n",
+            out.display()
+        ),
+    )
+    .unwrap();
+    std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+/// `register` twice, then `unregister` twice, through the binary, with
+/// the desktop's tools faked on `PATH`.
+#[cfg(all(feature = "gui", target_os = "linux"))]
+#[test]
+fn register_and_unregister_on_linux() {
+    let home = Scratch::new("register");
+    let bin = home.0.join("bin");
+    let log = home.0.join("log");
+    for tool in [
+        "update-mime-database",
+        "update-desktop-database",
+        "xdg-mime",
+    ] {
+        recorder(&bin, tool, &log);
+    }
+    let path = std::ffi::OsString::from(format!("{}:/usr/bin:/bin", bin.display()));
+    let run = |args: &[&str]| {
+        let out = gooey_at(&home.0, args, &[("PATH", &path)]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(0), "{args:?}: {err}");
+    };
+    run(&["register"]);
+    run(&["register"]);
+    let desktop = home.0.join("data/applications/gooey.desktop");
+    let entry = std::fs::read_to_string(&desktop).unwrap();
+    let exe = std::path::Path::new(env!("CARGO_BIN_EXE_gooey"))
+        .canonicalize()
+        .unwrap();
+    let exec = format!("\nExec={} --picker %f\n", exe.display());
+    assert!(entry.contains(&exec), "{entry}");
+    assert!(home.0.join("data/mime/packages/gooey.xml").is_file());
+    let logged = std::fs::read_to_string(&log).unwrap();
+    let default = "xdg-mime [default] [gooey.desktop] [application/x-gooey]";
+    assert_eq!(logged.matches(default).count(), 2, "{logged}");
+    run(&["unregister"]);
+    run(&["unregister"]);
+    assert!(!desktop.exists());
+    assert!(!home.0.join("data/mime/packages/gooey.xml").exists());
+}
+
+#[test]
+fn allow_process_is_for_the_console_engine_only() {
+    let out = gooey(&["--engine", "web", "--allow-process", HELLO]);
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("console engine only"), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_non_utf8_argument_is_a_usage_error() {
+    use std::os::unix::ffi::OsStrExt;
+    let out = Command::new(env!("CARGO_BIN_EXE_gooey"))
+        .arg("--check")
+        .arg(std::ffi::OsStr::from_bytes(b"doc\xff.gooey"))
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    assert_eq!(out.status.code(), Some(2));
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(err.contains("not valid UTF-8"), "{err}");
+    assert!(!err.contains("panicked"), "{err}");
+}
+
+/// Every window path ends through gooey's after-`run` exit (spec Surface
+/// 4, "Ending the process after `run`"): the exit code and the message
+/// gooey printed both survive it, the message once. With no desktop
+/// (`DISPLAY` and `WAYLAND_DISPLAY` empty) `run` returns its
+/// `gooey_web::Usage` before any window opens, so the run is exit 2 and
+/// names the console engine. Linux only: elsewhere there is always a
+/// desktop, and the window would open.
+#[cfg(all(feature = "gui", target_os = "linux"))]
+#[test]
+fn a_window_run_ends_with_its_code_and_its_message() {
+    let home = Scratch::new("window-exit");
+    let none = std::ffi::OsStr::new("");
+    for args in [&["--engine", "web", HELLO][..], &["--picker", HELLO]] {
+        let out = gooey_at(
+            &home.0,
+            args,
+            &[("DISPLAY", none), ("WAYLAND_DISPLAY", none)],
+        );
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(2), "{args:?}: {err}");
+        assert_eq!(err.matches("gooey: ").count(), 1, "{args:?}: {err}");
+        assert!(err.contains("--engine console"), "{args:?}: {err}");
+    }
 }

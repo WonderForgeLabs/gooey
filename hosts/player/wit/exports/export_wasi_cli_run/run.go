@@ -6,31 +6,35 @@
 package export_wasi_cli_run
 
 import (
-	"context"
 	"errors"
 	"fmt"
 	"io/fs"
 	"os"
 	"strings"
 
-	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/host"
 	"github.com/WonderForgeLabs/gooey/hosts/player/load"
 	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
+	"github.com/WonderForgeLabs/gooey/hosts/player/view"
 	process "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_process"
+	viewhost "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_view"
+	"github.com/WonderForgeLabs/gooey/markup"
 	witTypes "go.bytecodealliance.org/pkg/wit/types"
 )
 
-const usage = "usage: player [--check | --snapshot COLSxROWS] /<file>"
+const usage = "usage: player [--check | --view [--render=cells|desktop] | --snapshot COLSxROWS] /<file>"
 
 // Run takes os.Args as [player, "/<file>"], [player, "--check",
-// "/<file>"] or [player, "--snapshot", "<COLS>x<ROWS>", "/<file>"], where
-// the path is in the player's file system (the host preopens the
-// document's directory as /). It runs the document, with --check only
-// loads it, and with --snapshot prints its first frame on stdout
-// (load.Snapshot). It returns Err after printing the error on stderr.
+// "/<file>"], [player, "--view", "/<file>"] or [player, "--snapshot",
+// "<COLS>x<ROWS>", "/<file>"], where the path is in the player's file
+// system (the host preopens the document's directory as /). It runs the
+// document (view.Run), with --check only loads it, with --view runs it
+// with a view loop on gooey:host/view when the host has a view attached
+// (a --render after --view is used in place of the document's own Render),
+// and with --snapshot prints its first frame on stdout (load.Snapshot).
 // Every mode loads the document's WASM packages through the host's
-// gooey:host/packs (witHost). A signal that ended the run exits with
+// gooey:host/packs (witHost). It returns Err, the exit code 1, after
+// printing the error on stderr. A signal that ended the run exits with
 // exitCode's 128 plus the signal's number, which Err (exit 1) cannot
 // carry.
 func Run() witTypes.Result[witTypes.Unit, witTypes.Unit] {
@@ -48,13 +52,20 @@ func Run() witTypes.Result[witTypes.Unit, witTypes.Unit] {
 }
 
 func run(args []string) error {
-	var mode, size string
+	var mode, size, render string
+	if len(args) == 3 && args[0] == "--view" {
+		v, ok := strings.CutPrefix(args[1], "--render=")
+		if !ok || v != markup.RenderCells && v != markup.RenderDesktop {
+			return errors.New(usage)
+		}
+		render, args = v, []string{args[0], args[2]}
+	}
 	switch {
-	case len(args) == 2 && args[0] == "--check":
+	case len(args) == 2 && (args[0] == "--check" || args[0] == "--view"):
 		mode, args = args[0], args[1:]
 	case len(args) == 3 && args[0] == "--snapshot":
 		mode, size, args = args[0], args[1], args[2:]
-	case len(args) != 1 || args[0] == "--check" || args[0] == "--snapshot":
+	case len(args) != 1 || args[0] == "--check" || args[0] == "--view" || args[0] == "--snapshot":
 		return errors.New(usage)
 	}
 	name, ok := strings.CutPrefix(args[0], "/")
@@ -79,15 +90,14 @@ func run(args []string) error {
 		_, err = os.Stdout.WriteString(shot)
 		return err
 	}
-	content, ctx, err := load.Document(fsys, name, nil, witHost{})
-	if err != nil {
-		return err
+	var link *view.Link
+	if mode == "--view" && viewhost.Attached() {
+		link = &view.Link{Publish: viewhost.Publish, Take: viewhost.TakeInput, Render: render}
 	}
-	app := gooey.NewApp(content)
-	// The App drains its own Dispatcher, so handler results go through
-	// that one. The content is built inside app.Run, after this.
-	ctx.Dispatcher = app.Dispatcher()
-	return app.Run(context.Background())
+	// nil after a close or the App's quit (exit 0); a *gooey.SignalError
+	// after a signal (exitCode); a document that fails to load is an
+	// error (exit 1).
+	return view.Run(fsys, name, witHost{}, link)
 }
 
 // runProcess is the host.Runner over the host's gooey:host/process

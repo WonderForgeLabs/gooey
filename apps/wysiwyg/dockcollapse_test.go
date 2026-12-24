@@ -158,10 +158,7 @@ func TestACollapsedHeaderStillReadsItsTitle(t *testing.T) {
 	f, _ := c.Frame()
 
 	// render.RowText, not this package's rowText, because this reads a
-	// WHOLE ROW and rowText reads a span. The continuation marker is not
-	// the reason: rowText writes Cell.Text(), which returns "" for a
-	// continuation, so either reader is safe for a wide glyph. Only the
-	// width decides between them. Raised in review of #502.
+	// WHOLE ROW and rowText reads a span.
 	//
 	// The WHOLE row is read and the assertion is containment of the
 	// chevron AND the title together, because everything else in the
@@ -951,11 +948,7 @@ func TestARenameNeedsMoreThanATouch(t *testing.T) {
 					"rev; a header repaints here only when its BOUNDS moved",
 					n, "RENAMED", tc.painted)
 			}
-			// render.RowText because the whole row is wanted; rowText
-			// is the span form and is equally safe for a wide glyph
-			// (it writes Cell.Text(), which is "" for a continuation).
-			// Neither is the reason this reads the whole row — the
-			// width is. Raised in review of #502.
+			// render.RowText because the whole row is wanted.
 			row := render.RowText(f.Cells, first.Bounds().Y)
 			if got := strings.Contains(row, "RENAMED"); got != tc.renamed {
 				t.Errorf("row %d reads %q; contains the new title = %v, want %v.\n"+
@@ -1040,11 +1033,7 @@ func sumOf(ns []int) int {
 // them. The visibility sweep does clear them today; nothing said so, and
 // nothing would go red if it stopped.
 //
-// It reads through render.RowText because it wants the whole row;
-// rowText is the span form of the same read and is equally safe here,
-// because both write Cell.Text() and a continuation cell's Text() is "".
-// The hazard CLAUDE.md describes is a reader that writes .Rune, and
-// neither of these is one. Raised in review of #502.
+// It reads through render.RowText because it wants the whole row.
 func TestTheStripRowPastACollapsedHeaderIsBlank(t *testing.T) {
 	ed, c := dockFixture(t)
 	panel := pane(t, ed, "panel")

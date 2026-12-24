@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -612,7 +613,7 @@ var walkedTree = sync.OnceValues(func() (walkResult, error) {
 			// "One workspace" section is the record for. Written down
 			// because the asymmetry is invisible from either file alone.
 			// Raised in review of #503.
-			if name := d.Name(); strings.HasPrefix(name, ".") || name == "vendor" {
+			if name := d.Name(); strings.HasPrefix(name, ".") || notOurs(name) {
 				return filepath.SkipDir
 			}
 			return nil
@@ -1586,6 +1587,124 @@ func (p *pane) Measure() int { return 2 }
 func (p *pane) inset() int { return 1 }
 `,
 		},
+		{
+			name:         "a struct field stolen from",
+			wantExamined: 1,
+			src: `type workspace struct {
+	// fsys is the read seam.
+	root string
+	fsys string
+}
+`,
+			want: "fsys",
+			wantMsg: "the doc comment on root opens by naming fsys, which is the entry " +
+				"of the same struct or interface DIRECTLY BELOW it. That is a doc comment " +
+				"that was separated from what it documents — either root was inserted " +
+				"between it and fsys, or the blank line between two comment groups was " +
+				"lost, and either way fsys is now undocumented. Confirm with " +
+				"`go doc -u ./fake workspace`",
+		},
+		{
+			name:         "a field stolen from past two insertions",
+			wantExamined: 1,
+			src: `type workspace struct {
+	// fsys is the read seam.
+	root, dir string
+	label     string
+	fsys      string
+}
+`,
+			want:    "fsys",
+			wantMsg: "which is a later entry of the same struct or interface.",
+		},
+		{
+			name:         "an interface method stolen from",
+			wantExamined: 1,
+			src: `type sized interface {
+	// Measure reserves the ring.
+	Inset() int
+	Measure() int
+}
+`,
+			want: "Measure",
+		},
+		{
+			// The names an embedded type gives, through each spelling of it.
+			name:         "an embedded field stolen from",
+			wantExamined: 1,
+			src: `type box struct {
+	// Base is the layout half.
+	n int
+	*gooey.Base[int]
+}
+`,
+			want: "Base",
+		},
+		{
+			// A trailing comment documents a field, so nothing was lost.
+			name:         "a field below with a trailing comment is not bare",
+			wantExamined: 1,
+			src: `type box struct {
+	// high goes with this one.
+	low  int
+	high int // the upper bound
+}
+`,
+			want:    "high",
+			wantMsg: "high carries a doc comment of its own where it stands",
+		},
+		{
+			name:         "a field in a struct inside a function",
+			wantExamined: 1,
+			src: `func f() {
+	_ = []struct {
+		// want is the answer.
+		in   string
+		want string
+	}{}
+}
+`,
+			want: "want",
+		},
+		{
+			// Three documented entries, and the last has nothing below it.
+			// A comment may open on any name of its own field, on a field
+			// above it, or on an ordinary word.
+			name:         "honest fields",
+			wantExamined: 3,
+			src: `type box struct {
+	// hi and lo are the bounds.
+	lo, hi int
+	// lo again, for the caller.
+	copied int
+	// how many of them there are.
+	n int
+	// n goes with this one.
+	last int
+}
+`,
+		},
+		{
+			name:         "padding fields share a name",
+			wantExamined: 1,
+			src: `type subscription struct {
+	// _ pads to eight bytes.
+	_ [7]uint8
+	// _ pads to sixteen.
+	_ [4]uint8
+}
+`,
+		},
+		{
+			name:         "a union declares no name",
+			wantExamined: 0,
+			src: `type number interface {
+	// int is one of them.
+	int8 | ~float64
+	int
+}
+`,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fset := gotoken.NewFileSet()
@@ -1896,7 +2015,105 @@ func stolenComments(fset *gotoken.FileSet, f *ast.File, pkg string) []string {
 				separated(name, first, !specDocumented(g.Specs[j+1:], first)))
 		}
 	}
+	// ONE LEVEL DOWN, WITH THE BLOCK'S RULE: the fields of a struct and the
+	// methods of an interface are a list between two braces, as the entries
+	// of a block are between two parentheses.
+	eachFieldList(f, func(owner string, fields []*ast.Field) {
+		for i, fd := range fields {
+			own := fieldNames(fd)
+			if fd.Doc == nil || len(own) == 0 {
+				continue
+			}
+			// The own-name check is for `_`, the one name that a struct can
+			// declare twice: a comment on one padding field is not about
+			// the next one.
+			first := opensBy(fd.Doc)
+			if slices.Contains(own, first) {
+				continue
+			}
+			for j, below := range fields[i+1:] {
+				if !slices.Contains(fieldNames(below), first) {
+					continue
+				}
+				locator := "a later entry of the same struct or interface"
+				if j == 0 {
+					locator = "the entry of the same struct or interface DIRECTLY BELOW it"
+				}
+				at := fset.Position(fd.Pos())
+				// go doc prints a field with its type, so the type is what
+				// the reader asks for. A type without a name has no go doc.
+				hint := ""
+				if owner != "" {
+					hint = confirmHint(at.Filename, pkg, owner)
+				}
+				out = append(out, fmt.Sprintf("%s: the doc comment on %s opens by naming "+
+					"%s, which is %s. %s%s", at, own[0], first, locator,
+					separated(own[0], first, below.Doc == nil && below.Comment == nil), hint))
+				break
+			}
+		}
+	})
 	return out
+}
+
+// eachFieldList calls fn for the fields of every struct type and the methods
+// of every interface type in f, at any depth. owner is the package-level type
+// that the list is written in, or "" where there is none.
+func eachFieldList(f *ast.File, fn func(owner string, fields []*ast.Field)) {
+	walk := func(owner string, n ast.Node) {
+		ast.Inspect(n, func(n ast.Node) bool {
+			switch t := n.(type) {
+			case *ast.StructType:
+				fn(owner, t.Fields.List)
+			case *ast.InterfaceType:
+				fn(owner, t.Methods.List)
+			}
+			return true
+		})
+	}
+	for _, d := range f.Decls {
+		g, ok := d.(*ast.GenDecl)
+		if !ok {
+			walk("", d)
+			continue
+		}
+		for _, sp := range g.Specs {
+			owner := ""
+			if t, ok := sp.(*ast.TypeSpec); ok {
+				owner = t.Name.Name
+			}
+			walk(owner, sp)
+		}
+	}
+}
+
+// fieldNames is what one entry of a struct or an interface declares: its
+// names, or for an embedded type the name that the type gives it. A union in
+// a constraint declares none.
+func fieldNames(fd *ast.Field) []string {
+	var names []string
+	for _, n := range fd.Names {
+		names = append(names, n.Name)
+	}
+	if len(names) > 0 {
+		return names
+	}
+	for t := fd.Type; ; {
+		switch x := t.(type) {
+		case *ast.StarExpr:
+			t = x.X
+		case *ast.IndexExpr:
+			t = x.X
+		case *ast.IndexListExpr:
+			t = x.X
+		case *ast.SelectorExpr:
+			return []string{x.Sel.Name}
+		case *ast.Ident:
+			return []string{x.Name}
+		default:
+			return nil
+		}
+	}
 }
 
 // declaresIn reports whether any of these specs introduces want.
@@ -1956,8 +2173,8 @@ func moduleNote(mod string) string {
 
 // docsExamined is the population stolenComments could rule on: every
 // documented declaration or spec that the rule has something to compare
-// against — another declaration below it, another spec below it in the
-// same block, or, for a documented block of more than one entry, its own
+// against — another declaration below it, another entry below it in the
+// same block, struct or interface, or, for a documented block of more than one entry, its own
 // later entries. That last case is why this is not simply "has another
 // one below it", which is what this sentence said while the body five
 // lines down already carried the exception and a fixture asserted it.
@@ -1984,6 +2201,13 @@ func docsExamined(f *ast.File) int {
 			}
 		}
 	}
+	eachFieldList(f, func(_ string, fields []*ast.Field) {
+		for i, fd := range fields {
+			if fd.Doc != nil && len(fieldNames(fd)) > 0 && i+1 < len(fields) {
+				n++
+			}
+		}
+	})
 	return n
 }
 
@@ -1999,7 +2223,7 @@ func docsExamined(f *ast.File) int {
 //	// The paragraph about it.
 //
 // where the name is a line of its own, and opensBy answered
-// "TestSomethingLongAndSpaceless.\nThe" for it — a string no
+// that name with ".\nThe" after it — a string no
 // declaration can match, so every arm below fell through and the theft
 // went unreported. It was live in markup/menuicon_test.go when this was
 // measured. strings.Fields splits on any whitespace, which is the rule
@@ -2037,8 +2261,7 @@ func docsExamined(f *ast.File) int {
 // reference. A rule that fires on those is a rule nobody can leave on.
 // First-word-only is therefore load-bearing rather than incidental, and
 // the accepted miss is written down here and given a want:"" fixture
-// arm, the way documented() records the struct-field gap. Raised in
-// review of #503.
+// arm. Raised in review of #503.
 func opensBy(doc *ast.CommentGroup) string {
 	fields := strings.Fields(doc.Text())
 	if len(fields) == 0 {
@@ -2118,22 +2341,8 @@ func specDeclares(sp ast.Spec, want string) bool {
 // own. A parenthesised block answers with its FIRST spec's name, which
 // is the one a comment above the block would be about.
 //
-// WHAT IS STILL OUT OF REACH, stated because a boundary nobody writes
-// down reads as coverage: this walks f.Decls, so it sees declarations
-// and not the names INSIDE them. A struct field's doc comment stolen by
-// the field below it, and the same in an interface's method list, are
-// the same defect one level down and nothing here looks at either. The
-// walk would have to descend into StructType.Fields and
-// InterfaceType.Methods to reach them, which is a different traversal
-// rather than a wider switch.
-//
-// TRACKED AS #527 rather than recorded here alone, because a
-// hand-written claim about what is not covered outlives the state it
-// describes — CLAUDE.md's "A red suite is yours" requires a boundary of
-// this shape to cite an issue the reader can check is still open, so it
-// dies with the fix. The issue names the live instance: `workspace` in
-// apps/wysiwyg/browser.go has three documented fields and two of them
-// have another field directly below. Raised in review of #503.
+// The names INSIDE a declaration, which are struct fields and interface
+// methods, are eachFieldList's business.
 func documented(d ast.Decl) (name string, doc *ast.CommentGroup, ok bool) {
 	switch d := d.(type) {
 	case *ast.FuncDecl:

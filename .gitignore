@@ -13,6 +13,7 @@ apps/dynamic-activities/.venv/
 # and a `git add -A` will stage every one of their 2707 files.
 examples/*/.venv/
 clients/ts/*/dist/
+clients/web/*/dist/
 clients/python/build/
 clients/python/dist/
 clients/python/*.egg-info/
@@ -30,6 +31,8 @@ citelines*/
 hosts/player/target/
 # hosts/packs/build.sh writes the packs and digests.txt here when OUT is not set.
 hosts/packs/target/
+# hosts/web/build.sh writes the page (dist/page.html) and the compiled JS.
+hosts/web/dist/
 # Built executables. `go build ./...` writes one file per main package into
 # the CURRENT directory, so a main package's binary lands at the root of ITS
 # OWN module — not at the repo root. Every entry below is therefore
@@ -80,12 +83,14 @@ hosts/packs/target/
 /colors
 /finder
 /grpc/grpcdemo
+/grpc/webdemo
 /handlers/temporal/temporaldemo
 /handlers/temporal/temporalops
 /handlers/temporal/temporalworker
 /handlers/temporal/visibilityworker
 /handlers/temporal/wizardui
 /handlers/temporal/wizardworker
+/hosts/registry/gooey-registry
 /howto-custom-draw
 /howto-forms
 /howto-handlers

@@ -8,9 +8,42 @@ publish.workspace = true
 name = "gooey"
 path = "src/main.rs"
 
+[features]
+default = ["gui"]
+# The Web engine's window and the engine picker (gooey-web: wry and tao).
+# Without it gooey is console-only, and its build needs no GOOEY_WEB_PAGE.
+gui = ["dep:gooey-web", "dep:wasmtime"]
+
 [dependencies]
+dirs.workspace = true
 gooey-host = { path = "../gooey-host" }
+gooey-web = { path = "../gooey-web", optional = true }
+serde.workspace = true
+serde_json.workspace = true
+# For its error type only: gooey_web::run and the closures it takes use
+# wasmtime::Result.
+wasmtime = { workspace = true, optional = true }
+
+# Registration (the HKEY_CURRENT_USER keys, SHChangeNotify) and the console
+# launcher (CREATE_NEW_CONSOLE).
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+# Registration: the app bundle with LaunchServices, and the default
+# handler for the .gooey content type.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation.workspace = true
+objc2-core-services.workspace = true
+
+# tests/pull.rs includes gooey-host's test registry server, which hashes
+# with sha2.
+[dev-dependencies]
+sha2.workspace = true
 
 # tests/cli.rs runs gooey on a pty.
+# libc::_exit ends the process after a window run (spec Surface 4).
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
 [target.'cfg(unix)'.dev-dependencies]
 libc.workspace = true

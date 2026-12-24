@@ -37,8 +37,8 @@ type inputState struct {
 	// syscall, so it sees the flag within one inputPoll.
 	stopped atomic.Bool
 
-	// fd is read once, through control: Fd() would switch stdin to
-	// blocking mode on a runtime that hands it over non-blocking.
+	// fdOnce guards fd, which is read through control: Fd() would switch
+	// stdin to blocking mode on a runtime that hands it over non-blocking.
 	fdOnce sync.Once
 	fd     uint32
 	fdErr  error

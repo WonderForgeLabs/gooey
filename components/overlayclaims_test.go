@@ -18,7 +18,7 @@ import (
 // THIS FILE IS WHAT SURVIVED THE EXPIRY, and the split is the point.
 //
 // It held two guards over docs/learn/concepts/overlays.md. The first,
-// TestTheHostsThisPageCallsPositionDependentStillAre, was EXPIRING by
+// "TestTheHostsThisPageCallsPositionDependentStillAre", was EXPIRING by
 // design: it read the hosts the page called position-dependent and
 // failed the moment either adopted gooey.Overlay. #439 is that moment,
 // so it is gone, along with the three paragraphs its failure message
@@ -337,8 +337,8 @@ func nearSpan(line string, at []int) string {
 // (TestNoDocCallsAHostLiftedWhenOnlyItsSurfaceIs, below, which skips
 // any line not starting with `//`). The second caller —
 // TestNoDocSaysASelfMarkedHostStaysInDocumentOrder in
-// overlaypolarity_test.go — reads whole blocks through
-// proseBlocks/proseUnits and has always included Go code lines, so the
+// overlaypolarity_test.go — reads sentences through proseUnits
+// and has always included Go code lines, so the
 // claim was false of half the callers the moment the corpus became
 // shared. Each caller decides how to read a Go file; the argument for
 // the comment-only filter travels with the caller that applies it.

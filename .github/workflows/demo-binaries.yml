@@ -35,6 +35,12 @@ jobs:
           lfs: true
           persist-credentials: false
 
+      # The Go that go.work names, as in ci.yml.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: false
+
       # The version and digest of ci.yml's `rust` job. The archive holds the
       # binary as 0644.
       - name: Install componentize-go v0.5.4
@@ -52,8 +58,6 @@ jobs:
           echo "$dir" >> "$GITHUB_PATH"
 
       - name: Build the player and the packs
-        env:
-          GOTOOLCHAIN: go1.27.5
         run: |
           set -euo pipefail
           OUT="$RUNNER_TEMP/modules" hosts/player/build.sh

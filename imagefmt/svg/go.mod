@@ -12,10 +12,10 @@
 // which is the mechanical proof that core decodes images without it.
 module github.com/WonderForgeLabs/gooey/imagefmt/svg
 
-go 1.25.6
+go 1.27.5
 
 require (
-	github.com/WonderForgeLabs/gooey v0.0.0-20260913132232-e5cdb56ececd
+	github.com/WonderForgeLabs/gooey v0.0.0-20261224075343-772f95178a1b
 	github.com/srwiley/oksvg v0.0.0-20221011165216-be6e8873101c
 	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef
 )

@@ -899,8 +899,9 @@ func (s *addrStrip) moveMenuSel(d int) {
 // MouseEvent.Button for a press (input/mouse.go: MousePress carries
 // MouseButton(cb&3), so cb=2 is ButtonRight), and DispatchMouse routes
 // a press to the hit component and then bubbles it — the button field
-// survives untouched. TestARightPressDecodesAndOpensTheMenu checks both
-// halves, the decode from the real byte sequence and the routing.
+// survives untouched. TestARightPressDecodesFromTheWire checks the decode
+// from the real byte sequence, TestARightPressOpensTheMenuOnThatChip the
+// routing.
 func (s *addrStrip) HandleMouse(ev input.MouseEvent) bool {
 	p := s.popup()
 	if p.IsOpen() {

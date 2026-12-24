@@ -76,11 +76,7 @@ func TestValidationMarkupBuilds(t *testing.T) {
 }
 
 func rowOf(c *gooey.Composer, y int) string {
-	var sb strings.Builder
-	for x := 0; x < 24; x++ {
-		sb.WriteRune(c.Cells().At(x, y).Rune)
-	}
-	return sb.String()
+	return render.RowText(c.Cells(), y)
 }
 
 // An explicit Error on the marker overrides adoption — the form for

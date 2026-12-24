@@ -1,0 +1,23 @@
+[
+  {
+    "id": "r",
+    "name": "",
+    "role": "stack",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:scan",
+    "name": "Scan tag",
+    "role": "button",
+    "states": {},
+    "value": null
+  },
+  {
+    "id": "r/n:tag",
+    "name": "04A1B2",
+    "role": "text",
+    "states": {},
+    "value": null
+  }
+]
