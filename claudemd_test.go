@@ -90,7 +90,9 @@ func moduleNamespaces(t *testing.T) map[string]bool {
 // discoverModules walks the tree for nested modules the way the doc's loop
 // must. Dot-directories are skipped: .claude/worktrees/ holds whole
 // checkouts of this repo, so a naive walk finds their modules too — it
-// passes in a clean CI checkout and fails on every developer machine.
+// passes in a clean CI checkout and fails on every developer machine. It
+// does not use notOurs: it is compared with what the doc's `find` prints, and
+// that prunes dot-directories alone.
 func discoverModules(t *testing.T) []string {
 	t.Helper()
 
