@@ -1,6 +1,7 @@
 package components
 
 import (
+	"math/rand"
 	"slices"
 	"strings"
 	"testing"
@@ -1318,6 +1319,131 @@ func TestTheWindowFloorIsTheLeftmostFittingClusterBoundary(t *testing.T) {
 							clusterCols(runes[want:end]), avail-reserve)
 					}
 				}
+			}
+		}
+	}
+}
+
+// TestAValueThatEndsInAnOverlongClusterKeepsItsCaret is #555: a cluster
+// longer than spanReach made windowFloor give up and answer 0, whatever
+// stood in front of it, so the window opened at the start of the value
+// and the caret was off the right of the field.
+//
+// The window is checked against the same O(len) oracle as the grid above,
+// and the frame is checked for the caret, which is what the user loses.
+func TestAValueThatEndsInAnOverlongClusterKeepsItsCaret(t *testing.T) {
+	marks := strings.Repeat("\u0301", 5000)
+	xs := strings.Repeat("x", 100)
+	// Only the caret is checked for this one: longClusterStart's doc says
+	// why its window can be a few columns off.
+	const zwjChain = "a long ZWJ chain"
+	for _, tc := range []struct{ name, value string }{
+		{"text, then a long cluster", xs + "a" + marks},
+		{"text on both sides", xs + "a" + marks + "yz"},
+		{"two long clusters", xs + "a" + marks + "b" + marks},
+		{"a wide base", xs + "世" + marks},
+		{"a wide cluster in front", xs + "👨\u200d👩\u200d👧\u200d👦" + "a" + marks},
+		{"a flag in front", xs + "🇺🇸🇺🇸" + "a" + marks},
+		{zwjChain, xs + strings.Repeat("👨\u200d", 3000) + "👨"},
+		{"only a long cluster", "a" + marks},
+		{"a long cluster with no base", marks},
+		{"marks and ZWNJ", xs + "a" + strings.Repeat("\u0301\u200c", 2500)},
+		// The scan for the start must stop where the segmenter does.
+		{"a ZWJ that joins no emoji", xs + "c\u200dd" + marks},
+		{"a ZWJ between text and an emoji", xs + "c\u200d👨" + marks},
+		{"a ZWJ between an emoji and text", xs + "👨\u200dd" + marks},
+		{"two ZWJs", xs + "👨\u200d\u200d👩" + marks},
+		{"a spacing mark before the ZWJ", xs + "👨\u093e\u200d👩" + marks},
+		{"a mark between two ZWJs", xs + "👨\u200d\u0301\u200d👩" + marks},
+		{"a joined pair", xs + "👨🏽\u0301\u200d👩🏽" + marks},
+		{"a spacing mark that extends", xs + "ka\u093e" + marks},
+		{"a spacing mark that does not", xs + "k\u102b" + marks},
+		{"a zero-width space", xs + "a\u200b" + marks},
+		{"tags", xs + "🏴" + strings.Repeat("\U000e0067", 5000)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runes := []rune(tc.value)
+			bs := clusterBoundaries(runes, len(runes))
+			for _, avail := range []int{1, 2, 3, 5, 20} {
+				want := len(runes)
+				for _, b := range bs {
+					if 1+clusterCols(runes[b:]) <= avail {
+						want = b
+						break
+					}
+				}
+				if got := windowFloor(runes, len(runes), 1, avail); got != want && tc.name != zwjChain {
+					t.Errorf("avail=%d: windowFloor says %d, the leftmost fitting "+
+						"cluster boundary is %d", avail, got, want)
+				}
+				// 50 is in the plain text in front, which lost its caret too:
+				// scrollFor clamps every caret to the tail's window.
+				for _, caret := range []int{50, len(runes)} {
+					tb := &TextBox{Text: prop.NewSource(tc.value)}
+					tb.SetFocused(true)
+					tb.setCaret(caret)
+					f := gooey.Compose(tb, term.Caps{Cols: avail, Rows: 1}, nil)
+					if reversedText(t, f) == "" && !strings.Contains(render.RowText(f.Cells, 0), "█") {
+						t.Errorf("avail=%d: a focused field with the caret at %d "+
+							"shows no caret", avail, caret)
+					}
+				}
+			}
+		})
+	}
+}
+
+// TestTheCaretSurvivesAnyMixAroundAnOverlongCluster asks the user's question
+// of values nobody chose: the examples above each came from a mix that the
+// one before had missed. The seed is fixed, so a failure repeats.
+func TestTheCaretSurvivesAnyMixAroundAnOverlongCluster(t *testing.T) {
+	alphabet := []rune{'a', 'x', 0x200D, 0x200D, 0x200D, 0x200C, 0x0301, 0x093E,
+		0x102B, 0x094D, 0x0915, '👨', '👩', 0x1F3FD, 0xFE0F, 0x2764, 0x1F1FA,
+		0x1F1F8, 0x200B, 0xE0067, '世', '가', 0x11A8, 0x1100, 0x0600}
+	runs := []string{strings.Repeat("\u0301", 3000),
+		strings.Repeat("\u0301\u200d", 1500), strings.Repeat("\U000e0067", 3000)}
+	r := rand.New(rand.NewSource(1))
+	mix := func(n int) string {
+		out := make([]rune, n)
+		for i := range out {
+			out[i] = alphabet[r.Intn(len(alphabet))]
+		}
+		return string(out)
+	}
+	for range 400 {
+		v := strings.Repeat("x", 30) + mix(1+r.Intn(7)) + runs[r.Intn(len(runs))] + mix(r.Intn(4))
+		runes, avail := []rune(v), 1+r.Intn(13)
+		tb := &TextBox{Text: prop.NewSource(v)}
+		tb.SetFocused(true)
+		tb.setCaret(len(runes))
+		f := gooey.Compose(tb, term.Caps{Cols: avail, Rows: 1}, nil)
+		if !strings.Contains(render.RowText(f.Cells, 0), "█") {
+			t.Errorf("avail=%d: no caret on screen for %d runes that start %U and end %U",
+				avail, len(runes), runes[30:38], runes[len(runes)-4:])
+		}
+		if !slices.Contains(append(clusterBoundaries(runes, len(runes)), len(runes)), tb.scroll) {
+			t.Errorf("avail=%d: the window opens at %d, inside a cluster, for %d runes "+
+				"that start %U and end %U", avail, tb.scroll, len(runes), runes[30:38],
+				runes[len(runes)-4:])
+		}
+	}
+}
+
+// TestALongClusterWithNoKnownStartOpensAtZero is the fallback of
+// longClusterStart. Its scan does not follow conjoining jamo, so it stops
+// inside the run, and an index there is not a boundary: the window would
+// open inside the cluster and paint nothing but the caret.
+func TestALongClusterWithNoKnownStartOpensAtZero(t *testing.T) {
+	jamo := "가" + strings.Repeat("\u11a8", 5000)
+	for _, v := range []string{jamo, strings.Repeat("x", 100) + jamo} {
+		runes := []rune(v)
+		if n := len(clusterBoundaries(runes, len(runes))); n > 102 {
+			t.Fatalf("%d boundaries: the jamo run is not one cluster, so the "+
+				"fallback is not reached", n)
+		}
+		for _, avail := range []int{2, 5, 20} {
+			if got := windowFloor(runes, len(runes), 1, avail); got != 0 {
+				t.Errorf("avail=%d, %d runes: windowFloor says %d, want 0", avail, len(runes), got)
 			}
 		}
 	}
