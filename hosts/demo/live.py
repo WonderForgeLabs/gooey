@@ -20,6 +20,8 @@ import time
 import site_for_demo
 
 ME = pwd.getpwuid(os.getuid()).pw_name
+if len(sys.argv) < 2 or sys.argv[2:] not in ([], ["reach"]):
+    sys.exit("usage: live.py GOOEY_DEMO [reach]")
 REACH = sys.argv[2:] == ["reach"]
 argv = sys.argv[1:2]
 if REACH:

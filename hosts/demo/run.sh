@@ -6,8 +6,12 @@
 set -eu
 cd "$(dirname "$0")"
 page=${1:-page}
-./build.sh
 out=${OUT:-target}
+# The slow command below is split at spaces, as --allow says.
+case "$page $out" in
+  reach\ *\ *) echo "run.sh reach: OUT cannot hold a space" >&2; exit 2 ;;
+esac
+./build.sh
 if [ "$page" = reach ]; then
   printf 'sleep 4\necho done, 4 seconds later\n' > "$out/slow.sh"
   set -- \

@@ -97,29 +97,29 @@ $null = $p.Handle
 try {
   [Con]::Attach($p.Id)
   if ($Reach) {
-    function Tab([int]$n) { for ($i = 0; $i -lt $n; $i++) { [Con]::Key([char]9, 9, 0) } }
-    function Type([string]$text) { foreach ($c in $text.ToCharArray()) { [Con]::Key($c, 0, 0) } }
-    function End { [Con]::Key([char]0, 0x23, 0x100) }
-    function Back { [Con]::Key([char]9, 9, 0x10) }
+    function Send-Tab([int]$n) { for ($i = 0; $i -lt $n; $i++) { [Con]::Key([char]9, 9, 0) } }
+    function Send-Text([string]$text) { foreach ($c in $text.ToCharArray()) { [Con]::Key($c, 0, 0) } }
+    function Send-End { [Con]::Key([char]0, 0x23, 0x100) }
+    function Send-BackTab { [Con]::Key([char]9, 9, 0x10) }
     $me = (whoami).Trim()
     Check 'the page opened' ((Until 'Upper\s+TYPE HERE' 180) -match 'Upper\s+TYPE HERE')
     Check 'env.wasm read USERNAME' ([Con]::Screen() -match "USERNAME $([regex]::Escape($env:USERNAME))")
-    Tab 1; Type ' '
+    Send-Tab 1; Send-Text ' '
     Check 'fs.wasm listed the folder: env.wasm is in it' ((Until 'env\.wasm  \d+ bytes' 20) -match 'env\.wasm  \d+ bytes')
-    Tab 1; End; Type '.'; Back; Type ' '
+    Send-Tab 1; Send-End; Send-Text '.'; Send-BackTab; Send-Text ' '
     Check 'and not the one above it' ((Until 'not a valid path' 20) -match 'not a valid path')
-    Tab 3; Type ' '
+    Send-Tab 3; Send-Text ' '
     $s = Until 'hello from the site it may reach' 20
     Check 'net.wasm got the page' ($s -match 'hello from the site it may reach')
-    Tab 1; End; Type 'away'; Back; Type ' '
+    Send-Tab 1; Send-End; Send-Text 'away'; Send-BackTab; Send-Text ' '
     $s = Until 'this package is not allowed' 20
     Check 'and is not let through to another site' ($s -match 'this package is not allowed')
     $site.StandardInput.WriteLine()
     Check 'which got no request' ($site.StandardOutput.ReadLine() -eq '0')
-    Tab 2; Type ' '
+    Send-Tab 2; Send-Text ' '
     $who = "Ran\s+$([regex]::Escape($me))"
     Check "exec.wasm ran whoami: $me" ((Until $who 20) -match $who)
-    Tab 1; Type ' '; Tab 1; End; Type '!'
+    Send-Tab 1; Send-Text ' '; Send-Tab 1; Send-End; Send-Text '!'
     $s = Until 'RUNS!' 3
     Check 'while a command runs, typing still works' ($s -match 'RUNS!' -and $s -match $who)
     Check 'and then its result comes' ((Until 'done, 4 seconds later' 20) -match 'done, 4 seconds later')
