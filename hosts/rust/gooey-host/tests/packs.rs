@@ -356,9 +356,9 @@ fn loads_the_fixture_and_describes_it() {
         assert!(names.contains(&want), "{want} is not in {names:?}");
     }
     for (name, positions) in &fns {
-        let want = if name.starts_with("Same") {
+        let want = if name.starts_with("Same") || name == "Dot" {
             Positions::VALUE | Positions::EVENT
-        } else if ["Shout", "Nap", "Peek", "Dot", "Liar"].contains(&name.as_str()) {
+        } else if ["Shout", "Nap", "Peek", "Liar"].contains(&name.as_str()) {
             Positions::EVENT
         } else {
             Positions::VALUE

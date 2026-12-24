@@ -624,6 +624,21 @@ fn typed_values_cross_through_the_player() {
     assert_eq!(run.stdout, "7\n-9\ntrue\n0.25\n1m30s\n#00aaff\n[1]\n");
 }
 
+/// A picture a pack draws fills its Image: in cells, with half blocks.
+#[test]
+fn a_pack_draws_the_picture_of_an_image() {
+    let Some(wasm) = player() else { return };
+    let Some(dir) = fixture_doc(
+        "",
+        "    <Image Src=\"{{fx:Dot}}\" Cols=\"4\" Rows=\"2\" HAlign=\"Start\"/>\n    <Text>under it</Text>\n",
+    ) else {
+        return;
+    };
+    let run = play(&wasm, &dir.0, &["--snapshot", "20x3"], "page.gooey");
+    assert_eq!(run.code, 0, "stderr: {}", run.stderr);
+    assert_eq!(run.stdout, "▀▀▀▀\n▀▀▀▀\nunder it\n");
+}
+
 #[test]
 fn a_panic_in_a_pack_renders_as_an_error_and_the_player_keeps_running() {
     let Some(wasm) = player() else { return };

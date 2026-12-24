@@ -13,9 +13,10 @@ import (
 
 // buildImage is the <Image Src="logo.png" Cols="20" Rows="10"/> element.
 //
-// Src takes either form the rest of the vocabulary does: a binding
+// Src takes the forms the rest of the vocabulary does: a binding
 // ({{.Logo}}) shares the viewmodel's *prop.Property[image.Image]
-// handle, and a literal is a file path resolved through the SAME fs.FS
+// handle, a value call ({{chart:Line .Prices}}) is a picture its
+// namespace makes (ImageProvider), and a literal is a file path resolved through the SAME fs.FS
 // the page was loaded from — assets ship the way markup does, and a
 // bad path or undecodable file is a load-time error naming both. The
 // decode happens here, at build time, which is what makes hot reload
@@ -42,6 +43,14 @@ func buildImage(e Element, ctx *Context) (gooey.Component, error) {
 		var err error
 		if src, err = Bound[image.Image](e, ctx, "Src"); err != nil {
 			return nil, err
+		}
+	} else if isHandlerExpr(raw) {
+		x, err := parseHandlerExpr(raw)
+		if err != nil {
+			return nil, err
+		}
+		if src, err = ctx.imageHandle(x); err != nil {
+			return nil, fmt.Errorf("markup: <Image Src=%q>: %w", raw, err)
 		}
 	} else {
 		fsys := ctx.assets()

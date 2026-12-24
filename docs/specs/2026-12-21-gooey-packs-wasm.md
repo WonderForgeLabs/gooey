@@ -308,7 +308,10 @@ holds invalid UTF-8.
 **Out of a pack.** In text (a value position, or an event's string
 target), a result shows as `{{.Path}}` over its Go type does: `7`,
 `1m30s`, `#ff0000`; `json` shows as the document itself. An `image` has no
-text and is a failure.
+text and is a failure there. It goes in `<Image Src="{{p:Draw .Rows}}">`,
+which takes nothing else. That site has no place for an error's text: a
+call that fails, and bytes that are no picture, draw a red cross. A
+function whose types say it gives something else is a load error.
 
 **Typed functions.** A pack may also export
 `gooey:pack/signatures@0.1.0`, which says for each function it names the
@@ -342,8 +345,8 @@ than 32 parameters. Then:
 - A target of another type than the result is a load error, and so is a
   target that is not a string for a function whose types the pack does not
   say.
-- A value position is still text: `{{p:Count .Rows}}` shows a number and
-  cannot set an attribute that wants one.
+- Any other value position is still text: `{{p:Count .Rows}}` shows a
+  number and cannot set an attribute that wants one.
 
 **Gooey value ↔ WIT case,** for the kinds `control.v1` names:
 
@@ -1333,7 +1336,8 @@ functions are listed in the plan's Task 0; the tests name its prefix
   `<Package.Configuration>` with host-supplied secrets comes with them.
 - **Event functions that wait:** done (§7.5).
 - **Typed arguments and results:** done (§4, "Typed functions"). A value
-  position that is not text, and an image from a page to a pack, are not.
+  position other than text and `<Image Src>`, and an image from a page to a
+  pack, are not.
 - `oci://`, `https://` and wasm-pkg sources, discovery, signatures, a
   compiled-component cache across runs, an import check with wasmparser
   before compiling, and `http`, `serve` and `temporal` modes.

@@ -216,6 +216,9 @@ func (w *walker) check(e markup.Element) error {
 	}
 	if e.Name == "Image" {
 		if src := strings.TrimSpace(e.Attrs["Src"]); src != "" && !markup.IsBinding(src) {
+			if markup.IsHandlerExpr(src) {
+				return refuse("serve: <Image> Src %q is a namespace's picture; a served page has no value namespaces, and a served image names its blob with Ref", src)
+			}
 			return refuse("serve: <Image> Src %q is a file path; a served image names its blob with Ref", src)
 		}
 	}
