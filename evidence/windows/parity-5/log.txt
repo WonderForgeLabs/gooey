@@ -100,7 +100,7 @@ FAIL  quest: type "!": the window shows what the console shows
 PASS  quest: ctrl+c ends it in the console
 FAIL  quest: ctrl+c ends it in the window
       still open
-      quest: 139 s
+      quest: 142 s
 FAIL  pizza: opens: the window shows what the console shows
       web shows "1 small"
       web shows "1 large"
@@ -145,7 +145,7 @@ FAIL  pizza: type "5 Elm Row": the window shows what the console shows
 PASS  pizza: ctrl+c ends it in the console
 FAIL  pizza: ctrl+c ends it in the window
       still open
-      pizza: 105 s
+      pizza: 104 s
 FAIL  files: opens: the window shows what the console shows
       web does not show "Open"
       web does not show "Find"

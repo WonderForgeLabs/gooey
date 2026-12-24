@@ -1,5 +1,5 @@
 ﻿Microsoft Windows Server 2025 Datacenter 10.0.26100
-gooey.exe sha256 ca1394cbbd89054df47abcbbb4fd9e341f3e2e946123702fc26a691868132bff, 43437056 bytes, signature: NotSigned
+gooey.exe sha256 56e7cc8b7696c5498eb525d88d4577cd6d7ff56a02c545fdd8cf2b48c681cd05, 43437568 bytes, signature: NotSigned
 WebView2 runtime: 158.0.4370.61
 combase.dll in System32: Valid, CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US
 gooey --version: gooey 0.1.0

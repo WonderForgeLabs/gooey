@@ -28,7 +28,7 @@ PASS  trip: opens: the window shows what the console shows
       drawn: 2 frame, 19 t, 6 field
 PASS  trip: ctrl+c ends it in the console
 PASS  trip: ctrl+c ends it in the window
-      trip: 16 s
+      trip: 15 s
 PASS  secret: opens: the window shows what the console shows
       drawn: 2 field, 3 frame, 9 t
 PASS  secret: ctrl+c ends it in the console
@@ -38,5 +38,5 @@ PASS  hello: opens: the window shows what the console shows
       drawn: 1 field, 1 box, 1 choice, 3 opt, 1 face, 5 t
 PASS  hello: ctrl+c ends it in the console
 PASS  hello: ctrl+c ends it in the window
-      hello: 10 s
+      hello: 9 s
 every check passed (28)

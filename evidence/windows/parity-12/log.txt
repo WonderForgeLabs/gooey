@@ -15,7 +15,7 @@ PASS  files: click "details": the window shows what the console shows
       drawn: 2 field, 3 face, 1 frame, 21 t, 1 pill
 PASS  files: ctrl+c ends it in the console
 PASS  files: ctrl+c ends it in the window
-      files: 13 s
+      files: 16 s
 PASS  colors: opens: the window shows what the console shows
       drawn: 1 field, 3 frame, 32 t, 1 pill
 PASS  colors: keys tab right right right: the window shows what the console shows
@@ -24,19 +24,15 @@ PASS  colors: click "show the colour codes": the window shows what the console s
       drawn: 1 field, 3 frame, 29 t, 1 pill
 PASS  colors: ctrl+c ends it in the console
 PASS  colors: ctrl+c ends it in the window
-      colors: 10 s
-FAIL  pictures: opens: the window shows what the console shows
-      not on the page: line three panes hides
-      drawn: 2 frame, 17 t, 1 pill
-FAIL  pictures: click "show the moon": the window shows what the console shows
-      not on the page: line three panes hides
-      drawn: 2 frame, 17 t, 1 pill
-FAIL  pictures: click "show the moon": the window shows what the console shows
-      not on the page: line three panes hides
-      drawn: 2 frame, 17 t, 1 pill
+      colors: 11 s
+PASS  pictures: opens: the window shows what the console shows
+      drawn: 2 frame, 15 t, 1 pill
+PASS  pictures: click "show the moon": the window shows what the console shows
+PASS  pictures: click "show the moon": the window shows what the console shows
+      drawn: 2 frame, 15 t, 1 pill
 PASS  pictures: ctrl+c ends it in the console
 PASS  pictures: ctrl+c ends it in the window
-      pictures: 37 s
+      pictures: 10 s
 PASS  budget: opens: the window shows what the console shows
       drawn: 2 frame, 18 t, 5 field
 PASS  budget: click "food  $": the window shows what the console shows
@@ -44,8 +40,5 @@ PASS  budget: keys end backspace: the window shows what the console shows
       drawn: 2 frame, 18 t, 5 field
 PASS  budget: ctrl+c ends it in the console
 PASS  budget: ctrl+c ends it in the window
-      budget: 13 s
-3 of 25 checks failed:
-  pictures: opens: the window shows what the console shows
-  pictures: click "show the moon": the window shows what the console shows
-  pictures: click "show the moon": the window shows what the console shows
+      budget: 14 s
+every check passed (25)

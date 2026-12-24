@@ -6,12 +6,12 @@ PASS  web: click "fetch": the window shows what the console shows
 PASS  web: click "prices": the window shows what the console shows
 PASS  web: click "elsewhere": the window shows what the console shows
   ╭─ bitcoin, from CoinGecko ──────────────────────────────────────────────────────────────╮
-  │ {"bitcoin":{"usd":47115}}                                                              │
+  │ {"bitcoin":{"usd":47179}}                                                              │
   │ ERROR: Get "https://example.com/": this page does not say that it uses example.com; ad │
 PASS  web: click "elsewhere": the ground is the same color in all 4423 blank cells
 PASS  web: ctrl+c ends it in the console
 PASS  web: ctrl+c ends it in the window
-      web: 17 s
+      web: 21 s
 PASS  stocks: opens: the window shows what the console shows
 PASS  stocks: opens: the ground is the same color in all 1982 blank cells
 PASS  stocks: click "Practice": the window shows what the console shows
@@ -26,7 +26,7 @@ PASS  stocks: click "[ Get prices ]": the window shows what the console shows
 PASS  stocks: click "[ Get prices ]": the ground is the same color in all 1789 blank cells
 PASS  stocks: ctrl+c ends it in the console
 PASS  stocks: ctrl+c ends it in the window
-      stocks: 25 s
+      stocks: 26 s
 PASS  stocks-error: opens: the window shows what the console shows
 PASS  stocks-error: opens: the ground is the same color in all 1982 blank cells
 PASS  stocks-error: click "[ Get prices ]": the window shows what the console shows
@@ -34,5 +34,5 @@ PASS  stocks-error: click "[ Buy ]": the window shows what the console shows
 PASS  stocks-error: click "[ Buy ]": the ground is the same color in all 1940 blank cells
 PASS  stocks-error: ctrl+c ends it in the console
 PASS  stocks-error: ctrl+c ends it in the window
-      stocks-error: 18 s
+      stocks-error: 19 s
 every check passed (29)
