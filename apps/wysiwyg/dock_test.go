@@ -90,9 +90,8 @@ func pane(t *testing.T, ed *editor, id string) *dockPane {
 // Cell.Text() can express neither test — it answers "" for a
 // Continuation and a string for everything else, so the sentinel
 // comparison and the < 0x20 range check both disappear, and with them
-// the guard. Naming it as the walk the grep misses reads as pending
-// #516 work; it is the one site in this package whose .Rune is
-// LOAD-BEARING. Raised in review of #502.
+// the guard. It is the one site in this package whose .Rune is
+// LOAD-BEARING.
 //
 // THE ALTERNATION HAS TO BE A GROUP, which is why the pattern is an
 // ERE and not either shorter spelling. `Cells\.At\(` misses

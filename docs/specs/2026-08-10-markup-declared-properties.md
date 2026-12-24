@@ -133,7 +133,7 @@ The record above states the resolution rule as **three** cases at an
 instantiation site — bound, literal, absent. A tool that holds the
 control file *itself* has no site at all, and none of the three applies:
 `declarations.instantiate` runs from the page that writes
-`<Card Title="…"/>`, so a wysiwyg editor previewing `card.gooey` never
+`<Card Title="…"/>`, so a wysiwyg editor previewing such a file never
 reaches it, the declared names never land in `Context.Values`, and the
 control's own `{{.Title}}` is refused with `"Title" not found in
 context`. That is [#517](https://github.com/WonderForgeLabs/gooey/issues/517),
@@ -145,7 +145,10 @@ for an absent optional attribute, read off the same `propKinds` row. A
 `Required` declaration gets its type's **zero** rather than the load
 error — `Required` is a contract with a site, a caller that has none is
 not in breach of it, and the zero is also what a site that forgot the
-attribute would show. A fourth table keyed by the `Type` spellings was
+attribute would show. `Type="any"` is the exception: its answer is a
+`*prop.Property[any]`, which every consumer refuses, so a file that uses
+it opens in the designer and does not build. The tree's own
+`cmd/cards/card.gooey` is one, through `Trend`. A fourth table keyed by the `Type` spellings was
 the alternative, and `propKinds`' own doc already names two that drift
 for exactly that reason.
 
