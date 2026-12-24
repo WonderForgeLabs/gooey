@@ -1,0 +1,210 @@
+<!-- Buy low, sell high, with PLAY MONEY. Nothing here can place a real
+     trade, and nothing here is advice.
+
+     net:Get asks CoinGecko, over HTTPS and with no key, for eight xStocks:
+     tokens that track the shares of Apple, Tesla and so on. They trade day
+     and night, and their prices can differ from the stock exchange's. A page
+     can't allow itself the network, so you allow this one address when you
+     start gooey: hosts/README.md has the command, and so does the error
+     without it.
+
+     Nothing is asked until Get prices is pressed. Practice needs no network
+     and plays with made-up prices.
+
+     The stocks pack reads the answer, keeps the game and draws the charts. A
+     terminal with sixel shows the charts as pictures, the Web window as
+     images, and any other terminal as half blocks. The page needs 110
+     columns by 30 rows, which a new Web window and a new Windows Terminal
+     both have, and its chart grows with a larger one. -->
+<Gooey xmlns="wonderforge.io/gooey/2026" Render="desktop"
+       xmlns:x="wonderforge.io/gooey/x"
+       xmlns:net="gooey.dev/packs/net"
+       xmlns:stocks="gooey.dev/packs/stocks">
+  <Gooey.Packages>
+    <Package Id="gooey.dev/packs/net" Mode="wasm" Source="net.wasm" Digest="@net@"/>
+    <Package Id="gooey.dev/packs/stocks" Mode="wasm" Source="stocks.wasm" Digest="@stocks@"/>
+  </Gooey.Packages>
+  <Gooey.Resources>
+    <Style Key="title" Fg="#facc15" Bold="true"/>
+    <Style Key="panel" Fg="#4c5a8a"/>
+    <Style Key="dim"   Fg="#8b95b8"/>
+    <Style Key="name"  Fg="#c7d2fe"/>
+    <Style Key="big"   Fg="#ffffff" Bold="true"/>
+    <Style Key="up"    Fg="#4ade80" Bold="true"/>
+    <Style Key="down"  Fg="#fb7185" Bold="true"/>
+    <Style Key="cold"  Fg="#2dd4bf" Bold="true"/>
+    <Style Key="mid"   Fg="#818cf8" Bold="true"/>
+    <Style Key="hot"   Fg="#fb7185" Bold="true"/>
+    <Style Key="gold"  Fg="#facc15"/>
+  </Gooey.Resources>
+
+  <x:Property Name="Url"  Type="string" Default="https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&amp;ids=apple-xstock,tesla-xstock,nvidia-xstock,alphabet-xstock,amazon-xstock,microsoft-xstock,meta-xstock,sp500-xstock&amp;sparkline=true"/>
+  <x:Property Name="Body" Type="string"/>
+  <x:Property Name="Game" Type="string"/>
+  <x:Property Name="Pick" Type="int"/>
+  <x:Property Name="Qty"  Type="string" Default="5"/>
+  <x:Property Name="Auto" Type="bool"/>
+
+  <Grid Rows="Auto,*,Auto,Auto" Cols="*">
+   <VStack>
+    <HStack Gap="2">
+      <Text Style="title">BUY LOW, SELL HIGH</Text>
+      <Text Style="up">PLAY MONEY, no real trades, not advice</Text>
+      <Text Style="dim">Powered by CoinGecko</Text>
+    </HStack>
+    <HStack>
+      <Text Style="down">{{stocks:Trouble .Body}}</Text>
+      <Text Style="name">{{stocks:Status .Body}} </Text>
+      <Text Style="dim">{{stocks:Exchange .Body}}{{stocks:DemoNote .Body}}</Text>
+    </HStack>
+    <HStack Gap="2">
+      <Button Name="get" Content="Get prices" Click="{{net:Get .Url | into .Body}}"/>
+      <Checkbox Checked="{{.Auto}}" Label="again every 2 minutes"/>
+      <Button Name="demo" Content="Practice" Click="{{stocks:Demo .Body | into .Body}}"/>
+      <Text Style="dim">(made-up prices)</Text>
+      <Timer Interval="2m" Enabled="{{.Auto}}" Tick="{{net:Get .Url | into .Body}}"/>
+    </HStack>
+
+    <Segmented Name="pick" Options="Apple | Tesla | Nvidia | Alphabet | Amazon | Microsoft | Meta | S&amp;P 500" Selected="{{.Pick}}"/>
+
+   </VStack>
+
+    <Grid Grid.Row="1" Rows="*" Cols="*,1,42">
+      <Border Title="one week, hour by hour" Style="panel">
+        <Grid Rows="Auto,*,Auto" Cols="*" Margin="1,0">
+          <HStack Gap="2">
+            <Text Style="name">{{stocks:Name .Pick}} ({{stocks:Ticker .Pick}})</Text>
+            <Text Style="big">{{stocks:Price .Body .Pick}}</Text>
+            <HStack>
+              <Text Style="up">{{stocks:Up .Body .Pick}}</Text>
+              <Text Style="down">{{stocks:Down .Body .Pick}}</Text>
+            </HStack>
+            <HStack>
+              <Text Style="cold">{{stocks:NearLow .Body .Pick}}</Text>
+              <Text Style="mid">{{stocks:Between .Body .Pick}}</Text>
+              <Text Style="hot">{{stocks:NearHigh .Body .Pick}}</Text>
+            </HStack>
+          </HStack>
+          <!-- More cells than any window has: the picture takes what it is given. -->
+          <Image Grid.Row="1" Src="{{stocks:Chart .Body .Pick .Game}}" Cols="1000" Rows="500" Ref="chart.png"/>
+          <HStack Grid.Row="2" Gap="2">
+            <Text Style="cold">week's low {{stocks:Low .Body .Pick}}</Text>
+            <Text Style="hot">week's high {{stocks:High .Body .Pick}}</Text>
+            <Text Style="gold">- - what yours cost</Text>
+          </HStack>
+        </Grid>
+      </Border>
+      <Border Grid.Col="2" Title="tokens that track the shares" Style="panel">
+        <VStack Margin="1,0" Gap="1">
+          <HStack Gap="1">
+            <Text Style="name" Width="7">{{stocks:Ticker `0`}}</Text>
+            <Image Src="{{stocks:Spark .Body `0`}}" Cols="11" Rows="1" Ref="week.png"/>
+            <Text Style="big">{{stocks:Price .Body `0`}}</Text>
+            <HStack>
+              <Text Style="up">{{stocks:Up .Body `0`}}</Text>
+              <Text Style="down">{{stocks:Down .Body `0`}}</Text>
+            </HStack>
+          </HStack>
+          <HStack Gap="1">
+            <Text Style="name" Width="7">{{stocks:Ticker `1`}}</Text>
+            <Image Src="{{stocks:Spark .Body `1`}}" Cols="11" Rows="1" Ref="week.png"/>
+            <Text Style="big">{{stocks:Price .Body `1`}}</Text>
+            <HStack>
+              <Text Style="up">{{stocks:Up .Body `1`}}</Text>
+              <Text Style="down">{{stocks:Down .Body `1`}}</Text>
+            </HStack>
+          </HStack>
+          <HStack Gap="1">
+            <Text Style="name" Width="7">{{stocks:Ticker `2`}}</Text>
+            <Image Src="{{stocks:Spark .Body `2`}}" Cols="11" Rows="1" Ref="week.png"/>
+            <Text Style="big">{{stocks:Price .Body `2`}}</Text>
+            <HStack>
+              <Text Style="up">{{stocks:Up .Body `2`}}</Text>
+              <Text Style="down">{{stocks:Down .Body `2`}}</Text>
+            </HStack>
+          </HStack>
+          <HStack Gap="1">
+            <Text Style="name" Width="7">{{stocks:Ticker `3`}}</Text>
+            <Image Src="{{stocks:Spark .Body `3`}}" Cols="11" Rows="1" Ref="week.png"/>
+            <Text Style="big">{{stocks:Price .Body `3`}}</Text>
+            <HStack>
+              <Text Style="up">{{stocks:Up .Body `3`}}</Text>
+              <Text Style="down">{{stocks:Down .Body `3`}}</Text>
+            </HStack>
+          </HStack>
+          <HStack Gap="1">
+            <Text Style="name" Width="7">{{stocks:Ticker `4`}}</Text>
+            <Image Src="{{stocks:Spark .Body `4`}}" Cols="11" Rows="1" Ref="week.png"/>
+            <Text Style="big">{{stocks:Price .Body `4`}}</Text>
+            <HStack>
+              <Text Style="up">{{stocks:Up .Body `4`}}</Text>
+              <Text Style="down">{{stocks:Down .Body `4`}}</Text>
+            </HStack>
+          </HStack>
+          <HStack Gap="1">
+            <Text Style="name" Width="7">{{stocks:Ticker `5`}}</Text>
+            <Image Src="{{stocks:Spark .Body `5`}}" Cols="11" Rows="1" Ref="week.png"/>
+            <Text Style="big">{{stocks:Price .Body `5`}}</Text>
+            <HStack>
+              <Text Style="up">{{stocks:Up .Body `5`}}</Text>
+              <Text Style="down">{{stocks:Down .Body `5`}}</Text>
+            </HStack>
+          </HStack>
+          <HStack Gap="1">
+            <Text Style="name" Width="7">{{stocks:Ticker `6`}}</Text>
+            <Image Src="{{stocks:Spark .Body `6`}}" Cols="11" Rows="1" Ref="week.png"/>
+            <Text Style="big">{{stocks:Price .Body `6`}}</Text>
+            <HStack>
+              <Text Style="up">{{stocks:Up .Body `6`}}</Text>
+              <Text Style="down">{{stocks:Down .Body `6`}}</Text>
+            </HStack>
+          </HStack>
+          <HStack Gap="1">
+            <Text Style="name" Width="7">{{stocks:Ticker `7`}}</Text>
+            <Image Src="{{stocks:Spark .Body `7`}}" Cols="11" Rows="1" Ref="week.png"/>
+            <Text Style="big">{{stocks:Price .Body `7`}}</Text>
+            <HStack>
+              <Text Style="up">{{stocks:Up .Body `7`}}</Text>
+              <Text Style="down">{{stocks:Down .Body `7`}}</Text>
+            </HStack>
+          </HStack>
+        </VStack>
+      </Border>
+    </Grid>
+
+    <Border Grid.Row="2" Title="your play money" Style="panel">
+      <VStack Margin="1,0">
+        <HStack Gap="3">
+          <Text Style="big">worth {{stocks:Worth .Game .Body}}</Text>
+          <HStack>
+            <Text Style="up">{{stocks:Ahead .Game .Body}}</Text>
+            <Text Style="down">{{stocks:Behind .Game .Body}}</Text>
+          </HStack>
+          <Text Style="name">cash {{stocks:Cash .Game}}</Text>
+          <Text Style="gold">{{stocks:Score .Game}}</Text>
+        </HStack>
+        <HStack Gap="3">
+          <Text Style="name">your {{stocks:Ticker .Pick}}: {{stocks:Held .Game .Pick}}</Text>
+          <HStack>
+            <Text Style="up">{{stocks:HeldAhead .Game .Body .Pick}}</Text>
+            <Text Style="down">{{stocks:HeldBehind .Game .Body .Pick}}</Text>
+          </HStack>
+          <Text Style="dim">cash buys up to {{stocks:Afford .Game .Body .Pick}}</Text>
+        </HStack>
+        <HStack Gap="2">
+          <TextBox Name="qty" Prompt="shares " Text="{{.Qty}}" Width="16"/>
+          <Button Name="buy" Content="Buy" Click="{{stocks:Buy .Game .Body .Pick .Qty | into .Game}}"/>
+          <Button Name="sell" Content="Sell" Click="{{stocks:Sell .Game .Body .Pick .Qty | into .Game}}"/>
+          <Button Name="all" Content="Sell all" Click="{{stocks:Sell .Game .Body .Pick `all` | into .Game}}"/>
+          <Button Name="new" Content="New game" Click="{{stocks:NewGame | into .Game}}"/>
+        </HStack>
+        <HStack>
+          <Text Style="up">{{stocks:Did .Game}}</Text>
+          <Text Style="down">{{stocks:Refused .Game}}</Text>
+          <Text> </Text>
+        </HStack>
+      </VStack>
+    </Border>
+    <Text Grid.Row="3" Style="dim">tab: move · ←/→: pick a stock · enter: press · ctrl+c quits</Text>
+  </Grid>
+</Gooey>

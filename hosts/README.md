@@ -239,7 +239,8 @@ one the host registered natively.
   `fixture/` is the tests' pack, one function per way a pack can fail.
   `math/`, `chart/`, `dates/` and `cipher/` are samples of a pack of your
   own: each is a pure Go core with its tests and a `main.go` that
-  registers it, and nothing in `gooey` knows them.
+  registers it, and nothing in `gooey` knows them. `stocks/` is a larger
+  one, which also draws pictures.
 - **`build.sh`** builds one `.wasm` per pack, and `digests.txt` (the digests of all but the fixture) into
   `$OUT` (default `target/`), with the sample pages of
   `hosts/player/samples/modules` beside them, their digests filled in. It regenerates the
@@ -255,6 +256,13 @@ one the host registered natively.
   The pages are `budget`, `diner`, `trip` and `secret`; `tampered`, which
   `gooey` refuses because its digest is not its pack's; and `download`,
   whose pack comes from a server (see Pack registry, below).
+  `stocks` is a play-money game of buying low and selling high over live
+  prices from CoinGecko. No real trade can be placed. It opens only when you
+  allow it that one address:
+
+  ```sh
+  gooey --allow gooey.dev/packs/net=net:https://api.coingecko.com hosts/packs/target/stocks.gooey
+  ```
 
 - **What a pack may import:** the type-only `gooey:pack/types@0.1.0`
   and the WASI interfaces Go's runtime imports, `gooey-host`
