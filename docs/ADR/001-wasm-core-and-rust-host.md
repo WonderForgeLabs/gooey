@@ -124,8 +124,10 @@ graph TD
 - The player needs Go 1.27.1 or later, because componentize-go does, and
   it is in the workspace, so the whole workspace needs at least that (the
   owner, 2026-12-21: "we can upgrade go"). `main` has since gone further
-  for its own reasons (#691): `go.work` and every module except the
-  player, the root one included, say `go 1.27.5`. So a module outside this
+  for its own reasons (#691): `go.work` and every module that requires
+  gooey, the player and the root one included, say `go 1.27.5`. Go refuses a
+  `go` line lower than a required module's, so the player cannot keep
+  1.27.1 (#526). For the same reason, a module outside this
   tree that requires gooey needs Go 1.27.5 too, or a toolchain download.
   With an older Go and `GOTOOLCHAIN=local` a build here stops with
   "go.work requires go >= …" and the version `go.work` names.

@@ -46,6 +46,9 @@ on:
       # does not, because it only ever acts on Dependabot PRs and those
       # always move a go.mod.
       - 'vendor/**'
+      # For the tidy step: an import with no matching require is a change to
+      # a .go file only, and the workspace builds it (#526).
+      - '**.go'
   # ALSO ON main, and the justification is a SCHEDULING gap rather than a
   # blindness. An earlier version of this comment said a pull_request-only
   # check "cannot see" a two-PR semantic conflict "by construction", and that
@@ -110,6 +113,7 @@ jobs:
 
       # The same Go as ci.yml, from the same file.
       - uses: actions/setup-go@v6
+        id: setup-go
         with:
           go-version-file: go.work
           cache: false
@@ -175,3 +179,39 @@ jobs:
           echo '--- vendor/modules.txt ---'
           git diff -- vendor/modules.txt
           exit 1
+
+      # Every build in the tree resolves through go.work and vendor/, so
+      # nothing here reads a nested module's own go.mod and go.sum as
+      # somebody outside does. A missing require, a missing hash or a `go`
+      # line below a required module's stays green in here and fails there
+      # (#526: hosts/player and hosts/packs did not load at all).
+      #
+      # GOWORK=off is what makes tidy read the module alone, and -diff
+      # changes no file. Last, and also after a vendor failure, so that
+      # neither check hides the other. Not after a setup-go failure: the
+      # runner's own Go would then call every module untidy.
+      - name: Check that every module is tidy
+        if: ${{ !cancelled() && steps.setup-go.outcome == 'success' }}
+        env:
+          GOTOOLCHAIN: local
+          GOWORK: 'off'
+        shell: bash
+        run: |
+          # The same discovery as ci.yml, for the reasons given there.
+          find . -mindepth 1 -name '.?*' -prune -o -name go.mod -print | sort > "$RUNNER_TEMP/mods"
+          # An empty walk would check nothing and pass.
+          tracked=$(git ls-files 'go.mod' '**/go.mod' | wc -l)
+          found=$(wc -l < "$RUNNER_TEMP/mods")
+          if [ "$found" -ne "$tracked" ] || [ "$found" -eq 0 ]; then
+            echo "::error::the walk found $found go.mod files and git tracks $tracked"
+            exit 1
+          fi
+          failed=0
+          while IFS= read -r mod; do
+            m=$(dirname "$mod"); m=${m#./}
+            if ! (cd "$m" && go mod tidy -diff); then
+              echo "::error file=$m/go.mod::go mod tidy fails or would change this module. Run: (cd $m && GOWORK=off go mod tidy) && go work vendor"
+              failed=1
+            fi
+          done < "$RUNNER_TEMP/mods"
+          exit "$failed"
