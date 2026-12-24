@@ -372,19 +372,32 @@ func TestContainersThatAllHoldEachOtherStayCheap(t *testing.T) {
 }
 
 // TestAMeasureRepeatedAfterAFaultKeepsItsAnswer: a container can measure a
-// child twice in one pass, and a fault elsewhere must not turn the second
-// answer into zero.
+// child twice in one pass, with different room. It gets the second answer
+// normally, and the first one after a fault, never zero. A second Arrange is
+// skipped after a fault. That is the price of the bound, see layoutPath.
 func TestAMeasureRepeatedAfterAFaultKeepsItsAnswer(t *testing.T) {
 	TakeLayoutFault()
-	twice := &measuresTwice{kid: chain(0)}
+	twice := &measuresTwice{kid: &forkbox{}}
+	MeasureChild(twice, Size{80, 24})
+	ArrangeChild(twice, Rect{0, 0, 80, 24})
+	if got := twice.kid.Bounds(); twice.second != (Size{9, 1}) || got != (Rect{0, 0, 9, 1}) {
+		t.Fatalf("without a fault: measured %v, arranged %v, want the second of each", twice.second, got)
+	}
 	outer := &forkLayout{}
 	outer.kids = []Component{selfCycle(), twice}
 	MeasureChild(outer, Size{80, 24})
 	if TakeLayoutFault() == nil {
 		t.Fatal("no fault, so this test checks nothing")
 	}
-	if twice.second != (Size{1, 1}) {
-		t.Errorf("the second measure answered %v, want {1 1}", twice.second)
+	if twice.second != (Size{3, 1}) {
+		t.Errorf("the second measure answered %v, want the first answer, {3 1}", twice.second)
+	}
+	ArrangeChild(outer, Rect{0, 0, 80, 24})
+	if TakeLayoutFault() == nil {
+		t.Fatal("no fault in Arrange, so this test checks nothing")
+	}
+	if got := twice.kid.Bounds(); got != (Rect{0, 0, 3, 1}) {
+		t.Errorf("arranged at %v, want the first slot, 3 wide", got)
 	}
 	if layoutAfterFault != nil {
 		t.Error("the answers of a finished pass are still held")
@@ -393,15 +406,20 @@ func TestAMeasureRepeatedAfterAFaultKeepsItsAnswer(t *testing.T) {
 
 type measuresTwice struct {
 	Base
-	kid    Component
+	kid    *forkbox
 	second Size
 }
 
 func (m *measuresTwice) Render(*Frame) {}
 func (m *measuresTwice) Measure(a Size) Size {
-	MeasureChild(m.kid, a)
-	m.second = MeasureChild(m.kid, a)
-	return m.second
+	MeasureChild(m.kid, Size{3, 1})
+	m.second = MeasureChild(m.kid, Size{9, 1})
+	return a
+}
+func (m *measuresTwice) Arrange(r Rect) {
+	m.Base.Arrange(r)
+	ArrangeChild(m.kid, Rect{0, 0, 3, 1})
+	ArrangeChild(m.kid, Rect{0, 0, 9, 1})
 }
 
 // focusLeaf records which walks reached it.

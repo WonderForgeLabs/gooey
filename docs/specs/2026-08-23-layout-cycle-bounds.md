@@ -11,7 +11,9 @@ a child twice. They refuse a component that is its own ancestor, and
 after the first fault they answer a repeated call from the first one, so
 the work after a fault is linear in the components and not in the paths.
 They do not abort, because a `LayoutFault` promises that the rest of the
-tree is laid out. The rest of the record stands. Read "Two strategies,
+tree is laid out. The price is that a component beside the cycle that is
+measured twice, with different room, gets the first size, and a second
+arrange is skipped, as long as the fault lasts. The rest of the record stands. Read "Two strategies,
 chosen per walk" with that beside it.
 
 Decided 2026-08-23 while fixing

@@ -243,7 +243,10 @@ func (f *LayoutFault) Error() string {
 // repeat. So from the first fault until the outermost call returns,
 // layoutAfterFault keeps each finished step and answers a repeat from it.
 // Not before a fault: a container may measure a child twice, with different
-// room, and has to get the second answer.
+// room, and has to get the second answer. After a fault it gets the first one,
+// whatever the room, and a second Arrange is skipped. So a component beside
+// the cycle can have a wrong size until the cycle is gone. The room is not in
+// the key, because a cycle that changes it on each turn would never repeat.
 //
 // Package-level and unlocked, like every property in the framework, and
 // for the same reason: layout runs on the UI goroutine and nowhere else
