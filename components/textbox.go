@@ -1322,12 +1322,10 @@ func (t *TextBox) HandleKey(ev input.KeyEvent) bool {
 // reaching it on purpose is not.
 //
 // Home and End are already boundaries. Word motion goes through
-// wordLeft/wordRight, and this said they "move between runs of non-word
-// runes and cannot stop inside one" — which is false for a base letter
-// followed by a combining mark, because class() sorts an Mn into
-// classPunct and the run boundary lands mid-cluster. They snap through
-// snapOut now, and so does selectWord; the claim here is a consequence
-// of that rather than of the class walk. Raised in review of #521.
+// wordLeft/wordRight, whose class walk alone can stop inside a cluster:
+// class() sorts an Mn into classPunct, so the run boundary after a base
+// letter with a combining mark lands mid-cluster. That is why they snap
+// through snapOut, and so does selectWord.
 func (t *TextBox) moveKey(ev input.KeyEvent) bool {
 	// Anything carrying a modifier the box does not use — alt+left, say —
 	// is somebody else's gesture and must keep bubbling.
