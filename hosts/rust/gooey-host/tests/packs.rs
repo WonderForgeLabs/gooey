@@ -1664,3 +1664,56 @@ fn a_program_does_not_outlive_the_host() {
         std::thread::sleep(Duration::from_millis(5));
     }
 }
+
+/// The stocks pack's calls against the fuel limit, on eight weeks of hourly
+/// prices: each needs well under half of what a call gets. The answer is
+/// printed, because a page's author wants the number.
+#[test]
+fn the_stocks_pack_leaves_fuel_over() {
+    let Some(mut s) = setup("stocks", PackPolicy::default()) else {
+        return;
+    };
+    s.load("fx").expect("loading stocks");
+    let mut text = |name: &str, args: &[&str]| match s.call(name, args) {
+        Ok(Value::Text(t)) => t,
+        other => panic!("{name}: {other:?}"),
+    };
+    let prices = text("Demo", &[""]);
+    let game = text("Buy", &["", &prices, "0", "5"]);
+    println!("prices: {} bytes, game: {} bytes", prices.len(), game.len());
+    let calls: [(&str, Vec<&str>); 7] = [
+        ("Chart", vec![&prices, "0", &game]),
+        ("Spark", vec![&prices, "0"]),
+        ("Price", vec![&prices, "0"]),
+        ("Worth", vec![&game, &prices]),
+        ("Buy", vec![&game, &prices, "0", "5"]),
+        ("Sell", vec![&game, &prices, "0", "all"]),
+        ("Demo", vec![&prices]),
+    ];
+    let limit = PackLimits::default().call_fuel;
+    let mut over = Vec::new();
+    for (name, args) in calls {
+        // The least fuel, to 10%, that the call runs on. The search goes past
+        // the limit, to say by how much a call misses it.
+        let (mut low, mut high) = (0, limit * 4);
+        while high - low > high / 10 {
+            let mid = low + (high - low) / 2;
+            // Loading describes the functions under the same limit.
+            let mut t = setup("stocks", limits(|l| l.call_fuel = mid)).unwrap();
+            if t.load("fx").is_ok() && t.call(name, &args).is_ok() {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        }
+        println!(
+            "{name}: {:.1} of {} million",
+            high as f64 / 1e6,
+            limit / 1_000_000
+        );
+        if high >= limit / 2 {
+            over.push(name);
+        }
+    }
+    assert!(over.is_empty(), "over half the limit: {over:?}");
+}
