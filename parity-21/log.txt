@@ -1,0 +1,93 @@
+node v24.24.0, D:\a\_temp\gooey\gooey.exe, switching between the looks
+PASS  quest: opens: the window shows what the console shows
+PASS  quest: the window has the switch
+PASS  quest: opens, then the switch to native controls: nothing is lost
+      drawn: 1 field, 2 box, 1 frame, 8 t, 1 choice, 3 opt
+PASS  quest: click "push the gate": the window shows what the console shows
+      drawn: 1 field, 2 box, 2 frame, 9 t, 2 choice, 6 opt
+PASS  quest: click "push the gate", then F9 to cells: nothing is lost
+PASS  quest: click "say 'tick'": the window shows what the console shows
+PASS  quest: click "say 'tick'", then the switch to native controls: nothing is lost
+      drawn: 1 field, 2 box, 2 frame, 10 t, 2 choice, 6 opt
+PASS  quest: click "offer lunch": the window shows what the console shows
+      drawn: 1 field, 2 box, 2 frame, 10 t, 2 choice, 6 opt
+PASS  quest: click "offer lunch", then F9 to cells: nothing is lost
+PASS  quest: click "pack a dried fish": the window shows what the console shows
+PASS  quest: click "pack a dried fish", then the switch to native controls: nothing is lost
+      drawn: 1 field, 2 box, 2 frame, 10 t, 2 choice, 6 opt
+PASS  quest: click "climb the wall": the window shows what the console shows
+      drawn: 1 field, 2 box, 2 frame, 9 t, 2 choice, 6 opt
+PASS  quest: click "climb the wall", then F9 to cells: nothing is lost
+PASS  quest: click "climb down": the window shows what the console shows
+PASS  quest: click "climb down", then the switch to native controls: nothing is lost
+      drawn: 1 field, 2 box, 2 frame, 10 t, 2 choice, 6 opt
+PASS  quest: click "pack a lamp": the window shows what the console shows
+      drawn: 1 field, 2 box, 2 frame, 10 t, 2 choice, 6 opt
+PASS  quest: click "pack a lamp", then F9 to cells: nothing is lost
+PASS  quest: click "walk on": the window shows what the console shows
+PASS  quest: click "walk on", then the switch to native controls: nothing is lost
+      drawn: 1 field, 2 box, 2 frame, 10 t, 2 choice, 6 opt
+PASS  quest: click "your name": the window shows what the console shows
+      drawn: 1 field, 2 box, 2 frame, 10 t, 2 choice, 6 opt
+PASS  quest: click "your name", then F9 to cells: nothing is lost
+PASS  quest: keys end: the window shows what the console shows
+PASS  quest: keys end, then the switch to native controls: nothing is lost
+      drawn: 1 field, 2 box, 2 frame, 10 t, 2 choice, 6 opt
+PASS  quest: type "!": the window shows what the console shows
+      drawn: 1 field, 2 box, 2 frame, 10 t, 2 choice, 6 opt
+PASS  quest: type "!", then F9 to cells: nothing is lost
+PASS  quest: ctrl+c ends it in the console
+PASS  quest: ctrl+c ends it in the window
+      quest: 21 s
+PASS  pizza: opens: the window shows what the console shows
+PASS  pizza: the window has the switch
+PASS  pizza: opens, then the switch to native controls: nothing is lost
+      drawn: 4 frame, 22 t, 3 choice, 8 opt, 5 box, 1 field
+PASS  pizza: click "Large": the window shows what the console shows
+PASS  pizza: click "Large", then F9 to cells: nothing is lost
+PASS  pizza: click "Stuffed": the window shows what the console shows
+PASS  pizza: click "Stuffed", then the switch to native controls: nothing is lost
+      drawn: 4 frame, 23 t, 3 choice, 8 opt, 5 box, 1 field
+PASS  pizza: click "mushrooms": the window shows what the console shows
+PASS  pizza: click "mushrooms", then F9 to cells: nothing is lost
+PASS  pizza: click "chili": the window shows what the console shows
+PASS  pizza: click "chili", then the switch to native controls: nothing is lost
+      drawn: 4 frame, 29 t, 3 choice, 8 opt, 5 box, 1 field
+PASS  pizza: click "pineapple": the window shows what the console shows
+PASS  pizza: click "pineapple", then F9 to cells: nothing is lost
+PASS  pizza: click "Deliver": the window shows what the console shows
+PASS  pizza: click "Deliver", then the switch to native controls: nothing is lost
+      drawn: 4 frame, 32 t, 3 choice, 8 opt, 5 box, 2 field
+PASS  pizza: click "street": the window shows what the console shows
+PASS  pizza: click "street", then F9 to cells: nothing is lost
+PASS  pizza: type "5 Elm Row": the window shows what the console shows
+PASS  pizza: type "5 Elm Row", then the switch to native controls: nothing is lost
+      drawn: 4 frame, 32 t, 3 choice, 8 opt, 5 box, 2 field
+PASS  pizza: ctrl+c ends it in the console
+PASS  pizza: ctrl+c ends it in the window
+      pizza: 6 s
+PASS  download: opens: the window shows what the console shows
+PASS  download: the window has the switch
+PASS  download: opens, then the switch to native controls: nothing is lost
+      drawn: 2 frame, 9 t, 2 field
+PASS  download: ctrl+c ends it in the console
+PASS  download: ctrl+c ends it in the window
+      download: 5 s
+PASS  page: opens: the window shows what the console shows
+PASS  page: the window has the switch
+PASS  page: opens, then the switch to native controls: nothing is lost
+      drawn: 2 field, 1 box, 2 frame, 23 t
+PASS  page: click "condition for When": the window shows what the console shows
+PASS  page: click "condition for When", then F9 to cells: nothing is lost
+PASS  page: click "text: wonder": the window shows what the console shows
+PASS  page: click "text: wonder", then the switch to native controls: nothing is lost
+      drawn: 2 field, 1 box, 2 frame, 22 t
+PASS  page: keys end: the window shows what the console shows
+PASS  page: keys end, then F9 to cells: nothing is lost
+PASS  page: type "d ok": the window shows what the console shows
+PASS  page: type "d ok", then the switch to native controls: nothing is lost
+      drawn: 2 field, 1 box, 2 frame, 22 t
+PASS  page: ctrl+c ends it in the console
+PASS  page: ctrl+c ends it in the window
+      page: 10 s
+every check passed (66)

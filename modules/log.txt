@@ -1,0 +1,68 @@
+﻿gooey.exe sha256 4a3b9111d05da4b5115a248c0f2021870bec8f6a881fca6af4ac6d10aab372cd
+gooey-registry.exe sha256 a8af641a6b4d0e985f19e643f1a3ce4c1fa54ba2e36dda81f1d206e7b8e595fb
+--- no server, nothing downloaded: the pages use the modules beside them
+  gooey --check D:\a\_temp\gooey\budget.gooey -> exit 0
+PASS  budget.gooey opens with no server
+  gooey --offline --check D:\a\_temp\gooey\budget.gooey -> exit 0
+PASS  budget.gooey opens offline
+  gooey --check D:\a\_temp\gooey\diner.gooey -> exit 0
+PASS  diner.gooey opens with no server
+  gooey --offline --check D:\a\_temp\gooey\diner.gooey -> exit 0
+PASS  diner.gooey opens offline
+  gooey --check D:\a\_temp\gooey\trip.gooey -> exit 0
+PASS  trip.gooey opens with no server
+  gooey --offline --check D:\a\_temp\gooey\trip.gooey -> exit 0
+PASS  trip.gooey opens offline
+  gooey --check D:\a\_temp\gooey\secret.gooey -> exit 0
+PASS  secret.gooey opens with no server
+  gooey --offline --check D:\a\_temp\gooey\secret.gooey -> exit 0
+PASS  secret.gooey opens offline
+  gooey --check D:\a\_temp\gooey\tampered.gooey -> exit 1: gooey: package "gooey.dev/packs/cipher" (cipher.wasm): cipher.wasm has digest sha256:4afb6349c5f755ec6d3ab91cc13e07fa76a7ec69d1568444aae6d9670b16502c; the document says sha256:0000000000000000000000000000000000000000000000000000000000000000
+PASS  a module that is not what its Digest says is refused
+  gooey --check D:\a\_temp\gooey\download.gooey -> exit 1: gooey: package "gooey.dev/packs/dates" (gooey://127.0.0.1:5000/packs/dates): gooey://127.0.0.1:5000/packs/dates: cannot reach 127.0.0.1:5000: error sending request: client error (Connect): tcp connect error: No connection could be made because the target machine actively refused it. (os error 10061). Check that its server is running, or put the package's file beside the page and name that file in Source
+PASS  the download page says what it cannot reach
+  gooey --offline --check D:\a\_temp\gooey\download.gooey -> exit 1: gooey: package "gooey.dev/packs/dates" (gooey://127.0.0.1:5000/packs/dates): gooey://127.0.0.1:5000/packs/dates: sha256:74d3917b303fa638259a8761c8a77b000d2a48e67762c03fda91b5f912341b08 is not in the pack cache, and gooey is offline
+PASS  offline with nothing downloaded it says so
+PASS  nothing was saved
+--- a copy of the kit whose math module was changed by one byte, then removed
+  gooey --check D:\a\_temp\copy\budget.gooey -> exit 1: gooey: package "gooey.dev/packs/math" (math.wasm): math.wasm has digest sha256:f3f445d38602f7c014ac05114adab5d9595c4ed93ea62119a8e871d18714f144; the document says sha256:c18ab0664abcbea0cdcadcf47ec09dd40196eb436ecf1587fdc04f2cb77131c0
+PASS  budget.gooey refuses the changed module
+  gooey --check D:\a\_temp\copy\budget.gooey -> exit 1: gooey: package "gooey.dev/packs/math" (math.wasm): math.wasm: no such file in the document's root
+PASS  and says so when the module is not there
+--- the pages, drawn, with no server and nothing downloaded
+  budget in a window: budget.gooey | budget.gooey - Web content | Where the month goes | type your own | 3200 | 1350 | 620 | 280 | 400 | share of the pay |   | ████████████████▉······················· home 42% | ███████▊································ food 19% | ███▌···································· fun  9% | █████··································· save 13% | going out $2,650.00 | left over $550.00 | at a glance █▄▂▃ | saved in a year $4,800.00, in ten $48,000.00 | tab: next field · ctrl+c quits | Native controls
+PASS  budget.gooey shows its modules' answers in a window
+PASS  budget.gooey runs in a console
+  diner in a window: diner.gooey | diner.gooey - Web content | Open all night | the order | table 6 | 2 | milkshake 6.50 | pancake stack 11.00 | eggs and hash 12.75 | slice of pie 5.25 | 18 | the bill | TABLE 6 | coffee x 2   $6.50 | pancake stack  $11.00 | slice of pie    $5.25 | ---------------------- | food      $22.75 | with tip  $26.84 | each pays $13.42 | tab: move · space: tick · ctrl+c quits | Native controls
+PASS  diner.gooey shows its modules' answers in a window
+PASS  diner.gooey runs in a console
+  trip in a window: trip.gooey | trip.gooey - Web content | Off to Lisbon | plan | Lisbon | 2027-03-12 | 2027-03-19 | 640 | 910 | 420 | what that means | out   Friday, March 12, 2027 | home  Friday, March 19, 2027 | nights away: 7 | flights ███████▋················ | hotel   ██████████▉············· | eating  █████··················· | all in $1,970.00 · book by 2027-01-11 | tab: next field · dates are yyyy-mm-dd · ctrl+c quits | Native controls
+PASS  trip.gooey shows its modules' answers in a window
+PASS  trip.gooey runs in a console
+  secret in a window: gooey | gooey - Web content | secret.gooey | Secret decoder ring | Meet me at noon | 3 | shifted | Phhw ph dw qrrq | backwards | noon ta em teeM | morse | -- . . - / -- . / .- - / -. --- --- -. | to decode, paste the shifted text and turn by the same number with a minus · ctrl+c quits | Native controls
+PASS  secret.gooey shows its modules' answers in a window
+PASS  secret.gooey runs in a console
+  download in a window: gooey | gooey - Web content | Something went wrong | gooey: package "gooey.dev/packs/dates" (gooey://127.0.0.1:5000/packs/dates): gooey://127.0.0.1:5000/packs/dates: cannot reach 127.0.0.1:5000: error sending request: client error (Connect): tcp connect error: No connection could be made because the target machine actively refused it. (os error 10061). Check that its server is running, or put the package's file beside the page and name that file in Source | Close this window to quit.
+PASS  the download page says what it cannot reach in a window
+PASS  and still nothing was saved
+--- the server is on
+  gooey --check D:\a\_temp\gooey\download.gooey -> exit 0
+PASS  download.gooey downloads its module
+downloaded: 74d3917b303f... 2789656 bytes
+PASS  one module was downloaded
+PASS  the file is what its digest says
+  gooey pull gooey://127.0.0.1:5000/packs/math:v1 -> exit 0: Source="gooey://127.0.0.1:5000/packs/math" Digest="sha256:c18ab0664abcbea0cdcadcf47ec09dd40196eb436ecf1587fdc04f2cb77131c0"
+PASS  gooey pull prints the line a page needs
+  download in a window: gooey | gooey - Web content | download.gooey | Count the days | yyyy-mm-dd | 2026-12-24 | 2027-07-04 | what that means | Thursday, December 24, 2026 | Sunday, July 4, 2027 | days between: 192 | the dates module came from a server · tab: next field · ctrl+c quits | Native controls
+PASS  download.gooey shows its modules' answers in a window
+PASS  download.gooey runs in a console
+--- the server is gone, the module is here
+  gooey --offline --check D:\a\_temp\gooey\download.gooey -> exit 0
+PASS  download.gooey opens offline from what was downloaded
+  gooey --check D:\a\_temp\gooey\download.gooey -> exit 0
+PASS  and without --offline
+--- a server whose dates module was changed by one byte
+  gooey --check D:\a\_temp\gooey\download.gooey -> exit 1: gooey: package "gooey.dev/packs/dates" (gooey://127.0.0.1:5000/packs/dates): gooey://127.0.0.1:5000/packs/dates has digest sha256:1d5cd6f015375f539f2821618a847bebc5342f2465bef0890fa3bfba7211e492; the document says sha256:74d3917b303fa638259a8761c8a77b000d2a48e67762c03fda91b5f912341b08
+PASS  a changed module is refused
+PASS  and not saved
+every check passed

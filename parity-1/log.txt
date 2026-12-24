@@ -1,0 +1,48 @@
+node v24.24.0, D:\a\_temp\gooey\gooey.exe, cells
+PASS  quest: opens: the window shows what the console shows
+PASS  quest: opens: the ground is the same color in all 4783 blank cells
+PASS  quest: click "push the gate": the window shows what the console shows
+PASS  quest: click "say 'tick'": the window shows what the console shows
+PASS  quest: click "offer lunch": the window shows what the console shows
+PASS  quest: click "pack a dried fish": the window shows what the console shows
+PASS  quest: click "climb the wall": the window shows what the console shows
+PASS  quest: click "climb down": the window shows what the console shows
+PASS  quest: click "pack a lamp": the window shows what the console shows
+PASS  quest: click "walk on": the window shows what the console shows
+PASS  quest: click "your name": the window shows what the console shows
+PASS  quest: keys end: the window shows what the console shows
+PASS  quest: type "!": the window shows what the console shows
+PASS  quest: type "!": the ground is the same color in all 4500 blank cells
+PASS  quest: ctrl+c ends it in the console
+PASS  quest: ctrl+c ends it in the window
+      quest: 17 s
+PASS  pizza: opens: the window shows what the console shows
+PASS  pizza: opens: the ground is the same color in all 4563 blank cells
+PASS  pizza: click "Large": the window shows what the console shows
+PASS  pizza: click "Stuffed": the window shows what the console shows
+PASS  pizza: click "mushrooms": the window shows what the console shows
+PASS  pizza: click "chili": the window shows what the console shows
+PASS  pizza: click "pineapple": the window shows what the console shows
+PASS  pizza: click "Deliver": the window shows what the console shows
+PASS  pizza: click "street": the window shows what the console shows
+PASS  pizza: type "5 Elm Row": the window shows what the console shows
+PASS  pizza: type "5 Elm Row": the ground is the same color in all 4474 blank cells
+PASS  pizza: ctrl+c ends it in the console
+PASS  pizza: ctrl+c ends it in the window
+      pizza: 3 s
+PASS  download: opens: the window shows what the console shows
+PASS  download: opens: the ground is the same color in all 4871 blank cells
+PASS  download: ctrl+c ends it in the console
+PASS  download: ctrl+c ends it in the window
+      download: 4 s
+PASS  page: opens: the window shows what the console shows
+PASS  page: opens: the ground is the same color in all 4449 blank cells
+PASS  page: click "condition for When": the window shows what the console shows
+PASS  page: click "text: wonder": the window shows what the console shows
+PASS  page: keys end: the window shows what the console shows
+PASS  page: type "d ok": the window shows what the console shows
+PASS  page: type "d ok": the ground is the same color in all 4442 blank cells
+PASS  page: ctrl+c ends it in the console
+PASS  page: ctrl+c ends it in the window
+      page: 8 s
+every check passed (42)

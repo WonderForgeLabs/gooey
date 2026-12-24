@@ -1,0 +1,33 @@
+﻿Microsoft Windows Server 2025 Datacenter 10.0.26100
+gooey.exe sha256 4a3b9111d05da4b5115a248c0f2021870bec8f6a881fca6af4ac6d10aab372cd, 68672000 bytes, signature: NotSigned
+WebView2 runtime: 158.0.4370.61
+combase.dll in System32: Valid, CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US
+gooey --version: gooey 0.1.0
+PASS  gooey --check hello.gooey exits 0
+PASS  nothing handles .gooey before register
+PASS  gooey register exits 0
+HKCU\Software\Classes\.gooey = Gooey.Document
+HKCU\Software\Classes\Gooey.Document\shell\open\command = "C:\Users\runneradmin\AppData\Local\Programs\gooey\gooey.exe" --picker "%1"
+PASS  .gooey names Gooey.Document
+PASS  the open command is this gooey.exe with --picker
+PASS  a gooey window came up
+Windows ran: "C:\Users\runneradmin\AppData\Local\Programs\gooey\gooey.exe" --picker "C:\Users\runneradmin\Documents\Gooey sample\hello.gooey"  (parent: explorer.exe)
+PASS  Explorer ran the registered command on the file
+picker text: Open hello.gooey | Open hello.gooey - Web content | Open hello.gooey with | Console in a terminal window | Console | in a terminal window | Web a window on this desktop | Web | a window on this desktop | Always use this for .gooey files | Cancel | Open
+PASS  the picker offers Console and Web
+saved 1-picker.png
+saved 2-web-picked.png
+window text: hello.gooey | hello.gooey - Web content | hello, WORLD | world | rush | Small | Medium | Large | read notes.txt | press the button to read notes.txt | tab moves focus · ctrl+c quits | Native controls
+PASS  the document is drawn in the window
+saved 3-document.png
+after typing: hello.gooey | hello.gooey - Web content | hello, WINDOWS WORLD | windows world | rush | Small | Medium | Large | read notes.txt | press the button to read notes.txt | tab moves focus · ctrl+c quits | Native controls
+PASS  typing changes the greeting
+saved 4-typed.png
+PASS  the button reads notes.txt
+saved 5-notes.png
+console run: "C:\Users\runneradmin\AppData\Local\Programs\gooey\gooey.exe"  "C:\Users\runneradmin\Documents\Gooey sample\hello.gooey" 
+PASS  Console runs the document in a terminal
+saved 6-console.png
+PASS  gooey unregister exits 0
+PASS  both registry entries are gone
+every check passed
