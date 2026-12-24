@@ -279,14 +279,19 @@ func TestOnSessionsRunsOutsideTheLock(t *testing.T) {
 // THE ASSERTION IS ONE-SIDED, and deliberately. A second delivery
 // arriving while the first callback is still in flight is PROOF that two
 // callers crossed; its absence over a generous window is what the fix
-// guarantees by construction. So a slow machine can only make this pass,
-// never fail spuriously — a failure here is real.
+// guarantees by construction. So a slow machine can only make this pass.
+//
+// That holds only once the first callback IS in flight, so the second add
+// waits for it and not for the count. The count changes before the notify
+// goes out: a second caller can overtake the first there, and the host is
+// told 2 and never 1, which notify allows.
 func TestOnSessionsNeverDeliversACountOutOfOrder(t *testing.T) {
-	gate := make(chan struct{})
+	entered, gate := make(chan struct{}), make(chan struct{})
 	var mu sync.Mutex
 	var seen []int
 	b := newBroadcaster(nil, newHarness(t).app, func(n int) {
 		if n == 1 {
+			close(entered)
 			<-gate // hold the FIRST delivery inside the callback
 		}
 		mu.Lock()
@@ -304,12 +309,7 @@ func TestOnSessionsNeverDeliversACountOutOfOrder(t *testing.T) {
 	wg.Add(2)
 	go func() { defer wg.Done(); b.add(s1) }()
 
-	// Wait for each add to have MUTATED — observable through the same
-	// mutex the count is taken under — so the second one races the
-	// first's callback rather than its map write.
-	for b.count() != 1 {
-		runtime.Gosched()
-	}
+	<-entered
 	go func() { defer wg.Done(); b.add(s2) }()
 	for b.count() != 2 {
 		runtime.Gosched()
