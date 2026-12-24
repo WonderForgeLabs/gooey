@@ -130,6 +130,30 @@ column; any other glyph is a span of its own, and equal block characters
 side by side are one. Blanks that show nothing are left out. An unset color
 is the terminal's: light gray on near black, in either color scheme.
 
+**Desktop rendering** (added 2026-12-23): a document whose root says
+`Render="desktop"`, or a run with `--render desktop`, has `"render":
+"desktop"` in its messages, after `title`; any other message is as it was.
+The page then shows the same cells with three changes. The rows are taller.
+Text is in the desktop's font, each word group starting at its own column.
+And over the cells of a `button`, `check`, `choice`, `field`, `progress` or
+`group` it draws that control, at the element's `bounds`.
+
+The page draws a control only where the cells there are what that element
+draws (a button's `[ label ]`, a frame's four corners), and otherwise leaves
+the cells: they are always right, and the control is a picture of them. So a
+control the page does not know shows as it does without this. Two fields are
+sent only with it:
+
+- `covered`, true on one of those elements where something drawn later (a
+  menu, a toast, a later sibling on the same cells) lies over part of it, or
+  part of it is outside what holds it. The page leaves it as cells.
+- `hints.prompt` on a `field`: the width in cells of the prompt before its
+  text, when it has one. The page draws the box after it.
+
+Input does not change: a click is still at a cell. The `.row` spans keep
+their text and columns, transparent where a control is drawn, so a test
+reads the page as it does without this.
+
 **Node**, every field but `role` and `bounds` omitted when empty:
 
 | field | type | meaning |
@@ -422,6 +446,8 @@ a run meets it:
 
 ```
 gooey [--engine console|web] [--allow-process] FILE.gooey
+gooey --render cells|desktop FILE.gooey
+                                 in a window, drawn so
 gooey --picker [FILE.gooey]      the file manager's command; no FILE
                                  waits for the OS's open event (macOS)
 gooey --check FILE.gooey
@@ -431,6 +457,10 @@ gooey --version
 ```
 
 - From a shell, the engine is `console` unless `--engine` says otherwise.
+- `--render` (added 2026-12-23) is used in place of the document's own
+  `<Gooey Render="…">`. It is for a window, so with no `--engine` it means
+  `--engine web`, and with `--engine console`, `--check` or `--picker` it is
+  a usage error. The player gets it as `--view --render=…`.
 - `--allow-process` applies to the console engine only; with
   `--engine web` it is a usage error (exit 2). Every window run has no
   processes, a read-only `/` and no network.

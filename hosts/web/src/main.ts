@@ -7,6 +7,11 @@
 // layers, its menus, its hidden parts. Over them lies the tree, invisible:
 // it gives a screen reader the parts and the pointer its shape.
 //
+// Where the document asks for `Render="desktop"`, the page draws the tree's
+// buttons, boxes and frames as a desktop's over their own cells, and the text
+// in a desktop's font (`Desk`). The cells stay under them, unseen, and stay
+// the truth: a part whose cells are not what it says is left as its cells.
+//
 // The page keeps no state of the app's: no editing, no focus. Every key and
 // every move of the mouse goes to the host; the next message shows what
 // Gooey did. It is one module because build.sh inlines only this
@@ -23,14 +28,19 @@ export interface TreeNode {
   hints?: Record<string, unknown>;
   focused?: boolean; hovered?: boolean;
   bounds?: Bounds; caret?: number; selection?: [number, number];
-  style?: Style; children?: TreeNode[];
+  style?: Style; covered?: boolean; children?: TreeNode[];
 }
 // A stretch of one row's cells in one style: text t from column x, w wide.
 export interface Span { x: number; w: number; t: string; s?: number }
 export interface Picture { bounds: Bounds; src: string }
 // What the app has drawn: its cells, and the pictures over them.
 export interface Screen { styles: Style[]; rows: Span[][]; images?: Picture[] }
-export interface TreeMessage { v: number; rev: number; cols: number; rows: number; title?: string; root: TreeNode; screen: Screen }
+export interface TreeMessage {
+  v: number; rev: number; cols: number; rows: number; title?: string;
+  // "desktop": draw the tree's controls as a desktop's, over the cells.
+  render?: string;
+  root: TreeNode; screen: Screen;
+}
 export interface PickerRequest { file: string; engines: string[] }
 
 const CSS = `
@@ -60,6 +70,42 @@ body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .row { position: absolute; left: 0; white-space: pre; }
 .row span { position: absolute; top: 0; overflow: hidden; white-space: pre; }
 .row span.wide { text-align: center; }
+/* The desktop look: taller rows, a softer ground, and #desk over the cells. */
+#app.live.desktop { --term-ink: #d5d9e2; --term-bright: #ffffff; --term-bg: #1a1d24; --ring: #6cb6e8; }
+#app.desktop #screen { margin-left: 8px; }
+#desk { position: absolute; inset: 0; pointer-events: none; user-select: none; }
+#desk:empty { display: none; }
+#desk div { position: absolute; }
+#desk .t, #desk .face, #desk .opt { font: 16px "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, "Noto Sans", sans-serif; white-space: pre; font-variant-numeric: tabular-nums; }
+#desk .t.end { text-align: right; }
+#desk .t.end span { position: relative; }
+.frame { border: 1px solid var(--fg); border-radius: 8px; }
+#desk .title span { background: var(--on); padding: 0 5px; margin-left: -5px; }
+.face { display: flex; align-items: center; justify-content: center; color: var(--fg); border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--fg) 34%, var(--on)); background: var(--face, color-mix(in srgb, var(--fg) 13%, var(--on))); }
+#desk .face, #desk .opt { line-height: 18px; padding-bottom: 2px; }
+.face.over { background: color-mix(in srgb, var(--fg) 24%, var(--face, var(--on))); }
+.pressing .face.over { background: color-mix(in srgb, var(--fg) 7%, var(--face, var(--on))); }
+.off { opacity: 0.45; }
+.ring { box-shadow: 0 0 0 1px var(--on), 0 0 0 3px var(--ring); }
+.box { border: 1.5px solid color-mix(in srgb, var(--fg) 60%, var(--on)); border-radius: 4px; background: color-mix(in srgb, var(--fg) 6%, var(--on)); }
+.box.on { border-color: var(--ring); background: var(--ring); }
+.box.on::after { content: ""; position: absolute; left: 4.5px; top: 1px; width: 5px; height: 9px; border: solid #0f1a22; border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.box.over, .pill.over { border-color: var(--fg); }
+.pill { border-radius: 10px; border: 1.5px solid color-mix(in srgb, var(--fg) 60%, var(--on)); background: color-mix(in srgb, var(--fg) 6%, var(--on)); }
+.pill::after { content: ""; position: absolute; left: 3px; top: 50%; width: 11px; height: 11px; margin-top: -5.5px; border-radius: 50%; background: color-mix(in srgb, var(--fg) 75%, var(--on)); }
+.pill.on { border-color: var(--ring); background: var(--ring); }
+.pill.on::after { left: auto; right: 3px; background: #0f1a22; }
+.choice { border-radius: 6px; border: 1px solid color-mix(in srgb, var(--fg) 26%, var(--on)); background: color-mix(in srgb, var(--fg) 7%, var(--on)); }
+.opt { display: flex; align-items: center; justify-content: center; color: var(--fg); border-radius: 5px; }
+.opt.on { background: color-mix(in srgb, var(--ring) 34%, var(--on)); color: var(--term-bright); font-weight: 600 !important; }
+.field { border-radius: 4px; border: 1px solid color-mix(in srgb, var(--fg) 34%, var(--on)); overflow: hidden; border-bottom-color: color-mix(in srgb, var(--fg) 65%, var(--on)); background: var(--face, color-mix(in srgb, #000 28%, var(--on))); }
+.field.focus { border-color: var(--ring); box-shadow: inset 0 -1px 0 var(--ring); }
+.field.wrong { border-color: #f87171; }
+.caret { width: 2px; background: var(--term-bright); animation: blink 1.1s steps(1) infinite; }
+@keyframes blink { 50% { opacity: 0; } }
+.track { border-radius: 5px; overflow: hidden; background: color-mix(in srgb, var(--fg) 20%, var(--on)); }
+.track div { left: 0; top: 0; bottom: 0; border-radius: 5px; background: var(--fg); }
 .picture { position: absolute; user-select: none; pointer-events: none; }
 /* The parts, for a screen reader: there, and not seen. */
 #parts, #parts div { position: absolute; overflow: hidden; white-space: pre; }
@@ -84,6 +130,19 @@ body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .actions button.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 500; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 `;
+
+// Box-drawing characters, and the blocks that `block` draws as shapes.
+const isLine = (c: number): boolean => c >= 0x2500 && c < 0x2580;
+const isBlock = (c: number): boolean => c >= 0x2580 && c < 0x25a0;
+
+// The width and height in the head of a PNG in a data: URL.
+function pngSize(src: string): [number, number] | null {
+  const head = src.slice("data:image/png;base64,".length, 22 + 32);
+  if (head.length < 32) return null;
+  const b = atob(head);
+  const at = (i: number): number => [0, 1, 2, 3].reduce((n, k) => n * 256 + b.charCodeAt(i + k), 0);
+  return at(16) > 0 && at(20) > 0 ? [at(16), at(20)] : null;
+}
 
 const NAMED: Record<string, string> = {
   Tab: "tab", Enter: "enter", Escape: "esc", Backspace: "backspace", Delete: "delete",
@@ -160,12 +219,17 @@ export function mount(win: Window & typeof globalThis): void {
   cells.setAttribute("aria-hidden", "true");
   const pictures = el("div");
   pictures.setAttribute("aria-hidden", "true");
+  const desk = el("div");
+  desk.id = "desk";
+  desk.setAttribute("aria-hidden", "true");
   const parts = el("div");
   parts.id = "parts";
-  screen.append(cells, pictures, parts);
+  screen.append(cells, desk, pictures, parts);
 
-  // One cell in CSS pixels, measured once the screen is in the page.
-  let cw = 0, ch = 0;
+  // One cell in CSS pixels, measured once the screen is in the page, and the
+  // height of the font's own line, which a desktop row is a third more than.
+  let cw = 0, ch = 0, line = 0;
+  let desktop = false;
   const px = (v: number): string => `${Math.round(v * 1000) / 1000}px`;
   // From cell a to cell b, in whole pixels. A cell's width is a fraction of
   // a pixel off one, and two colors that meet there would leave a line of
@@ -180,7 +244,8 @@ export function mount(win: Window & typeof globalThis): void {
     const r = probe.getBoundingClientRect?.();
     probe.remove();
     cw = r && r.width > 0 ? r.width / 100 : 9;
-    ch = r && r.height > 0 ? Math.round(r.height) : 18;
+    line = r && r.height > 0 ? Math.round(r.height) : 18;
+    ch = desktop ? Math.round((line * 4) / 3) : line;
     // For a test that reads the screen back.
     screen.dataset.cw = String(cw);
     screen.dataset.ch = String(ch);
@@ -215,14 +280,22 @@ export function mount(win: Window & typeof globalThis): void {
     return null;
   }
 
-  function span(r: Span, st: Style): HTMLElement {
+  // hide leaves a span's text in the page and unseen: the desk draws it.
+  function span(r: Span, st: Style, hide = false): HTMLElement {
     const e = el("span", [...r.t].length === r.w ? "" : "wide", r.t);
     e.style.left = edge(r.x, cw);
     e.style.width = across(r.x, r.w, cw);
     e.style.height = "100%";
     const { fg, bg } = colors(st);
     if (bg) e.style.backgroundColor = bg;
-    const shape = block(r.t.codePointAt(0) ?? 0);
+    if (hide) { e.style.color = "transparent"; return e; }
+    const code = r.t.codePointAt(0) ?? 0;
+    if (desktop) {
+      e.style.lineHeight = px(ch);
+      // A frame's lines are drawn as tall as the font's own line.
+      if (isLine(code) && !bg) { e.style.lineHeight = e.style.height = px(line); e.style.transformOrigin = "0 0"; e.style.transform = `scaleY(${ch / line})`; }
+    }
+    const shape = block(code);
     if (shape) {
       const [x0, y0, x1, y1] = shape;
       e.style.color = "transparent";
@@ -249,7 +322,9 @@ export function mount(win: Window & typeof globalThis): void {
   // selected while another row moves.
   let drawn: string[] = [];
   let sized = "";
-  function drawCells(msg: TreeMessage): void {
+  // A stretch of a row, its style, and whether its text is not to be seen.
+  type Run = [Span, Style, boolean?];
+  function drawCells(msg: TreeMessage, under?: Run[][]): void {
     const s = msg.screen;
     const size = `${msg.cols}x${msg.rows}x${cw}x${ch}`;
     if (size !== sized) {
@@ -266,11 +341,11 @@ export function mount(win: Window & typeof globalThis): void {
       }));
     }
     s.rows.forEach((runs, y) => {
-      const styled = runs.map((r): [Span, Style] => [{ x: r.x, w: r.w, t: r.t }, s.styles[r.s ?? 0] ?? {}]);
+      const styled = under?.[y] ?? runs.map((r): Run => [{ x: r.x, w: r.w, t: r.t }, s.styles[r.s ?? 0] ?? {}]);
       const key = JSON.stringify(styled);
       if (drawn[y] === key) return;
       drawn[y] = key;
-      cells.children[y]?.replaceChildren(...styled.map(([r, st]) => span(r, st)));
+      cells.children[y]?.replaceChildren(...styled.map(([r, st, hide]) => span(r, st, hide)));
     });
   }
   function drawPictures(images: Picture[]): void {
@@ -286,7 +361,382 @@ export function mount(win: Window & typeof globalThis): void {
       // The page loads nothing: a picture is in the message.
       if (e.getAttribute("src") !== p.src && p.src.startsWith("data:image/png;base64,")) e.setAttribute("src", p.src);
       place(e, p.bounds);
+      // Desktop rows are taller. A picture that was the shape of its cells
+      // keeps its shape in them; any other fills them, as it does in cells.
+      const size = desktop ? pngSize(p.src) : null;
+      const shape = size ? size[0] / size[1] / ((p.bounds.w * 10) / (p.bounds.h * 20)) : 0;
+      e.style.objectFit = Math.abs(shape - 1) < 0.08 ? "contain" : "";
     });
+  }
+
+  // ---- The desktop look -------------------------------------------------
+  //
+  // One cell as the message has it, and what the desk makes of it: `as` is
+  // the style it is drawn in instead, `hide` that its text is not seen.
+  interface Cell { t: string; w: number; st: Style; as?: Style; hide?: boolean; mine?: boolean }
+  type Grid = (Cell | undefined)[][];
+  // What lies over the cells: a key that says it is the same as last time,
+  // and how to make it.
+  interface Over { key: string; make: () => HTMLElement }
+
+  function gridOf(s: Screen): Grid {
+    return s.rows.map((runs) => {
+      const row: (Cell | undefined)[] = [];
+      for (const r of runs) {
+        const st = s.styles[r.s ?? 0] ?? {};
+        const t = [...r.t];
+        if (t.length === r.w) t.forEach((c, i) => { row[r.x + i] = { t: c, w: 1, st }; });
+        else row[r.x] = { t: r.t, w: r.w, st };
+      }
+      return row;
+    });
+  }
+  const textAt = (g: Grid, x: number, y: number, w: number): string => {
+    let t = "";
+    for (let i = x; i < x + w; i++) t += g[y]?.[i]?.t ?? " ";
+    return t;
+  };
+  const same = (a: string, b: string): boolean => a.replace(/\s+/g, "") === b.replace(/\s+/g, "");
+
+  // The color round a rectangle: what the app has beside it.
+  function ground(g: Grid, cols: number, b: Bounds): string {
+    for (const [x, y] of [[b.x - 1, b.y], [b.x + b.w, b.y], [b.x, b.y - 1], [b.x, b.y + b.h]] as const) {
+      if (x < 0 || y < 0 || x >= cols || y >= g.length) continue;
+      const c = g[y]![x];
+      if (c?.st.reverse) continue;
+      return c?.st.bg ?? "";
+    }
+    return "";
+  }
+
+  function deskOf(g: Grid, msg: TreeMessage): Over[] {
+    const over: Over[] = [];
+    const inks = (st: Style, on: string): Record<string, string> =>
+      ({ "--fg": st.fg || (st.bold ? "var(--term-bright)" : "var(--term-ink)"), "--on": on || "var(--term-bg)" });
+    // A part of class cls at left, top, wide, high in pixels.
+    const add = (cls: string, at: number[], vars: Record<string, string>, text = "", more?: (e: HTMLElement) => void, key = ""): void => {
+      over.push({ key: JSON.stringify([cls, at, vars, text, key]), make: () => {
+        const e = el("div", cls, text);
+        ["left", "top", "width", "height"].forEach((p, i) => { e.style.setProperty(p, px(at[i]!)); });
+        for (const [k, v] of Object.entries(vars)) e.style.setProperty(k, v);
+        more?.(e);
+        return e;
+      } });
+    };
+    const box = (b: Bounds, dx = 0, dy = 0): number[] => {
+      const l = Math.round(b.x * cw), t = Math.round(b.y * ch);
+      return [l + dx, t + dy, Math.round((b.x + b.w) * cw) - l - 2 * dx, Math.round((b.y + b.h) * ch) - t - 2 * dy];
+    };
+    // The desk draws these cells itself: their text is not seen, and behind
+    // them is what is round them.
+    const take = (x: number, y: number, w: number, on: string): void => {
+      for (let i = x; i < x + w; i++) {
+        const c = g[y]?.[i];
+        if (c) Object.assign(c, { as: on ? { bg: on } : {}, hide: true, mine: true });
+      }
+    };
+    // These cells keep their text, without the marks of focus and hover.
+    const plainly = (x: number, y: number, w: number, on: string): void => {
+      for (let i = x; i < x + w; i++) {
+        const c = g[y]?.[i];
+        if (c) c.as = { ...c.st, reverse: false, underline: false, bg: c.st.reverse || !c.st.bg ? on : c.st.bg };
+      }
+    };
+    const flags = (n: TreeNode): string =>
+      (n.hovered ? " over" : "") + (n.states?.disabled ? " off" : "");
+
+    function button(n: TreeNode, b: Bounds): void {
+      const m = /^\[ (.*\S) \](?: |$)/.exec(textAt(g, b.x, b.y, b.w));
+      if (!m || !same(m[1]!, n.label ?? "")) return;
+      const at = { x: b.x, y: b.y, w: [...m[1]!].length + 4, h: 1 };
+      const on = ground(g, msg.cols, at);
+      const st = g[b.y]![b.x + 2]!.st;
+      // A letter underlined alone is the button's key.
+      const lines = [...m[1]!].map((_, i) => g[b.y]![b.x + 2 + i]?.st.underline === true);
+      const key = lines.filter(Boolean).length === 1 && lines.length > 1 ? lines.indexOf(true) : -1;
+      add("face" + flags(n) + (n.focused ? " ring" : ""), box(at, 1, 1), { ...inks(st, on), ...(st.bg && st.bg !== on && { "--face": st.bg }) }, "", (e) => {
+        const t = [...m[1]!];
+        const s = el("span", "fit", t.slice(0, key < 0 ? t.length : key).join(""));
+        if (key >= 0) { const u = el("span", "", t[key]!); u.style.textDecoration = "underline"; s.append(u, t.slice(key + 1).join("")); }
+        if (st.bold) s.style.fontWeight = "600";
+        e.append(s);
+      }, m[1]! + key + (st.bold ? "b" : ""));
+      take(at.x, at.y, at.w, on);
+    }
+
+    function check(n: TreeNode, b: Bounds): void {
+      const t = textAt(g, b.x, b.y, b.w);
+      const sw = n.hints?.switch === true;
+      const wide = sw ? 5 : 3;
+      const on = n.states?.checked ?? n.value === true;
+      if (!t.startsWith(sw ? (on ? "(\u00b7\u00b7\u25cf)" : "(\u25cf\u00b7\u00b7)") : on ? "[x]" : "[ ]")) return;
+      if (!same(t.slice(wide), n.label ?? "")) return;
+      const around = ground(g, msg.cols, b);
+      const label = g[b.y]![b.x + wide + 1];
+      const cls = (sw ? "pill" : "box") + (on ? " on" : "") + flags(n) + (n.focused ? " ring" : "");
+      const x = Math.round(b.x * cw), y = Math.round(b.y * ch), high = sw ? 19 : 17, w = sw ? 36 : 17;
+      add(cls, [x + (sw ? 3 : 4), y + Math.floor((ch - high) / 2), w, high], inks(label?.st ?? {}, around));
+      take(b.x, b.y, wide, around);
+      plainly(b.x + wide, b.y, b.w - wide, around);
+    }
+
+    function choice(n: TreeNode, b: Bounds): void {
+      const opts = Array.isArray(n.hints?.options) ? (n.hints.options as unknown[]).map(String) : [];
+      const spans = n.hints?.spans as [number, number][] | undefined;
+      const at: Bounds[] = spans ? spans.map(([x, w]) => ({ x, y: b.y, w, h: 1 })) : opts.map((_, i) => ({ x: b.x, y: b.y + i, w: b.w, h: 1 }));
+      if (!opts.length || at.length !== opts.length || (!spans && b.h !== opts.length)) return;
+      const seen = at.map((a) => textAt(g, a.x, a.y, a.w).replace(/[\u25b8\u25c2]/g, " ").trim());
+      if (!seen.every((t, i) => at[i]!.w === 0 || (t !== "" && opts[i]!.replace(/\s+/g, "").startsWith(t.replace(/\s+/g, ""))))) return;
+      const last = at.filter((a) => a.w > 0).at(-1);
+      if (!last) return;
+      const whole = { x: b.x, y: b.y, w: last.x + last.w - b.x, h: spans ? 1 : b.h };
+      const on = ground(g, msg.cols, whole);
+      add("choice" + (n.states?.disabled ? " off" : "") + (n.focused ? " ring" : ""), box(whole, 0, 1), inks(g[at[0]!.y]![at[0]!.x + 1]?.st ?? {}, on));
+      at.forEach((a, i) => {
+        if (!a.w) return;
+        const st = g[a.y]![a.x + 1]?.st ?? {};
+        add("opt" + (i === n.value ? " on" : "") + flags(n), box(a, 1, 2), inks({ ...st, bold: false }, on), "", (e) => { e.append(el("span", "fit", seen[i]!)); }, seen[i]!);
+      });
+      for (let y = whole.y; y < whole.y + whole.h; y++) take(whole.x, y, whole.w, on);
+    }
+
+    function field(n: TreeNode, b: Bounds): void {
+      const prompt = typeof n.hints?.prompt === "number" ? n.hints.prompt : 0;
+      const at = { x: b.x + prompt, y: b.y, w: b.w - prompt, h: 1 };
+      if (at.w < 2) return;
+      // What the box shows is a piece of the value, or it is not this field.
+      const shown = textAt(g, at.x, at.y, at.w).replace(/\u2588/g, " ").trimEnd();
+      if (!String(n.value ?? "").replace(/\s/g, " ").includes(shown)) return;
+      const on = ground(g, msg.cols, { ...b, h: 1 });
+      const row = g[at.y] ?? [];
+      const first = row[at.x]?.st ?? {};
+      const own = row.slice(at.x, at.x + at.w).find((c) => c && !c.st.reverse && c.t !== "\u2588")?.st.bg;
+      const chosen = n.selection !== undefined;
+      // Runs of one look, as the cells have them: the caret counts cells.
+      const runs: [Span, Style, boolean][] = [];
+      let caret = -1;
+      for (let i = 0; i < at.w; i++) {
+        const c = row[at.x + i];
+        if (!c) continue;
+        const bar = c.t === "\u2588";
+        const marked = c.st.reverse === true && chosen;
+        if (bar || (c.st.reverse && !chosen)) caret = i;
+        const st: Style = { ...(c.st.fg && { fg: c.st.fg }), ...(c.st.bold && { bold: true }), ...(c.st.dim && { dim: true }) };
+        const prev = runs.at(-1);
+        if (prev && prev[0].x + prev[0].w === i && c.w === 1 && [...prev[0].t].length === prev[0].w && prev[2] === marked && JSON.stringify(prev[1]) === JSON.stringify(st)) { prev[0].t += bar ? " " : c.t; prev[0].w++; }
+        else runs.push([{ x: i, w: c.w, t: bar ? " " : c.t }, st, marked]);
+      }
+      const invalid = n.states?.invalid;
+      add("field" + (n.focused ? " focus" : "") + (invalid ? " wrong" : "") + flags(n), box(at, 0, 1), { ...inks({ ...first, bold: false }, on), ...(own && own !== on && { "--face": own }) }, "", (e) => {
+        for (const [r, st, marked] of runs) {
+          const s = span(r, st);
+          s.className = "mono";
+          s.style.position = "absolute";
+          s.style.top = "-2px"; // the box is a pixel down, with a border of one
+          s.style.left = px(r.x * cw + 3);
+          s.style.lineHeight = px(ch);
+          s.style.whiteSpace = "pre";
+          if (marked) s.style.backgroundColor = "color-mix(in srgb, var(--ring) 45%, transparent)";
+          e.append(s);
+        }
+        if (caret >= 0 && n.focused) {
+          const c = el("div", "caret");
+          c.style.left = px(caret * cw + 1);
+          c.style.top = "3px";
+          c.style.height = px(ch - 10);
+          e.append(c);
+        }
+      }, JSON.stringify([runs, caret]));
+      take(at.x, at.y, at.w, on);
+    }
+
+    function progress(n: TreeNode, b: Bounds): void {
+      const m = /[\u2588\u2591]{3,}/.exec(textAt(g, b.x, b.y, b.w));
+      if (!m || typeof n.value !== "number") return;
+      const full = [...m[0]].lastIndexOf("\u2588") + 1, w = m[0].length;
+      if (Math.abs(full - (n.value * w) / 100) > 1 || m[0].slice(0, full).includes("\u2591")) return;
+      const at = { x: b.x + m.index, y: b.y, w, h: 1 };
+      const on = ground(g, msg.cols, at);
+      const value = Math.max(0, Math.min(100, n.value));
+      add("track", box(at, 0, Math.round((ch - 10) / 2)), inks(g[at.y]![at.x]!.st, on), "", (e) => {
+        const bar = el("div");
+        bar.style.width = `${value}%`;
+        e.append(bar);
+      }, String(value));
+      take(at.x, at.y, at.w, on);
+    }
+
+    // A frame: its corners, and only lines and its title between them.
+    function group(n: TreeNode, b: Bounds): void {
+      if (b.w < 3 || b.h < 2) return;
+      const at = (x: number, y: number): string => g[y]?.[x]?.t ?? " ";
+      const r = b.x + b.w - 1, low = b.y + b.h - 1;
+      if (at(b.x, b.y) !== "\u256d" || at(r, b.y) !== "\u256e" || at(b.x, low) !== "\u2570" || at(r, low) !== "\u256f") return;
+      const top = textAt(g, b.x + 1, b.y, b.w - 2), title = top.replace(/^\u2500+|\u2500+$/g, "");
+      if (title && !(title.startsWith(" ") && title.endsWith(" ") && same((n.label ?? "").slice(0, title.length - 2), title.trim()))) return;
+      if (/[^\u2500]/.test(textAt(g, b.x + 1, low, b.w - 2))) return;
+      for (let y = b.y + 1; y < low; y++) if (at(b.x, y) !== "\u2502" || at(r, y) !== "\u2502") return;
+      const on = ground(g, msg.cols, b);
+      const st = g[b.y]![b.x]!.st;
+      const vars = inks(st, on);
+      const [l, t, w, h] = box(b) as [number, number, number, number];
+      const x = Math.round(cw / 2), y = Math.round(ch / 2);
+      add("frame", [l + x, t + y, w - 2 * x, h - 2 * y], { ...vars, ...(st.bg && { background: st.bg }) });
+      if (title) {
+        const from = b.x + 1 + top.indexOf(title);
+        const ink = g[b.y]![from + 1]!.st;
+        const [gl, , gw] = box({ x: from + 1, y: b.y, w: title.length - 1, h: 1 }) as [number, number, number, number];
+        add("t title", [gl, t, gw, ch], { ...inks(ink, st.bg || on), "line-height": px(ch), color: colors({ ...ink, bg: "" }).fg }, "", (e) => { e.append(el("span", "fit", title.trim())); }, title);
+      }
+      for (let i = b.x; i <= r; i++) {
+        take(i, b.y, 1, on);
+        take(i, low, 1, on);
+      }
+      for (let i = b.y + 1; i < low; i++) { take(b.x, i, 1, on); take(r, i, 1, on); }
+    }
+
+    const draw: Record<string, (n: TreeNode, b: Bounds) => void> = { button, check, choice, field, progress, group };
+    // Where an element starts and ends, a word group does too. An empty
+    // stack or grid is only a ground.
+    const edges = new Set<number>();
+    const lefts = new Map<number, number>();
+    const id = (x: number, y: number): number => y * 4096 + x;
+    (function walk(n: TreeNode): void {
+      const b = n.bounds;
+      if (b && b.w > 0 && b.h > 0) {
+        if (!n.children?.length && n.role !== "stack" && n.role !== "grid") for (let y = b.y; y < b.y + b.h; y++) {
+          edges.add(id(b.x, y)).add(id(b.x + b.w, y));
+          for (let x = b.x; x < b.x + b.w; x++) lefts.set(id(x, y), b.x);
+        }
+        if (!n.covered && b.y >= 0 && b.x >= 0) draw[n.role ?? ""]?.(n, b);
+      }
+      n.children?.forEach(walk);
+    })(msg.root);
+
+    // The rest of the text: groups of words, each from its own column on.
+    g.forEach((row, y) => {
+      // How long the marks from x on are where they are a leader or a rule,
+      // the same one over and over: they fill their cells, so they stay
+      // cells. Else 0.
+      const marks = (x: number): number => {
+        let n = 0;
+        for (let c = row[x]; c && words(c); c = row[x + ++n]) if (/[\p{L}\p{N}]/u.test(c.t)) return 0;
+        return /(.)\1\1/u.test(textAt(g, x, y, n)) ? n : 0;
+      };
+      for (let x = 0; x < msg.cols; x++) {
+        const c = row[x];
+        if (!c || !words(c)) continue;
+        const rule = marks(x);
+        if (rule) { x += rule - 1; continue; }
+        let bg = colors(c.as ?? c.st).bg;
+        let end = x + 1;
+        // A new ground starts a new group, but inside a word only after it.
+        let turned = false;
+        for (let i = x + 1; i < msg.cols && !edges.has(id(i, y)); i++) {
+          const next = row[i];
+          const on = next ? colors(next.as ?? next.st).bg : "";
+          if (on !== bg) {
+            if (!next || !words(next) || end !== i) break;
+            bg = on;
+            turned = true;
+          }
+          if (turned && !(next && words(next))) break;
+          if (next && words(next)) {
+            if (end < i && marks(i)) break;
+            end = i + 1;
+            continue;
+          }
+          if (next && next.t !== " " || i > end) break;
+        }
+        // Marks with no letter or digit among them are a drawing or a rule:
+        // they stay where they are.
+        if (!/[\p{L}\p{N}]/u.test(textAt(g, x, y, end - x))) { x = end - 1; continue; }
+        const runs: [string, Style][] = [];
+        for (let i = x; i < end; i++) {
+          const k = row[i];
+          const st = k ? k.as ?? k.st : runs.at(-1)![1];
+          const prev = runs.at(-1);
+          if (prev && JSON.stringify(prev[1]) === JSON.stringify(st)) prev[0] += k?.t ?? " ";
+          else runs.push([k?.t ?? " ", st]);
+          if (k) k.hide = true;
+        }
+        // It may be as wide as the blank cells after it let it.
+        let free = end;
+        while (free < msg.cols && !(row[free] && row[free]!.t !== " ")) free++;
+        const text = runs.map((r) => r[0]).join("");
+        // A number alone, set off from the left of its element, ends where its
+        // cells do.
+        const number = /^[-+$\u20ac\u00a3(]*\d\S*$/.test(text) && (lefts.get(id(x, y)) ?? x) < x;
+        let before = x;
+        while (number && before > 0 && !(row[before - 1] && row[before - 1]!.t !== " ")) before--;
+        const room = number ? (end - before) * cw - (before < x ? 6 : 0) : (free - x) * cw - (free > end && free < msg.cols ? 6 : 0);
+        const at = number ? [Math.round(end * cw - room), Math.round(y * ch), room, ch] : [Math.round(x * cw), Math.round(y * ch), room, ch];
+        add("t" + (number ? " end" : ""), at, {}, "", (e) => {
+          e.style.lineHeight = px(ch);
+          e.append(el("span", "fit", ...runs.map(([t, st]) => {
+            const s = el("span", "", t);
+            s.style.color = colors(st).fg;
+            if (st.bold) s.style.fontWeight = "600";
+            if (st.underline) s.style.textDecoration = "underline";
+            return s;
+          })));
+        }, JSON.stringify(runs));
+        x = end - 1;
+      }
+    });
+    return over;
+  }
+  // A cell whose text the desk sets in its own font: not a line, a block or
+  // a glyph two cells wide, whose places are the point of them.
+  function words(c: Cell): boolean {
+    const code = c.t.codePointAt(0) ?? 32;
+    return !c.mine && c.w === 1 && c.t !== " " && !isLine(code) && !isBlock(code);
+  }
+
+  // The rows' runs with what the desk made of them.
+  function underOf(g: Grid): Run[][] {
+    return g.map((row) => {
+      const runs: Run[] = [];
+      let last = "";
+      row.forEach((c, x) => {
+        if (!c) return;
+        const st = c.as ?? c.st, code = c.t.codePointAt(0) ?? 32;
+        const key = JSON.stringify([st, c.hide === true, !c.hide && isBlock(code) ? c.t : !c.hide && isLine(code)]);
+        const prev = runs.at(-1);
+        if (prev && key === last && c.w === 1 && prev[0].x + prev[0].w === x && [...prev[0].t].length === prev[0].w) { prev[0].t += c.t; prev[0].w++; }
+        else runs.push([{ x, w: c.w, t: c.t }, st, c.hide === true]);
+        last = key;
+      });
+      return runs;
+    });
+  }
+
+  let kept = new Map<string, HTMLElement[]>();
+  function drawOver(over: Over[]): void {
+    const next = new Map<string, HTMLElement[]>(), made: HTMLElement[] = [];
+    const list = over.map((o) => {
+      let e = kept.get(o.key)?.shift();
+      if (!e) made.push(e = o.make());
+      next.set(o.key, [...(next.get(o.key) ?? []), e]);
+      return e;
+    });
+    kept = next;
+    if (list.length !== desk.children.length || list.some((e, i) => desk.children[i] !== e)) desk.replaceChildren(...list);
+    // Text wider than its place is set smaller. All are measured, then all
+    // are set, so the page is laid out once.
+    const wide = made.flatMap((e): [HTMLElement, number][] => {
+      const s = e.querySelector<HTMLElement>(".fit");
+      const w = s?.getBoundingClientRect?.().width ?? 0;
+      const room = e.className.startsWith("t") ? parseFloat(e.style.width) : e.clientWidth - 6;
+      return s && w > room && room > 0 ? [[s, room / w]] : [];
+    });
+    for (const [s, by] of wide) s.style.fontSize = `${Math.max(0.6, by) * 100}%`;
+  }
+  function drawDesk(msg: TreeMessage): void {
+    const g = gridOf(msg.screen);
+    const over = deskOf(g, msg);
+    drawCells(msg, underOf(g));
+    drawOver(over);
   }
 
   function part(n: TreeNode): HTMLElement[] {
@@ -343,10 +793,10 @@ export function mount(win: Window & typeof globalThis): void {
   // The deepest node at a cell that the pointer acts on.
   let root: TreeNode | null = null;
   const ACTS = new Set(["button", "check", "choice", "field", "color"]);
-  function under(n: TreeNode | null, x: number, y: number): TreeNode | null {
+  function acts(n: TreeNode | null, x: number, y: number): TreeNode | null {
     if (!n) return null;
     let hit: TreeNode | null = null;
-    for (const c of n.children ?? []) hit = under(c, x, y) ?? hit;
+    for (const c of n.children ?? []) hit = acts(c, x, y) ?? hit;
     const b = n.bounds;
     if (hit) return hit;
     return b && ACTS.has(n.role ?? "") && !n.states?.disabled && x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h ? n : null;
@@ -362,7 +812,8 @@ export function mount(win: Window & typeof globalThis): void {
   let asked = "";
   function fit(): void {
     if (dead || mode !== "tree" || !root || !(win.innerWidth > 0) || !(win.innerHeight > 0)) return;
-    const cols = Math.max(20, Math.min(1000, Math.floor(win.innerWidth / cw)));
+    // The desktop look keeps 8 pixels free on each side.
+    const cols = Math.max(20, Math.min(1000, Math.floor((win.innerWidth - (desktop ? 16 : 0)) / cw)));
     const rows = Math.max(5, Math.min(500, Math.floor(win.innerHeight / ch)));
     if (asked === `${cols}x${rows}`) return;
     asked = `${cols}x${rows}`;
@@ -385,8 +836,15 @@ export function mount(win: Window & typeof globalThis): void {
       view.replaceChildren(screen);
       measure();
     }
+    const wants = msg.render === "desktop";
+    if (wants !== desktop) {
+      desktop = wants;
+      app.classList.toggle("desktop", desktop);
+      measure();
+    }
     root = msg.root;
-    drawCells(msg);
+    if (desktop) drawDesk(msg);
+    else { drawCells(msg); if (desk.firstChild) drawOver([]); }
     drawPictures(msg.screen.images ?? []);
     const key = `${cw}x${ch}` + JSON.stringify(msg.root);
     if (key !== parted) {
@@ -404,8 +862,8 @@ export function mount(win: Window & typeof globalThis): void {
   const BUTTONS = ["left", "middle", "right"];
   function mouse(kind: string, e: MouseEvent, button = ""): TreeNode | null {
     const r = screen.getBoundingClientRect();
-    const x = Math.floor((e.clientX - r.left) / cw), y = Math.floor((e.clientY - r.top) / ch);
-    const at = under(root, x, y);
+    const x = Math.max(0, Math.floor((e.clientX - r.left) / cw)), y = Math.floor((e.clientY - r.top) / ch);
+    const at = acts(root, x, y);
     if (kind === "move") {
       const key = `${x},${y},${button}`;
       if (key === lastMove) return at;
@@ -423,9 +881,10 @@ export function mount(win: Window & typeof globalThis): void {
     // A press on a control is the app's alone; elsewhere it can also start
     // selecting text, for the browser's own copy.
     if (at || e.button !== 0) e.preventDefault();
+    screen.classList.add("pressing");
     app.focus();
   });
-  doc.addEventListener("mouseup", (e) => { if (live()) mouse("release", e, BUTTONS[e.button] ?? "left"); });
+  doc.addEventListener("mouseup", (e) => { screen.classList.remove("pressing"); if (live()) mouse("release", e, BUTTONS[e.button] ?? "left"); });
   doc.addEventListener("mousemove", (e) => {
     if (live()) mouse("move", e, e.buttons & 1 ? "left" : e.buttons & 4 ? "middle" : e.buttons & 2 ? "right" : "");
   });
