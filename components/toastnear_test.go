@@ -233,6 +233,22 @@ func TestArrangingAPinnedToastAllocatesNothing(t *testing.T) {
 	}
 }
 
+// Once the last pinned toast is gone the host keeps no reference to its
+// target, so a target the page removes can be collected.
+func TestTheHostForgetsTargetsOnceNoToastIsPinned(t *testing.T) {
+	host, target, _, c := nearPage(2)
+	pinned := host.ShowFor("copied", -1, Near(target))
+	c.Frame()
+	if len(host.pinBase) == 0 {
+		t.Fatal("the pinned toast's target was never recorded")
+	}
+	host.Dismiss(pinned)
+	c.Frame()
+	if n := len(host.pinBase) + len(host.pinAnchors) + len(host.pinRefused); n != 0 {
+		t.Fatalf("the host still holds %d targets with no pinned toast up", n)
+	}
+}
+
 // nearPageAt is a 30x8 page with buttons at the given (left, top)
 // positions and a host in corner, declared after them.
 func nearPageAt(corner ToastCorner, at ...[2]int) (*ToastHost, []*Button, *gooey.Composer) {

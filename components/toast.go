@@ -771,20 +771,24 @@ func (h *ToastHost) Arrange(b gooey.Rect) {
 // target can be pinned to (h.pinned) and the rest, which it returns for
 // the corner stack in their order. Each distinct target costs one tree
 // walk however many toasts name it. With no Near toast up it returns
-// h.toasts itself and touches no scratch. unclipped reports that a toast
+// h.toasts itself and empties the scratch, so the last targets are not
+// kept alive. unclipped reports that a toast
 // the corner stack had clipped is pinned now, which changes what
 // FocusCommand's condition reads; a pinned toast is never clipped, since
 // PlacePopup keeps it inside the host.
 func (h *ToastHost) splitPinned() (stack []*Toast, unclipped bool) {
 	h.pinPlaced = h.pinPlaced[:0]
-	any := false
+	hasNear := false
 	for _, t := range h.toasts {
 		if t.near != nil {
-			any = true
+			hasNear = true
 			break
 		}
 	}
-	if !any {
+	if !hasNear {
+		clear(h.pinBase)
+		clear(h.pinAnchors)
+		clear(h.pinRefused)
 		clear(h.pinned[:cap(h.pinned)])
 		clear(h.pinStack[:cap(h.pinStack)])
 		h.pinned, h.pinStack = h.pinned[:0], h.pinStack[:0]
