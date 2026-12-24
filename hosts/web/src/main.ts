@@ -596,14 +596,15 @@ export function mount(win: Window & typeof globalThis): void {
     }
 
     const draw: Record<string, (n: TreeNode, b: Bounds) => void> = { button, check, choice, field, progress, group };
-    // Where an element starts and ends, a word group does too.
+    // Where an element starts and ends, a word group does too. An empty
+    // stack or grid is only a ground.
     const edges = new Set<number>();
     const lefts = new Map<number, number>();
     const id = (x: number, y: number): number => y * 4096 + x;
     (function walk(n: TreeNode): void {
       const b = n.bounds;
       if (b && b.w > 0 && b.h > 0) {
-        if (!n.children?.length) for (let y = b.y; y < b.y + b.h; y++) {
+        if (!n.children?.length && n.role !== "stack" && n.role !== "grid") for (let y = b.y; y < b.y + b.h; y++) {
           edges.add(id(b.x, y)).add(id(b.x + b.w, y));
           for (let x = b.x; x < b.x + b.w; x++) lefts.set(id(x, y), b.x);
         }

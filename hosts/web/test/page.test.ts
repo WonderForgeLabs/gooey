@@ -264,7 +264,7 @@ test("in the desktop look a picture in the shape of its cells keeps it", () => {
 
 test("in the desktop look a word stays whole where its ground changes", () => {
   const { g, doc } = setup();
-  g.tree(desk(page({ role: "text", label: "a line of tabs", bounds: b(0, 0, 14, 1) }),
+  g.tree(desk(page({ role: "stack", bounds: b(4, 0, 5, 1) }, { role: "text", label: "a line of tabs", bounds: b(0, 0, 14, 1) }),
     [[at(0, "a li", 1), at(4, "ne of", 2), at(9, " tabs", 3)]], [{ bg: "#000080" }, { bg: "#808080" }, { bg: "#008000" }]));
   assert.deepEqual(over(doc, "t").map((e) => [e.textContent, e.style.left]), [["a line", "0px"], ["of", `${7 * CW}px`], ["tabs", `${10 * CW}px`]]);
 });
