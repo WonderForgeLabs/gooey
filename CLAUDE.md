@@ -455,14 +455,14 @@ not a shortcut.
 Inside an evaluating node — a paint node's `Render`, a validator, a style
 computed — `Get` subscribes. Anywhere else — `Measure`/`Arrange`, an event
 handler, a Composer sweep — the identical call is a plain read. Layout runs
-deliberately outside any evaluation context (`composer.go:1111`, in
+deliberately outside any evaluation context (`composer.go:1112`, in
 `Composer.Frame`), which is why `MeasureChild` can sync `Layout.Visibility`
 from a bound source without creating a dependency; the Composer arms a
-separate observer for that (`Composer.armVisibility`, `composer.go:819`).
+separate observer for that (`Composer.armVisibility`, `composer.go:820`).
 
 **Every component's `Render` is its own paint node.** `Composer.build`
-(`composer.go:692`) wraps each `Render` in a `prop.NewComputed`
-(`composer.go:723`), so reading a property while painting *is* the damage
+(`composer.go:693`) wraps each `Render` in a `prop.NewComputed`
+(`composer.go:724`), so reading a property while painting *is* the damage
 declaration — there is no `AffectsRender` and no `InvalidateVisual`. A
 change repaints exactly the components that read it.
 
@@ -562,7 +562,7 @@ about layers and never needed to — none of them paints.
 `docs/specs/2026-09-05-overlay-ranks.md`). `gooey.OverlayRanker` is an
 optional companion to the marker — `OverlayRankPopup` 0,
 `OverlayRankToast` 10, `OverlayRankAdornment` 20, spaced so an app can sit
-between two — and `appendByRank` (`composer.go:496`, a package-level
+between two — and `appendByRank` (`composer.go:497`, a package-level
 function, not a method) buckets by it, so equal ranks
 keep document order and nothing else does. An `Overlay` that does not
 implement it is rank 0, and `overlayRank` **clamps**: a negative rank
@@ -709,7 +709,7 @@ tunnel is [#34](https://github.com/WonderForgeLabs/gooey/issues/34)).
 **UI-goroutine confinement, via the Dispatcher.** Properties are unlocked
 by design, so nothing off the main loop may `Get` or `Set`. Async work
 posts a closure (`Dispatcher.Post`, safe anywhere) and the loop runs it
-(`Drain`, UI goroutine only) — see `App.Run`'s select at `app.go:512`. A
+(`Drain`, UI goroutine only) — see `App.Run`'s select at `app.go:531`. A
 `Startable` gets `post` as the *only* legal route to the graph, and nothing
 in the framework will catch a violation.
 

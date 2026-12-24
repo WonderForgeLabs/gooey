@@ -286,7 +286,8 @@ func (c *Composer) SetCaps(caps term.Caps) {
 // Call it before the first Frame: unlike SetCaps it repaints nothing, and
 // the protocol decides more than how a picture travels. A drawer may
 // branch the PICTURE on the encoder's capabilities — apps/wysiwyg's panel
-// asks graphics.OpaqueEncoder and draws its hairline in a different colour on a wire with no alpha (#254) — and
+// asks graphics.OpaqueEncoder and draws its hairline in a different
+// colour on a wire with no alpha (#254) — and
 // c.frame.Graphics is a plain field, not a property, so swapping it
 // neither subscribes nor invalidates. Already-clean paint nodes keep the
 // previous protocol's drawing until something else damages them.

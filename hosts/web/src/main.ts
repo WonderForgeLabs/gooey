@@ -73,7 +73,7 @@ body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 /* A document is drawn on a terminal's dark ground in either color scheme:
    its colors were chosen on one, and an unset color means the terminal's. */
 #app.live { --term-ink: #cccccc; --term-bright: #f2f2f2; --term-bg: #0c0c0c; background: var(--term-bg); color: var(--term-ink); height: 100vh; overflow: hidden; }
-#app.live.barred { height: calc(100vh - ${BAR}px); }
+#app.live.barred { height: calc(100vh - ${BAR}px); min-height: 0; }
 /* The window's own bar, under the app and never over it. */
 #bar { display: none; height: ${BAR}px; padding: 0 12px; align-items: center; justify-content: flex-end; user-select: none;
   background: #252a33; border-top: 1px solid #3a4150; font: 13px/1 system-ui, -apple-system, "Segoe UI", sans-serif; }
