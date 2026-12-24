@@ -1,6 +1,6 @@
 ? Verifying lockfile against supply-chain policies (44 entries)...
 Downloading @typescript/typescript-linux-x64@7.1.2: 0.00 B/11.18 MB
-✓ Lockfile passes supply-chain policies (44 entries in 297ms)
+✓ Lockfile passes supply-chain policies (44 entries in 322ms)
 Lockfile is up to date, resolution step is skipped
 Packages are hard linked from the content-addressable store to the virtual store.
   Content-addressable store is at: /home/runner/.local/share/pnpm/store/v11
@@ -14,101 +14,63 @@ devDependencies:
 + linkedom 0.18.15
 + typescript 7.1.2
 
-Done in 547ms using pnpm v12.6.0
+Done in 428ms using pnpm v12.6.0
 $ ./build.sh && tsc -p tsconfig.test.json && node --test "dist/test/test/*.test.js"
-✔ the screen in hello.tree.json is drawn row by row (9.815724ms)
-✔ a span is at its cell, in its style (1.230177ms)
-✔ bold text in no color of its own is brighter, its reverse too (0.629289ms)
-✔ a wide glyph keeps its cells and a block fills its own (0.700665ms)
-✔ only a changed row is drawn again (0.646405ms)
-✔ a picture is over its cells, and only from the message (0.913068ms)
-✔ the parts are there for a screen reader (1.062599ms)
-✔ in the desktop look each control lies over its own cells (7.757454ms)
-✔ in the desktop look a part that is not what its cells say stays cells (3.920689ms)
-✔ in the desktop look words keep their columns (1.671888ms)
-✖ in the desktop look dots that lead to a word stay cells (1.823973ms)
-✔ in the desktop look a picture in the shape of its cells keeps it (1.135527ms)
-✔ in the desktop look a word stays whole where its ground changes (0.789446ms)
-✔ the desktop look keeps what did not change, and can be left (2.059601ms)
-✔ the mouse is reported at its cell (1.003241ms)
-✔ the wheel is one event for each step (0.486088ms)
-✔ the app is asked to be as large as the window, once for each size (0.273474ms)
-✔ ctrl+c reaches the app and the browser, and copies the app's selection (0.787082ms)
-✔ text selected in the page is the browser's to copy (0.258031ms)
-✔ loading shows before the first message (0.29135ms)
-✔ typing posts keys.text (0.268497ms)
-✔ tab posts keys.gestures and the browser does not act (0.313152ms)
-✔ a bare modifier posts nothing (0.219024ms)
-✔ the picker posts pick with always (0.876635ms)
-✔ cancel posts cancel (0.391649ms)
-✔ in the picker keys are not sent to the app (0.267255ms)
-✔ AltGr sends the character as text (0.208108ms)
-✔ Option on macOS sends the produced character as text (0.12831ms)
-✔ alt with an ASCII letter or digit stays a gesture; shift keeps the case (0.113898ms)
-✔ insert and function keys are left to the browser (0.060049ms)
-✔ a held key in the picker acts once (0.314865ms)
-✔ an engine named constructor does not throw (0.280053ms)
-✔ ctrl+alt with an ASCII letter is a gesture; AltGraph state makes text (0.134979ms)
-✔ loading shows before the first picker too (0.280054ms)
-✔ error shows the message as text (0.395634ms)
-✔ error replaces the picker (0.371779ms)
-✔ no input after error (0.404056ms)
-✔ no pick or cancel after error (0.389195ms)
-✔ a paste posts one paste event and no keys (0.229349ms)
-✔ beforepaste is cancelled in the app, so WebKit enables Paste (0.287665ms)
-✔ beforepaste is left alone in the picker and after an error (0.408413ms)
-✔ ctrl+shift+v is left to the browser too (0.199515ms)
-✔ ctrl+v is left to the browser so the paste event fires (0.179965ms)
-✔ the page never posts close (0.594828ms)
-✔ the meta policy pins the inlined script (0.736918ms)
-✔ the inlined script is a classic script that defines window.gooey as it runs (2.846823ms)
-✔ the error view has a heading, the message as preformatted text and a way out (0.429804ms)
-✔ the error view without a known file says something went wrong (0.309937ms)
-✔ the error view names the file a tree's title gives (0.301505ms)
-✔ build.sh refuses a script with a carriage return or an HTML comment opener (31.057868ms)
+✔ the screen in hello.tree.json is drawn row by row (7.795507ms)
+✔ a span is at its cell, in its style (0.914053ms)
+✔ bold text in no color of its own is brighter, its reverse too (0.653201ms)
+✔ a wide glyph keeps its cells and a block fills its own (0.642665ms)
+✔ only a changed row is drawn again (0.511929ms)
+✔ a picture is over its cells, and only from the message (0.687893ms)
+✔ the parts are there for a screen reader (0.91271ms)
+✔ in the desktop look each control lies over its own cells (6.222565ms)
+✔ in the desktop look a part that is not what its cells say stays cells (2.705654ms)
+✔ in the desktop look words keep their columns (0.970978ms)
+✔ in the desktop look dots that lead to a word stay cells (0.744238ms)
+✔ in the desktop look a picture in the shape of its cells keeps it (1.00524ms)
+✔ in the desktop look a word stays whole where its ground changes (0.672621ms)
+✔ the desktop look keeps what did not change, and can be left (1.457659ms)
+✔ the mouse is reported at its cell (0.773602ms)
+✔ the wheel is one event for each step (0.445819ms)
+✔ the app is asked to be as large as the window, once for each size (0.217847ms)
+✔ ctrl+c reaches the app and the browser, and copies the app's selection (0.603797ms)
+✔ text selected in the page is the browser's to copy (0.23965ms)
+✔ loading shows before the first message (0.198107ms)
+✔ typing posts keys.text (0.235494ms)
+✔ tab posts keys.gestures and the browser does not act (0.23261ms)
+✔ a bare modifier posts nothing (0.164777ms)
+✔ the picker posts pick with always (0.691789ms)
+✔ cancel posts cancel (0.411458ms)
+✔ in the picker keys are not sent to the app (0.229915ms)
+✔ AltGr sends the character as text (0.156255ms)
+✔ Option on macOS sends the produced character as text (0.063606ms)
+✔ alt with an ASCII letter or digit stays a gesture; shift keeps the case (0.06699ms)
+✔ insert and function keys are left to the browser (0.029996ms)
+✔ a held key in the picker acts once (0.322034ms)
+✔ an engine named constructor does not throw (0.224778ms)
+✔ ctrl+alt with an ASCII letter is a gesture; AltGraph state makes text (0.087611ms)
+✔ loading shows before the first picker too (0.218227ms)
+✔ error shows the message as text (0.337186ms)
+✔ error replaces the picker (0.293541ms)
+✔ no input after error (0.365669ms)
+✔ no pick or cancel after error (0.325579ms)
+✔ a paste posts one paste event and no keys (0.188573ms)
+✔ beforepaste is cancelled in the app, so WebKit enables Paste (0.21938ms)
+✔ beforepaste is left alone in the picker and after an error (0.404778ms)
+✔ ctrl+shift+v is left to the browser too (0.189474ms)
+✔ ctrl+v is left to the browser so the paste event fires (0.124126ms)
+✔ the page never posts close (0.483787ms)
+✔ the meta policy pins the inlined script (0.694543ms)
+✔ the inlined script is a classic script that defines window.gooey as it runs (2.469388ms)
+✔ the error view has a heading, the message as preformatted text and a way out (0.335744ms)
+✔ the error view without a known file says something went wrong (0.196115ms)
+✔ the error view names the file a tree's title gives (0.267972ms)
+✔ build.sh refuses a script with a carriage return or an HTML comment opener (27.591537ms)
 ℹ tests 50
 ℹ suites 0
-ℹ pass 49
-ℹ fail 1
+ℹ pass 50
+ℹ fail 0
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 271.08222
-
-✖ failing tests:
-
-test at dist/test/test/page.test.js:210:1
-✖ in the desktop look dots that lead to a word stay cells (1.823973ms)
-  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
-  + actual - expected
-  
-    [
-      [
-        'tea',
-        '0px'
-      ],
-      [
-        '2 · hot',
-  +     '78px'
-  -     '81px'
-      ],
-      [
-        'x',
-        '189px'
-      ]
-  
-      at TestContext.<anonymous> (file:///home/runner/work/gooey/gooey/hosts/web/dist/test/test/page.test.js:213:12)
-      at Test.runInAsyncScope (node:async_hooks:227:14)
-      at Test.run (node:internal/test_runner/test:1402:25)
-      at Test.processPendingSubtests (node:internal/test_runner/test:974:18)
-      at Test.postRun (node:internal/test_runner/test:1542:19)
-      at Test.run (node:internal/test_runner/test:1467:12)
-      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
-    generatedMessage: true,
-    code: 'ERR_ASSERTION',
-    actual: [ [ 'tea', '0px' ], [ '2 · hot', '78px' ], [ 'x', '189px' ] ],
-    expected: [ [ 'tea', '0px' ], [ '2 · hot', '81px' ], [ 'x', '189px' ] ],
-    operator: 'deepStrictEqual',
-    diff: 'simple'
-  }
-[ELIFECYCLE] Test failed. See above for more details.
+ℹ duration_ms 219.067661
