@@ -249,17 +249,18 @@ setting; `new_with_transport` takes a custom transport), and oras-go v2's
    before any cache read or request (Ruling 4, 2026-12-22). The resolved
    host then always equals the `Source`'s, and the transport's origin
    check and the redirect row's `<origin>` name that host.
-6. **No credentials.** `auth()` is never called; a 401 or 403 is the
-   load error above, and `oci-client` fetches no token from a
+6. **No credentials.** `auth()` is never called; a 401 or 403 is the load
+   error above, and `oci-client` fetches no token from a
    `WWW-Authenticate` realm (a public registry's guest token is the
    transport's own request, Ruling 5). Not calling `auth()` is not enough
    for that: in `oci-client` 0.20, `pull_manifest_raw` stores the
    `RegistryAuth` it is given, even `Anonymous`, and with one stored,
    `RequestBuilder::send` answers a 401's bearer challenge with a token
-   request (read in its `client/request.rs` and `client/auth.rs`). So the transport turns a
-   401 or 403 into an error before `oci-client` sees the response, and
-   refuses a request that carries `oci-client`'s `NoRedirect` extension
-   (a token request) or that goes to another origin than the source's.
+   request (read in its `client/request.rs` and `client/auth.rs`). So the
+   transport turns a 401 or 403 into an error before `oci-client` sees the
+   response, and refuses a request that carries `oci-client`'s
+   `NoRedirect` extension (a token request) or that goes to another origin
+   than the source's.
 7. **Digests.** `sha256` only, as milestone 1's markup already requires;
    the server refuses any other algorithm with 400.
 8. **`gooey pull`.** An image index is refused (naming it); exactly one
