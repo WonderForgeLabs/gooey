@@ -186,10 +186,14 @@ so that it is not mistaken for the parts above.
 - **Functions that start on a request and stay warm**, called through a bus
   and wherever they run
   ([#788](https://github.com/WonderForgeLabs/gooey/issues/788)).
-- **Sending a call elsewhere**, or asking a person first, in place of allow or
-  refuse ([#637](https://github.com/WonderForgeLabs/gooey/issues/637),
-  [#638](https://github.com/WonderForgeLabs/gooey/issues/638),
-  [#639](https://github.com/WonderForgeLabs/gooey/issues/639)).
+- **Sending a call elsewhere** in place of allow or refuse
+  ([#637](https://github.com/WonderForgeLabs/gooey/issues/637)): to a remote
+  host ([#638](https://github.com/WonderForgeLabs/gooey/issues/638)) or a
+  small virtual machine
+  ([#639](https://github.com/WonderForgeLabs/gooey/issues/639)). Asking a
+  person in the middle of a call, and named environment profiles, are in the
+  [packages design](specs/2026-12-21-packages-and-wasm-functions.md) §6 and §7
+  only.
 - **Signed packs**, plain `https://` sources and wasm-pkg names, and finding
   packs by discovery ([#640](https://github.com/WonderForgeLabs/gooey/issues/640)).
   Today a pack is a file beside the page or comes from a registry, and its
