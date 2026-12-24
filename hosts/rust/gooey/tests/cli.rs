@@ -152,6 +152,11 @@ impl OnPty {
     /// Starts gooey on `doc` (relative to this crate) with `envs` added to
     /// the test's environment.
     fn spawn(doc: &str, envs: &[(&str, &str)]) -> Self {
+        Self::spawn_with(&[doc], envs)
+    }
+
+    /// Starts gooey with `args`.
+    fn spawn_with(args: &[&str], envs: &[(&str, &str)]) -> Self {
         use std::io::Read;
         use std::os::fd::{FromRawFd, OwnedFd};
         use std::sync::{Arc, Mutex};
@@ -195,7 +200,7 @@ impl OnPty {
 
         let tty = || Stdio::from(slave.try_clone().unwrap());
         let child = Command::new(env!("CARGO_BIN_EXE_gooey"))
-            .arg(doc)
+            .args(args)
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .env("TERM", "xterm-256color")
             .envs(envs.iter().copied())
@@ -331,6 +336,79 @@ fn a_resize_lays_the_page_out_again() {
     assert_eq!(set, 0, "TIOCSWINSZ: {}", std::io::Error::last_os_error());
     assert!(grown, "100 columns were never drawn:\n{:?}", run.dump());
     assert_eq!(rows, 30, "rows drawn after the resize:\n{:?}", run.dump());
+}
+
+/// A directory with the env pack and a page that reads `var` through it.
+/// `None` (with a note) when `GOOEY_PACKS_DIR` is unset; with `CI` set,
+/// that fails instead.
+fn env_page(name: &str, var: &str) -> Option<(Scratch, String)> {
+    use sha2::Digest;
+    let Some(packs) = std::env::var_os("GOOEY_PACKS_DIR") else {
+        assert!(std::env::var_os("CI").is_none(), "GOOEY_PACKS_DIR is unset");
+        eprintln!("skipped: GOOEY_PACKS_DIR is unset; build hosts/packs/build.sh and set it");
+        return None;
+    };
+    let dir = Scratch::new(name);
+    let pack = std::fs::read(std::path::Path::new(&packs).join("env.wasm")).unwrap();
+    std::fs::write(dir.0.join("env.wasm"), &pack).unwrap();
+    let digest: String = sha2::Sha256::digest(&pack)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let page = format!(
+        r#"<Gooey xmlns:env="acme/env">
+  <Gooey.Packages>
+    <Package Id="acme/env" Mode="wasm" Source="env.wasm" Digest="sha256:{digest}"/>
+  </Gooey.Packages>
+  <Text>it says {{{{env:Get `{var}`}}}}.</Text>
+</Gooey>"#
+    );
+    let file = dir.0.join("page.gooey");
+    std::fs::write(&file, page).unwrap();
+    let file = file.to_str().unwrap().to_owned();
+    Some((dir, file))
+}
+
+/// A page cannot give its packs anything: the one who starts gooey does,
+/// variable by variable, and a refusal says how.
+#[test]
+fn a_page_reads_only_the_variables_it_was_allowed() {
+    let Some((_dir, page)) = env_page("env-check", "PATH") else {
+        return;
+    };
+    let check = |args: &[&str]| {
+        let out = gooey(&[&["--check"], args, &[&page[..]]].concat());
+        let err = String::from_utf8_lossy(&out.stderr).into_owned();
+        (out.status.code(), err)
+    };
+    let (code, err) = check(&[]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains("start gooey with --allow acme/env=env:NAME"),
+        "{err}"
+    );
+    let (code, err) = check(&["--allow", "acme/env=env:HOME"]);
+    assert_eq!(code, Some(1), "{err}");
+    assert!(
+        err.contains("\"PATH\" is not a variable this package is allowed to read; allowed: HOME"),
+        "{err}"
+    );
+    let (code, err) = check(&["--allow", "acme/env=env:HOME,PATH"]);
+    assert_eq!(code, Some(0), "{err}");
+}
+
+#[cfg(unix)]
+#[test]
+fn an_allowed_variable_shows_on_the_page() {
+    let Some((_dir, page)) = env_page("env-run", "GOOEY_TEST_SAYS") else {
+        return;
+    };
+    let args = ["--allow", "acme/env=env:GOOEY_TEST_SAYS", &page];
+    let mut run = OnPty::spawn_with(&args, &[("GOOEY_TEST_SAYS", "hello from outside")]);
+    let shown = run.wait_for(0, b"it says hello from outside.");
+    let _ = run.child.kill();
+    let _ = run.child.wait();
+    assert!(shown, "{:?}", run.dump());
 }
 
 /// A scratch directory for one test, removed when it drops.

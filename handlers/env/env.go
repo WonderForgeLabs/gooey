@@ -58,6 +58,8 @@ import (
 	"sync"
 
 	"github.com/WonderForgeLabs/gooey"
+	"github.com/WonderForgeLabs/gooey/handlers/env/envcore"
+	"github.com/WonderForgeLabs/gooey/handlers/pure"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
 )
@@ -70,14 +72,14 @@ const URI = "gooey.dev/handlers/env"
 // functions (they appear on an event attribute) and exist only on a
 // writable grant.
 const (
-	NameGet   = "Get"
-	NameNames = "Names"
+	NameGet   = envcore.NameGet
+	NameNames = envcore.NameNames
 	NameSet   = "Set"   // writable grant only
 	NameUnset = "Unset" // writable grant only
 )
 
 var (
-	valueNames   = []string{NameGet, NameNames}
+	valueNames   = envcore.Names()
 	handlerNames = []string{NameSet, NameUnset}
 )
 
@@ -187,15 +189,27 @@ func (p *Provider) source(name string) *prop.Property[string] {
 // check. A bound name would move the capability decision to paint time,
 // where markup has no way to report it.
 func (p *Provider) literalName(fn string, a markup.Arg) (string, error) {
-	if !a.IsLiteral() {
-		return "", fmt.Errorf("%s takes a backtick literal variable name, not .%s — the allowlist is checked when the page loads, and a bound name would move that check to paint time", fn, a.Path)
+	if err := envcore.LiteralName(fn, pure.Arg{Literal: a.IsLiteral(), Path: a.Path}); err != nil {
+		return "", err
 	}
 	name := a.String()
-	if !p.allowSet[name] {
-		return "", fmt.Errorf("%q is not in this host's environment grant; granted: %s", name, p.grantText())
-	}
-	return name, nil
+	return name, p.granted(name)
 }
+
+// granted is the error for a name outside the grant.
+func (p *Provider) granted(name string) error {
+	if p.allowSet[name] {
+		return nil
+	}
+	return fmt.Errorf("%q is not in this host's environment grant; granted: %s", name, p.grantText())
+}
+
+// reads is the grant as envcore.Check asks it. The values come from the
+// per-name sources and not from here.
+type reads struct{ p *Provider }
+
+func (r reads) Get(name string) (string, error) { return "", r.p.granted(name) }
+func (r reads) Names() []string                 { return r.p.allow }
 
 func (p *Provider) grantText() string {
 	if len(p.allow) == 0 {
@@ -206,31 +220,31 @@ func (p *Provider) grantText() string {
 
 // NewValue resolves one {{env:…}} expression in a value position.
 func (p *Provider) NewValue(c *markup.Call) (*prop.Property[string], error) {
-	switch c.Fn {
-	case NameGet:
-		return p.get(c)
-	case NameNames:
-		if len(c.Args) != 0 {
-			return nil, fmt.Errorf("Names takes no arguments, got %d", len(c.Args))
-		}
-		return prop.NewSource(strings.Join(p.allow, ", ")), nil
-	case NameSet, NameUnset:
+	if c.Fn == NameSet || c.Fn == NameUnset {
 		return nil, fmt.Errorf("%s is an effect, not a value: invoke it from an event attribute, as Click=\"{{%s:%s …}}\"", c.Fn, c.Prefix, c.Fn)
 	}
-	return nil, fmt.Errorf("unknown function %q; env reads: %s", c.Fn, strings.Join(valueNames, ", "))
-}
-
-func (p *Provider) get(c *markup.Call) (*prop.Property[string], error) {
-	if len(c.Args) != 1 && len(c.Args) != 2 {
-		return nil, fmt.Errorf("Get takes the variable name and an optional fallback, got %d arguments", len(c.Args))
+	args := make([]pure.Arg, len(c.Args))
+	for i, a := range c.Args {
+		if a.IsLiteral() {
+			args[i] = pure.Arg{Literal: true, Text: a.String()}
+		} else {
+			args[i] = pure.Arg{Path: a.Path}
+		}
 	}
-	name, err := p.literalName(NameGet, c.Args[0])
-	if err != nil {
+	if err := envcore.Check(reads{p}, c.Fn, args); err != nil {
 		return nil, err
 	}
-	src := p.source(name)
+	if c.Fn == NameNames {
+		return prop.NewSource(strings.Join(p.allow, ", ")), nil
+	}
+	return p.get(c), nil
+}
+
+// get is a Get call envcore.Check passed.
+func (p *Provider) get(c *markup.Call) *prop.Property[string] {
+	src := p.source(c.Args[0].String())
 	if len(c.Args) == 1 {
-		return src, nil
+		return src
 	}
 	fallback := c.Args[1]
 	return prop.NewComputed(func() string {
@@ -246,7 +260,7 @@ func (p *Provider) get(c *markup.Call) (*prop.Property[string], error) {
 			return fb
 		}
 		return v
-	}), nil
+	})
 }
 
 // NewCommand resolves one {{env:…}} expression on an event attribute.

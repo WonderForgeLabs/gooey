@@ -12,7 +12,7 @@ use gooey_host::player::gooey::host::packs::{
     ArgShape, CallError, CallFailure, DigestMismatch, Host, LoadError, Value,
 };
 use gooey_host::player::gooey::pack::types::Positions;
-use gooey_host::{PackLimits, PackPolicy};
+use gooey_host::{Grant, PackLimits, PackPolicy};
 use sha2::{Digest, Sha256};
 
 /// The path a variable names, or `None` (with a note) when the variable
@@ -937,4 +937,119 @@ fn a_refused_growth_does_not_outlive_its_call() {
         Err(CallFailure::Trapped(m)) => assert!(m.contains("unreachable"), "{m}"),
         other => panic!("want trapped, got {other:?}"),
     }
+}
+
+/// A policy with these grants, as `gooey --allow` reads them.
+fn grants(allow: &[&str]) -> PackPolicy {
+    PackPolicy {
+        grants: allow.iter().map(|g| Grant::parse(g).unwrap()).collect(),
+        ..PackPolicy::default()
+    }
+}
+
+/// The load error of a pack that was not granted what it imports.
+fn refusal(r: Result<Vec<(String, Positions)>, LoadError>) -> String {
+    match r {
+        Err(LoadError::Refused(m)) => m,
+        other => panic!("{other:?}, want a refusal"),
+    }
+}
+
+/// The env pack imports the environment, so with no grant, or one for
+/// another package, it does not load; and the refusal comes before any of
+/// its code runs.
+#[test]
+fn a_pack_without_its_grant_does_not_load() {
+    for allow in [&[][..], &["other=env:PATH"], &["ENV=env:PATH"]] {
+        let Some(mut s) = setup("env", grants(allow)) else {
+            return;
+        };
+        assert_eq!(
+            refusal(s.load("env")),
+            "p.wasm reads environment variables, which this package is not allowed to do; \
+             to allow it, start gooey with --allow env=env:NAME",
+            "{allow:?}"
+        );
+        same(
+            s.host.call("env".into(), "Names".into(), vec![]),
+            Err(CallFailure::NotLoaded("env".into())),
+        );
+    }
+}
+
+/// With a grant, the pack reads the variables it names and no others,
+/// though its code can ask for any.
+#[test]
+fn a_granted_pack_reads_only_the_granted_variables() {
+    // cargo sets both for every test.
+    let name = std::env::var("CARGO_PKG_NAME").unwrap();
+    assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
+    let allow = ["env=env:CARGO_PKG_NAME,GOOEY_TEST_UNSET"];
+    let Some(mut s) = setup("env", grants(&allow)) else {
+        return;
+    };
+    s.load("env").unwrap();
+    let mut call = |f: &str, args: &[&str]| {
+        let args = args.iter().map(|a| Value::Text(a.to_string())).collect();
+        s.host.call("env".into(), f.into(), args)
+    };
+    assert_eq!(text(call("Get", &["CARGO_PKG_NAME"])), name);
+    assert_eq!(text(call("Get", &["GOOEY_TEST_UNSET"])), "");
+    assert_eq!(text(call("Get", &["GOOEY_TEST_UNSET", "none"])), "none");
+    assert_eq!(text(call("Names", &[])), "CARGO_PKG_NAME, GOOEY_TEST_UNSET");
+    // The call is refused too, not only the check a page's load makes.
+    let refused = call("Get", &["CARGO_MANIFEST_DIR", "none"]);
+    let why = "\"CARGO_MANIFEST_DIR\" is not a variable this package is allowed to read; \
+               allowed: CARGO_PKG_NAME, GOOEY_TEST_UNSET";
+    same(
+        refused,
+        Err(CallFailure::Pack(CallError::Failed(why.into()))),
+    );
+    let shape = |n: &str| vec![ArgShape::Literal(n.into())];
+    s.host
+        .check("env".into(), "Get".into(), shape("CARGO_PKG_NAME"))
+        .unwrap();
+    same(
+        s.host
+            .check("env".into(), "Get".into(), shape("CARGO_MANIFEST_DIR")),
+        Err(CallFailure::Pack(CallError::BadArguments(why.into()))),
+    );
+}
+
+/// A grant can name the pack's file instead of the `Id` a document gives
+/// it.
+#[test]
+fn a_grant_by_digest_is_for_that_file() {
+    let Some(path) = pack_file("env") else { return };
+    let digest = digest_of(&std::fs::read(path).unwrap());
+    let by_digest = format!("{digest}=env:CARGO_PKG_NAME");
+    let mut s = setup("env", grants(&[&by_digest])).unwrap();
+    s.load("any-id").unwrap();
+    // Another file under the same grant.
+    let other = digest.replace(&digest[7..9], "00");
+    let mut s = setup("env", grants(&[&format!("{other}=env:PATH")])).unwrap();
+    refusal(s.load("any-id"));
+}
+
+/// The policy decides, not the list of grants: one that refuses refuses a
+/// granted pack.
+#[test]
+fn a_policy_that_cannot_answer_refuses_a_granted_pack() {
+    let policy = PackPolicy {
+        decider: (*b"\0asm\x01\0\0\0").into(),
+        ..grants(&["env=env:PATH"])
+    };
+    let Some(mut s) = setup("env", policy) else {
+        return;
+    };
+    refusal(s.load("env"));
+}
+
+/// Grants change nothing for a pack that imports none.
+#[test]
+fn a_pack_that_reaches_nothing_needs_no_grant() {
+    let Some(mut s) = setup("str", grants(&[])) else {
+        return;
+    };
+    s.load("str").unwrap();
 }

@@ -1,0 +1,22 @@
+/// What a pack can import beyond the WASI runtime set
+/// (docs/specs/2026-12-24-gooey-pack-grants.md). Each interface is a
+/// capability: the host links it to a pack only when the person who
+/// started the host granted the pack's package that capability, and
+/// decides each use of it too.
+
+/// Environment variables: the capability `env`.
+interface environment {
+  /// The variable's value; none when it is not set. The error, a message
+  /// for the page's author, is that this pack may not read it.
+  get: func(name: string) -> result<option<string>, string>;
+  /// The names this pack may read, sorted.
+  names: func() -> list<string>;
+}
+
+/// The world a pack is built for when it imports capabilities:
+/// gooey:pack's contract, and every capability. A component carries only
+/// the imports its code uses.
+world capable-pack {
+  import environment;
+  include gooey:pack/pack@0.1.0;
+}

@@ -1,7 +1,9 @@
 #!/bin/sh
-# Builds the WASM packs, $OUT/{str,sets,fixture}.wasm, and $OUT/digests.txt
+# Builds the WASM packs, $OUT/{str,sets,env,fixture}.wasm, and $OUT/digests.txt
 # (OUT defaults to target, relative to this directory), from this module
-# and the gooey:pack world in ../wit
+# and the world gooey:host/capable-pack in ../wit: gooey:pack's contract
+# and every capability a pack can import, of which a component carries
+# only those its code uses
 # (docs/specs/2026-12-21-gooey-packs-wasm.md §8.3). digests.txt lists the
 # packs a document declares; the fixture is the tests' pack, and they
 # compute its digest.
@@ -11,8 +13,8 @@
 set -eu
 cd "$(dirname "$0")"
 out=${OUT:-target}
-world=gooey:pack/pack@0.1.0
-declared="str sets"
+world=gooey:host/capable-pack@0.1.0
+declared="str sets env"
 packs="$declared fixture"
 
 # Before anything is deleted: a missing tool fails here, by name, and

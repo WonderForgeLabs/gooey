@@ -3,6 +3,7 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
+use gooey_host::Grant;
 use gooey_host::escape;
 use gooey_host::remote;
 
@@ -46,6 +47,8 @@ pub enum Cmd {
         /// `None`: as the document says. Only with [`Engine::Web`].
         render: Option<Render>,
         offline: bool,
+        /// What the document's WASM packages may do, one per `--allow`.
+        grants: Vec<Grant>,
     },
     /// The file manager's command: the remembered engine, or the picker.
     /// With no file, the OS hands the document over once the event loop
@@ -56,6 +59,7 @@ pub enum Cmd {
     Check {
         file: PathBuf,
         offline: bool,
+        grants: Vec<Grant>,
     },
     Pull {
         reference: String,
@@ -82,15 +86,17 @@ impl fmt::Display for Usage {
 }
 
 pub const USAGE: &str =
-    "usage: gooey [--engine console|web] [--allow-process] [--offline] FILE.gooey
-       gooey --render cells|desktop [--offline] FILE.gooey
+    "usage: gooey [--engine console|web] [--allow-process] [--allow GRANT]... [--offline] FILE.gooey
+       gooey --render cells|desktop [--allow GRANT]... [--offline] FILE.gooey
        gooey --picker [FILE.gooey]
-       gooey --check [--offline] FILE.gooey
+       gooey --check [--allow GRANT]... [--offline] FILE.gooey
        gooey pull gooey://HOST[:PORT]/NAME:TAG
        gooey pull gooey://HOST[:PORT]/NAME@sha256:HEX
        gooey register | unregister
        gooey settings --forget
-       gooey --version";
+       gooey --version
+GRANT lets one WASM package do one thing: PACKAGE=env:NAME[,NAME...] to read
+those environment variables. PACKAGE is its Id in the document, or its digest.";
 
 fn usage(msg: impl Into<String>) -> Usage {
     Usage(format!("{}\n{USAGE}", msg.into()))
@@ -166,6 +172,7 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
     let mut offline = false;
     let mut picker = false;
     let mut allow_process = false;
+    let mut grants: Vec<Grant> = Vec::new();
     let mut engine: Option<Engine> = None;
     let mut render: Option<Render> = None;
     let mut file: Option<PathBuf> = None;
@@ -185,6 +192,16 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             "--check" => check = true,
             "--picker" => picker = true,
             "--allow-process" => allow_process = true,
+            "--allow" => match args.next() {
+                Some(grant) => grants.push(Grant::parse(grant).map_err(|e| {
+                    usage(format!(
+                        "--allow {}: {}",
+                        escape::controls(grant),
+                        escape::controls(e)
+                    ))
+                })?),
+                None => return Err(usage("--allow needs PACKAGE=env:NAME")),
+            },
             "--offline" => offline = true,
             "--engine" => {
                 if engine.is_some() {
@@ -254,6 +271,9 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             "--picker grants nothing, so --allow-process does not apply",
         ));
     }
+    if picker && !grants.is_empty() {
+        return Err(usage("--picker grants nothing, so --allow does not apply"));
+    }
     if render.is_some() {
         engine = Some(Engine::Web);
     }
@@ -274,7 +294,11 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
         return Err(usage("no file given"));
     };
     Ok(if check {
-        Cmd::Check { file, offline }
+        Cmd::Check {
+            file,
+            offline,
+            grants,
+        }
     } else {
         Cmd::Run {
             file,
@@ -282,6 +306,7 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             engine: engine.unwrap_or(Engine::Console),
             render,
             offline,
+            grants,
         }
     })
 }
@@ -350,7 +375,45 @@ mod tests {
             engine: Engine::Console,
             render: None,
             offline: false,
+            grants: vec![],
         })
+    }
+
+    #[test]
+    fn allow_adds_one_grant_each() {
+        let args = |a: &[&str]| parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), false);
+        let grants = |cmd| match cmd {
+            Ok(Cmd::Run { grants, .. } | Cmd::Check { grants, .. }) => grants,
+            other => panic!("{other:?}"),
+        };
+        let both = ["--allow", "a=env:HOME", "--allow", "b=env:X,Y", "p.gooey"];
+        let want = vec![
+            Grant::parse("a=env:HOME").unwrap(),
+            Grant::parse("b=env:X,Y").unwrap(),
+        ];
+        assert_eq!(grants(args(&both)), want);
+        assert_eq!(grants(args(&[&["--check"], &both[..]].concat())), want);
+        assert_eq!(
+            grants(args(&[&["--engine", "web"], &both[..]].concat())),
+            want
+        );
+        for (bad, why) in [
+            (&["--allow"][..], "--allow needs PACKAGE=env:NAME"),
+            (
+                &["--allow", "a=env", "p.gooey"],
+                "--allow a=env: env needs the names",
+            ),
+            (&["--allow", "a=\x1b[2Jx:y", "p.gooey"], r"\x1b[2J"),
+            (
+                &["--picker", "--allow", "a=env:X", "p.gooey"],
+                "--picker grants nothing",
+            ),
+        ] {
+            let Err(Usage(e)) = args(bad) else {
+                panic!("{bad:?} was accepted")
+            };
+            assert!(e.contains(why) && !e.contains('\x1b'), "{bad:?}: {e}");
+        }
     }
 
     #[test]
@@ -367,6 +430,7 @@ mod tests {
             Ok(Cmd::Check {
                 file: "a.gooey".into(),
                 offline: false,
+                grants: vec![],
             })
         );
         assert_eq!(p(&["--version"]), Ok(Cmd::Version));
@@ -385,6 +449,7 @@ mod tests {
             engine: Engine::Web,
             render: None,
             offline: false,
+            grants: vec![],
         });
         assert_eq!(p(&["--engine", "web", "a.gooey"]), web);
         assert_eq!(p(&["a.gooey", "--engine", "web"]), web);
@@ -400,6 +465,7 @@ mod tests {
                 engine: Engine::Console,
                 render: None,
                 offline: false,
+                grants: vec![],
             })
         );
     }
@@ -413,6 +479,7 @@ mod tests {
                 engine: Engine::Web,
                 render: Some(render),
                 offline: false,
+                grants: vec![],
             })
         };
         assert_eq!(p(&["--render", "cells", "a.gooey"]), web(Render::Cells));
@@ -621,14 +688,16 @@ mod tests {
                 allow_process: false,
                 engine: Engine::Console,
                 render: None,
-                offline: true
+                offline: true,
+                grants: vec![]
             })
         );
         assert_eq!(
             p(&["--check", "--offline", "a.gooey"]),
             Ok(Cmd::Check {
                 file: "a.gooey".into(),
-                offline: true
+                offline: true,
+                grants: vec![]
             })
         );
         assert_eq!(p(&["--", "pull"]), run("pull", false));

@@ -1017,6 +1017,25 @@ jobs:
             exit 1
           fi
 
+      # gooey-host embeds the compiled grant policy, so building gooey needs
+      # no OPA. This is where the committed file is held to its source, and
+      # where the policy's own tests run. The version is build.sh's.
+      - name: Test the grant policy and check its compiled form
+        working-directory: .
+        env:
+          OPA_VERSION: 1.23.3
+          OPA_SHA256: eb9f15fa31dcef64b0becae753dbd3e27ec6fe7641748614d4ea7903af50bd1c
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/opa"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/opa" \
+            "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_amd64_static"
+          echo "$OPA_SHA256  $dir/opa" | sha256sum -c -
+          chmod +x "$dir/opa"
+          PATH="$dir:$PATH" hosts/rust/gooey-host/policy/build.sh
+          git diff --exit-code hosts/rust/gooey-host/policy
+
       # The wasip1-only Go code, which the native jobs never compile. vet
       # skips the generated imports: wit-bindgen's unsafe.Pointer arithmetic
       # trips vet's unsafeptr check. The root module's own tests do not build
@@ -1052,6 +1071,7 @@ jobs:
           path: |
             ${{ runner.temp }}/packs/str.wasm
             ${{ runner.temp }}/packs/sets.wasm
+            ${{ runner.temp }}/packs/env.wasm
             ${{ runner.temp }}/packs/digests.txt
           if-no-files-found: error
 
