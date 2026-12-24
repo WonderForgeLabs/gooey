@@ -163,7 +163,8 @@ pub struct PackPolicy {
     /// one: nothing in a document does.
     pub grants: Vec<Grant>,
     /// The Open Policy Agent policy that decides from the grants what a
-    /// pack may do, compiled to WebAssembly.
+    /// pack may do, compiled to WebAssembly. It is not asked about a
+    /// resource longer than 4096 bytes: the host refuses that one itself.
     pub decider: Arc<[u8]>,
     /// `false` refuses every `gooey://` source with `load-error::refused`
     /// (`docs/specs/2026-12-22-gooey-pack-registry.md`).

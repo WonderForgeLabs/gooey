@@ -23,7 +23,9 @@
    granted. An embedding program can put another in its place
    (`PackPolicy::decider`).
 5. **What cannot be decided is refused:** a policy that traps, does not
-   answer a boolean, or does not compile refuses.
+   answer a boolean, or does not compile refuses. A resource longer than
+   4096 bytes is refused before any policy is asked, another `decider`
+   included: the pack writes it, so the host bounds it.
 6. **A grant goes to one package**, named by its `Id` in the document or by
    the digest of its file. By `Id` it goes to whatever file the document
    declares under that `Id`; by digest it goes to those bytes only.
