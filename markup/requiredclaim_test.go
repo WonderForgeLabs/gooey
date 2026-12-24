@@ -44,14 +44,22 @@ func TestEveryBuiltinBuildsFromItsOwnRequiredAttributes(t *testing.T) {
 		el := without(def, "")
 		err := build(el)
 		extra, exempt := undeclarable[def.Name]
+		// with adds what an exempt element needs. The omissions below need
+		// it too: without it they fail for that reason, whatever they omit.
+		with := func(el string) string {
+			if !exempt {
+				return el
+			}
+			return strings.Replace(el, "<"+def.Name, "<"+def.Name+" "+extra, 1)
+		}
 		switch {
 		case exempt && err == nil:
 			t.Errorf("<%s> builds from its spec alone now; delete its undeclarable entry", def.Name)
 		case exempt:
-			el = strings.Replace(el, "<"+def.Name, "<"+def.Name+" "+extra, 1)
-			if err := build(el); err != nil {
+			if err := build(with(el)); err != nil {
 				t.Errorf("undeclarable says <%s> needs only %s more, and it still does not build: %v",
 					def.Name, extra, err)
+				continue
 			}
 		case err != nil:
 			t.Errorf("<%s> does not build from the attributes its spec marks Required, "+
@@ -64,7 +72,7 @@ func TestEveryBuiltinBuildsFromItsOwnRequiredAttributes(t *testing.T) {
 				continue
 			}
 			required++
-			if build(without(def, a.Name)) == nil {
+			if build(with(without(def, a.Name))) == nil {
 				t.Errorf("<%s %s> is marked Required, and the element loads without it",
 					def.Name, a.Name)
 			}
