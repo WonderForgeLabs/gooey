@@ -35,7 +35,7 @@ use wasmtime_wasi_io::bytes::Bytes;
 
 use crate::commands::{Children, Command};
 use crate::events::Events;
-use crate::grants::{Capability, DEFAULT_POLICY, Gate, Grant, Package};
+use crate::grants::{ARGUMENT_BYTES, Capability, DEFAULT_POLICY, Gate, Grant, Package};
 use crate::outbound::Outbound;
 use crate::player::gooey::host::packs::{
     ArgShape, CallError, CallFailure, DigestMismatch, FinishedCall, FunctionInfo, Host, LoadError,
@@ -1473,6 +1473,13 @@ impl commands::Host for PackState {
         let Some(due) = self.due else {
             return Err("a command runs only for an event, such as a Click".into());
         };
+        // One more for each, so that empty ones count too.
+        let size: usize = arguments.iter().map(|a| a.len() + 1).sum();
+        if size > ARGUMENT_BYTES {
+            return Err(format!(
+                "{shown:?} was given {size} bytes of arguments; it may have {ARGUMENT_BYTES}"
+            ));
+        }
         let asker = &self.asker;
         let command = asker.commands.iter().find(|(n, _)| *n == name);
         let command = command.filter(|_| asker.gate.allows_run(&asker.package, &name, &arguments));
