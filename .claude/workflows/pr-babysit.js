@@ -161,7 +161,12 @@ Decide the next move for each PR, and how long to wait before looking again.
 ASSESSMENTS (attempt ${ATTEMPT}):
 ${JSON.stringify(ok, null, 2)}${dropped.length ? `\n\nNOT ASSESSED — the agent for these PRs failed: ${dropped.join(', ')}. Do NOT mark them DONE; set state=ASK and say they were not assessed.` : ''}
 
-Per PR, set **state**. One case comes before the rest: autoMerge is true and verdictRendered is false. GitHub keeps auto-merge on after a push and does not wait for the review, so that PR can merge unreviewed. It is FIX, and its nextAction is to turn auto-merge off (gh pr merge <n> --disable-auto) until the review has passed.
+Per PR, set **state**. One case comes before the rest. GitHub keeps auto-merge on after a push and waits only for the required checks, not for the review, a finding, or a hold. So when autoMerge is true and any of these holds, the state is FIX and the first nextAction is to turn auto-merge off (gh pr merge <n> --disable-auto):
+  - verdictRendered is false;
+  - an entry in openFindings is still OPEN;
+  - realFailures is not empty;
+  - the PR is on hold (labels has do-not-merge or do not merge, or the owner said so);
+  - baseRef is not main.
 - **DONE** — code checks green, a verdict RENDERED for the head commit (verdictSha equals headSha), and every finding fixed or explicitly declined. All three. Green alone is not DONE. Its nextAction is to turn on auto-merge (gh pr merge <n> --auto --squash), unless the PR is on hold (labels has do-not-merge or do not merge, or the owner said so) or its baseRef is not main; then say what it waits for instead.
 - **FIX** — there are realFailures or open findings, or the review is over without a verdict: verdictRendered is false and reviewRun is completed or none. Waiting never fixes that one, so its nextAction is to re-run review / pr-review, or to recover the verdict from the edit history. Name the single next action.
 - **WAIT** — only infra failures, checks still running, or no verdict for the head commit yet while reviewRun is queued or in_progress. Nothing to do but wait.
