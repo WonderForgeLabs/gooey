@@ -86,7 +86,7 @@ func surfaceProblems(methods map[string]bool, helpers []string, doc string) []st
 			". Point this test at the new wording"}
 	}
 	var listed, problems []string
-	for _, m := range regexp.MustCompile("`([A-Z][A-Za-z]*)`").FindAllStringSubmatch(list, -1) {
+	for _, m := range regexp.MustCompile("`([A-Z][A-Za-z0-9_]*)`").FindAllStringSubmatch(list, -1) {
 		listed = append(listed, m[1])
 		if !methods[m[1]] {
 			problems = append(problems, "docs/architecture.md lists "+m[1]+
@@ -129,6 +129,8 @@ func Open() error                                { return nil }
 		want           string // the start of the only problem, "" for none
 	}{
 		{"they agree", src, doc, ""},
+		{"a name with a digit", src + "func (s *Service) Tree2() error { return nil }\n",
+			strings.Replace(doc, "`Tree`", "`Tree`/`Tree2`", 1), ""},
 		{"a method that is not listed", src + "func (s *Service) Resize() error { return nil }\n", doc,
 			"Service.Resize returns an error"},
 		{"a method without an error", src + "func (s *Service) Count() int { return 0 }\n", doc,
