@@ -13,7 +13,6 @@ import (
 
 	"github.com/WonderForgeLabs/gooey/imaging"
 	"github.com/WonderForgeLabs/gooey/markup"
-	"github.com/WonderForgeLabs/gooey/paint"
 	"github.com/WonderForgeLabs/gooey/prop"
 	"github.com/WonderForgeLabs/gooey/render"
 )
@@ -202,7 +201,7 @@ func literal(s string, k Kind) (Value, bool) {
 		d, err = time.ParseDuration(s)
 		v.Int = int64(d)
 	case KindColor:
-		v.Color, err = paint.ParseColor(s)
+		v.Color, err = markup.ParseColor(s)
 	case KindJSON:
 		v.Text = s
 		return v, json.Valid([]byte(s))

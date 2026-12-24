@@ -54,6 +54,9 @@ func (p *provider) NewValue(c *markup.Call) (*prop.Property[string], error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := showable(c, fn.Types); err != nil {
+		return nil, err
+	}
 	// Every argument is read before the call, inside the computed, so
 	// each one is a dependency whatever the pack does with it.
 	return prop.NewComputed(func() string {
@@ -100,12 +103,23 @@ func (p *provider) NewCommand(c *markup.Call) (gooey.Command, error) {
 	}), nil
 }
 
+// showable is a load error for a function whose result no text can show.
+func showable(c *markup.Call, t *Types) error {
+	if t != nil && t.Returns == KindImage {
+		return fmt.Errorf("%s gives image, which text cannot show; from an event, its result can go into an image property", c.Fn)
+	}
+	return nil
+}
+
 // delivery is what becomes of an event call's answer: the target's text,
 // or for a target that is not text its value, with a failure's text in
 // the property beside it (markup.Target.Errors), which a success clears.
 func delivery(c *markup.Call, t *Types) (func(Value, error), error) {
 	target := c.Target
 	if target.Errors() == nil {
+		if err := showable(c, t); err != nil {
+			return nil, err
+		}
 		return func(v Value, err error) { target.Deliver(text(c, t, v, err)) }, nil
 	}
 	if t == nil {
@@ -127,7 +141,9 @@ func delivery(c *markup.Call, t *Types) (func(Value, error), error) {
 				return
 			}
 			apply()
-			target.Errors().Set("")
+			if target.Errors().Get() != "" { // or what shows it paints again
+				target.Errors().Set("")
+			}
 		})
 	}, nil
 }
