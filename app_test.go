@@ -3,6 +3,7 @@ package gooey
 import (
 	"context"
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -383,5 +384,72 @@ func (c *countingContent) Watch(changed func()) func() {
 func (c *countingContent) notify() {
 	if c.changed != nil {
 		c.changed()
+	}
+}
+
+// setsWhileDrawn is a page whose last child runs a hook when it paints,
+// after the label before it has painted.
+type setsWhileDrawn struct {
+	Base
+	kids []Component
+}
+
+func (p *setsWhileDrawn) ChildComponents() []Component { return p.kids }
+func (p *setsWhileDrawn) Render(*Frame)                {}
+func (p *setsWhileDrawn) Measure(a Size) Size          { return a }
+func (p *setsWhileDrawn) Arrange(b Rect) {
+	p.Base.Arrange(b)
+	for i, k := range p.kids {
+		ArrangeChild(k, Rect{X: b.X, Y: b.Y + i, W: b.W, H: 1})
+	}
+}
+
+type renderHook struct {
+	label
+	hook func()
+}
+
+func (r *renderHook) Render(*Frame) {
+	if r.hook != nil {
+		r.hook()
+	}
+}
+
+// A frame asked for while one is drawn, or right after it, is drawn without
+// waiting for an event. The app is idle here: nothing else wakes it (#723).
+func TestAFrameAskedForDuringAFrameIsDrawn(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		hook func(app *App, last *renderHook, set func())
+	}{
+		{"in an AfterFrame hook", func(app *App, _ *renderHook, set func()) { app.AfterFrame(set) }},
+		{"while painting", func(_ *App, last *renderHook, set func()) { last.hook = set }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text := prop.NewSource("first")
+			last := &renderHook{}
+			app, tty := newTestApp(t, &setsWhileDrawn{kids: []Component{&label{text: text}, last}})
+			var once sync.Once
+			tc.hook(app, last, func() { once.Do(func() { text.Set("second") }) })
+			start(t, app)
+			if !tty.waitFor(t, "second") {
+				t.Error("the change was not painted in an idle app")
+			}
+		})
+	}
+}
+
+// An app that asks for a frame on every frame still hears its keys.
+func TestAnAppThatNeverSettlesStillQuits(t *testing.T) {
+	text := prop.NewSource("x")
+	app, tty := newTestApp(t, &label{text: text})
+	app.AfterFrame(func() { text.Set("x") })
+	done := start(t, app)
+	tty.waitForFrame(t)
+	tty.send("\x03")
+	select {
+	case <-done:
+	case <-time.After(3 * time.Second):
+		t.Fatal("ctrl+c did not end an app that draws on every turn")
 	}
 }
