@@ -391,11 +391,18 @@ export function mount(win: Window & typeof globalThis): void {
       return row;
     });
   }
-  const textAt = (g: Grid, x: number, y: number, w: number): string => {
-    let t = "";
-    for (let i = x; i < x + w; i++) t += g[y]?.[i]?.t ?? " ";
-    return t;
+  // The glyphs in w cells from x on, each with its own column. One that is
+  // two cells wide is one glyph, and a cell with nothing in it is a blank.
+  const glyphs = (g: Grid, x: number, y: number, w: number): { t: string; x: number; st: Style }[] => {
+    const all = [];
+    for (let i = x; i < x + w;) {
+      const c = g[y]?.[i];
+      all.push({ t: c?.t ?? " ", x: i, st: c?.st ?? {} });
+      i += Math.max(1, c?.w ?? 1);
+    }
+    return all;
   };
+  const textAt = (g: Grid, x: number, y: number, w: number): string => glyphs(g, x, y, w).map((c) => c.t).join("");
   const same = (a: string, b: string): boolean => a.replace(/\s+/g, "") === b.replace(/\s+/g, "");
 
   // The color round a rectangle: what the app has beside it.
@@ -446,26 +453,21 @@ export function mount(win: Window & typeof globalThis): void {
       (n.hovered ? " over" : "") + (n.states?.disabled ? " off" : "");
 
     function button(n: TreeNode, b: Bounds): void {
-      const m = /^\[ (.*\S) \](?: |$)/.exec(textAt(g, b.x, b.y, b.w));
-      if (!m || !same(m[1]!, n.label ?? "")) return;
-      // Counted in cells: a glyph may be several characters in two of them.
-      let end = b.x + b.w - 1;
-      while (end > b.x && g[b.y]?.[end]?.t !== "]") end--;
-      if (end === b.x) return;
-      const at = { x: b.x, y: b.y, w: end - b.x + 1, h: 1 };
+      const all = glyphs(g, b.x, b.y, b.w), end = all.findLastIndex((c) => c.t === "]");
+      const face = all.slice(2, Math.max(2, end - 1)), t = face.map((c) => c.t), label = t.join("");
+      if (!/^\[ .*\S \](?: |$)/.test(textAt(g, b.x, b.y, b.w)) || !same(label, n.label ?? "")) return;
+      const at = { x: b.x, y: b.y, w: all[end]!.x - b.x + 1, h: 1 };
       const on = ground(g, msg.cols, at);
-      // The label's first letter: a blank before it has no cell.
-      const st = g[b.y]!.slice(b.x + 2, end).find((c) => c && c.t !== " ")?.st ?? {};
+      const st = face.find((c) => c.t !== " ")?.st ?? {};
       // A letter underlined alone is the button's key.
-      const lines = [...m[1]!].map((_, i) => g[b.y]![b.x + 2 + i]?.st.underline === true);
+      const lines = face.map((c) => c.st.underline === true);
       const key = lines.filter(Boolean).length === 1 && lines.length > 1 ? lines.indexOf(true) : -1;
       add("face" + flags(n) + (n.focused ? " ring" : ""), box(at, 1, 1), { ...inks(st, on), ...(st.bg && st.bg !== on && { "--face": st.bg }) }, "", (e) => {
-        const t = [...m[1]!];
         const s = el("span", "fit", t.slice(0, key < 0 ? t.length : key).join(""));
         if (key >= 0) { const u = el("span", "", t[key]!); u.style.textDecoration = "underline"; s.append(u, t.slice(key + 1).join("")); }
         if (st.bold) s.style.fontWeight = "600";
         e.append(s);
-      }, m[1]! + key + (st.bold ? "b" : ""));
+      }, label + key + (st.bold ? "b" : ""));
       take(at.x, at.y, at.w, on);
     }
 
@@ -592,9 +594,10 @@ export function mount(win: Window & typeof globalThis): void {
       const x = Math.round(cw / 2), y = Math.round(ch / 2);
       add("frame", [l + x, t + y, w - 2 * x, h - 2 * y], { ...vars, ...(st.bg && { background: st.bg }) });
       if (title) {
-        const from = b.x + 1 + top.indexOf(title);
-        const ink = g[b.y]!.slice(from).find((c) => c && c.t !== " " && c.t !== "\u2500")?.st ?? {};
-        const [gl, , gw] = box({ x: from + 1, y: b.y, w: title.length - 1, h: 1 }) as [number, number, number, number];
+        // Only lines are before and after it, one cell each.
+        const from = b.x + 1 + top.indexOf(title), end = r - (top.length - top.indexOf(title) - title.length);
+        const ink = glyphs(g, from, b.y, end - from).find((c) => c.t !== " ")?.st ?? {};
+        const [gl, , gw] = box({ x: from + 1, y: b.y, w: end - from - 1, h: 1 }) as [number, number, number, number];
         add("t title", [gl, t, gw, ch], { ...inks(ink, st.bg || on), "line-height": px(ch), color: colors({ ...ink, bg: "" }).fg }, "", (e) => { e.append(el("span", "fit", title.trim())); }, title);
       }
       for (let i = b.x; i <= r; i++) {

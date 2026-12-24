@@ -225,6 +225,7 @@ test("in the desktop look a part that is not what its cells say stays cells", ()
 // than characters.
 test("in the desktop look a label may start with a blank or a wide glyph", () => {
   const { g, doc } = setup();
+  const wide = (x: number, t: string) => [...t].map((c, i) => ({ x: x + 2 * i, w: 2, t: c }));
   const family = "\u{1f468}\u200d\u{1f469}\u200d\u{1f467}";
   g.tree(desk(page(
     { role: "button", label: " OK", bounds: b(0, 0, 7, 1) },
@@ -232,20 +233,34 @@ test("in the desktop look a label may start with a blank or a wide glyph", () =>
     { role: "progress", value: 50, label: family, bounds: b(0, 3, 9, 1) },
     { role: "button", label: `${family} us`, bounds: b(0, 4, 9, 1) },
     { role: "text", label: "next", bounds: b(10, 4, 4, 1) },
+    { role: "button", label: "\u4fdd\u5b58 OK", bounds: b(0, 5, 11, 1) },
+    { role: "button", label: "\u8a2d\u5b9a", bounds: b(0, 6, 8, 1) },
+    { role: "group", label: "\u8a2d\u5b9a", bounds: b(0, 7, 12, 2) },
+    { role: "check", label: "\u4fdd\u5b58", states: { checked: true }, bounds: b(0, 9, 8, 1) },
   ), [
     [at(0, "["), at(3, "OK", 1), at(6, "]")],
     [at(0, "\u256d\u2500"), at(4, "Box"), at(8, "\u2500\u2500\u2500\u256e")],
     [at(0, "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f")],
     [{ x: 0, w: 2, t: family }, at(3, "\u2588\u2588\u2588\u2591\u2591\u2591")],
     [at(0, "["), { x: 2, w: 2, t: family }, at(5, "us"), at(8, "]"), at(10, "next")],
-  ], [{ fg: "#ff0000" }]));
-  const [ok, us] = over(doc, "face");
+    [at(0, "["), ...wide(2, "\u4fdd\u5b58"), at(7, "O", 2), at(8, "K"), at(10, "]")],
+    [at(0, "["), ...wide(2, "\u8a2d\u5b9a"), at(7, "]")],
+    [at(0, "\u256d\u2500"), ...wide(3, "\u8a2d\u5b9a"), at(8, "\u2500\u2500\u2500\u256e")],
+    [at(0, "\u2570\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u256f")],
+    [at(0, "[x]"), ...wide(4, "\u4fdd\u5b58")],
+  ], [{ fg: "#ff0000" }, { underline: true }]));
+  const [ok, us, save, settings] = over(doc, "face");
   assert.equal(ok!.textContent!.trim(), "OK");
   assert.equal(ok!.style.getPropertyValue("--fg"), "#ff0000");
   assert.equal(us!.style.width, `${9 * CW - 2}px`, "nine cells, however many characters");
-  assert.equal(over(doc, "title").length, 1);
+  assert.equal(us!.textContent, `${family} us`);
+  assert.equal(save!.textContent, "\u4fdd\u5b58 OK", "a wide glyph is not followed by a blank");
+  assert.equal(save!.querySelectorAll("span span")[0]!.textContent, "O", "the key is the letter underlined in the cells");
+  assert.equal(settings!.textContent, "\u8a2d\u5b9a");
+  assert.deepEqual(over(doc, "title").map((e) => [e.textContent, e.style.width]), [["Box", `${5 * CW}px`], ["\u8a2d\u5b9a", `${5 * CW}px`]]);
+  assert.equal(over(doc, "box").length, 1);
   assert.equal(over(doc, "track")[0]!.style.left, `${3 * CW}px`);
-  assert.equal(over(doc, "t").at(-1)!.textContent, "next");
+  assert.ok(over(doc, "t").some((e) => e.textContent === "next"));
 });
 
 test("in the desktop look words keep their columns", () => {
