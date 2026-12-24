@@ -392,10 +392,25 @@ func (s *Session) loop() {
 		case <-s.quit:
 			return
 		case <-s.disp.Wake():
-			s.drain()
 		case <-s.async.Wake():
-			s.drain()
 		}
+		// With both ready, select picks either one, so a closed session
+		// can get here with work still queued. Close drops that work.
+		if s.closed() {
+			return
+		}
+		s.drain()
+	}
+}
+
+// closed reports whether the session was told to stop, by Close or by a
+// panic. The goroutine may still be on its way out.
+func (s *Session) closed() bool {
+	select {
+	case <-s.quit:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -422,10 +437,8 @@ func (s *Session) deliver() int {
 func (s *Session) run(fn func()) error {
 	s.callMu.Lock()
 	defer s.callMu.Unlock()
-	select {
-	case <-s.stopped:
+	if s.closed() {
 		return ErrClosed
-	default:
 	}
 	done := make(chan error, 1)
 	s.disp.Post(func() {
