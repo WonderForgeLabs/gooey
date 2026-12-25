@@ -97,6 +97,8 @@ const PLANS = {
   budget: [S({}, { has: ["left over $550.00"] }), S(click("food  $ ")), S(keys("end", "backspace"), { lacks: ["left over $550.00"] })],
   diner: [S({}, { has: ["TABLE 6", "pancake stack  $11.00"], lacks: ["milkshake       $6.50"] }), S(click("milkshake"), { has: ["milkshake       $6.50"] })],
   trip: [S({}, { has: ["nights away: 7"] })],
+  // Its pack is on GitHub's registry, as anyone gets it.
+  download: [S({}, { has: ["days between: 192"] }), S(click("to    ")), S(keys("end", "backspace"), { lacks: ["days between: 192"] }), S(type("5"), { has: ["days between: 193"] })],
   secret: [S({}, { has: ["Phhw ph dw qrrq"] })],
   folder: [
     S({}, { has: ["What is in this folder", "allowed this folder and no other"], lacks: ["bytes"] }),
@@ -120,7 +122,6 @@ const PLANS = {
 // The sample pages that are not opened here, and why.
 const UNOPENED = {
   tampered: "opens nowhere: its pack is not the one it names",
-  download: "needs a server for its pack",
 };
 // What a page is allowed when it is opened, so that it does not ask: the
 // question is tested in gooey-web's tests/window.rs and gooey's tests/cli.rs.

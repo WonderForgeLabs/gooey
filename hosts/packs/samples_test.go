@@ -27,7 +27,9 @@ var update = flag.Bool("update", false, "write testdata/samples from the native 
 // host's the_sample_pages_render_through_wasm draws the same pages through
 // the packs' WASM builds and compares them with the same files. The Digest
 // of a page in the tree is a placeholder, @name@, that build.sh fills in;
-// it names the pack the entry's Id and Source name.
+// it names the pack the entry's Id and Source name. download.gooey pins
+// the digest of a published pack instead, because its Source is GitHub's
+// registry, which has no bytes of a local build.
 func TestTheModuleSamplesRender(t *testing.T) {
 	all := map[string]pure.Pack{
 		"str": strcore.Pack, "math": mathcore.Pack, "chart": chartcore.Pack,
@@ -66,7 +68,10 @@ func TestTheModuleSamplesRender(t *testing.T) {
 				name := strings.TrimPrefix(d.ID, "gooey.dev/packs/")
 				want := name + ".wasm" // beside the page, so it opens with no server
 				if filepath.Base(page) == "download.gooey" {
-					want = "gooey://127.0.0.1:5000/packs/" + name
+					want = "gooey://ghcr.io/wonderforgelabs/gooey-packs"
+					if d.Digest == stamped {
+						t.Errorf("%s has a local build's digest, want a published one", d.ID)
+					}
 				}
 				if d.Source != want {
 					t.Errorf("%s comes from %s, want %s", d.ID, d.Source, want)

@@ -1594,6 +1594,26 @@ jobs:
           set -euo pipefail
           time "$RUNNER_TEMP/gooey/gooey.exe" --check hosts/player/samples/hello.gooey
 
+      # The page as it is committed: its pack comes from GitHub's registry,
+      # with no login and an empty cache. So a Digest there that names nothing
+      # published shows red on the pull request, and so does a change that
+      # packs already published do not load under. This job is not a required
+      # check, so it does not stop the merge (hosts/README.md says what to do).
+      # Retried, for the network's sake; the comparison below then has the
+      # pack in gooey's cache.
+      - name: Load a page whose pack is on GitHub's registry
+        shell: bash
+        run: |
+          set -euo pipefail
+          for wait in 5 20 0; do
+            if "$RUNNER_TEMP/gooey/gooey.exe" --check hosts/player/samples/modules/download.gooey; then
+              exit 0
+            fi
+            sleep "$wait"
+          done
+          echo "::error::download.gooey did not load its pack from GitHub's registry"
+          exit 1
+
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           name: gooey-packs

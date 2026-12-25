@@ -19,9 +19,9 @@ $samples = "$repo\hosts\player\samples"
 Copy-Item "$samples\hello.gooey", "$samples\notes.txt", "$samples\pictures\*.gooey" $pages
 Copy-Item -Recurse "$samples\more\*" $pages
 Copy-Item "$Pictures\*.png" $pages
-# The pages with packs, their digests filled in, less the two that parity.mjs
-# names as unopened; the Rust tests hold both of those to what they should do.
-Copy-Item "$Packs\*.wasm", "$Packs\*.gooey" $pages -Exclude 'tampered.gooey', 'download.gooey'
+# The pages with packs, their digests filled in, less the one that parity.mjs
+# names as unopened; the Rust tests hold it to what it should do.
+Copy-Item "$Packs\*.wasm", "$Packs\*.gooey" $pages -Exclude 'tampered.gooey'
 
 $conio = "$tmp\conio.exe"
 & "$env:SystemRoot\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /r:System.Drawing.dll "/out:$conio" "$PSScriptRoot\conio.cs"

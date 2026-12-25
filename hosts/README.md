@@ -260,7 +260,19 @@ one the host registered natively.
   The pages are `budget`, `diner`, `trip` and `secret`; `folder`, which asks
   to read the folder it is in; `tampered`, which
   `gooey` refuses because its digest is not its pack's; and `download`,
-  whose pack comes from a server (see Pack registry, below).
+  whose pack comes from GitHub's registry (see Pack registry, below), so
+  it pins a published digest and not your build's. Whoever changes
+  `hosts/packs/dates` moves that pin once the change is on `main`: the
+  `packs-publish` job warns that it is behind, and
+  `gooey pull gooey://ghcr.io/wonderforgelabs/gooey-packs:dates` prints
+  the new one. The `gooey-windows` job loads the page as it is committed,
+  so a digest that nothing published shows red there. That check is not
+  required, and auto-merge does not wait for it, so look at it before you
+  merge. A change that the published pack cannot load under, such as one to
+  its WIT world, is red there until `main` has published new packs: merge
+  it, then move the pin in a pull request of its own. Until then
+  `packs-publish` stays green and warns that the page is behind.
+
   `stocks` is a play-money game of buying low and selling high over live
   prices from CoinGecko. No real trade can be placed. It opens only when you
   allow it that one address, which it asks you for, or you can say so

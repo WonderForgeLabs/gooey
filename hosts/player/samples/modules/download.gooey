@@ -1,13 +1,18 @@
 <!-- Counts days with a module from a server: gooey downloads dates when the
      page opens, checks it against its Digest, and keeps it for the next
-     time. The server is gooey-registry on this machine, and it must run
-     first (hosts/README.md, Pack registry). The other pages here need none. -->
+     time. The server is GitHub's registry, where gooey's CI publishes the
+     packs for anyone (hosts/README.md, Pack registry). The Digest is a
+     published pack's, not your build's. After a change to hosts/packs/dates
+     is on main, set it to what this prints:
+     gooey pull gooey://ghcr.io/wonderforgelabs/gooey-packs:dates
+     The other pages here need no server. -->
 <Gooey xmlns="wonderforge.io/gooey/2026"
        xmlns:x="wonderforge.io/gooey/x"
        xmlns:dates="gooey.dev/packs/dates">
   <Gooey.Packages>
     <Package Id="gooey.dev/packs/dates" Mode="wasm"
-             Source="gooey://127.0.0.1:5000/packs/dates" Digest="@dates@"/>
+             Source="gooey://ghcr.io/wonderforgelabs/gooey-packs"
+             Digest="sha256:74d3917b303fa638259a8761c8a77b000d2a48e67762c03fda91b5f912341b08"/>
   </Gooey.Packages>
   <Gooey.Resources>
     <Style Key="title" Fg="#7dd3fc" Bold="true"/>

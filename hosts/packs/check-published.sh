@@ -7,8 +7,11 @@
 # GOOEY_PACKS_DIR is as in publish.sh. For each pack, `gooey pull` by the
 # tag of its bytes must give the digest in digests.txt. Then a page that names str and
 # sets there must load, and so must each sample page that build.sh put
-# beside the packs, with its packs' sources replaced by the registry; each
-# page starts with an empty cache.
+# beside the packs, with its packs' files replaced by the registry; each
+# page starts with an empty cache. A page that names a server itself
+# (download.gooey) loads as it is, and only when it names this one; a
+# digest there that is not one of these packs is reported as behind, and
+# then a page that does not load is a warning too, not a failure.
 #
 # Exits 0 when all of it holds, 3 when the registry gives guests no access
 # (a package on ghcr.io starts private: an owner makes it public once, in
@@ -67,18 +70,35 @@ for page in "$dir"/*.gooey; do
   # Its digest is wrong on purpose. A registry finds bytes by their digest,
   # so it has none for this page, and there is nothing here to try.
   [ "$name" != tampered.gooey ] || continue
-  # A file beside the page, or a server's address (download.gooey).
-  sed -e "s|Source=\"[a-z]*\.wasm\"|Source=\"$source\"|" \
-    -e "s|Source=\"gooey://[^\"]*\"|Source=\"$source\"|" "$page" >"$work/$name"
-  grep -qF "Source=\"$source\"" "$work/$name" || fail "$name names no pack"
+  sed "s|Source=\"[a-z]*\.wasm\"|Source=\"$source\"|" "$page" >"$work/$name"
+  if ! grep -qF "Source=\"$source\"" "$work/$name"; then
+    grep -qF 'Source="gooey://' "$work/$name" || fail "$name names no pack"
+    printf 'left out %s: its packs are on another server\n' "$name"
+    continue
+  fi
   # What the page may reach is for who opens it to say, never the page.
   case $name in
     stocks.gooey) set -- --allow gooey.dev/packs/net=net:https://api.coingecko.com ;;
     folder.gooey) set -- --allow "gooey.dev/packs/fs=fs:$work" ;;
     *) set -- ;;
   esac
-  XDG_CACHE_HOME="$work/of-$name" "$GOOEY_BIN" "$@" --check "$work/$name" ||
+  # Only a page with a pin of its own can be behind. Its old pack may not
+  # load under this gooey, which is no fault of the packs just published, so
+  # that is a warning, and the pages after it are still tried.
+  behind=
+  for pin in $(sed -n 's/.*Digest="\(sha256:[0-9a-f]*\)".*/\1/p' "$work/$name"); do
+    grep -q "^$pin " "$digests" && continue
+    behind=yes
+    printf '%s%s pins %s, which is behind: `gooey pull` prints the newest\n' \
+      "${GITHUB_ACTIONS:+::warning::}" "$name" "$pin"
+  done
+  if XDG_CACHE_HOME="$work/of-$name" "$GOOEY_BIN" "$@" --check "$work/$name"; then
+    printf 'loaded %s\n' "$name"
+  elif [ -n "$behind" ]; then
+    printf '%s%s does not load with the pack it pins: move its pin\n' \
+      "${GITHUB_ACTIONS:+::warning::}" "$name"
+  else
     fail "$name, with its packs from $source, did not load"
-  printf 'loaded %s\n' "$name"
+  fi
 done
 echo "check-published.sh: ok"
