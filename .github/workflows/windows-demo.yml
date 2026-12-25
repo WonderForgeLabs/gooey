@@ -344,6 +344,10 @@ jobs:
           path: ${{ runner.temp }}/evidence
           if-no-files-found: warn
           retention-days: 7
+      - name: The evidence, in this log
+        if: always()
+        shell: bash
+        run: .github/scripts/evidence-to-log.sh "$RUNNER_TEMP/evidence"
 
   # The question that a page's <Want> asks, and the packs gooey keeps compiled.
   # Each on a machine of its own, where no page was ever opened.
@@ -378,6 +382,10 @@ jobs:
           path: ${{ runner.temp }}/evidence
           if-no-files-found: warn
           retention-days: 7
+      - name: The evidence, in this log
+        if: always()
+        shell: bash
+        run: .github/scripts/evidence-to-log.sh "$RUNNER_TEMP/evidence"
 
   # Beside the steps above, on a machine of its own, with the exe as built.
   compare:
@@ -478,6 +486,10 @@ jobs:
           path: ${{ runner.temp }}/evidence
           if-no-files-found: warn
           retention-days: 7
+      - name: The evidence, in this log
+        if: always() && (matrix.part < 6 || matrix.look)
+        shell: bash
+        run: .github/scripts/evidence-to-log.sh "$RUNNER_TEMP/evidence"
 
       # Sixel needs a terminal that draws it: Windows Terminal, unpacked.
       - name: Pictures in Windows Terminal
@@ -501,3 +513,7 @@ jobs:
           path: ${{ runner.temp }}/sixel
           if-no-files-found: warn
           retention-days: 7
+      - name: The evidence, in this log
+        if: always() && (matrix.part == 6 || matrix.part == 7)
+        shell: bash
+        run: .github/scripts/evidence-to-log.sh "$RUNNER_TEMP/sixel"

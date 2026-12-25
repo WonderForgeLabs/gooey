@@ -124,9 +124,14 @@ function Close-All {
   Start-Sleep -Seconds 1
 }
 function Settings([string]$flag) {
-  $p = Start-Process $exe -ArgumentList 'settings', $flag -NoNewWindow -PassThru
-  [void]$p.Handle; $p.WaitForExit()
-  Check "gooey settings $flag exits 0" ($p.ExitCode -eq 0)
+  $psi = New-Object System.Diagnostics.ProcessStartInfo $exe
+  $psi.Arguments = "settings $flag"
+  $psi.UseShellExecute = $false
+  $psi.RedirectStandardError = $true
+  $p = [System.Diagnostics.Process]::Start($psi)
+  $text = $p.StandardError.ReadToEnd().Trim()
+  $p.WaitForExit()
+  Check "gooey settings $flag exits 0 ($($p.ExitCode))$(if ($text) { ": $text" })" ($p.ExitCode -eq 0)
 }
 function Pick([string]$engine) {
   $p = Window 60

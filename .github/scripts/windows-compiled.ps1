@@ -29,7 +29,8 @@ Say "gooey.exe sha256 $((Get-FileHash $exe -Algorithm SHA256).Hash.ToLower())"
 # Loads a page and all its packs, as opening it does, and draws nothing.
 function Open([string]$name) {
   $psi = New-Object System.Diagnostics.ProcessStartInfo $exe
-  $psi.Arguments = "--check $(if ($allow[$name]) { "--allow `"$($allow[$name])`" " })`"$(Join-Path $docs "$name.gooey")`""
+  $psi.Arguments = '--check "{0}"' -f (Join-Path $docs "$name.gooey")
+  if ($allow[$name]) { $psi.Arguments += ' --allow "{0}"' -f $allow[$name] }
   $psi.UseShellExecute = $false
   $psi.RedirectStandardError = $true
   $psi.RedirectStandardOutput = $true
