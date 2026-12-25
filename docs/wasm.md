@@ -190,7 +190,8 @@ so that it is not mistaken for the parts above.
 - **A pack with a typed WIT interface of its own** that a page can call, with
   its records mapped to a page's values (the same issue).
 - **Functions that start on a request and stay warm**, called through a bus
-  and wherever they run
+  and wherever they run: the
+  [functions design](specs/2026-12-24-functions-runtime.md)
   ([#788](https://github.com/WonderForgeLabs/gooey/issues/788)).
 - **Sending a call elsewhere** in place of allow or refuse
   ([#637](https://github.com/WonderForgeLabs/gooey/issues/637)): to a remote
