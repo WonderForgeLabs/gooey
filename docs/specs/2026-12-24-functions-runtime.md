@@ -92,7 +92,7 @@ Three things follow.
   and gets a new instance for every call.
 - **Deploying a new version** loads the new digest beside the old one, sends new
   calls to it, and lets the old instances finish. A key moves over between two
-  calls.
+  calls, and the new version loads what the old one saved (§5).
 
 ## 4. Where a call runs
 
@@ -122,7 +122,12 @@ saves through an interface it has to be granted:
 
 ```wit
 interface state {
-  record saved { bytes: list<u8>, version: u64 }
+  record saved {
+    bytes: list<u8>,
+    version: u64,
+    /// The digest of the pack that saved them.
+    by: string,
+  }
   variant save-error {
     /// Another save came first: this instance's state is old (§4).
     stale,
@@ -141,6 +146,13 @@ answer means the change is kept, and an instance can end between two calls, by
 eviction, a new version or a node that dies, with nothing lost. There is no hook
 that runs at the end of an instance, because a node that dies would not run it.
 
+**The bytes outlive the version that wrote them.** What they mean is the
+function's business, so a new version has to read what earlier ones saved; `by`
+tells it who wrote them. One that cannot read them answers with an error and saves
+nothing. Going back to an older version follows the same rule: it works for the
+keys the newer one has not saved, and for the others only if the older one can
+read them.
+
 It sees its own key only, and cannot name another. Files, tables and queries are
 not this interface's work: a function that needs a database is granted one.
 
@@ -153,7 +165,13 @@ The bus does two jobs, and they promise different things:
 | Who waits | the caller, until the deadline | nobody |
 | Delivered | at most once, so the caller decides on a retry | at least once, until a function says it is done |
 | When it keeps failing | the caller gets the error | after 5 tries it goes to a list of failed events, to look at and send again |
-| Twice? | no | possible, so the call's id is given to the function |
+| Twice? | only if the caller retries | possible |
+| Its id | the caller's own, the same on a retry | the event's |
+
+A function can ask the host for the id of what it is running, through an import of
+its own. The host does not look for repeats. A function that must not do its work
+twice has a key, and keeps the ids it has seen in its state, saved together with
+what the work changed. Any other must be safe to repeat.
 
 Dispatch sees an interface, with two implementations: one in the process, for a
 page, tests and a single node; and one over the network (§11, choice 3).
@@ -212,8 +230,8 @@ holds here as well: no function calls another.
 
 - **Not a workflow engine.** It does not remember the steps of something that runs
   for days. A workflow engine such as Temporal does, and calls functions here as
-  its steps, with the step's id as the call's id, so that a repeated step is seen
-  as one. A serverless workflow meets it at the same place: a step names a
+  its steps, with the step's id as the call's id. When it retries a step, §6 says
+  how the function notices. A serverless workflow meets it at the same place: a step names a
   function, and dispatch finds it.
 - **[#638](https://github.com/WonderForgeLabs/gooey/issues/638), remote function
   hosts,** is a node with an HTTP door. It should not be built apart from this.
