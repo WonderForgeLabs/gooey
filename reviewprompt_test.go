@@ -27,7 +27,7 @@ import (
 
 var promptFiles = []string{
 	".github/workflows/claude.yml",
-	".github/workflows/claude-code-review.yml",
+	".github/workflows/claude-review.yml",
 }
 
 // backtickPath finds backticked repo locations, in three spellings these

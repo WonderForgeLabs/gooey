@@ -291,12 +291,10 @@ then loop this until every PR is DONE. DONE means three things, not one:
 code checks green, a verdict actually **rendered** for the head commit,
 and every finding fixed or explicitly declined.
 
-The two traps it encodes are this repo's, learned the expensive way. A
-green `pr-review` is not a review: the run can abort and still exit 0,
-complete and post nothing, or *overwrite* a finished review — the
-comment is sticky and edited in place. Require a rendered verdict in the
-body, never "no unchecked boxes" (a just-started review has none
-either). And a re-run hides the deciding attempt, so read
+The two traps it encodes are this repo's, learned the expensive way. The
+review's verdict is the commit status `claude-review` for the head commit,
+not a green job: the gate sets it, and it fails when the review did not
+finish. And a re-run hides the deciding attempt, so read
 `/actions/runs/<id>/attempts/1/jobs` rather than the latest.
 
 `attempt` drives the backoff: real failures get a short sleep because

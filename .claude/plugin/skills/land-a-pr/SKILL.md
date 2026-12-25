@@ -1,6 +1,6 @@
 ---
 name: land-a-pr
-description: Get a gooey PR from branch to merged through this repo's actual gate. Use when opening a PR, reading review feedback, deciding whether a red or green check means anything, stacking dependent PRs, or waiting on CI. Covers the review gate failing OPEN, distinguishing infrastructure failures from verdicts, clearing a finding with a pr-feedback issue, the house commit and PR conventions, and why gh stack refuses an atomic merge.
+description: Get a gooey PR from branch to merged through this repo's actual gate. Use when opening a PR, reading review feedback, deciding whether a red or green check means anything, stacking dependent PRs, or waiting on CI. Covers what the claude-review status means, distinguishing infrastructure failures from verdicts, clearing a finding with a pr-feedback issue, the house commit and PR conventions, and why gh stack refuses an atomic merge.
 ---
 
 # Land a gooey PR
@@ -54,8 +54,8 @@ is the second net.
 Run `gh pr checks <N>` and expect roughly: one `discover` job, one matrix
 leg per NON-EMPTY tier, named for the tier and the number of modules in it
 — `vet (N modules)`, `test (N modules)`, `race (N modules)` — then
-`modules`, `contract`, `image`, plus `review / pr-review`,
-`review / merge-gate` and the `review-with-tracking` mirror.
+`modules`, `contract`, `image`, plus the jobs `Claude review` and `Review
+gate`, and the commit status `claude-review`, which is the review's verdict.
 
 "One per non-empty tier" rather than "three" on purpose. `discover` builds
 the legs with `group_by(.mode)`, which cannot emit a tier nothing landed
@@ -77,63 +77,48 @@ discovery, so they change when the tree does:
 gh pr checks <N>
 ```
 
-### `review / pr-review` fails OPEN — a green check is not a review
+### `claude-review` is the review's verdict
 
-Two separate mechanisms end in `success` without a verdict ever being rendered.
-So:
+The review and its merge gate come from
+[ci-kit](https://github.com/WonderForgeLabs/ci-kit), through
+`.github/workflows/claude-review.yml`. Read the commit status `claude-review`, not
+the workflow's jobs:
 
-> **Decide from a rendered verdict, never from a green check and never from the
-> absence of unchecked boxes.**
+- **pending**: the review runs, or it has not started.
+- **success**: a review of exactly this commit exists, and each Blocking finding is
+  fixed or tracked in an open `pr-feedback` issue.
+- **failure**: Blocking findings are open, a hold label is on the PR, or the review did
+  not finish. The gate's comment on the PR says which one, and quotes the error.
 
-Require *both*: the run reached completion, **and** there is a verdict you can
-read. If the tracking comment has no verdict in it, the review did not happen —
-re-trigger it.
-
-**Only close/reopen re-runs the review.** `workflow_dispatch` runs just the
-mirror job; a label event skips the review; `gh run rerun --failed` skips it
-too.
-
-**`pr-review` completing is not the workflow going green**, and conflating the
-two is the same mistake as the section below. On this repo's most-retried PR the
-review job started succeeding early and kept succeeding; what held the workflow
-red for another ten runs was `merge-gate` — infrastructure, not a judgement. So
-"the review still hasn't run" and "the checks are still red" are different
-claims needing different evidence. Read the jobs, not the run conclusion:
+It fails closed: a review that crashed, posted nothing, or read another commit is a
+failure. So a red status is not always about your change. When the gate's comment says
+that the job is at fault, start the review again:
 
 ```sh
-gh api repos/WonderForgeLabs/gooey/actions/runs/<id>/jobs \
-  --jq '.jobs[] | "\(.conclusion)\t\(.name)"'
+gh workflow run claude-review.yml -f pr_number=<N>
 ```
 
-Note also that `cancel-in-progress` supersedes runs, so "the Nth attempt" is not
-a well-defined quantity — count runs that were not cancelled, or don't count.
+After you filed the open findings as issues, add `-f gate_only=true`: that grades the
+review that is there, with no new one.
 
-### `merge-gate` failing in ~60s is infrastructure, not a verdict
-
-A `merge-gate` that fails fast with "Failing closed" / "evaluator did not
-complete" means **the evaluator never ran**. That is an OIDC/runner flake, not
-a judgement about your PR. Read the job log first, then:
-
-```sh
-gh run rerun --failed <run-id>
-```
+A PR that edits `claude-review.yml` fails too, because claude-code-action refuses to run
+an edited copy of the workflow. The same command reviews it, with the copy on `main`.
 
 Related, and the exception is the actionable half: **which pool a job runs on
 decides what a long pending means, and it is not one answer for all the bots.**
-`review / pr-review`, `review / merge-gate` and the @claude bot come from
-forge's reusable workflows and inherit `forge-runners-default-vsphere`
-(ADR-048), so when the homelab ARC listener is down they queue forever rather
-than failing — a job pending a long time with no log is that, not your PR.
+The @claude bot comes from forge's reusable workflow and runs on
+`forge-runners-default-vsphere` (ADR-048), so when the homelab ARC listener is down it
+queues forever rather than failing. A job pending a long time with no log is that, not
+your PR.
 
 The jobs of `ci.yml`, `vendor-freshness.yml` and `vendor-autofix.yml` are
 GitHub-hosted (`ubuntu-latest`), so a pending `race (N modules)` is never the ARC listener.
 Look at GitHub's status page or the account's limit on concurrent hosted jobs.
 
-The `review-with-tracking` mirror is `ubuntu-latest` ("Trivially cheap
-mirror step"), and so are **both** jobs of the `claude-make-follow-up-issues`
-bot recommended above, `remove-label` included. Those are unaffected by the
-homelab entirely, so the "ARC listener is down" diagnosis is simply wrong for
-them. `issue-intake` and `issue-reopen-audit` use the `-small-` and `-agent-`
+The jobs of `claude-review.yml` are `ubuntu-latest`, and so are **both** jobs of the
+`claude-make-follow-up-issues` bot recommended below, `remove-label` included. Those
+are unaffected by the homelab entirely, so the "ARC listener is down" diagnosis is
+simply wrong for them. `issue-intake` and `issue-reopen-audit` use the `-small-` and `-agent-`
 pools.
 Derive it rather than remembering it:
 
@@ -141,19 +126,14 @@ Derive it rather than remembering it:
 grep -rn 'runs-on\|uses: WonderForgeLabs' .github/workflows/
 ```
 
-The `review-with-tracking` mirror exists because a `workflow_call`'s jobs get
-two-segment check names, so the literal required-status-check string has to live
-in the shim. Its `if: !cancelled()` guard treats `skipped` as satisfied — safe
-only while gooey has **no required checks**; adding branch protection turns that
-into a merge hole. Note that #261 merged with `merge-gate` and
-`review-with-tracking` both red, which is what "not required" looks like in
-practice.
+gooey does not require `claude-review`, so nothing stops a merge while it is red. Check
+it yourself before you turn on auto-merge.
 
 ### Clearing a finding
 
 A review finding clears **either** by a fix **or** by an issue that is open and
-labelled `pr-feedback`. The gate counts nits, and filing the issue clears it —
-proven on #231: file the issue, re-run, no push needed. Which means a green gate
+labelled `pr-feedback`. Only the findings under `Blocking` count, and filing the
+issue clears one: file it, then run the gate again as above, no push needed. Which means a green gate
 may mean *filed*, not *fixed*; if you inherit a green PR, check whether the
 findings were deferred.
 
@@ -258,7 +238,7 @@ with the whole org.
 - [ ] The PR body says why, names the evidence, and states what you did not do
 - [ ] Any damage-count number the change moved is justified in the body, not
       silently updated
-- [ ] You read a **rendered verdict**, not a green check
+- [ ] The commit status `claude-review` is green on the head commit
 - [ ] You read all three comment surfaces, and attempt 1 of any re-run
 - [ ] Every finding is fixed, or has an **open** `pr-feedback` issue
 - [ ] If this is part of a stack, its base is the PR below it and the body says

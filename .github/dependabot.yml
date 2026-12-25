@@ -162,3 +162,19 @@ updates:
         patterns:
           - '*'
     open-pull-requests-limit: 3
+
+  # The actions, among them WonderForgeLabs/ci-kit, which holds the review, the
+  # merge gate and the linters.
+  - package-ecosystem: github-actions
+    directories:
+      - '/'
+      - '/.github/actions/*'
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - '*'
+        exclude-patterns:
+          - 'WonderForgeLabs/ci-kit*'
+    open-pull-requests-limit: 3
