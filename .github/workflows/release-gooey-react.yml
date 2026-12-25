@@ -8,7 +8,10 @@
 # a tarball that somebody has pinned never changes.
 #
 # Two jobs, so that what installs and runs packages from npm holds no token
-# that can write. ci.yml's `contract` job has tested the same build.
+# that can write. The second one's hash check is for the way between the two:
+# it finds a damaged tarball, not one that a package from npm has changed.
+# package-lock.json is what pins those. ci.yml's `contract` job has tested the
+# same build.
 name: Release gooey-react
 
 on:
@@ -57,7 +60,7 @@ jobs:
           echo "$tag released=$released"
           { echo "tag=$tag"; echo "released=$released"; } >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         if: steps.version.outputs.released == 'false'
         with:
           node-version: 24
@@ -68,7 +71,9 @@ jobs:
         working-directory: clients/web/gooey-react
         run: |
           set -euo pipefail
-          npm ci
+          # esbuild and tsc need no install script, and none may run where the
+          # tarball is made.
+          npm ci --ignore-scripts
           npm run package
           mkdir "$RUNNER_TEMP/release"
           mv dist/*.tgz "$RUNNER_TEMP/release/"

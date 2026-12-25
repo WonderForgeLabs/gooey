@@ -3,7 +3,7 @@
 // its JavaScript.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,18 +19,35 @@ test("the package names only what a public registry has", () => {
   assert.doesNotMatch(readFileSync(join(built, "index.js"), "utf8"), /from "@wonderforgelabs/);
 });
 
-test("its JavaScript loads, with all that the source exports", async () => {
-  const names = Object.keys(await import(join(built, "index.js"))).sort();
+/** A project that has the package installed, beside this node_modules, where the package finds what it depends on. */
+function project<T>(use: (dir: string) => T): T {
+  const dir = mkdtempSync(join(here, "dist/consumer-"));
+  try {
+    mkdirSync(join(dir, "node_modules/@wonderforgelabs"), { recursive: true });
+    symlinkSync(built, join(dir, "node_modules/@wonderforgelabs/gooey-react"));
+    writeFileSync(join(dir, "package.json"), '{"type":"module"}');
+    return use(dir);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("its JavaScript loads by the package's name, with all that the source exports, and so does its stylesheet", async () => {
+  const names = project((dir) => {
+    writeFileSync(join(dir, "use.js"), `
+      import * as all from "@wonderforgelabs/gooey-react";
+      import { readFileSync } from "node:fs";
+      if (!readFileSync(new URL(import.meta.resolve("@wonderforgelabs/gooey-react/gooey.css")), "utf8").includes(".gooey")) throw new Error("no stylesheet");
+      console.log(JSON.stringify(Object.keys(all).sort()));
+    `);
+    return JSON.parse(execFileSync("node", ["use.js"], { cwd: dir, encoding: "utf8" })) as string[];
+  });
   assert.deepEqual(names, Object.keys(await import("../src/index.ts")).sort());
 });
 
 for (const module of ["bundler", "nodenext"]) {
   test(`its types hold in a strict project with ${module} resolution`, () => {
-    // Beside node_modules, where the package finds what it depends on.
-    const dir = mkdtempSync(join(here, "dist/consumer-"));
-    try {
-      symlinkSync(built, join(dir, "gooey-react"));
-      writeFileSync(join(dir, "package.json"), '{"type":"module"}');
+    project((dir) => {
       writeFileSync(join(dir, "use.tsx"), `
         import { connectTransport, Gooey, WasmProgram, wasmTransport, type Transport, type TreeNode } from "@wonderforgelabs/gooey-react";
         const program = new WasmProgram({ wasm: "/app.wasm", exec: async () => {} });
@@ -45,15 +62,14 @@ for (const module of ["bundler", "nodenext"]) {
         compilerOptions: {
           strict: true, noEmit: true, skipLibCheck: false, jsx: "react-jsx", target: "es2022", lib: ["es2023", "dom", "dom.iterable"], types: [],
           module: module === "bundler" ? "esnext" : "nodenext", moduleResolution: module,
-          paths: { "@wonderforgelabs/gooey-react": ["./gooey-react/types/index.d.ts"] },
         },
         files: ["use.tsx"],
       }));
-      execFileSync(join(here, "node_modules/.bin/tsc"), ["-p", dir], { encoding: "utf8" });
-    } catch (err) {
-      assert.fail(String((err as { stdout?: string }).stdout ?? err));
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
+      try {
+        execFileSync(join(here, "node_modules/.bin/tsc"), ["-p", dir], { encoding: "utf8" });
+      } catch (err) {
+        assert.fail(String((err as { stdout?: string }).stdout ?? err));
+      }
+    });
   });
 }
