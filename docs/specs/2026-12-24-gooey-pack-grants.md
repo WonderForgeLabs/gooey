@@ -370,7 +370,11 @@ the packs spec §3 says of every pack.
 | A function is missing, is no function, or has another type | `uses <interface>: <what differs>` |
 
 **Strict mode.** No pack calls another: such an import is
-`forbidden-import`, as it was before this section. The person who starts gooey
+`forbidden-import`, as it was before this section. Nor may a pack
+import any `wasi` interface beyond the runtime's list and the capabilities. Outside
+strict mode two more are given, `wasi:random/insecure` and `insecure-seed`, and the
+rest load with nothing behind them (packs spec §7.3). The two reach nothing, and
+strict mode refuses them only because it is the list as it was. The person who starts gooey
 turns it on with `--strict`, or `GOOEY_STRICT=1` for a double click; an
 embedding program with `PackPolicy::strict`; and a page, for itself, with
 `<Gooey.Packages Strict="true">`. Nothing in a page turns it off: any other
