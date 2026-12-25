@@ -47,8 +47,8 @@ var promptFiles = []string{
 // test stayed green: the exact drift #212 is about, one level up.
 //
 // Requiring a dot in the slash-free case is what keeps prose out: the
-// backticked tokens in these files are `CLAUDE.md`, `go.mod`, `ci.yml` and
-// `docs/architecture.md` — all real files — against `skipped`, `review`,
+// slash-free backticked tokens in these files are `CLAUDE.md`, `go.mod` and
+// `ci.yml` — all real files — against `skipped`, `review`,
 // `permissions`, `render` and friends, which are words.
 var backtickPath = regexp.MustCompile("`([A-Za-z_.][A-Za-z0-9_.-]*(?:/[A-Za-z0-9_.*-]*)*)`")
 
@@ -311,6 +311,7 @@ func TestReviewPromptsDoNotTeachGoBuildDotDotDot(t *testing.T) {
 // excused the moment the rule is too loose, and nothing downstream would
 // notice, because being excused looks exactly like being correct.
 func TestExpressionRefsAreToldApartFromPaths(t *testing.T) {
+	// A sample of what a prompt file can hold, not a quote from one here.
 	const body = "\n" +
 		"      # re-running the `merge-gate` check is free, since `needs.pr-review.outputs` survives\n" +
 		"        env:\n" +
