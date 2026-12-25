@@ -27,7 +27,7 @@ graph LR
   registry and grants. A pack that draws on a page today can be called here
   unchanged.
 - **A call** names a package, a function, an optional **key**, and carries its
-  arguments, a deadline, the chain of callers and an id. It never names a
+  arguments, a deadline, the chain of callers, an id and when it was first tried. It never names a
   machine. That is the location transparency.
 - **Dispatch** is one library in `gooey-host`, and it is the router of
   [#637](https://github.com/WonderForgeLabs/gooey/issues/637): allow, refuse,
@@ -173,10 +173,12 @@ own, what it is running: the id, together with the caller it came from (§9). A
 repeat is the same id from the same caller, so two callers that both start at 1
 do not meet, and none can stop another's call.
 
-- **A function that must not do its work twice** has a key, and keeps the ids it
-  has seen in its state, saved together with what the work changed. It keeps each
-  one for as long as a caller may still retry, a time that is part of the
-  deployment, and a call older than that is refused before it runs.
+- **A function that must not do its work twice** has a key, and keeps each id
+  it has seen with the answer it gave, in its state, saved together with what the
+  work changed. A repeat gets that answer. It keeps them for as long as a caller
+  may still retry, a time that is part of the deployment. A call carries when it
+  was first tried, which a caller that retries leaves as it is, and the host
+  refuses one that is older than that time before it runs.
 - **Any other** must be safe to repeat.
 - **A call made inside a call** gets its id from the host: the running call's id
   and how many calls it has made before. So when a step is run again, the calls it
