@@ -20,15 +20,17 @@
   <x:Property Name="Files"      Type="records"/>
   <x:Property Name="FilesError" Type="string"/>
 
-  <VStack Margin="2,1" Gap="1">
-    <Text Style="title">What is in this folder</Text>
-    <Button Content="Look" Click="{{fs:List `.` | into .Files}}"/>
-    <Border Title="files" Style="panel">
-      <ItemsView Items="{{.Files}}" Key="name" Height="12">
-        <ItemsView.ItemTemplate><Text>{{.name}}  {{.size}} bytes</Text></ItemsView.ItemTemplate>
-      </ItemsView>
-    </Border>
-    <Text>{{.FilesError}}</Text>
-    <Text Style="dim">it was allowed this folder and no other · ctrl+c quits</Text>
+  <VStack>
+    <VStack Margin="2,1" Gap="1">
+      <Text Style="title">What is in this folder</Text>
+      <Button Content="Look" Click="{{fs:List `.` | into .Files}}"/>
+      <Border Title="files" Style="panel">
+        <ItemsView Items="{{.Files}}" Key="name" Height="12">
+          <ItemsView.ItemTemplate><Text>{{.name}}  {{.size}} bytes</Text></ItemsView.ItemTemplate>
+        </ItemsView>
+      </Border>
+      <Text>{{.FilesError}}</Text>
+      <Text Style="dim">it was allowed this folder and no other · ctrl+c quits</Text>
+    </VStack>
   </VStack>
 </Gooey>
