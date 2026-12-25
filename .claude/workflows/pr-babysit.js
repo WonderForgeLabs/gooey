@@ -38,7 +38,7 @@ READ-ONLY: no pushes, no merges, no edits, no new comments. You report; someone 
 ## Two things about this repo's checks that will mislead you
 
 **1. The review's verdict is the commit status \`claude-review\`, not a job.** The merge gate publishes it for one commit: \`gh api repos/${SLUG}/commits/<head SHA>/status --jq '.statuses[] | select(.context == "claude-review")'\`.
-  - success: a review of exactly this commit exists, and every Blocking finding is fixed or tracked in an open \`pr-feedback\` issue. verdictSha is the head SHA.
+  - success: a review of exactly this commit exists, and every Blocking finding is fixed or tracked in an open \`pr-feedback\` issue. verdictSha is the head SHA. When the description says that it passed without a review (Dependabot, or force_pass), report that and set verdictRendered=false.
   - pending or missing: the review runs or has not started. No verdict is rendered yet.
   - failure: read its description and the gate's comment on the PR ("Merge gate failed"). Open Blocking findings and a hold label are verdicts. "The review did not finish" or "no summary" means that NO REVIEW EXISTS for this commit.
 
@@ -100,7 +100,7 @@ Gather: draft status (and the "Draft reason:" line of the body, if any), labels,
 
 When you cannot tell, say so explicitly and put it in neither list. A misclassified infra failure wastes a fix; a misclassified real failure wastes hours of sleeping.
 
-For **openFindings**, list every finding from every surface with whether it is fixed (cite the commit), explicitly declined (with the reason), or still OPEN. A finding nobody answered is open even if the PR is green.
+For **openFindings**, list every finding from every surface with whether it is fixed (cite the commit), explicitly declined (with the reason), tracked in an open \`pr-feedback\` issue (name it), or still OPEN. A finding nobody answered is open even if the PR is green.
 
 If the commit status claude-review is a failure because the review did not finish, set verdictRendered=false and quote its reason.`,
   { schema: PR_SCHEMA, phase: 'Assess', label: `assess:#${n}` })))
@@ -158,7 +158,7 @@ Per PR, set **state**. One case comes before the rest. GitHub keeps auto-merge o
   - realFailures is not empty;
   - the PR is on hold (labels has do-not-merge or do not merge, or the owner said so);
   - baseRef is not main.
-- **DONE** — code checks green, a verdict RENDERED for the head commit (verdictSha equals headSha), and every finding fixed or explicitly declined. All three. Green alone is not DONE. Its nextAction is to turn on auto-merge (gh pr merge <n> --auto --squash), unless the PR is on hold (labels has do-not-merge or do not merge, or the owner said so) or its baseRef is not main; then say what it waits for instead.
+- **DONE** — code checks green, a verdict RENDERED for the head commit (verdictSha equals headSha), and every finding fixed, explicitly declined or tracked in an open \`pr-feedback\` issue. All three. Green alone is not DONE. Its nextAction is to turn on auto-merge (gh pr merge <n> --auto --squash), unless the PR is on hold (labels has do-not-merge or do not merge, or the owner said so) or its baseRef is not main; then say what it waits for instead.
 - **FIX** — there are realFailures or open findings, or the review is over without a verdict: verdictRendered is false and reviewRun is completed or none. Waiting never fixes that one, so its nextAction is to start the review again: gh workflow run claude-review.yml -f pr_number=<N>. Name the single next action.
 - **WAIT** — only infra failures, checks still running, or no verdict for the head commit yet while reviewRun is queued or in_progress. Nothing to do but wait.
 - **ASK** — genuinely ambiguous, or a decision that is not yours: whether to drop a severable PR, whether an unclassifiable failure is infra, what to do when the review cannot be re-run or a re-run (attempt 3+) still leaves no verdict.

@@ -90,4 +90,4 @@ jobs:
           cd clients/python/dist
           oras push "ghcr.io/wonderforgelabs/gooey-control-python:${GITHUB_REF_NAME}" \
             --artifact-type application/vnd.wonderforge.gooey-control.python \
-            *.whl *.tar.gz
+            -- *.whl *.tar.gz

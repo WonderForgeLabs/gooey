@@ -1,0 +1,32 @@
+name: Lint
+
+# The linters come from WonderForgeLabs/ci-kit. A config file here, such as
+# .github/actionlint.yaml, replaces the kit's rules for that linter.
+on:
+  pull_request:
+
+concurrency:
+  group: lint-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+      - uses: WonderForgeLabs/ci-kit/lint@CIKITSHA # vCIKITVER
+        with:
+          # markdownlint has thousands of findings in the docs, so it is off for now.
+          linters: actionlint shellcheck yamllint hadolint
+          paths: |
+            !vendor/**
+          config: |
+            shellcheck:
+              args: --severity=warning

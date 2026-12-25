@@ -86,7 +86,8 @@ the workflow's jobs:
 
 - **pending**: the review runs, or it has not started.
 - **success**: a review of exactly this commit exists, and each Blocking finding is
-  fixed or tracked in an open `pr-feedback` issue.
+  fixed or tracked in an open `pr-feedback` issue. Dependabot's updates, and a gate that
+  a person passed with `force_pass`, have no review: the status's description says so.
 - **failure**: Blocking findings are open, a hold label is on the PR, or the review did
   not finish. The gate's comment on the PR says which one, and quotes the error.
 
