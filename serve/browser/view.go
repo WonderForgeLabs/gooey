@@ -107,11 +107,14 @@ func newView(open Open, id string, hello serve.Hello, send func([]byte)) *View {
 
 // SetValues changes the surface's values, such as readings that the program
 // has just fetched, and shows them. vals holds the ones that change, as
-// serve.Session.SetValues says, and that is also when it is an error.
+// serve.Session.SetValues says, and an error is one of those it names.
 //
-// It is safe from any goroutine, serve.Config.OnCommand's included. Before
-// the surface is open the values wait, and are set as it opens. After the
-// view is closed it does nothing.
+// Before the surface is open, in Open itself say, there is nothing to check
+// vals against. They wait, the error is nil, and they are set as the surface
+// opens. Those that it then refuses are left out, and the browser's console
+// says so. After the view is closed SetValues does nothing.
+//
+// It is safe from any goroutine, serve.Config.OnCommand's included.
 func (v *View) SetValues(vals map[string]any) error {
 	v.mu.Lock()
 	defer v.mu.Unlock()

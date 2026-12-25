@@ -179,8 +179,10 @@ func TestARefusedActAndAStaleOneSendTheWholeTree(t *testing.T) {
 
 func TestValuesSetWhileThePageOpensAreInItsFirstTree(t *testing.T) {
 	c := start(t, func(_ context.Context, v *View) (serve.Surface, serve.Config, error) {
-		if err := v.SetValues(map[string]any{"Count": "early"}); err != nil {
-			t.Error(err)
+		for _, vals := range []map[string]any{{"Count": "early"}, {"Count": 7}, {"Nope": ""}} {
+			if err := v.SetValues(vals); err != nil {
+				t.Error(err)
+			}
 		}
 		return surface(), serve.Config{OnCommand: func(string, string, []string) error { return nil }}, nil
 	})
@@ -189,6 +191,12 @@ func TestValuesSetWhileThePageOpensAreInItsFirstTree(t *testing.T) {
 		t.Fatalf("the first tree does not have the value: %s", b)
 	}
 	c.quiet()
+	c.v.close()
+	for _, want := range []string{`"Count" is int`, `no value "Nope"`} {
+		if !strings.Contains(c.log.String(), want) {
+			t.Errorf("the log does not say %s: %s", want, c.log)
+		}
+	}
 }
 
 func TestAPageThatCannotOpenSaysSoAndKeepsTheReason(t *testing.T) {
