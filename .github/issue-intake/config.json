@@ -1,0 +1,41 @@
+{
+  "runs_on": {
+    "gate": "forge-runners-small-vsphere",
+    "intake": "forge-runners-agent-vsphere"
+  },
+  "timeout_minutes": 30,
+  "lfs": true,
+  "app_secrets": {
+    "id": "WF_RUNNERS_APP_ID",
+    "key": "WF_RUNNERS_APP_PRIVATE_KEY"
+  },
+  "model": "claude-sonnet-5",
+  "max_turns": 100,
+  "trusted_bots": [
+    "homelab-runners-default[bot]",
+    "claude[bot]",
+    "copilot[bot]"
+  ],
+  "pr_feedback": {
+    "enabled": true,
+    "bots": [
+      "homelab-runners-default[bot]",
+      "claude[bot]",
+      "copilot[bot]"
+    ],
+    "max_turns": 60
+  },
+  "extra_tools": [
+    "mcp__github__create_issue"
+  ],
+  "disallowed_tools": [],
+  "mcp_config": "",
+  "create_epics": true,
+  "board_fields": [
+    "Priority",
+    "Critical Path",
+    "Sprint",
+    "Start Date",
+    "Target Date"
+  ]
+}
