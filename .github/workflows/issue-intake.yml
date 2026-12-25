@@ -31,6 +31,9 @@ jobs:
     if: github.event.action == 'opened' || github.event.label.name == 'needs-triage'
     runs-on: forge-runners-small-vsphere
     timeout-minutes: 5
+    permissions:
+      contents: read
+      issues: read
     outputs:
       allowed: ${{ steps.gate.outputs.allowed }}
     steps:
@@ -67,16 +70,33 @@ jobs:
       PR_FEEDBACK: ${{ contains(github.event.issue.labels.*.name, 'pr-feedback') }}
       HAD_NEEDS_TRIAGE: ${{ contains(github.event.issue.labels.*.name, 'needs-triage') }}
     steps:
-      # The App, not the job's own token, writes to the issue and to the project board:
-      # no `permissions:` entry gives access to an organization's Projects.
+      # The App writes to the issue, because an organization can keep the job's own token from
+      # it. The agent gets this token, and it reads text that anyone can write, so the token
+      # can do no more than this.
       - name: Generate app token
         id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           client-id: ${{ secrets.WF_RUNNERS_APP_ID }}
           private-key: ${{ secrets.WF_RUNNERS_APP_PRIVATE_KEY }}
+          permission-issues: write
+          permission-contents: read
+          permission-pull-requests: read
+          permission-actions: read
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      # The agent never sees this one. No `permissions:` entry of a job gives access to an
+      # organization's Projects.
+      - name: Generate app token for the project board
+        id: board-token
+        if: hashFiles('.claude/project-ops.yaml') != ''
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
+        with:
+          client-id: ${{ secrets.WF_RUNNERS_APP_ID }}
+          private-key: ${{ secrets.WF_RUNNERS_APP_PRIVATE_KEY }}
+          permission-organization-projects: write
+          permission-issues: write
 
       # First of all, so that a run which does nothing still leaves a trace on the issue.
       - name: Link this run on the issue
@@ -91,7 +111,7 @@ jobs:
       - name: Write the prompt
         id: prompt
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.board-token.outputs.token }}
           RUN_URL: ${{ steps.run-link.outputs.job_url }}
         run: bash .github/issue-intake/intake.sh prompt
 
@@ -114,10 +134,11 @@ jobs:
           prompt: ${{ steps.prompt.outputs.prompt }}
 
       # The action can end green although the agent stopped early or did nothing, so look at
-      # its log and at the issue. A failed intake gets the label failed:issue-intake.
+      # its log and at the issue. A failed intake gets the label failed:issue-intake, also when a
+      # step before the agent failed.
       - name: Check that intake finished
         id: check
-        if: always() && steps.intake.outcome != 'skipped'
+        if: always() && steps.app-token.outcome == 'success'
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
           EXECUTION_FILE: ${{ steps.intake.outputs.execution_file }}
@@ -128,9 +149,9 @@ jobs:
       # never made. It fails when the board cannot be written, because nobody notices an
       # issue that is missing there.
       - name: Put the issue on the project board
-        if: always() && steps.intake.outcome != 'skipped'
+        if: always() && steps.intake.outcome != 'skipped' && steps.board-token.outcome == 'success'
         env:
-          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          GH_TOKEN: ${{ steps.board-token.outputs.token }}
           ISSUE_NODE_ID: ${{ github.event.issue.node_id }}
           BOT_LOGIN: ${{ steps.app-token.outputs.app-slug }}[bot]
         run: bash .github/issue-intake/intake.sh board

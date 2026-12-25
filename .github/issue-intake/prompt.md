@@ -59,10 +59,10 @@ or recorded blockers. Correct and extend that. Add nothing twice.
 <!-- end -->
 ## Step 2: Look for a duplicate
 
-Search the open issues with `mcp__github__search_issues`. Use the distinctive words of the
-issue (a component, a file name, an error text), then a synonym. A duplicate is the same bug,
-the same request in other words, or the same root cause. Rate each candidate high, medium or
-low.
+Search with `mcp__github__search_issues`, and start each query with
+`repo:{{REPO}} is:issue is:open`. Use the distinctive words of the issue (a component, a file
+name, an error text), then a synonym. A duplicate is the same bug, the same request in other
+words, or the same root cause. Rate each candidate high, medium or low.
 
 - **High:** add the `duplicate` label and go straight to step 6, with the link to the original
   in the summary. A person decides whether to close it.
@@ -82,7 +82,8 @@ an issue stands.
 
 ## Step 4: Link it to its epic
 
-Search the open epics: `is:issue is:open "[Epic]" in:title`, and `is:issue is:open label:epic`.
+Search the open epics: `repo:{{REPO}} is:issue is:open "[Epic]" in:title`, and
+`repo:{{REPO}} is:issue is:open label:epic`.
 Link the issue when it is plainly part of an epic's scope, not merely near it:
 
 ```bash
@@ -129,8 +130,9 @@ apply:
 Say in the summary which rule decided the priority.
 
 <!-- end -->
-1. Post **one** summary comment: the duplicates you considered, the labels and why, the epic or
-   why none fits, and the blockers.
+1. Post **one** summary comment. Below the line with the link to this run it has the line
+   `<!-- project-ops:issue-intake -->`, by which a later triage finds it. Then come the
+   duplicates you considered, the labels and why, the epic or why none fits, and the blockers.
 2. Then, if the issue has the `needs-triage` label, remove it. This comes last, also for a
    duplicate, because the label is what shows that a triage did not finish:
 
