@@ -28,7 +28,7 @@ graph LR
   unchanged.
 - **A call** names a package, a function, an optional **key**, and carries its
   arguments, a deadline, the chain of callers, an id and when it was first
-  tried. It never names a machine. That is the location transparency.
+  sent. It never names a machine. That is the location transparency.
 - **Dispatch** is one library in `gooey-host`, and it is the router of
   [#637](https://github.com/WonderForgeLabs/gooey/issues/637): allow, refuse,
   or send elsewhere. A page uses it in its own process, a server as a node of
@@ -166,28 +166,31 @@ The bus does two jobs, and they promise different things:
 | Delivered | at most once, so the caller decides on a retry | at least once, until a function says it is done |
 | When it keeps failing | the caller gets the error | after 5 tries it goes to a list of failed events, to look at and send again |
 | Twice? | only if the caller retries | possible |
-| Its id | the caller's own, the same on a retry; for a call made inside a call, the host's (below) | the event's |
+| Its id | the caller's own; for a call made inside another, the host's (below) | the event's |
 
-The host does not look for repeats. It tells a function, through an import of its
-own, what it is running: the id, together with the caller it came from (§9). A
-repeat is the same id from the same caller, so two callers that both start at 1
-do not meet, and none can stop another's call.
+**Three things are fixed when a call or an event is first sent:** its id, the
+caller it came from (§9) and the time. They travel with it, and a retry, a
+delivery after a failure, and sending it again from the failed ones change none of
+them. Whoever sends an event again is asked whether they may (§9), and does not
+become its caller.
+
+The host does not look for repeats. It tells a function what it is running,
+through an import of its own. A repeat is the same id from the same caller, so two
+callers that both start at 1 do not meet, and none can stop another's call.
 
 - **A function that must not do its work twice** has a key, and keeps each id
   it has seen with the answer it gave, in its state, saved together with what the
   work changed. A repeat gets that answer. It keeps them for as long as a repeat
-  may still come, a time that is part of the deployment. A call carries when it
-  was first tried and an event when it was first sent. A retry leaves that as it
-  is, and so does sending an event again from the failed ones. The host refuses
-  anything older than that time before it runs. To run such an event anyway is a
+  may still come, a time that is part of the deployment, and the host refuses
+  anything first sent longer ago than that. To run such an event anyway is a
   person's decision, and makes it a new event.
 - **Any other** must be safe to repeat.
-- **A call made inside a call** gets its id from the host: the running call's
-  caller and id, and how many calls it has made before. So when a step is run
+- **A call made inside a call or an event** gets its id from the host: the running
+  one's caller and id, and how many calls it has made before. So when a step is run
   again, the calls it leads to carry the same ids, all the way down, and two
   workflows whose steps are both called 1 still do not meet. A function that does
   not always make its calls in the same order gives each a name, which takes the
-  place of the count. The time of the first try is the running call's.
+  place of the count. The time it was first sent is the running one's.
 
 Dispatch sees an interface, with two implementations: one in the process, for a
 page, tests and a single node; and one over the network (§11, choice 3).
