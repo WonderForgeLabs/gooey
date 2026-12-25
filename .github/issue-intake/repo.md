@@ -9,8 +9,10 @@ the epic: `render`, `graphics`, `prop`, `markup`, `components`, `layout`, `input
   modes. An issue that wants one "rendering mode" for both is a design change, not a bug.
 - State flows through `*prop.Property[T]` handles with dirty tracking. Layout always runs and is
   cheap. Repaint is for dirty parts only.
-- Core gooey depends only on `golang.org/x/term`. `handlers/temporal` and `mcp` are separate Go
-  modules on purpose, to keep the dependencies of their SDKs out of the root module.
+- The root module keeps its direct requirements few on purpose. The root `go.mod` has the
+  current set, so read it there: `gh api repos/WonderForgeLabs/gooey/contents/go.mod -H 'Accept: application/vnd.github.raw'`.
+  Heavy SDKs (Temporal, MCP, gRPC) live in nested Go modules, each a directory with its own
+  `go.mod`, to keep their dependencies out of the root module.
 
 **Labels.** There is no `area:*` family. If nothing fits besides the kind of issue, add only the
 kind. Never add `claude-make-follow-up-issues` (it files issues), `do-not-merge` (it blocks

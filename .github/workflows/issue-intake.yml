@@ -59,11 +59,10 @@ jobs:
     if: needs.gate.outputs.allowed == 'true'
     runs-on: forge-runners-agent-vsphere
     timeout-minutes: 30
+    # For the checkout. Everything else uses the App's tokens, also the action itself, which
+    # needs no OIDC token when it is given a GitHub token.
     permissions:
       contents: read
-      issues: write
-      id-token: write
-      actions: read
     env:
       REPO: ${{ github.repository }}
       ISSUE_NUMBER: ${{ github.event.issue.number }}
