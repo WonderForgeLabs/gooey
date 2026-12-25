@@ -28,6 +28,6 @@ jobs:
       - uses: actions/checkout@v7
         with:
           lfs: true
-      - uses: WonderForgeLabs/ci-kit/follow-up-issues@951d938b30ece1c93f9e4ee19d55bf138ff11e0f # v2.5.0
+      - uses: WonderForgeLabs/ci-kit/follow-up-issues@d8b2e4a66f64e51b6826bacb81ead377ca29292a # v2.6.0
         with:
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

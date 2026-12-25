@@ -33,7 +33,7 @@ jobs:
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - uses: WonderForgeLabs/ci-kit/claude-bot@951d938b30ece1c93f9e4ee19d55bf138ff11e0f # v2.5.0
+      - uses: WonderForgeLabs/ci-kit/claude-bot@d8b2e4a66f64e51b6826bacb81ead377ca29292a # v2.6.0
         with:
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           app-id: ${{ secrets.WF_RUNNERS_APP_ID }}
