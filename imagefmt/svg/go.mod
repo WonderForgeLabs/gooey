@@ -16,14 +16,13 @@ go 1.27.5
 
 require (
 	github.com/WonderForgeLabs/gooey v0.0.0-20261226095040-282b473fc648
-	github.com/srwiley/oksvg v0.0.0-20221011165216-be6e8873101c
-	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef
+	github.com/srwiley/oksvg v0.1.0
+	github.com/srwiley/rasterx v0.0.0-20261128041338-3ef3aeed05cd
 )
 
 require (
 	golang.org/x/image v0.44.0 // indirect
-	golang.org/x/net v0.55.0 // indirect
-	golang.org/x/text v0.40.0 // indirect
+	golang.org/x/text v0.44.0 // indirect
 )
 
 replace github.com/WonderForgeLabs/gooey => ../..
