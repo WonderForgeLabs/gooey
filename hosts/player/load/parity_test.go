@@ -65,6 +65,8 @@ type fakeHost struct {
 
 func (f *fakeHost) Strict() { f.strict++ }
 
+func (f *fakeHost) Declare([]string) error { return nil }
+
 func (f *fakeHost) Load(id, source, digest string) ([]packs.Function, error) {
 	f.loads = append(f.loads, hostLoad{id, source, digest})
 	if f.onLoad != nil {

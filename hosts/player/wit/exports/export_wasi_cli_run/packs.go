@@ -3,6 +3,7 @@
 package export_wasi_cli_run
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/WonderForgeLabs/gooey/hosts/player/packs"
@@ -17,6 +18,13 @@ import (
 type witHost struct{}
 
 func (witHost) Strict() { hostpacks.Strict() }
+
+func (witHost) Declare(ids []string) error {
+	if res := hostpacks.Declare(ids); res.IsErr() {
+		return errors.New(res.Err())
+	}
+	return nil
+}
 
 func (witHost) Load(id, source, digest string) ([]packs.Function, error) {
 	res := hostpacks.Load(id, source, digest)

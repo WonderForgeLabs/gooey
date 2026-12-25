@@ -171,6 +171,10 @@ func (e *LoadError) message() string {
 type Host interface {
 	// Strict holds the packs loaded after it to strict mode, for the run.
 	Strict()
+	// Declare names the page's WASM packages, in its order: a pack may call
+	// only those above it. It fails when a loaded one calls another that is
+	// not above it any more.
+	Declare(ids []string) error
 	Load(id, source, digest string) ([]Function, error) // *LoadError
 	Check(id, fn string, args []Shape) error            // *Failure
 	Call(id, fn string, args []Value) (Value, error)    // *Failure
@@ -228,8 +232,8 @@ func Strict(h Host) error {
 // (Forget), so the registries hold only the natives when it refuses,
 // before any Load, a wasm entry whose Id has a
 // provider in either registry (Ruling 2) or that this run loaded with
-// another Source or Digest (Ruling 6). It then loads each wasm entry
-// through h, reusing the functions of
+// another Source or Digest (Ruling 6), or when h.Declare does. It then
+// loads each wasm entry through h, reusing the functions of
 // an Id this run already loaded, and registers its providers. dir is
 // path.Dir of the document's name. It returns every package loaded this
 // run, as first declared, for Context.LoadedPackages. A Source starting
@@ -243,6 +247,7 @@ func Register(h Host, dir string, decls []markup.PackageDecl) (map[string]markup
 		return map[string]markup.PackageDecl{}, nil
 	}
 	run := runs[h]
+	var ids []string
 	for _, d := range decls {
 		if d.Mode != "wasm" {
 			continue
@@ -253,6 +258,10 @@ func Register(h Host, dir string, decls []markup.PackageDecl) (map[string]markup
 		if prev, ok := run[d.ID]; ok && (prev.decl.Source != d.Source || prev.decl.Digest != d.Digest) {
 			return nil, fmt.Errorf(`<Package Id="%s" Mode="wasm">: the packages changed since gooey started (Source or Digest differs); restart gooey to load them`, EscapeControls(d.ID))
 		}
+		ids = append(ids, d.ID)
+	}
+	if err := h.Declare(ids); err != nil {
+		return nil, errors.New(EscapeControls(err.Error()))
 	}
 	for _, d := range decls {
 		if d.Mode != "wasm" {

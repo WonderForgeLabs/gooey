@@ -44,9 +44,33 @@ pub(super) struct Linked {
     pub linker: Linker<PackState>,
     /// How many packs deep a call into the caller can go, itself included.
     pub depth: usize,
+    /// The ids of the packages it calls.
+    pub calls: Vec<String>,
 }
 
 impl PackHost {
+    /// Takes the page's packages, in its order, unless a loaded one calls
+    /// another that is not above it: its calls are linked for good.
+    pub(super) fn declare_packs(&mut self, ids: Vec<String>) -> Result<(), String> {
+        for (at, id) in ids.iter().enumerate() {
+            let calls = self.packs.get(id).map_or(&[][..], |pack| &pack.calls);
+            if let Some(gone) = calls.iter().find(|&c| !ids[..at].contains(c)) {
+                return Err(format!(
+                    "package \"{id}\" calls \"{gone}\", which is no longer above it in the \
+                     page; restart gooey to load the page as it is now"
+                ));
+            }
+        }
+        self.declared = ids;
+        Ok(())
+    }
+
+    /// The loaded packages above `id` in the page.
+    fn above(&self, id: &str) -> impl Iterator<Item = (&String, &Loaded)> {
+        let at = self.declared.iter().position(|d| d == id).unwrap_or(0);
+        (self.declared[..at].iter()).filter_map(|id| Some((id, self.packs.get(id)?)))
+    }
+
     /// A linker with each interface in `uses`, imports of `component`,
     /// linked to the loaded package that exports it.
     pub(super) fn link_packs(
@@ -61,6 +85,7 @@ impl PackHost {
         let mut linked = Linked {
             linker: self.linker.clone(),
             depth: 1,
+            calls: Vec::new(),
         };
         for &interface in uses {
             let Some(ComponentItem::ComponentInstance(wants)) =
@@ -68,10 +93,9 @@ impl PackHost {
             else {
                 return Err(LoadError::ForbiddenImport(interface.into()));
             };
-            let mut offers: Vec<(&String, &Loaded, ComponentInstance)> = (self.packs.iter())
+            let offers: Vec<(&String, &Loaded, ComponentInstance)> = (self.above(&caller.id))
                 .filter_map(|(id, pack)| Some((id, pack, offer(&self.engine, pack, interface)?)))
                 .collect();
-            offers.sort_by_key(|(id, ..)| *id);
             let (id, pack, has) = match &offers[..] {
                 [one] => one,
                 [] => {
@@ -101,6 +125,7 @@ impl PackHost {
                     capability.does()
                 )));
             }
+            linked.calls.push((*id).clone());
             linked.depth = linked.depth.max(1 + pack.depth);
             let most = self.policy.limits.chain;
             if linked.depth > most {

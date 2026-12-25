@@ -52,6 +52,11 @@ interface packs {
   /// Holds the packs loaded from now on to strict mode: none calls another
   /// (docs/specs/2026-12-24-gooey-pack-grants.md §6). Nothing ends it.
   strict: func();
+  /// The ids of the page's WASM packages as the page is now, in its order: a
+  /// pack may call only those above it. The player says so before it loads
+  /// any, and again when the page changes. An error if a pack that stays
+  /// calls one that is no longer above it.
+  declare: func(ids: list<string>) -> result<_, string>;
   /// Loads the pack at source, a slash-separated path relative to the
   /// player's root (its `/`), or a `gooey://` URL the host fetches
   /// (docs/specs/2026-12-22-gooey-pack-registry.md), checks its sha256

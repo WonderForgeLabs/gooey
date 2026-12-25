@@ -133,6 +133,8 @@ impl Pack {
 struct Page {
     dir: PathBuf,
     host: PackHost,
+    /// The ids it declares.
+    ids: Vec<String>,
 }
 
 impl Drop for Page {
@@ -147,7 +149,11 @@ fn page(policy: PackPolicy) -> Page {
     let dir = std::env::temp_dir().join(format!("gooey-calls-{}-{n}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let host = PackHost::new(dir.clone(), policy).unwrap();
-    Page { dir, host }
+    Page {
+        dir,
+        host,
+        ids: vec![],
+    }
 }
 
 /// A policy with these `--allow`s.
@@ -182,11 +188,22 @@ fn digest(wasm: &[u8]) -> String {
 }
 
 impl Page {
-    /// Loads `pack` as the package `acme:<name>`.
+    /// The page as it is after an edit: these packages, in this order.
+    fn declare(&mut self, names: &[&str]) -> Result<(), String> {
+        self.ids = names.iter().map(|n| format!("acme:{n}")).collect();
+        self.host.declare(self.ids.clone())
+    }
+
+    /// Loads `pack` as the package `acme:<name>`, the last of the page unless
+    /// that has it already.
     fn load(&mut self, pack: &Pack) -> Result<(), LoadError> {
         let (file, wasm) = (format!("{}.wasm", pack.name), pack.wasm());
         std::fs::write(self.dir.join(&file), &wasm).unwrap();
         let id = format!("acme:{}", pack.name);
+        if !self.ids.contains(&id) {
+            self.ids.push(id.clone());
+            self.host.declare(self.ids.clone()).unwrap();
+        }
         self.host.load(id, file, digest(&wasm)).map(|_| ())
     }
 
@@ -337,6 +354,44 @@ fn packs_that_use_each_other_do_not_load() {
     invalid(page.load(&pack("a", &["a"])), &says("a", "a"));
 }
 
+/// The host keeps every pack it loaded, and only the page as it is now says
+/// which of them another may call.
+#[test]
+fn a_pack_that_left_the_page_is_not_called() {
+    let grants = ["acme:a=pack:acme:b", "acme:a=pack:acme:c"];
+    let a = pack("a", &["b"]);
+    let not_above = "a.wasm uses acme:b/api@0.1.0, which no package above it in the page offers; \
+                     a package goes below the ones it uses, and two cannot use each other";
+    let with_b = || page(allow(&grants)).with(&[pack("b", &[])]);
+    for edited in [&["a"][..], &["a", "b"]] {
+        let mut page = with_b();
+        page.declare(edited).unwrap();
+        invalid(page.load(&a), not_above);
+    }
+
+    // The same pack under a new Id: the old one does not count as a second.
+    let mut renamed = with_b();
+    renamed.declare(&["c", "a"]).unwrap();
+    let same = pack("b", &[]).wasm();
+    let id = "acme:c".to_string();
+    (renamed.host.load(id, "b.wasm".into(), digest(&same))).unwrap();
+    renamed.load(&a).unwrap();
+    gives(renamed.call("a"), 2);
+
+    // One that stays, and calls a pack that left it or went below it.
+    let mut page = with_b().with(&[pack("a", &["b"])]);
+    for edited in [&["a"][..], &["a", "b"]] {
+        assert_eq!(
+            page.declare(edited).unwrap_err(),
+            "package \"acme:a\" calls \"acme:b\", which is no longer above it in the page; \
+             restart gooey to load the page as it is now"
+        );
+    }
+    page.declare(&["b"]).unwrap();
+    page.declare(&["b", "a"]).unwrap();
+    gives(page.call("a"), 2);
+}
+
 #[test]
 fn a_chain_has_a_longest_length() {
     const NAMES: [&str; 9] = ["p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9"];
@@ -399,6 +454,9 @@ fn an_interface_must_be_offered_once_and_as_it_is_used() {
     let grants = ["acme:a=pack:acme:b", "acme:a=pack:other"];
     let mut twice = page(allow(&grants)).with(&[pack("b", &[])]);
     let same = pack("b", &[]).wasm();
+    let ids = ["acme:b", "other", "acme:a"].map(String::from);
+    twice.host.declare(ids.to_vec()).unwrap();
+    twice.ids = ids.into();
     (twice
         .host
         .load("other".into(), "b.wasm".into(), digest(&same)))

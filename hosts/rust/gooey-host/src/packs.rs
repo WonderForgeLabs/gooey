@@ -407,8 +407,11 @@ pub struct PackHost {
     /// Every digest compiled this run, whether its load succeeded or
     /// not: what `packages` bounds besides the loaded packs (Ruling 17).
     compiled: HashSet<String>,
-    /// The loaded packs, by document `Id`.
+    /// The loaded packs, by document `Id`: also those of a page that has
+    /// changed since.
     packs: HashMap<String, Loaded>,
+    /// The `Id`s of the page as it is now, in its order.
+    declared: Vec<String>,
     /// The event calls that are running.
     events: Events<Answer>,
     /// The programs they run.
@@ -444,6 +447,7 @@ impl PackHost {
             components: HashMap::new(),
             compiled: HashSet::new(),
             packs: HashMap::new(),
+            declared: Vec::new(),
             events: Events::new(),
             children: Children::default(),
             remote: None,
@@ -566,6 +570,10 @@ fn set_time(store: &mut Store<PackState>, ticks: u64) {
 impl Host for PackHost {
     fn strict(&mut self) {
         self.policy.strict = true;
+    }
+
+    fn declare(&mut self, ids: Vec<String>) -> Result<(), String> {
+        self.declare_packs(ids)
     }
 
     fn load(
@@ -779,9 +787,9 @@ impl PackHost {
             [] => None,
             _ => Some(self.link_packs(&source, &asker.package, &component, &uses)?),
         };
-        let (linker, depth) = match &linked {
-            Some(linked) => (&linked.linker, linked.depth),
-            None => (&self.linker, 1),
+        let (linker, depth, calls) = match &linked {
+            Some(linked) => (&linked.linker, linked.depth, linked.calls.clone()),
+            None => (&self.linker, 1, Vec::new()),
         };
         let pre = linker
             .instantiate_pre(&component)
@@ -840,6 +848,7 @@ impl PackHost {
             asker,
             needs,
             depth,
+            calls,
             live: None,
             failures: 0,
             time,
@@ -1744,6 +1753,8 @@ struct Loaded {
     needs: Vec<Capability>,
     /// How many packages deep a call into it can go, itself included.
     depth: usize,
+    /// The ids of the packages it calls, linked for as long as it is loaded.
+    calls: Vec<String>,
     /// `None` after a failure, when the next check or call starts a new
     /// one, and once the pack is past its call time (`keep`).
     live: Option<Live>,

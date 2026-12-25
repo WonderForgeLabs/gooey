@@ -1,7 +1,9 @@
 package packs_test
 
 import (
+	"errors"
 	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -35,6 +37,9 @@ type fakeHost struct {
 	load  func(id, source, digest string) ([]packs.Function, error)
 	check func(id, fn string, args []packs.Shape) error
 	call  func(id, fn string, args []packs.Value) (packs.Value, error)
+
+	declare  error
+	declared [][]string
 
 	loads  []loadCall
 	checks []checkCall
@@ -79,6 +84,11 @@ var fxFunctions = []packs.Function{
 }
 
 func (f *fakeHost) Strict() {}
+
+func (f *fakeHost) Declare(ids []string) error {
+	f.declared = append(f.declared, ids)
+	return f.declare
+}
 
 func (f *fakeHost) Load(id, source, digest string) ([]packs.Function, error) {
 	f.loads = append(f.loads, loadCall{id, source, digest})
@@ -223,6 +233,29 @@ func TestRegisterRefusesAChangedPackage(t *testing.T) {
 	}
 	if len(h.loads) != 1 {
 		t.Fatalf("Load calls = %v, want the first Register's only", h.loads)
+	}
+}
+
+func TestRegisterSaysWhichPackagesThePageHas(t *testing.T) {
+	h := &fakeHost{}
+	a, b := wasm("acme:a", "a.wasm", digestA), wasm("acme:b", "b.wasm", digestB)
+	native := markup.PackageDecl{ID: "acme:n", Mode: "native"}
+	for _, page := range [][]markup.PackageDecl{{a, native, b}, {b, a}, {b}} {
+		if _, err := register(t, h, ".", page...); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want := [][]string{{"acme:a", "acme:b"}, {"acme:b", "acme:a"}, {"acme:b"}}
+	if !reflect.DeepEqual(h.declared, want) {
+		t.Fatalf("Declare was told %v, want %v", h.declared, want)
+	}
+
+	h = &fakeHost{declare: errors.New(hostile)}
+	if _, err := register(t, h, ".", a); err == nil || err.Error() != escaped {
+		t.Fatalf("Register = %v, want %q", err, escaped)
+	}
+	if len(h.loads) != 0 {
+		t.Fatalf("Load calls = %v, want none after Declare failed", h.loads)
 	}
 }
 

@@ -320,7 +320,9 @@ interface. The page declares both, the one that is called first:
 The import is the pack's declaration of what it needs. The page decides which
 bytes answer it, and pins them. An import whose namespace is neither `gooey`
 nor `wasi` is matched, by its whole name and version, to the one package above
-it that exports that interface.
+it that exports that interface. A page edited while it is open counts as it is
+now: a package that left it is not above anything, though the host still holds
+it.
 
 **The grant** is `pack`, and it is for one pair: `acme:invoice=pack:acme:words`
 lets the first call the second. Each side is an `Id` or a digest. It is
@@ -363,6 +365,7 @@ the packs spec §3 says of every pack.
 | The other package imports a capability | `calls the package "<id>", which <what it does>; a package that another one calls may reach nothing yet` |
 | No package above offers it, or a cycle | `uses <interface>, which no package above it in the page offers; a package goes below the ones it uses, and two cannot use each other` |
 | Two offer it | `uses <interface>, which both "<id>" and "<id>" offer` |
+| The page was edited while it is open, and a loaded package calls one that left it or went below it | `package "<id>" calls "<id>", which is no longer above it in the page; restart gooey to load the page as it is now`, with no source before it |
 | A chain past `chain` | `calls "<id>", which makes <n> packages that call each other; there may be at most <limit>` |
 | A function is missing, is no function, or has another type | `uses <interface>: <what differs>` |
 

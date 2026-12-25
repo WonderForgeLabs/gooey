@@ -238,6 +238,44 @@ func Strict() {
 
 }
 
+//go:wasmimport gooey:host/packs@0.1.0 declare
+func wasm_import_declare(arg0 uintptr, arg1 uint32, arg2 uintptr)
+
+func Declare(ids []string) witTypes.Result[witTypes.Unit, string] {
+	pinner := &runtime.Pinner{}
+	defer pinner.Unpin()
+
+	returnArea := uintptr(witRuntime.Allocate(pinner, (3 * 4), 4))
+	slice := ids
+	length := uint32(len(slice))
+	result := witRuntime.Allocate(pinner, uintptr(length*(2*4)), 4)
+	for index, element := range slice {
+		base := unsafe.Add(result, index*(2*4))
+		utf8 := unsafe.Pointer(unsafe.StringData(element))
+		pinner.Pin(utf8)
+		*(*uint32)(unsafe.Add(unsafe.Pointer(base), 4)) = uint32(uint32(len(element)))
+		*(*uint32)(unsafe.Add(unsafe.Pointer(base), 0)) = uint32(uintptr(uintptr(utf8)))
+
+	}
+
+	wasm_import_declare(uintptr(result), length, returnArea)
+	var result0 witTypes.Result[witTypes.Unit, string]
+	switch uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 0))) {
+	case 0:
+
+		result0 = witTypes.Ok[witTypes.Unit, string](witTypes.Unit{})
+	case 1:
+		value := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 4))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (2 * 4))))
+
+		result0 = witTypes.Err[witTypes.Unit, string](value)
+	default:
+		panic("unreachable")
+	}
+	result1 := result0
+	return result1
+
+}
+
 //go:wasmimport gooey:host/packs@0.1.0 load
 func wasm_import_load(arg0 uintptr, arg1 uint32, arg2 uintptr, arg3 uint32, arg4 uintptr, arg5 uint32, arg6 uintptr)
 
