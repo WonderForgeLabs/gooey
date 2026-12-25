@@ -35,6 +35,8 @@ impl CompiledPacks {
     /// host runs.
     pub fn open(dir: &Path) -> io::Result<CompiledPacks> {
         std::fs::create_dir_all(dir)?;
+        // wasmtime's own cache was here first (#800), and nothing reads it.
+        let _ = std::fs::remove_dir_all(dir.join("modules"));
         Ok(CompiledPacks {
             dir: dir.into(),
             limit: LIMIT,
@@ -99,11 +101,12 @@ impl CompiledPacks {
     /// half written goes the same way.
     fn prune(&self, name: &str) -> io::Result<()> {
         let mut files = Vec::new();
-        for file in std::fs::read_dir(&self.dir)? {
-            let file = file?;
-            let meta = file.metadata()?;
+        for file in std::fs::read_dir(&self.dir)?.flatten() {
+            // One that another gooey has just removed is no reason to stop.
+            let Ok(meta) = file.metadata() else { continue };
+            let Ok(used) = meta.modified() else { continue };
             if meta.is_file() {
-                files.push((meta.modified()?, meta.len(), file));
+                files.push((used, meta.len(), file));
             }
         }
         let mut held: u64 = files.iter().map(|(_, len, _)| len).sum();
@@ -248,6 +251,20 @@ mod tests {
         packs.limit = 0;
         packs.component(&engine, "sha256:bb", &wasm(2)).unwrap();
         assert_eq!(names.map(|n| dir.0.join(n).exists()), [false, true, false]);
+    }
+
+    #[test]
+    fn what_wasmtimes_own_cache_left_is_removed() {
+        let dir = Scratch::new("left");
+        let left = dir.0.join("modules").join("wasmtime-52.0.0");
+        std::fs::create_dir_all(&left).unwrap();
+        std::fs::write(left.join("an-entry"), "code").unwrap();
+        let engine = Engine::default();
+        let packs = CompiledPacks::open(&dir.0).unwrap();
+        packs.component(&engine, "sha256:aa", &wasm(1)).unwrap();
+        CompiledPacks::open(&dir.0).unwrap();
+        assert!(!dir.0.join("modules").exists());
+        assert!(packs.load(&engine, &entry(&engine, "sha256:aa")).is_some());
     }
 
     #[test]
