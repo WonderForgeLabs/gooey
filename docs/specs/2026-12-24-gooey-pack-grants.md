@@ -1,7 +1,7 @@
 # What a WASM pack may reach
 
-- **Status:** contract for the grants, and for the capabilities `env`,
-  `fs`, `net` and `exec`.
+- **Status:** contract for the grants, for the capabilities `env`, `fs`,
+  `net` and `exec`, and for asking on the screen.
 - **Builds on:** `docs/specs/2026-12-21-gooey-packs-wasm.md` (the packs
   spec) §1 Rulings 1 and 4, §7 and §11.
 
@@ -10,8 +10,8 @@
 1. **A pack reaches nothing until the person who starts the host allows
    it.** The grant is on the command line (`gooey --allow`), or in the
    embedding program (`PackPolicy::grants`). A document cannot grant
-   anything, name a grant, or widen one: it is what the grant protects
-   against.
+   anything or widen a grant: it is what the grant protects against. It can
+   ask (§5).
 2. **Refused at load, not at use.** A pack that imports a capability its
    package has no grant for does not load, and the message says what the
    pack does and the flag that would allow it. Nothing of the pack has run
@@ -136,7 +136,8 @@ WASI's file system, so that import cannot say which packs want files. A
 pack that does not import `files` gets no directory, whatever it was
 granted.
 
-- A grant names one directory, relative to where `gooey` was started. A
+- A grant names one directory, relative to where `gooey` was started (to the
+  page, for a `<Want>`, §5). A
   package with two is refused at the load, and so is one whose directory
   cannot be read.
 - The directory is decided at the load and again at each event call.
@@ -211,8 +212,8 @@ is the player's.
   page's choice, so it is written out in the grant.
   They are at most 64 KiB in all; the policy is asked about them.
 - Two commands of one name are refused at the load.
-- The program starts in the directory `gooey` was started in, with an empty
-  stdin, no terminal, and only the variables in `commands.rs`
+- The program starts in the directory `gooey` was started in (the page's, for
+  a grant given on the screen, §5), with an empty stdin, no terminal, and only the variables in `commands.rs`
   `ENVIRONMENT` (its search path, home, user, language and time zone, and
   what Windows programs need to start). The rest of the environment can
   hold secrets.
@@ -231,11 +232,65 @@ bound first argument, because a call carries values and not which of them
 the page wrote as literals, so without it a value could be read as an
 option. Without the `--` the site is a load error that says so.
 
-## 5. Left open
+## 5. Asking on the screen
 
-- **A page opened with no command line** (a double click, the picker): it
-  gets no grants, and a page that needs one shows §2's message. Whether the
-  host may ask the person, and remember the answer, was the owner's
-  decision: it asks (2026-12-24, "Make them ask"; #793, not built yet). A
-  remembered answer would have to be kept by digest: an `Id` is
-  whatever the next document says it is.
+The owner's decision of 2026-12-24 ("Make them ask", #793): a page opened
+with no command line, by a double click or the picker, asks for the access
+its packs want.
+
+**What a page says.** A `wasm` `<Package>` holds any number of `<Want>`
+elements, each with one attribute, `Access`: what follows `PACKAGE=` in
+`--allow` (§2).
+
+```xml
+<Package Id="gooey.dev/packs/fs" Mode="wasm" Source="fs.wasm" Digest="sha256:…">
+  <Want Access="fs:docs"/>
+</Package>
+```
+
+A `<Want>` is a request. It grants nothing, and decision 1 stands: only a
+person grants.
+
+**When gooey asks.** Before a run in a terminal or a window, when the page
+wants something, no `--allow` was given for it, and it was not allowed the
+same before. `--check` asks nobody. A page with an `--allow` gets what that
+says and is not asked about, as before. A page without a `<Want>` is refused
+at the load, as before (decision 2).
+
+**Before anything runs.** The host reads the wants first, with the player's
+`--wants` (`load.Wants`), which reads the page and loads no pack. The player
+that draws the page starts after the answer. So nothing of the page is on the
+screen with the question, and no pack is running.
+
+**The words are gooey's** (`hosts/rust/gooey/src/access.rs`). The page
+chooses only what is wanted:
+
+| `Access` | What it means | The line |
+|---|---|---|
+| `env:USER,TERM` | names of letters, digits, `_`, `(` and `)` only | read your environment variables USER, TERM |
+| `fs:docs` | a folder that exists, relative to the page's, every link followed | read the files in `/home/me/pages/docs` |
+| `net:https://a.example` | origins, as §4.3 writes them | send requests to https://a.example |
+| `exec:log=git log ...` | a program by its name or its whole path; it starts in the page's folder | run the command `git log`, and whatever the page adds after it, in `/home/me/pages` |
+
+A control character, and one that draws nothing or turns the reading order
+round, is shown as its number. A page may ask for 16 things of at most 1024
+bytes each. A want that gooey cannot give (an unknown capability, a missing
+folder) is an error in place of the question, and `--check` reports it too.
+
+**The answer.**
+
+- **Allow** makes one grant for each want, for the pack's **digest**, so a
+  page that is changed between the question and the run gives them to no other
+  bytes. The policy decides each use as it does for `--allow`.
+- **Don't allow**, Escape, closing the window, or anything but `y` or `yes` in
+  a terminal opens nothing, and is not remembered. It exits with 1.
+- In the window no button has the focus at first, and a key that is still held
+  answers nothing. In a terminal on unix, what was typed before the question is
+  dropped.
+
+**What is remembered.** An "Allow" is kept in `gooey/access` under the user's
+config directory, in one file for each page. It holds while the page's path,
+each pack's digest and everything it wants are the same; else gooey asks
+again. A changed page that wants the same of the same packs is not asked about
+again: what its packs can reach has not changed. `gooey settings
+--forget-access` forgets every page's answer.

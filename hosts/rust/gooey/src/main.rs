@@ -4,6 +4,7 @@
 //! `register` makes gooey the handler for `.gooey` files
 //! (`docs/specs/2026-12-21-gooey-web-engine.md`, Surfaces 4 to 6).
 
+mod access;
 mod args;
 mod engine;
 mod launch;
@@ -91,6 +92,10 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
             grants,
         } => {
             let (dir, guest) = args::document(&file)?;
+            if let Err(e) = access::asked(&file) {
+                say(&format!("gooey: {}", escape::controls(e)));
+                return Ok(1);
+            }
             Ok(play(check_options(
                 dir,
                 guest,
@@ -108,7 +113,8 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
         Cmd::Picker { file } => picker(file.as_deref()),
         Cmd::Register => registration(true),
         Cmd::Unregister => registration(false),
-        Cmd::ForgetEngine => forget(),
+        Cmd::ForgetEngine => forget("the engine", engine::file, engine::forget),
+        Cmd::ForgetAccess => forget("what pages may do", access::directory, access::forget),
         Cmd::Run {
             file,
             allow_process,
@@ -138,7 +144,13 @@ fn console(
     if allow_process {
         terminal::can_grant_processes().map_err(|e| Usage(e.to_string()))?;
     }
-    let packs = page_policy(offline, grants)?;
+    let mut packs = page_policy(offline, grants)?;
+    if packs.grants.is_empty() {
+        match allowed_here(file) {
+            Ok(grants) => packs.grants = grants,
+            Err(code) => return Ok(code),
+        }
+    }
     let (cols, rows) = terminal::size().map_err(|e| Usage(format!("{e:#}")))?;
     let err = MemoryOutputPipe::new(1 << 20);
     let mut env = vec![
@@ -191,20 +203,68 @@ fn console(
     Ok(report(result))
 }
 
-/// `settings --forget`.
-fn forget() -> Result<u8, Usage> {
+/// What the packs of `file` may do, asked in this terminal unless the page
+/// asks for nothing or was allowed it before. The error is the exit code
+/// of a page that was not allowed.
+fn allowed_here(file: &Path) -> Result<Vec<Grant>, u8> {
+    let access = access::asked(file).map_err(|e| {
+        eprintln!("gooey: {}", escape::controls(e));
+        1
+    })?;
+    let Some(access) = access else {
+        return Ok(Vec::new());
+    };
+    let config = engine::config_dir();
+    if config.as_deref().is_some_and(|c| access.remembered(c)) {
+        return Ok(access.grants);
+    }
+    match access.ask() {
+        Ok(true) => {
+            remember(&access, config.as_deref());
+            Ok(access.grants)
+        }
+        Ok(false) => {
+            eprintln!(
+                "gooey: {} was not allowed that, so it was not opened",
+                access.name()
+            );
+            Err(1)
+        }
+        Err(e) => {
+            eprintln!("gooey: asking about {}: {e}", access.name());
+            Err(1)
+        }
+    }
+}
+
+/// Keeps the answer. One that cannot be kept is asked for again.
+fn remember(access: &access::Access, config: Option<&Path>) {
+    if let Some(config) = config
+        && let Err(e) = access.remember(config)
+    {
+        say(&format!(
+            "gooey: remembering the answer in {}: {e}",
+            escape::path(&access::directory(config))
+        ));
+    }
+}
+
+/// `settings --forget` and `--forget-access`: clears `what`, which is kept
+/// at `place` in the config directory.
+fn forget(
+    what: &str,
+    place: impl Fn(&Path) -> std::path::PathBuf,
+    clear: impl Fn(&Path) -> std::io::Result<()>,
+) -> Result<u8, Usage> {
     let Some(config) = engine::config_dir() else {
-        eprintln!("gooey: this user has no config directory, so nothing is remembered");
+        eprintln!("gooey: this user has no config directory, so {what} is not remembered");
         return Ok(0);
     };
-    match engine::forget(&config) {
+    match clear(&config) {
         Ok(()) => Ok(0),
         Err(e) => {
             // The directory comes from the environment (HOME, XDG_CONFIG_HOME).
-            eprintln!(
-                "gooey: removing {}: {e}",
-                escape::path(&engine::file(&config))
-            );
+            eprintln!("gooey: removing {}: {e}", escape::path(&place(&config)));
             Ok(1)
         }
     }
@@ -331,6 +391,10 @@ fn picker_gui(file: Option<std::path::PathBuf>, remembered: Option<Engine>) -> g
     }
 }
 
+/// What was allowed on the screen, and for which document.
+#[cfg(feature = "gui")]
+type Allowed = (std::path::PathBuf, Vec<Grant>);
+
 /// Runs the event loop: the picker, the window, or both. A pick of
 /// Console starts a terminal (Surface 6); the window's player runs the
 /// document in view mode. Then it ends the process through
@@ -338,10 +402,43 @@ fn picker_gui(file: Option<std::path::PathBuf>, remembered: Option<Engine>) -> g
 #[cfg(feature = "gui")]
 fn gui(gui: gooey_web::Gui, render: Option<Render>, packs: PackPolicy) -> ! {
     use gooey_web::{Engine as Picked, Pick};
-    use std::sync::Arc;
+    use std::sync::{Arc, Mutex, PoisonError};
 
     let config = engine::config_dir();
     let granted_to = gui.file.clone();
+    let allowed: Arc<Mutex<Option<Allowed>>> = Arc::default();
+    let ask = {
+        let (config, allowed) = (config.clone(), allowed.clone());
+        // --allow answers for the document it was written for.
+        let answered = granted_to.clone().filter(|_| !packs.grants.is_empty());
+        move |file: &Path| -> wasmtime::Result<Option<gooey_web::Ask>> {
+            if answered.as_deref() == Some(file) {
+                return Ok(None);
+            }
+            let Some(access) = access::asked(file).map_err(wasmtime::Error::msg)? else {
+                return Ok(None);
+            };
+            let give = {
+                let (allowed, file) = (allowed.clone(), file.to_path_buf());
+                move |grants| {
+                    *allowed.lock().unwrap_or_else(PoisonError::into_inner) = Some((file, grants));
+                }
+            };
+            if config.as_deref().is_some_and(|c| access.remembered(c)) {
+                give(access.grants);
+                return Ok(None);
+            }
+            let config = config.clone();
+            Ok(Some(gooey_web::Ask {
+                file: access.name(),
+                lines: access.lines.clone(),
+                allow: Box::new(move || {
+                    remember(&access, config.as_deref());
+                    give(access.grants);
+                }),
+            }))
+        }
+    };
     let on_pick = move |file: &Path, pick: &Pick| -> wasmtime::Result<bool> {
         if pick.always
             && let Some(config) = &config
@@ -377,15 +474,21 @@ fn gui(gui: gooey_web::Gui, render: Option<Render>, packs: PackPolicy) -> ! {
         let mut args = vec!["gooey".into(), "--view".into()];
         args.extend(render.map(|r| format!("--render={}", r.name())));
         args.push(guest);
+        // One policy for every document of this window, so they share one
+        // trace file, but not the grants.
+        let mut packs = policy_for(&packs, granted_to.as_deref(), file);
+        if let Some((page, grants)) = &*allowed.lock().unwrap_or_else(PoisonError::into_inner)
+            && page == file
+        {
+            packs.grants = grants.clone();
+        }
         let opts = PlayerOptions {
             args,
             env: view_env(),
             dir,
             processes: None,
             console_size: None,
-            // One policy for every document of this window, so they share
-            // one trace file, but not the grants.
-            packs: policy_for(&packs, granted_to.as_deref(), file),
+            packs,
             view: Some(view),
             stdin: Some(terminal::no_input()),
             stdout: Some(terminal::no_output()),
@@ -396,7 +499,7 @@ fn gui(gui: gooey_web::Gui, render: Option<Render>, packs: PackPolicy) -> ! {
             code => Err(wasmtime::Error::msg(play_error(code, &tail.contents()))),
         }
     };
-    let code = match gui_exit(gooey_web::run(gui, on_pick, play)) {
+    let code = match gui_exit(gooey_web::run(gui, on_pick, ask, play)) {
         Ok(code) => code,
         Err(usage) => {
             say(&format!("gooey: {usage}"));

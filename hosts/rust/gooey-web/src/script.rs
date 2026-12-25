@@ -29,6 +29,11 @@ pub(crate) fn picker(file: &Path, engines: &[Engine]) -> String {
     call("picker", &req.to_string())
 }
 
+/// `window.gooey.ask(…)`: what the document wants, for an answer.
+pub(crate) fn ask(file: &str, lines: &[String]) -> String {
+    call("ask", &json!({ "file": file, "lines": lines }).to_string())
+}
+
 /// `window.gooey.error(…)`: `message` in place of the app or the picker.
 pub(crate) fn error(message: &str) -> String {
     call("error", &json!({ "message": message }).to_string())

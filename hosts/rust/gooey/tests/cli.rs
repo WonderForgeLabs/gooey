@@ -260,6 +260,112 @@ impl OnPty {
     }
 }
 
+/// [`pack_page`] whose package wants `access`, and `gooey`'s environment
+/// with a config directory of the test's own.
+#[cfg(unix)]
+fn asking_page(name: &str, access: &str) -> Option<(Scratch, String, String)> {
+    let body = "<Button Content=\"open\" Click=\"{{p:Read `note.txt` | into .Note}}\"/><Text>it says {{.Note}}.</Text>";
+    let (dir, page) = pack_page(name, "fs", body)?;
+    let text = std::fs::read_to_string(&page).unwrap();
+    let wants = format!("><Want Access=\"{access}\"/></Package>");
+    let text = text.replacen(
+        "\"/>\n  </Gooey.Packages>",
+        &format!("\"{wants}\n  </Gooey.Packages>"),
+        1,
+    );
+    assert!(text.contains(&wants), "{text}");
+    std::fs::write(&page, text).unwrap();
+    std::fs::create_dir(dir.0.join("docs")).unwrap();
+    std::fs::write(dir.0.join("docs").join("note.txt"), "read by the pack").unwrap();
+    let home = dir.0.join("home").to_str().unwrap().to_owned();
+    Some((dir, page, home))
+}
+
+/// A page opened with no --allow asks for what it wants in the terminal,
+/// before anything of it runs. A yes gives its packs that, and is
+/// remembered until a pack changes or `--forget-access`.
+#[cfg(unix)]
+#[test]
+fn a_page_asks_once_for_what_it_wants() {
+    let Some((dir, page, home)) = asking_page("ask-yes", "fs:docs") else {
+        return;
+    };
+    let envs = [("HOME", &home[..]), ("XDG_CONFIG_HOME", &home[..])];
+    let docs = dir.0.join("docs").canonicalize().unwrap();
+    let line = format!("- read the files in {}", docs.display());
+    let opens = |answer: Option<&[u8]>| {
+        let mut run = OnPty::spawn_with(&[&page], &envs);
+        if let Some(answer) = answer {
+            assert!(run.wait_for(0, b"[y/N] "), "{:?}", run.dump());
+            assert!(run.shown(0, line.as_bytes()), "{:?}", run.dump());
+            // Nothing of the page yet.
+            assert!(!run.shown(0, b"it says"), "{:?}", run.dump());
+            std::io::Write::write_all(&mut run.keys, answer).unwrap();
+        }
+        let up = run.wait_for(0, b"it says nothing yet.");
+        std::io::Write::write_all(&mut run.keys, b" ").unwrap();
+        let read = run.wait_for(0, b"read by the pack.");
+        let asked = run.shown(0, b"[y/N]");
+        let _ = run.child.kill();
+        let _ = run.child.wait();
+        assert!(up && read && asked == answer.is_some(), "{:?}", run.dump());
+    };
+    opens(Some(b"y\n"));
+    opens(None);
+    let forget = Command::new(env!("CARGO_BIN_EXE_gooey"))
+        .args(["settings", "--forget-access"])
+        .envs(envs)
+        .status();
+    assert!(forget.unwrap().success());
+    opens(Some(b"yes\n"));
+}
+
+/// Anything but a yes opens nothing, and is not remembered as one.
+#[cfg(unix)]
+#[test]
+fn a_page_that_is_not_allowed_is_not_opened() {
+    let Some((_dir, page, home)) = asking_page("ask-no", "fs:docs") else {
+        return;
+    };
+    let envs = [("HOME", &home[..]), ("XDG_CONFIG_HOME", &home[..])];
+    for answer in [&b"\n"[..], b"no\n"] {
+        let mut run = OnPty::spawn_with(&[&page], &envs);
+        assert!(run.wait_for(0, b"[y/N] "), "{:?}", run.dump());
+        std::io::Write::write_all(&mut run.keys, answer).unwrap();
+        let code = run.child.wait().unwrap().code();
+        assert!(
+            run.wait_for(0, b"page.gooey was not allowed that, so it was not opened"),
+            "{:?}",
+            run.dump()
+        );
+        assert_eq!(code, Some(1));
+        assert!(!run.shown(0, b"it says"), "{:?}", run.dump());
+    }
+}
+
+/// `--check` asks nobody: it says what is wrong with what a page wants,
+/// and else refuses the pack as it does without a <Want>.
+#[cfg(unix)]
+#[test]
+fn check_reads_what_a_page_wants_and_asks_nobody() {
+    for (access, wanted) in [
+        ("fs:nowhere", "asks for \"fs:nowhere\": "),
+        (
+            "sudo",
+            "want env:NAME, fs:DIR, net:https://HOST or exec:NAME=PROGRAM",
+        ),
+        ("fs:docs", "start gooey with --allow acme/p=fs:DIR"),
+    ] {
+        let Some((_dir, page, _)) = asking_page("ask-check", access) else {
+            return;
+        };
+        let out = gooey(&["--check", &page]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{access}: {err}");
+        assert!(err.contains(wanted), "{access}: {err}");
+    }
+}
+
 /// SIGTERM, as `kill` and `timeout` send it, puts the terminal back: the
 /// reset reaches the terminal, it leaves raw mode, and gooey exits with
 /// 128 + 15.

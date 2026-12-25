@@ -5,6 +5,7 @@
 package load
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -225,6 +226,32 @@ func sizePart(s string) (int, bool) {
 	}
 	n, err := strconv.Atoi(s)
 	return n, err == nil && n >= 1 && n <= 1000
+}
+
+// Wants is what the document asks that its packages be allowed
+// (markup.PackageWants), for the host to ask the person who opened it
+// (docs/specs/2026-12-24-gooey-pack-grants.md §5): a JSON array of
+// {"digest", "access"}, in document order, with a final newline. It loads
+// nothing.
+func Wants(fsys fs.FS, name string) ([]byte, error) {
+	src, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		return nil, err
+	}
+	wants, err := markup.PackageWants(src)
+	if err != nil {
+		return nil, err
+	}
+	type want struct {
+		Digest string `json:"digest"`
+		Access string `json:"access"`
+	}
+	out := make([]want, len(wants))
+	for i, w := range wants {
+		out[i] = want{w.Digest, w.Access}
+	}
+	b, err := json.Marshal(out)
+	return append(b, '\n'), err
 }
 
 // Check builds the document once, with no terminal, and returns the

@@ -98,6 +98,10 @@ const PLANS = {
   diner: [S({}, { has: ["TABLE 6", "pancake stack  $11.00"], lacks: ["milkshake       $6.50"] }), S(click("milkshake"), { has: ["milkshake       $6.50"] })],
   trip: [S({}, { has: ["nights away: 7"] })],
   secret: [S({}, { has: ["Phhw ph dw qrrq"] })],
+  folder: [
+    S({}, { has: ["What is in this folder", "allowed this folder and no other"], lacks: ["bytes"] }),
+    S(click("Look"), { has: [/budget\.gooey +\d+ bytes/], lacks: ["ERROR"] }),
+  ],
   // Practice's made-up prices are the same each time. Get prices is never
   // pressed: a check must not depend on a service, nor load it.
   stocks: [
@@ -118,8 +122,12 @@ const UNOPENED = {
   tampered: "opens nowhere: its pack is not the one it names",
   download: "needs a server for its pack",
 };
-// What a page is allowed when it is opened.
-const ALLOW = { stocks: ["--allow", "gooey.dev/packs/net=net:https://api.coingecko.com"] };
+// What a page is allowed when it is opened, so that it does not ask: the
+// question is tested in gooey-web's tests/window.rs and gooey's tests/cli.rs.
+const ALLOW = {
+  folder: ["--allow", `gooey.dev/packs/fs=fs:${pages}`],
+  stocks: ["--allow", "gooey.dev/packs/net=net:https://api.coingecko.com"],
+};
 
 // Gestures as a terminal sends them, and as the window's keys.
 const VT = { tab: "\t", "shift+tab": "\x1b[Z", enter: "\r", space: " ", backspace: "\x7f", up: "\x1b[A", down: "\x1b[B", right: "\x1b[C", left: "\x1b[D",

@@ -70,6 +70,8 @@ pub enum Cmd {
     Unregister,
     /// Clears the remembered engine.
     ForgetEngine,
+    /// Clears what pages were allowed on the screen (access.rs).
+    ForgetAccess,
     Version,
 }
 
@@ -93,7 +95,7 @@ pub const USAGE: &str =
        gooey pull gooey://HOST[:PORT]/NAME:TAG
        gooey pull gooey://HOST[:PORT]/NAME@sha256:HEX
        gooey register | unregister
-       gooey settings --forget
+       gooey settings --forget | --forget-access
        gooey --version
 GRANT lets one WASM package do one thing. PACKAGE is its Id in the document, or
 its digest.
@@ -166,7 +168,8 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             "settings" => {
                 return match rest {
                     [forget] if forget == "--forget" => Ok(Cmd::ForgetEngine),
-                    _ => Err(usage("settings takes --forget")),
+                    [forget] if forget == "--forget-access" => Ok(Cmd::ForgetAccess),
+                    _ => Err(usage("settings takes --forget or --forget-access")),
                 };
             }
             _ => {}
