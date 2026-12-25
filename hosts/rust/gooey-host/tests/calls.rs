@@ -656,6 +656,13 @@ fn a_wasi_interface_with_nothing_behind_it_is_only_an_error_when_used() {
             (export "network" (type $n (eq $net)))
             (export "instance-network" (func (result (own $n))))))
           (core func $b-run (canon lower (func $sockets "instance-network")))
+          (import "wasi:sockets/tcp@0.2.0" (instance
+            (export "network" (type $m (eq $net)))
+            (export "tcp-socket" (type $socket (sub resource)))
+            (export "udp-socket" (type $other (sub resource)))
+            (export "[method]tcp-socket.bind" (func
+              (param "self" (borrow $socket)) (param "network" (borrow $m))
+              (param "other" (borrow $other))))))
           (import "wasi:random/insecure-seed@0.2.0" (instance
             (export "insecure-seed" (func (result (tuple u64 u64))))))
           (import "runtime:init/types" (instance (type $byte u8) (export "t" (type (eq $byte)))))"#;

@@ -127,8 +127,8 @@ principle. This is what has been built and run:
 | **C#**, with .NET 10's experimental WASI workload | Tried by hand on 2026-12-24: loads and answers. 2.7 MB, and 50 of the 64 MiB of memory a pack may have |
 | C, others | Not tried |
 
-Python and C# do not load in strict mode, because of what their runtimes
-import. Only the Go packs have CI behind them. Example packs in Rust and
+Strict mode keeps the short list of imports it had before, so there Python, C# and
+a Rust pack that uses a `HashMap` do not load. Only the Go packs have CI behind them. Example packs in Rust and
 JavaScript with CI are
 [#635](https://github.com/WonderForgeLabs/gooey/issues/635), and .NET,
 TypeScript and Python are

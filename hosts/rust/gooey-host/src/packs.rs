@@ -337,8 +337,8 @@ pub struct Needs<'a> {
 /// `@0.2.` and digits, a capability's interface ([`Capability::of_import`]),
 /// or, when not `strict`, one of [`HARMLESS_IMPORTS`], another `wasi`
 /// interface, which has nothing behind it, or an interface of neither
-/// `gooey` nor `wasi`, which is for another package to offer. The first that does not is the error: a
-/// `gooey:pack/…` import at another version is
+/// `gooey` nor `wasi`, which is for another package to offer. The first that
+/// does not is the error: a `gooey:pack/…` import at another version is
 /// [`ImportProblem::OtherContract`], anything else
 /// [`ImportProblem::Forbidden`].
 pub fn check_imports<'a>(
@@ -2503,12 +2503,18 @@ mod tests {
             ),
             Ok(Needs::default())
         );
-        assert_eq!(
-            check_imports(["gooey:pack/types@0.2.0"], true),
-            Err(ImportProblem::OtherContract("0.2.0"))
-        );
+        for strict in [false, true] {
+            assert_eq!(
+                check_imports(["gooey:pack/types@0.2.0"], strict),
+                Err(ImportProblem::OtherContract("0.2.0"))
+            );
+            let name = "gooey:pack/functions@0.1.0";
+            assert_eq!(
+                check_imports([name], strict),
+                Err(ImportProblem::Forbidden(name))
+            );
+        }
         for name in [
-            "gooey:pack/functions@0.1.0",
             "wasi:cli/stdout@0.3.0",
             "wasi:cli/stdout",
             "wasi:cli/stdout@0.2.",
