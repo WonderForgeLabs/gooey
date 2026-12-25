@@ -166,7 +166,7 @@ The bus does two jobs, and they promise different things:
 | Delivered | at most once, so the caller decides on a retry | at least once, until a function says it is done |
 | When it keeps failing | the caller gets the error | after 5 tries it goes to a list of failed events, to look at and send again |
 | Twice? | only if the caller retries | possible |
-| Its id | the caller's own, the same on a retry | the event's |
+| Its id | the caller's own, the same on a retry; for a call made inside a call, the host's (below) | the event's |
 
 The host does not look for repeats. It tells a function, through an import of its
 own, what it is running: the id, together with the caller it came from (§9). A
