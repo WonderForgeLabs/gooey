@@ -75,10 +75,10 @@ Three things follow.
 | State | Holds | Moves on when |
 |---|---|---|
 | Known | its digest and grants | the node loads it |
-| Loaded | compiled code in memory | a call finds no free instance |
+| Loaded | compiled code in memory | a call finds no free instance, or the function is below its minimum |
 | Starting | the function's start budget | it answers `describe`, or fails |
 | Warm | one instance's memory (0.4 to 50 MB, by language) | a call takes it, or it is idle too long |
-| Busy | one call | the call ends: warm again, or discarded after a trap |
+| Busy | one call | the call ends: warm again; or discarded, after a trap, and always for a function that starts clean |
 
 - **Warming.** A minimum number of instances a function, 0 by default. Above it,
   one starts when a call has to wait, up to a maximum for the function and for
@@ -103,11 +103,16 @@ Three things follow.
 - **One instance per key is nearly always true, and never assumed.** While nodes
   disagree about who is alive, two can hold a key for a moment. Orleans' default
   directory has the same gap. The state store closes it: a save names the version
-  it read, the second of two saves is refused, and that instance is discarded
-  and the call run again from the saved state.
-- **Calls stay in process when they can.** A page with its packs, or a pack that
-  calls another, takes about 1.4 µs through the host. The bus is for calls that
-  leave the machine.
+  it read, and the second of two saves is refused. That instance is discarded,
+  and its call fails with an error that says a retry is safe for the state. The
+  host never runs a call again by itself, because the function may have
+  reached something else before it saved (§6). An event is delivered again, as
+  after any failure.
+- **Calls stay in process when they can.** One pack calling another through the
+  host takes about 1.4 µs beside the packs' own work: measured on §2's machine
+  with two hand-written packs that pass a short text, on the branch of
+  [#801](https://github.com/WonderForgeLabs/gooey/pull/801). The bus is for calls
+  that leave the machine.
 
 ## 5. State
 
