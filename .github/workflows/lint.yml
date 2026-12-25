@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@v7
         with:
           lfs: true
-      - uses: WonderForgeLabs/ci-kit/lint@CIKITSHA # vCIKITVER
+      - uses: WonderForgeLabs/ci-kit/lint@cf70f6ea1d0b34be0eacd4909cf1b2fc432f68e7 # v2.4.0
         with:
           # markdownlint has thousands of findings in the docs, so it is off for now.
           linters: actionlint shellcheck yamllint hadolint
