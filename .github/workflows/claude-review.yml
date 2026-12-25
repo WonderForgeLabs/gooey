@@ -11,6 +11,8 @@ name: Claude review
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
+    # claude-code-action refuses to run an edited copy of the workflow that it is in. So
+    # after an edit of this file, start this workflow by hand, from the default branch.
     paths-ignore: [.github/workflows/claude-review.yml]
   workflow_dispatch:
     inputs:
@@ -83,7 +85,9 @@ jobs:
           pr-number: ${{ env.PR }}
           head-sha: ${{ steps.head.outputs.sha }}
           status-context: claude-review
-          gate-only: ${{ inputs.gate_only || github.event.label != null }}
+          # A label on Dependabot's pull request, from a person, gets a real review: there
+          # is none yet to grade.
+          gate-only: ${{ inputs.gate_only || (github.event.label != null && github.event.pull_request.user.login != 'dependabot[bot]') }}
           about: |
             gooey, a terminal UI framework in Go, with hosts and clients in other
             languages. Read `CLAUDE.md` first: it is the authority on the modules and on
