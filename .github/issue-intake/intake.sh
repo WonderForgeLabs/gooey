@@ -247,6 +247,10 @@ board() {
     echo "This repo has no project board (no project_id in .claude/project-ops.yaml)."
     return 0
   fi
+  if [[ -z "${GH_TOKEN:-}" ]]; then
+    echo "::error::No token for the project board: the App probably lacks the organization permission Projects: write. The step \"Generate app token for the project board\" says more."
+    return 1
+  fi
   today="${TODAY:-$(date -u +%Y-%m-%d)}"
 
   # Adding an issue that is there already gives back the item it has. `gh api graphql`, not

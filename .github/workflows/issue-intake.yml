@@ -92,10 +92,12 @@ jobs:
           lfs: true
 
       # The agent never sees this one. No `permissions:` entry of a job gives access to an
-      # organization's Projects.
+      # organization's Projects. An App without that permission gets no token, and the issue
+      # is triaged anyway: the board step below fails then, and says why.
       - name: Generate app token for the project board
         id: board-token
         if: hashFiles('.claude/project-ops.yaml') != ''
+        continue-on-error: true
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3
         with:
           client-id: ${{ secrets.WF_RUNNERS_APP_ID }}
@@ -154,7 +156,7 @@ jobs:
       # never made. It fails when the board cannot be written, because nobody notices an
       # issue that is missing there.
       - name: Put the issue on the project board
-        if: always() && steps.intake.outcome != 'skipped' && steps.board-token.outcome == 'success'
+        if: always() && steps.intake.outcome != 'skipped' && steps.board-token.outcome != 'skipped'
         env:
           GH_TOKEN: ${{ steps.board-token.outputs.token }}
           ISSUE_NODE_ID: ${{ github.event.issue.node_id }}
