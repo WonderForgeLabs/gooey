@@ -68,10 +68,10 @@ gate() {
 # ---- run-link ---------------------------------------------------------------------------
 
 run_link() {
-  local url="$RUN_URL" job
+  local url="$RUN_URL/attempts/$RUN_ATTEMPT" job
   job="$(gh api "repos/$REPO/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs" \
     --jq '[.jobs[] | select(.name == "intake") | .id] | first // empty' 2>/dev/null)" || job=""
-  if [[ -n "$job" ]]; then url="$url/job/$job"; fi
+  if [[ -n "$job" ]]; then url="$RUN_URL/job/$job"; fi
   echo "job_url=$url" >>"$output"
   # A comment that cannot be posted must not stop the triage.
   gh api "repos/$REPO/issues/$ISSUE_NUMBER/comments" \
@@ -309,7 +309,7 @@ board() {
   # Only what the App itself wrote in this run counts. Anyone can put such a line in a
   # comment, and the line of an earlier run is out of date.
   chosen="$(gh api --paginate "repos/$REPO/issues/$ISSUE_NUMBER/comments?per_page=100" | jq -cs --arg bot "$BOT_LOGIN" --arg run "$RUN_URL" '
-    [add // [] | .[] | select(.user.login == $bot) | .body | select(contains($run))
+    [add // [] | .[] | select(.user.login == $bot) | .body | select(contains("(\($run))"))
      | scan("<!-- issue-intake-fields: (\\{[^\\n]*\\}) -->") | .[0] | fromjson? | objects] | last // empty')"
   if [[ -z "$chosen" ]]; then
     echo "::error::The agent left no \"issue-intake-fields\" line in a comment of this run by $BOT_LOGIN, so the board has no priority for #$ISSUE_NUMBER. Add needs-triage to run intake again, or set it by hand."
