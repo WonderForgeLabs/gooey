@@ -26,9 +26,12 @@ permissions:
 
 jobs:
   # A job of its own, not an `if:` on the agent's job, because a job that `if:` skips
-  # leaves no log, and then nobody can see why an issue was not triaged.
+  # leaves no log, and then nobody can see why an issue was not triaged. Only other labels
+  # and the bots that config.json does not name are left out here, to spare the machines.
   gate:
-    if: github.event.action == 'opened' || github.event.label.name == 'needs-triage'
+    if: |
+      (github.event.action == 'opened' || github.event.label.name == 'needs-triage') &&
+      (!endsWith(github.event.sender.login, '[bot]') || contains(fromJSON('["claude[bot]","copilot[bot]","homelab-runners-default[bot]"]'), github.event.sender.login))
     runs-on: forge-runners-small-vsphere
     timeout-minutes: 5
     permissions:
@@ -98,7 +101,7 @@ jobs:
           client-id: ${{ secrets.WF_RUNNERS_APP_ID }}
           private-key: ${{ secrets.WF_RUNNERS_APP_PRIVATE_KEY }}
           permission-organization-projects: write
-          permission-issues: write
+          permission-issues: read
 
       # First of all, so that a run which does nothing still leaves a trace on the issue.
       - name: Link this run on the issue
@@ -156,6 +159,7 @@ jobs:
           GH_TOKEN: ${{ steps.board-token.outputs.token }}
           ISSUE_NODE_ID: ${{ github.event.issue.node_id }}
           BOT_LOGIN: ${{ steps.app-token.outputs.app-slug }}[bot]
+          RUN_URL: ${{ steps.run-link.outputs.job_url }}
         run: bash .github/issue-intake/intake.sh board
 
       - name: Upload the agent's log when there is something to look into

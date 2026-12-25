@@ -306,12 +306,13 @@ board() {
     return "$status"
   fi
 
-  # Only what the App itself wrote counts: anyone can put such a line in a comment.
-  chosen="$(gh api --paginate "repos/$REPO/issues/$ISSUE_NUMBER/comments?per_page=100" | jq -cs --arg bot "$BOT_LOGIN" '
-    [add // [] | .[] | select(.user.login == $bot) | .body
+  # Only what the App itself wrote in this run counts. Anyone can put such a line in a
+  # comment, and the line of an earlier run is out of date.
+  chosen="$(gh api --paginate "repos/$REPO/issues/$ISSUE_NUMBER/comments?per_page=100" | jq -cs --arg bot "$BOT_LOGIN" --arg run "$RUN_URL" '
+    [add // [] | .[] | select(.user.login == $bot) | .body | select(contains($run))
      | scan("<!-- issue-intake-fields: (\\{[^\\n]*\\}) -->") | .[0] | fromjson? | objects] | last // empty')"
   if [[ -z "$chosen" ]]; then
-    echo "::error::The agent left no \"issue-intake-fields\" line in a comment by $BOT_LOGIN, so the board has no priority for #$ISSUE_NUMBER. Add needs-triage to run intake again, or set it by hand."
+    echo "::error::The agent left no \"issue-intake-fields\" line in a comment of this run by $BOT_LOGIN, so the board has no priority for #$ISSUE_NUMBER. Add needs-triage to run intake again, or set it by hand."
     return 1
   fi
 
