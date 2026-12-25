@@ -40,6 +40,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           sparse-checkout: .github/issue-intake
+          lfs: true
 
       - name: Decide whether this issue gets intake
         id: gate
@@ -85,6 +86,8 @@ jobs:
           permission-actions: read
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          lfs: true
 
       # The agent never sees this one. No `permissions:` entry of a job gives access to an
       # organization's Projects.
