@@ -1,0 +1,160 @@
+name: Claude review
+
+# The review and the merge gate come from WonderForgeLabs/ci-kit, which pins the
+# model, the prompt and the rules for what blocks. This file holds only what is this
+# repo's own: what to look for, the runner, and when it runs. Dependabot updates the
+# pin.
+#
+# The check is the commit status `claude-review` that the gate publishes, not a
+# job: GitHub counts a skipped job as a pass.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
+    paths-ignore: [.github/workflows/claude-review.yml]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: The pull request to review again
+        required: true
+        type: number
+      gate_only:
+        description: Grade the review that is already posted, without a new review
+        type: boolean
+        default: false
+      force_pass:
+        description: Pass the gate without a review. Needs a reason.
+        type: boolean
+        default: false
+      reason:
+        description: Why the gate is passed without a review
+        type: string
+        default: ''
+
+concurrency:
+  # An edited title or a label must not cancel the review that is running. Of two hold
+  # labels in a row, the newer run counts: each reads the labels again.
+  group: claude-review-${{ github.event.pull_request.number || inputs.pr_number }}${{ contains(fromJSON('["do not merge", "do-not-merge"]'), github.event.label.name) && '-hold' || (github.event.label || github.event.action == 'edited' && !github.event.changes.base) && format('-{0}', github.run_id) || '' }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  PR: ${{ github.event.pull_request.number || inputs.pr_number }}
+
+jobs:
+  review:
+    name: Claude review
+    # `edited` counts only when the base branch changed: that changes the diff. A
+    # label counts only when it holds the pull request, and then the review that is
+    # there is graded again. Runs of Dependabot and of forks get no secrets: CI alone
+    # checks the first, and the kit refuses the second, because a run by hand has them.
+    if: >-
+      (github.event_name == 'workflow_dispatch' && !inputs.force_pass) ||
+      (github.event_name == 'pull_request' && github.actor != 'dependabot[bot]' &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.action != 'edited' || github.event.changes.base) &&
+      (!github.event.label || contains(fromJSON('["do not merge", "do-not-merge"]'), github.event.label.name)))
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      pull-requests: write
+      issues: write
+      id-token: write
+      actions: read
+      statuses: write
+    outputs:
+      head-sha: ${{ steps.head.outputs.sha }}
+      result: ${{ steps.review.outputs.result }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ env.PR }}/head
+          fetch-depth: 0
+          lfs: true
+      - id: head
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - id: review
+        uses: WonderForgeLabs/ci-kit/claude-review@48f767d80563d480ddbc265d81ca7d6d2aefb5b4 # v2.2.0
+        with:
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          pr-number: ${{ env.PR }}
+          head-sha: ${{ steps.head.outputs.sha }}
+          status-context: claude-review
+          gate-only: ${{ inputs.gate_only || github.event.label != null }}
+          about: |
+            gooey, a terminal UI framework in Go, with hosts and clients in other
+            languages. Read `CLAUDE.md` first: it is the authority on the modules and on
+            how to verify a change, and `ci.yml` derives its jobs the same way. CI runs
+            the builds and tests, so do not run whole suites.
+          focus: |
+            1. **Framework invariants.** The cell plane (`render`) and the pixel plane
+               (`graphics`) are separate planes, not two rendering backends. Paint paths
+               read state through `*prop.Property[T]`: direct field access there
+               silently breaks dirty tracking. Layout stays unconditional and cheap;
+               repaint stays dirty-only.
+            2. **Module boundaries.** The root `go.mod` has a deliberately tiny set of
+               direct requirements. Read the file, do not recall the set. A new one is a
+               change of doctrine (`docs/specs/2026-08-10-pack-distribution.md`). Each
+               directory with its own `go.mod` is a separate module on purpose, so that
+               heavy dependency graphs never reach the root. Discover them with the
+               command in `CLAUDE.md`, and flag a change that takes a module out of the
+               discovery in `ci.yml` or adds one that it would miss.
+            3. **Go correctness.** Terminal state restored on every way out, panics
+               included (raw mode, alternate screen, cursor); goroutine lifetimes and
+               data races in the input stream; slice bounds in buffer and cell code.
+            4. **Tests.** New components, properties and markup elements are covered, and
+               the tests exercise dirty tracking, not only output.
+            5. **Docs.** `docs/architecture.md` quotes real code, so flag a quote that this
+               change makes wrong. New components or markup attributes are in
+               `docs/markup-reference.md`, new demos in `docs/demos.md`.
+
+  gate:
+    name: Review gate
+    needs: review
+    # The commit status is the check, so a skip here never reads as a pass.
+    if: >-
+      ${{ !cancelled() && (needs.review.result != 'skipped' || inputs.force_pass ||
+      (github.actor == 'dependabot[bot]' && !github.event.label && github.event.action != 'edited')) }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: write
+      statuses: write
+    steps:
+      - name: Find the commit and the reason to skip
+        id: pr
+        env:
+          GH_TOKEN: ${{ github.token }}
+          KNOWN: ${{ needs.review.outputs.head-sha || github.event.pull_request.head.sha }}
+          FORCE: ${{ inputs.force_pass || false }}
+          REASON: ${{ inputs.reason }}
+        run: |
+          set -euo pipefail
+          sha="$KNOWN"
+          [ -n "$sha" ] || sha=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)
+          skip=''
+          if [ "$FORCE" = true ]; then
+            reason=$(tr -s '\r\n' ' ' <<<"$REASON")
+            [ -n "${reason// /}" ] || { echo "::error::force_pass needs a reason"; exit 1; }
+            skip="Passed by $GITHUB_ACTOR without a review: $reason"
+          elif [ "$GITHUB_EVENT_NAME" = pull_request ] && [ "$GITHUB_ACTOR" = 'dependabot[bot]' ]; then
+            skip="Dependabot's updates are checked by CI, not reviewed."
+          fi
+          { echo "sha=$sha"; echo "skip=$skip"; } >> "$GITHUB_OUTPUT"
+      - uses: WonderForgeLabs/ci-kit/claude-review-gate@48f767d80563d480ddbc265d81ca7d6d2aefb5b4 # v2.2.0
+        with:
+          result: ${{ needs.review.outputs.result }}
+          pr-number: ${{ env.PR }}
+          head-sha: ${{ steps.pr.outputs.sha }}
+          status-context: claude-review
+          skip-reason: ${{ steps.pr.outputs.skip }}
+          # The same labels as in `concurrency` and in the review job's `if`.
+          hold-labels: |
+            do not merge
+            do-not-merge
+          follow-up-label: claude-make-follow-up-issues
