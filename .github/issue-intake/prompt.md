@@ -122,8 +122,9 @@ as JSON on one line, as the **last line** of the summary comment:
 
 `<!-- issue-intake-fields: {"Priority": "P2 - Medium"} -->`
 
-Leave the line out for a duplicate. You may set these fields. Leave out one that does not
-apply:
+Leave the line out for a duplicate. A field that has a value on the board keeps it, because a
+person may have set it: if you would change one, say so in the summary. You may set these
+fields. Leave out one that does not apply:
 
 {{BOARD_FIELDS}}
 
