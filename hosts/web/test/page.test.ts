@@ -534,6 +534,39 @@ test("cancel posts cancel", () => {
   assert.deepEqual(posted, [{ cancel: {} }, { cancel: {} }]);
 });
 
+const WANTS = { file: "trip.gooey", lines: ["read the files in /home/zoë/docs", "run the command `git status` in /home/zoë"] };
+const asked = () => {
+  const s = setup();
+  (s.g as unknown as { ask(r: object): void }).ask(WANTS);
+  return s;
+};
+
+test("the question lists what the document wants, and only a button answers it", () => {
+  const { doc, posted, click, key } = asked();
+  assert.ok(doc.body.textContent!.includes("trip.gooey"));
+  assert.deepEqual([...doc.querySelectorAll(".wants li")].map((li) => li.textContent), WANTS.lines);
+  for (const k of ["Enter", "y", " ", "Tab", "a"]) key({ key: k });
+  assert.deepEqual(posted, []);
+  click(doc.querySelector("[data-action=allow]")!);
+  click(doc.querySelector("[data-action=refuse]")!);
+  key({ key: "Escape" });
+  assert.deepEqual(posted, [{ allow: {} }, { cancel: {} }, { cancel: {} }]);
+});
+
+test("a key held since the picker answers no question", () => {
+  const { posted, key } = asked();
+  const held = ["Enter", " ", "Escape"].map((k) => key({ key: k, repeat: true }));
+  assert.ok(held.every((e) => e.defaultPrevented));
+  assert.deepEqual(posted, []);
+});
+
+test("what a document wants is shown as text", () => {
+  const { g, doc } = setup();
+  (g as unknown as { ask(r: object): void }).ask({ file: "<b>a</b>.gooey", lines: ["run the command `<button>x</button>` in /"] });
+  assert.equal(doc.querySelectorAll(".dialog button").length, 2);
+  assert.equal(doc.querySelectorAll(".dialog b").length, 0);
+});
+
 test("in the picker keys are not sent to the app", () => {
   const { g, key, posted } = setup();
   g.picker({ file: "a.gooey", engines: ["console", "web"] });

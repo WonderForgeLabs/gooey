@@ -268,3 +268,29 @@ func TestParseSize(t *testing.T) {
 		}
 	}
 }
+
+// The host reads what a page asks for before anything of it runs, so
+// Wants gives it as data and touches no pack.
+func TestWantsIsWhatThePackagesAskForAsJSON(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	fsys := fstest.MapFS{
+		"p.gooey": {Data: []byte(`<Gooey xmlns:a="acme:t/a"><Gooey.Packages>
+			<Package Id="acme:t/a" Mode="wasm" Source="not-there.wasm" Digest="` + digest + `"><Want Access="exec:v=git log ..."/></Package>
+		</Gooey.Packages><Text>x</Text></Gooey>`)},
+		"none.gooey": {Data: []byte(`<Gooey><Text>x</Text></Gooey>`)},
+		"bad.gooey":  {Data: []byte(`<Gooey><Gooey.Packages><Package/></Gooey.Packages><Text>x</Text></Gooey>`)},
+	}
+	for name, want := range map[string]string{
+		"p.gooey":    `[{"digest":"` + digest + `","access":"exec:v=git log ..."}]` + "\n",
+		"none.gooey": "[]\n",
+	} {
+		if got, err := load.Wants(fsys, name); err != nil || string(got) != want {
+			t.Errorf("Wants(%s) = %q, %v; want %q", name, got, err, want)
+		}
+	}
+	for _, name := range []string{"bad.gooey", "missing.gooey"} {
+		if got, err := load.Wants(fsys, name); err == nil {
+			t.Errorf("Wants(%s) = %q, and no error", name, got)
+		}
+	}
+}

@@ -382,6 +382,13 @@ pub fn default_cache_dir() -> Option<PathBuf> {
     dirs::cache_dir().map(|dir| dir.join("gooey").join("packs"))
 }
 
+/// The directory gooey keeps packs' compiled code in between runs, beside
+/// [`default_cache_dir`]: `gooey/compiled` under the user's cache
+/// directory. It is the user's own, as that one is, and may be deleted.
+pub fn default_compiled_dir() -> Option<PathBuf> {
+    dirs::cache_dir().map(|dir| dir.join("gooey").join("compiled"))
+}
+
 /// `policy.cache_dir`, or [`default_cache_dir`] when it is `None`.
 pub fn cache_root(policy: &PackPolicy) -> Option<PathBuf> {
     policy.cache_dir.clone().or_else(default_cache_dir)

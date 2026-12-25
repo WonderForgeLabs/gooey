@@ -359,6 +359,35 @@ fn the_sample_pages_render_through_wasm() {
     let cipher = digest_of(&std::fs::read(built.join("cipher.wasm")).unwrap());
     assert!(run.stderr.contains(&cipher), "stderr: {}", run.stderr);
 
+    // folder's pack reads files, and the page only asks for that.
+    let run = play(&wasm, &built, &["--check"], "folder.gooey");
+    assert_eq!(run.code, 1, "stderr: {}", run.stderr);
+    assert!(run.stderr.contains("fs.wasm reads files"), "{}", run.stderr);
+    let allowed = PackPolicy {
+        grants: vec![Grant::parse(&format!("gooey.dev/packs/fs=fs:{}", built.display())).unwrap()],
+        ..PackPolicy::default()
+    };
+    let run = play_with(
+        &wasm,
+        &built,
+        &["--snapshot", "100x24"],
+        "folder.gooey",
+        allowed,
+    );
+    assert_eq!(run.code, 0, "folder: stderr: {}", run.stderr);
+    assert!(
+        run.stdout.contains("What is in this folder"),
+        "{}",
+        run.stdout
+    );
+    let run = play(&wasm, &built, &["--wants"], "folder.gooey");
+    assert!(
+        run.code == 0 && run.stdout.ends_with("\",\"access\":\"fs:.\"}]\n"),
+        "{} {}",
+        run.stdout,
+        run.stderr
+    );
+
     // download pins a pack on GitHub's registry; here it gets the pack of
     // this build, from a server of the test's own.
     let dates = std::fs::read(built.join("dates.wasm")).unwrap();

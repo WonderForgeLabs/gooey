@@ -21,7 +21,7 @@ use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder}
 
 use crate::machine::{Deadline, Effect, Machine};
 use crate::view::PageView;
-use crate::{Gui, Pick, page};
+use crate::{Ask, Gui, Pick, page};
 
 /// What reaches the loop from the webview and the other threads.
 enum Msg {
@@ -31,6 +31,8 @@ enum Msg {
     Ipc(String),
     /// A tree the player published.
     Tree(String),
+    /// What the document wants.
+    Asked(Result<Option<Ask>>),
     /// The player ended.
     Played(Result<i32>),
     /// A deadline's time has passed. The GTK loop ignores
@@ -41,9 +43,10 @@ enum Msg {
     Alarm(Deadline),
 }
 
-pub(crate) fn run<F, P>(gui: Gui, on_pick: F, play: P) -> Result<i32>
+pub(crate) fn run<F, A, P>(gui: Gui, on_pick: F, ask: A, play: P) -> Result<i32>
 where
     F: FnMut(&Path, &Pick) -> Result<bool> + 'static,
+    A: Fn(&Path) -> Result<Option<Ask>> + Send + 'static,
     P: Fn(&Path, Arc<dyn View>) -> Result<i32> + Send + Sync + 'static,
 {
     // First, before this starts any thread: the panic hook swap in
@@ -64,6 +67,7 @@ where
         page: gui.page,
         proxy,
         view,
+        ask: Some(ask),
         play: Some(play),
         title: "gooey".into(),
         webview: None,
@@ -94,6 +98,10 @@ where
                     Msg::Ipc(text) => machine.ipc(&text),
                     Msg::Tree(tree) => {
                         machine.tree(&tree);
+                        None
+                    }
+                    Msg::Asked(result) => {
+                        machine.asked(result);
                         None
                     }
                     Msg::Played(result) => machine.played(result),
@@ -223,10 +231,12 @@ fn webview(
 /// Carries out the machine's effects. The window and its webview are
 /// built on the first `Show` or `Play`, so a run that shows nothing (a
 /// preset that started a console) starts no web engine.
-struct Loop<P> {
+struct Loop<A, P> {
     page: &'static str,
     proxy: EventLoopProxy<Msg>,
     view: Arc<PageView>,
+    /// Taken when the document is known: a run has one.
+    ask: Option<A>,
     /// Taken when the player starts.
     play: Option<P>,
     /// The title the window has, or gets when it is built.
@@ -237,8 +247,9 @@ struct Loop<P> {
     window: Option<Window>,
 }
 
-impl<P> Loop<P>
+impl<A, P> Loop<A, P>
 where
+    A: Fn(&Path) -> Result<Option<Ask>> + Send + 'static,
     P: Fn(&Path, Arc<dyn View>) -> Result<i32> + Send + Sync + 'static,
 {
     fn carry_out(
@@ -269,6 +280,11 @@ where
                 Effect::Reload => {
                     if let Some(webview) = &self.webview {
                         let _ = webview.reload();
+                    }
+                }
+                Effect::Ask(file) => {
+                    if let Some(ask) = self.ask.take() {
+                        self.work("gooey-ask", Msg::Asked, move || ask(&file));
                     }
                 }
                 Effect::Play(file) => {
@@ -305,18 +321,27 @@ where
             return;
         };
         let view: Arc<dyn View> = self.view.clone();
+        self.work("gooey-player", Msg::Played, move || play(&file, view));
+    }
+
+    /// Runs `job`, which runs the player, on a thread of its own, and sends
+    /// the loop its result.
+    fn work<T: 'static>(
+        &self,
+        name: &str,
+        msg: fn(Result<T>) -> Msg,
+        job: impl FnOnce() -> Result<T> + Send + 'static,
+    ) {
         let done = Mutex::new(self.proxy.clone());
-        let spawned = thread::Builder::new()
-            .name("gooey-player".into())
-            .spawn(move || {
-                let result = panic::catch_unwind(AssertUnwindSafe(|| play(&file, view)))
-                    .unwrap_or_else(|_| Err(format_err!("the player panicked")));
-                let done = done.lock().unwrap_or_else(PoisonError::into_inner);
-                let _ = done.send_event(Msg::Played(result));
-            });
+        let spawned = thread::Builder::new().name(name.into()).spawn(move || {
+            let result = panic::catch_unwind(AssertUnwindSafe(job))
+                .unwrap_or_else(|_| Err(format_err!("the player panicked")));
+            let done = done.lock().unwrap_or_else(PoisonError::into_inner);
+            let _ = done.send_event(msg(result));
+        });
         if let Err(e) = spawned {
             let failed = Err(format_err!("could not start the player's thread: {e}"));
-            let _ = self.proxy.send_event(Msg::Played(failed));
+            let _ = self.proxy.send_event(msg(failed));
         }
     }
 

@@ -140,6 +140,7 @@ fn reach(url: &str) -> Result<u8, String> {
                 program: program.display().to_string(),
                 args: vec!["slow".into()],
                 more: false,
+                dir: None,
             }),
         });
         Ok(grants)

@@ -13,7 +13,7 @@ use wasmtime::{Error, Result};
 use crate::ipc::{self, Ipc};
 use crate::script;
 use crate::view::PageView;
-use crate::{Engine, Pick, Usage};
+use crate::{Ask, Engine, Pick, Usage};
 
 /// How long `file: None` waits for the OS to hand a document over.
 pub(crate) const DOCUMENT_WAIT: Duration = Duration::from_secs(5);
@@ -36,6 +36,8 @@ pub(crate) enum Effect {
     Title(String),
     /// Run this script in the page.
     Eval(String),
+    /// Ask `ask` on its own thread what this document wants.
+    Ask(PathBuf),
     /// Start the player on its own thread for this document.
     Play(PathBuf),
     /// Send [`Machine::alarm`] with this deadline once the time has passed.
@@ -73,11 +75,17 @@ enum Stage {
     NoDocument,
     /// The picker is up for this document.
     Picking(PathBuf),
+    /// `ask` is finding out what this document wants; the page is loading.
+    Reading(PathBuf),
+    /// The question is up: this document runs once it is allowed what it
+    /// asks for, which the box records.
+    Asking(PathBuf, Box<dyn FnOnce() + Send>),
     /// The player runs.
     Playing,
     /// The app window was closed; the player has until the alarm.
     Closing,
-    /// The player failed; the window shows why until it closes.
+    /// The player failed, or the document asks for something it cannot
+    /// have; the window shows why until it closes.
     PlayFailed,
     /// `on_pick` failed; the window shows why, and closing it returns this.
     PickFailed(Error),
@@ -171,7 +179,11 @@ where
     pub(crate) fn close(&mut self) -> End {
         match mem::replace(&mut self.stage, Stage::Ended) {
             Stage::NoDocument => Some(Err(Usage(NO_DOCUMENT.into()).into())),
-            Stage::Waiting | Stage::Picking(_) | Stage::PlayFailed => Some(Ok(1)),
+            Stage::Waiting
+            | Stage::Picking(_)
+            | Stage::Reading(_)
+            | Stage::Asking(..)
+            | Stage::PlayFailed => Some(Ok(1)),
             Stage::PickFailed(e) => Some(Err(e)),
             Stage::Playing => {
                 self.view.push(CLOSE.into());
@@ -203,12 +215,39 @@ where
                 let file = file.clone();
                 self.decide(file, pick)
             }
-            (Ipc::Cancel, Stage::Picking(_)) => self.end(Ok(1)),
+            (Ipc::Allow, Stage::Asking(..)) => {
+                if let Stage::Asking(file, allow) = mem::replace(&mut self.stage, Stage::Ended) {
+                    allow();
+                    self.load(&file);
+                    self.play(file);
+                }
+                None
+            }
+            (Ipc::Cancel, Stage::Picking(_) | Stage::Asking(..)) => self.end(Ok(1)),
             (Ipc::Input(event), Stage::Playing) => {
                 self.view.push(event);
                 None
             }
             _ => None,
+        }
+    }
+
+    /// `ask` has answered: the document runs, or its question shows first.
+    pub(crate) fn asked(&mut self, result: Result<Option<Ask>>) {
+        let file = match &self.stage {
+            Stage::Reading(file) => file.clone(),
+            _ => return,
+        };
+        match result {
+            Ok(None) => self.play(file),
+            Ok(Some(ask)) => {
+                self.stage = Stage::Asking(file, ask.allow);
+                self.show(script::ask(&ask.file, &ask.lines));
+            }
+            Err(e) => {
+                self.stage = Stage::PlayFailed;
+                self.fail(&e);
+            }
         }
     }
 
@@ -249,7 +288,8 @@ where
         }
     }
 
-    /// The document is known: the preset's `on_pick`, the picker, or the app.
+    /// The document is known: the preset's `on_pick`, the picker, or
+    /// [`Machine::admit`].
     fn open(&mut self, file: PathBuf) -> End {
         self.own = Some(file.clone());
         match self.first {
@@ -261,14 +301,14 @@ where
                 self.show(script);
                 None
             }
-            First::Play => self.play(file),
+            First::Play => self.admit(file),
         }
     }
 
     /// `on_pick` for this pick: the app, the end, or its error shown.
     fn decide(&mut self, file: PathBuf, pick: Pick) -> End {
         match (self.on_pick)(&file, &pick) {
-            Ok(true) => self.play(file),
+            Ok(true) => self.admit(file),
             Ok(false) => self.end(Ok(0)),
             Err(e) => {
                 self.fail(&e);
@@ -278,18 +318,28 @@ where
         }
     }
 
-    fn play(&mut self, file: PathBuf) -> End {
-        self.stage = Stage::Playing;
-        // Until the first tree the page shows its "Loading…": a page that
-        // shows the picker is loaded afresh.
+    /// The app window for the document, which first finds out what it wants.
+    fn admit(&mut self, file: PathBuf) -> End {
+        self.load(&file);
+        self.effects.push(Effect::Ask(file.clone()));
+        self.stage = Stage::Reading(file);
+        None
+    }
+
+    /// The window as it is before the first tree: the page's "Loading…". A
+    /// page that shows the picker or the question is loaded afresh.
+    fn load(&mut self, file: &Path) {
         if self.shown.take().is_some() {
             self.loaded = false;
             self.effects.push(Effect::Reload);
         }
-        self.effects.push(Effect::Title(script::base_name(&file)));
+        self.effects.push(Effect::Title(script::base_name(file)));
         self.reveal();
+    }
+
+    fn play(&mut self, file: PathBuf) {
+        self.stage = Stage::Playing;
         self.effects.push(Effect::Play(file));
-        None
     }
 
     /// Shows `error` in place of the app or the picker.
@@ -324,6 +374,7 @@ where
 mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
+    use std::sync::atomic::{AtomicU32, Ordering};
 
     use gooey_host::View;
     use wasmtime::format_err;
@@ -383,10 +434,16 @@ mod tests {
         err.downcast_ref::<Usage>().expect("a Usage").clone()
     }
 
+    /// `ask` finds that the document wants nothing.
+    fn wants_nothing(m: &mut Machine<OnPick>) {
+        m.asked(Ok(None));
+    }
+
     /// The app runs, the page loaded.
     fn playing() -> (Machine<OnPick>, Arc<PageView>) {
         let (mut m, _, view) = machine(None, None, || Ok(true));
         assert!(m.start(Some(file())).is_none());
+        wants_nothing(&mut m);
         m.loaded(true);
         m.effects();
         (m, view)
@@ -440,7 +497,13 @@ mod tests {
         m.loaded(true);
         m.effects();
         m.ipc(r#"{"pick":{"engine":"web","always":true}}"#);
-        assert!(m.effects().contains(&Effect::Reload));
+        wants_nothing(&mut m);
+        let effects = m.effects();
+        assert_eq!(
+            effects.iter().filter(|e| **e == Effect::Reload).count(),
+            1,
+            "{effects:?}"
+        );
         // A tree before the fresh page has loaded waits for it.
         m.tree(TREE);
         assert!(evals(&m.effects()).is_empty());
@@ -453,9 +516,11 @@ mod tests {
     fn a_preset_or_a_direct_open_does_not_reload() {
         let (mut m, _, _) = machine(both(), Some(WEB), || Ok(true));
         m.start(Some(file()));
+        wants_nothing(&mut m);
         assert!(!m.effects().contains(&Effect::Reload));
         let (mut m, _, _) = machine(None, None, || Ok(true));
         m.start(Some(file()));
+        wants_nothing(&mut m);
         assert!(!m.effects().contains(&Effect::Reload));
     }
 
@@ -470,6 +535,7 @@ mod tests {
                 .is_none()
         );
         assert_eq!(*picks.borrow(), [(file(), WEB)]);
+        wants_nothing(&mut m);
         let effects = m.effects();
         assert!(effects.contains(&Effect::Play(file())), "{effects:?}");
         assert!(
@@ -560,6 +626,7 @@ mod tests {
         assert!(m.start(Some(file())).is_none());
         m.loaded(true);
         assert_eq!(*picks.borrow(), [(file(), WEB)]);
+        wants_nothing(&mut m);
         let effects = m.effects();
         assert!(effects.contains(&Effect::Play(file())), "{effects:?}");
         assert!(effects.contains(&Effect::Show), "{effects:?}");
@@ -707,5 +774,120 @@ mod tests {
         assert_eq!(m.opened(vec![file()]).unwrap().unwrap(), 0);
         assert_eq!(*picks.borrow(), [(file(), CONSOLE)]);
         assert!(!m.effects().contains(&Effect::Show));
+    }
+
+    /// What a document wants, and how often it was allowed it.
+    fn two_wants() -> (Ask, Arc<AtomicU32>) {
+        let allowed: Arc<AtomicU32> = Arc::default();
+        let count = allowed.clone();
+        let ask = Ask {
+            file: "hello.gooey".into(),
+            lines: vec!["read this".into(), "run that".into()],
+            allow: Box::new(move || {
+                count.fetch_add(1, Ordering::SeqCst);
+            }),
+        };
+        (ask, allowed)
+    }
+
+    /// The question of a document that wants two things is up.
+    fn asking() -> (Machine<OnPick>, Arc<AtomicU32>) {
+        let (mut m, _, _) = machine(None, None, || Ok(true));
+        m.loaded(true);
+        assert!(m.start(Some(file())).is_none());
+        let (ask, allowed) = two_wants();
+        m.asked(Ok(Some(ask)));
+        (m, allowed)
+    }
+
+    const ALLOW: &str = r#"{"allow":{}}"#;
+
+    #[test]
+    fn a_document_that_wants_something_runs_once_it_is_allowed() {
+        let (mut m, allowed) = asking();
+        let question = script::ask("hello.gooey", &["read this".into(), "run that".into()]);
+        let effects = m.effects();
+        assert_eq!(evals(&effects), [question]);
+        assert!(effects.contains(&Effect::Show), "{effects:?}");
+        assert!(!effects.contains(&Effect::Play(file())), "{effects:?}");
+        assert_eq!(allowed.load(Ordering::SeqCst), 0);
+        assert!(m.ipc(ALLOW).is_none());
+        assert_eq!(allowed.load(Ordering::SeqCst), 1);
+        let effects = m.effects();
+        assert!(effects.contains(&Effect::Reload), "{effects:?}");
+        assert!(effects.contains(&Effect::Play(file())), "{effects:?}");
+        // The app's page cannot answer again.
+        assert!(m.ipc(ALLOW).is_none());
+        assert_eq!(allowed.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn a_no_or_a_closed_question_runs_nothing_and_is_1() {
+        for close in [false, true] {
+            let (mut m, allowed) = asking();
+            // Not an answer to this question.
+            assert!(m.ipc(r#"{"pick":{"engine":"web"}}"#).is_none());
+            assert!(m.ipc(r#"{"keys":{"text":"y"}}"#).is_none());
+            let end = if close {
+                m.close()
+            } else {
+                m.ipc(r#"{"cancel":{}}"#)
+            };
+            assert_eq!(end.expect("the loop ends").unwrap(), 1);
+            assert!(!m.effects().contains(&Effect::Play(file())));
+            assert_eq!(allowed.load(Ordering::SeqCst), 0);
+        }
+    }
+
+    /// Finding out what a document wants takes a run of the player, so the
+    /// loop goes on meanwhile: the window is up, nothing of the document
+    /// has started, and a close ends the run.
+    #[test]
+    fn the_loop_goes_on_while_the_document_is_read() {
+        let (mut m, picks, view) = machine(both(), None, || Ok(true));
+        m.loaded(true);
+        m.start(Some(file()));
+        m.effects();
+        m.ipc(r#"{"pick":{"engine":"web","always":false}}"#);
+        let effects = m.effects();
+        assert!(effects.contains(&Effect::Ask(file())), "{effects:?}");
+        assert!(effects.contains(&Effect::Reload), "{effects:?}");
+        assert!(!effects.contains(&Effect::Play(file())), "{effects:?}");
+        // The picker's page may still answer; there is nothing to allow.
+        m.ipc(r#"{"pick":{"engine":"web","always":false}}"#);
+        assert!(m.ipc(r#"{"cancel":{}}"#).is_none());
+        assert!(m.ipc(ALLOW).is_none());
+        assert!(m.ipc(r#"{"keys":{"text":"a"}}"#).is_none());
+        assert!(m.effects().is_empty() && view.take_input().is_empty());
+        assert_eq!(picks.borrow().len(), 1);
+        // The question waits for the fresh page.
+        let (ask, allowed) = two_wants();
+        m.asked(Ok(Some(ask)));
+        assert!(m.effects().is_empty());
+        m.loaded(true);
+        assert_eq!(evals(&m.effects()).len(), 1);
+        m.ipc(ALLOW);
+        assert_eq!(allowed.load(Ordering::SeqCst), 1);
+        assert!(m.effects().contains(&Effect::Play(file())));
+
+        let (mut m, _, _) = machine(None, None, || Ok(true));
+        m.start(Some(file()));
+        assert_eq!(m.close().expect("the loop ends").unwrap(), 1);
+        m.effects();
+        // An answer after the close starts nothing.
+        m.asked(Ok(None));
+        assert!(m.effects().is_empty());
+    }
+
+    #[test]
+    fn a_document_that_asks_for_the_impossible_shows_why() {
+        let (mut m, _, _) = machine(None, None, || Ok(true));
+        m.loaded(true);
+        assert!(m.start(Some(file())).is_none());
+        m.asked(Err(format_err!("no such folder")));
+        let effects = m.effects();
+        assert_eq!(evals(&effects), [script::error("no such folder")]);
+        assert!(!effects.contains(&Effect::Play(file())), "{effects:?}");
+        assert_eq!(m.close().expect("the loop ends").unwrap(), 1);
     }
 }

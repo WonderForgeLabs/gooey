@@ -257,7 +257,8 @@ one the host registered natively.
   gooey hosts/packs/target/budget.gooey
   ```
 
-  The pages are `budget`, `diner`, `trip` and `secret`; `tampered`, which
+  The pages are `budget`, `diner`, `trip` and `secret`; `folder`, which asks
+  to read the folder it is in; `tampered`, which
   `gooey` refuses because its digest is not its pack's; and `download`,
   whose pack comes from GitHub's registry (see Pack registry, below), so
   it pins a published digest and not your build's. Whoever changes
@@ -269,7 +270,8 @@ one the host registered natively.
 
   `stocks` is a play-money game of buying low and selling high over live
   prices from CoinGecko. No real trade can be placed. It opens only when you
-  allow it that one address:
+  allow it that one address, which it asks you for, or you can say so
+  yourself:
 
   ```sh
   gooey --allow gooey.dev/packs/net=net:https://api.coingecko.com hosts/packs/target/stocks.gooey
@@ -298,15 +300,27 @@ one the host registered natively.
   gooey --allow gooey.dev/packs/fs=fs:docs page.gooey
   gooey --allow gooey.dev/packs/net=net:https://api.example.com page.gooey
   gooey --allow 'gooey.dev/packs/exec=exec:status=git status --short' page.gooey
+  gooey --allow acme:invoice=pack:acme:words page.gooey
   ```
 
-  The package is named by its `Id` in the document, or by its `sha256:…`
-  digest to allow those bytes only. `env` lets a pack read the
+  A page can also ask: a `<Want Access="fs:docs"/>` in its `<Package>` says
+  what the pack wants, in the same words. Opened with no `--allow`, by a
+  double click say, `gooey` shows that before anything of the page runs, and
+  opens it once you allow it. It remembers a yes for that page until a pack
+  or what it wants changes; `gooey settings --forget-access` forgets them all.
+
+  In `--allow` the package is named by its `Id` in the document, or by its
+  `sha256:…` digest to allow those bytes only. `env` lets a pack read the
   variables named, and there is no way to allow them all; `fs` lets it read
   the files under one directory, and change nothing; `net` lets it send
   requests to the addresses named, and a server cannot send it on to
   another; `exec` lets it run the command you wrote, by the name you gave
-  it, and add arguments only if the command ends in `...`. An Open Policy
+  it, and add arguments only if the command ends in `...`; `pack` lets it
+  call another package of the page, which goes above it in
+  `<Gooey.Packages>` and, for now, may reach nothing itself. With
+  `--strict` (or `GOOEY_STRICT=1`, for a double click) no package calls
+  another, and a page can ask for the same with
+  `<Gooey.Packages Strict="true">`. An Open Policy
   Agent policy decides (`gooey-host/policy/grants.rego`), at the load and
   again at each use; `gooey-host/policy/build.sh` compiles it to the
   committed `grants.wasm`.
@@ -317,7 +331,8 @@ one the host registered natively.
 - **The limits** are `gooey-host` `PackLimits::default`; its fields are
   the full list. Among them, per pack: fuel per call, a wall-clock
   deadline per call, a total of call time per run, the memory of one
-  instance, the store's instance, memory and table counts, the file's
+  instance and of the packs it called, the store's instance, memory and
+  table counts, how many packs deep a call may go, the file's
   size, and the size of a result, message and random read; and per run,
   the number of packages a document may load, which also bounds the
   components compiled, a failed load's included. A trap, or a call past
@@ -393,6 +408,12 @@ the pin:
   or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%`
   on Windows. Each load checks the entry's digest again, so `gooey`
   fetches a corrupted entry again and does not run it.
+- **Compiled packs** are in `gooey/compiled`, beside it, whichever way the
+  pack came. A pack is compiled the first time `gooey` meets its bytes.
+  Measured on four x64 cores, `str` takes 1.0 s to load then and 0.03 s
+  after that, and `net` 3.4 s and 0.17 s. Each file has a checksum, and a
+  damaged one is compiled again. `gooey` keeps the directory below about
+  512 MB, and it may be deleted at any time.
 - **Our own packs** are at `gooey://ghcr.io/wonderforgelabs/gooey-packs`,
   all in one package, which `ci.yml`'s `packs-publish` job fills from
   `main` with `hosts/packs/publish.sh`. `gooey pull` gives the line for a

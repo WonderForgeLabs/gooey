@@ -3,9 +3,9 @@
 use std::fmt;
 use std::path::{Path, PathBuf};
 
-use gooey_host::Grant;
 use gooey_host::escape;
 use gooey_host::remote;
+use gooey_host::{Capability, Grant};
 
 /// Where a document runs.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -37,6 +37,17 @@ impl Render {
     }
 }
 
+/// What a run or a check says of the document's WASM packages.
+#[derive(Debug, Default, PartialEq)]
+pub struct Packs {
+    /// `--offline`.
+    pub offline: bool,
+    /// `--strict`: no package calls another.
+    pub strict: bool,
+    /// What they may do, one per `--allow`.
+    pub grants: Vec<Grant>,
+}
+
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
 pub enum Cmd {
@@ -46,9 +57,7 @@ pub enum Cmd {
         engine: Engine,
         /// `None`: as the document says. Only with [`Engine::Web`].
         render: Option<Render>,
-        offline: bool,
-        /// What the document's WASM packages may do, one per `--allow`.
-        grants: Vec<Grant>,
+        packs: Packs,
     },
     /// The file manager's command: the remembered engine, or the picker.
     /// With no file, the OS hands the document over once the event loop
@@ -58,8 +67,7 @@ pub enum Cmd {
     },
     Check {
         file: PathBuf,
-        offline: bool,
-        grants: Vec<Grant>,
+        packs: Packs,
     },
     Pull {
         reference: String,
@@ -70,6 +78,8 @@ pub enum Cmd {
     Unregister,
     /// Clears the remembered engine.
     ForgetEngine,
+    /// Clears what pages were allowed on the screen (access.rs).
+    ForgetAccess,
     Version,
 }
 
@@ -86,14 +96,14 @@ impl fmt::Display for Usage {
 }
 
 pub const USAGE: &str =
-    "usage: gooey [--engine console|web] [--allow-process] [--allow GRANT]... [--offline] FILE.gooey
-       gooey --render cells|desktop [--allow GRANT]... [--offline] FILE.gooey
+    "usage: gooey [--engine console|web] [--allow-process] [--allow GRANT]... [--strict] [--offline] FILE.gooey
+       gooey --render cells|desktop [--allow GRANT]... [--strict] [--offline] FILE.gooey
        gooey --picker [FILE.gooey]
-       gooey --check [--allow GRANT]... [--offline] FILE.gooey
+       gooey --check [--allow GRANT]... [--strict] [--offline] FILE.gooey
        gooey pull gooey://HOST[:PORT]/NAME:TAG
        gooey pull gooey://HOST[:PORT]/NAME@sha256:HEX
        gooey register | unregister
-       gooey settings --forget
+       gooey settings --forget | --forget-access
        gooey --version
 GRANT lets one WASM package do one thing. PACKAGE is its Id in the document, or
 its digest.
@@ -101,7 +111,9 @@ its digest.
        PACKAGE=fs:DIR               read the files under DIR
        PACKAGE=net:https://HOST[,...]   send HTTP requests to those addresses
        'PACKAGE=exec:NAME=PROGRAM ARG...'   run that command, by that name;
-                                    a last ... lets the page add arguments";
+                                    a last ... lets the page add arguments
+       PACKAGE=pack:PACKAGE         call that other package of the document
+With --strict, or GOOEY_STRICT=1, no package calls another.";
 
 fn usage(msg: impl Into<String>) -> Usage {
     Usage(format!("{}\n{USAGE}", msg.into()))
@@ -166,7 +178,8 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             "settings" => {
                 return match rest {
                     [forget] if forget == "--forget" => Ok(Cmd::ForgetEngine),
-                    _ => Err(usage("settings takes --forget")),
+                    [forget] if forget == "--forget-access" => Ok(Cmd::ForgetAccess),
+                    _ => Err(usage("settings takes --forget or --forget-access")),
                 };
             }
             _ => {}
@@ -174,10 +187,9 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
     }
 
     let mut check = false;
-    let mut offline = false;
+    let mut packs = Packs::default();
     let mut picker = false;
     let mut allow_process = false;
-    let mut grants: Vec<Grant> = Vec::new();
     let mut engine: Option<Engine> = None;
     let mut render: Option<Render> = None;
     let mut file: Option<PathBuf> = None;
@@ -198,7 +210,7 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             "--picker" => picker = true,
             "--allow-process" => allow_process = true,
             "--allow" => match args.next() {
-                Some(grant) => grants.push(Grant::parse(grant).map_err(|e| {
+                Some(grant) => packs.grants.push(Grant::parse(grant).map_err(|e| {
                     usage(format!(
                         "--allow {}: {}",
                         escape::controls(grant),
@@ -207,11 +219,12 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
                 })?),
                 None => {
                     return Err(usage(
-                        "--allow needs PACKAGE=env:NAME, PACKAGE=fs:DIR, PACKAGE=net:https://HOST or PACKAGE=exec:NAME=PROGRAM",
+                        "--allow needs PACKAGE=env:NAME, PACKAGE=fs:DIR, PACKAGE=net:https://HOST, PACKAGE=exec:NAME=PROGRAM or PACKAGE=pack:PACKAGE",
                     ));
                 }
             },
-            "--offline" => offline = true,
+            "--offline" => packs.offline = true,
+            "--strict" => packs.strict = true,
             "--engine" => {
                 if engine.is_some() {
                     return Err(usage("--engine is given more than once"));
@@ -270,9 +283,20 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             "--picker asks for the engine, so --engine does not apply",
         ));
     }
-    if picker && offline {
+    if picker && packs.offline {
         return Err(usage(
             "--picker takes no --offline; set GOOEY_OFFLINE=1 instead",
+        ));
+    }
+    if picker && packs.strict {
+        return Err(usage(
+            "--picker takes no --strict; set GOOEY_STRICT=1 instead",
+        ));
+    }
+    let calls = |g: &Grant| g.capability == Capability::Pack;
+    if packs.strict && packs.grants.iter().any(calls) {
+        return Err(usage(
+            "with --strict no package calls another, so --allow PACKAGE=pack:PACKAGE does not apply",
         ));
     }
     if picker && allow_process {
@@ -280,7 +304,7 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             "--picker grants nothing, so --allow-process does not apply",
         ));
     }
-    if picker && !grants.is_empty() {
+    if picker && !packs.grants.is_empty() {
         return Err(usage("--picker grants nothing, so --allow does not apply"));
     }
     if render.is_some() {
@@ -303,19 +327,14 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
         return Err(usage("no file given"));
     };
     Ok(if check {
-        Cmd::Check {
-            file,
-            offline,
-            grants,
-        }
+        Cmd::Check { file, packs }
     } else {
         Cmd::Run {
             file,
             allow_process,
             engine: engine.unwrap_or(Engine::Console),
             render,
-            offline,
-            grants,
+            packs,
         }
     })
 }
@@ -383,8 +402,7 @@ mod tests {
             allow_process,
             engine: Engine::Console,
             render: None,
-            offline: false,
-            grants: vec![],
+            packs: Packs::default(),
         })
     }
 
@@ -392,7 +410,7 @@ mod tests {
     fn allow_adds_one_grant_each() {
         let args = |a: &[&str]| parse(&a.iter().map(|s| s.to_string()).collect::<Vec<_>>(), false);
         let grants = |cmd| match cmd {
-            Ok(Cmd::Run { grants, .. } | Cmd::Check { grants, .. }) => grants,
+            Ok(Cmd::Run { packs, .. } | Cmd::Check { packs, .. }) => packs.grants,
             other => panic!("{other:?}"),
         };
         let both = ["--allow", "a=env:HOME", "--allow", "b=env:X,Y", "p.gooey"];
@@ -409,7 +427,7 @@ mod tests {
         for (bad, why) in [
             (
                 &["--allow"][..],
-                "--allow needs PACKAGE=env:NAME, PACKAGE=fs:DIR, PACKAGE=net:https://HOST or PACKAGE=exec:NAME=PROGRAM",
+                "--allow needs PACKAGE=env:NAME, PACKAGE=fs:DIR, PACKAGE=net:https://HOST, PACKAGE=exec:NAME=PROGRAM or PACKAGE=pack:PACKAGE",
             ),
             (
                 &["--allow", "a=env", "p.gooey"],
@@ -441,8 +459,7 @@ mod tests {
             p(&["--check", "a.gooey"]),
             Ok(Cmd::Check {
                 file: "a.gooey".into(),
-                offline: false,
-                grants: vec![],
+                packs: Packs::default(),
             })
         );
         assert_eq!(p(&["--version"]), Ok(Cmd::Version));
@@ -460,8 +477,7 @@ mod tests {
             allow_process: false,
             engine: Engine::Web,
             render: None,
-            offline: false,
-            grants: vec![],
+            packs: Packs::default(),
         });
         assert_eq!(p(&["--engine", "web", "a.gooey"]), web);
         assert_eq!(p(&["a.gooey", "--engine", "web"]), web);
@@ -476,8 +492,7 @@ mod tests {
                 allow_process: true,
                 engine: Engine::Console,
                 render: None,
-                offline: false,
-                grants: vec![],
+                packs: Packs::default(),
             })
         );
     }
@@ -490,8 +505,7 @@ mod tests {
                 allow_process: false,
                 engine: Engine::Web,
                 render: Some(render),
-                offline: false,
-                grants: vec![],
+                packs: Packs::default(),
             })
         };
         assert_eq!(p(&["--render", "cells", "a.gooey"]), web(Render::Cells));
@@ -692,6 +706,28 @@ mod tests {
     }
 
     #[test]
+    fn strict_forms() {
+        for args in [
+            &["--strict", "a.gooey"][..],
+            &["--check", "--strict", "a.gooey"],
+        ] {
+            match p(args) {
+                Ok(Cmd::Run { packs, .. } | Cmd::Check { packs, .. }) => assert!(packs.strict),
+                other => panic!("{args:?}: {other:?}"),
+            }
+        }
+        for (args, why) in [
+            (&["--picker", "--strict", "a.gooey"][..], "GOOEY_STRICT=1"),
+            (
+                &["--strict", "--allow", "a=pack:b", "a.gooey"],
+                "no package calls another",
+            ),
+        ] {
+            assert!(p(args).unwrap_err().0.contains(why), "{args:?}");
+        }
+    }
+
+    #[test]
     fn offline_forms() {
         assert_eq!(
             p(&["--offline", "a.gooey"]),
@@ -700,16 +736,20 @@ mod tests {
                 allow_process: false,
                 engine: Engine::Console,
                 render: None,
-                offline: true,
-                grants: vec![]
+                packs: Packs {
+                    offline: true,
+                    ..Packs::default()
+                },
             })
         );
         assert_eq!(
             p(&["--check", "--offline", "a.gooey"]),
             Ok(Cmd::Check {
                 file: "a.gooey".into(),
-                offline: true,
-                grants: vec![]
+                packs: Packs {
+                    offline: true,
+                    ..Packs::default()
+                },
             })
         );
         assert_eq!(p(&["--", "pull"]), run("pull", false));

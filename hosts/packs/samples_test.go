@@ -80,6 +80,9 @@ func TestTheModuleSamplesRender(t *testing.T) {
 					t.Errorf("%s has the digest of %q", d.ID, names[d.ID])
 				}
 			}
+			if filepath.Base(page) == "folder.gooey" {
+				return // it reads a folder, which the Rust host's test grants it
+			}
 			decls, err := markup.Declarations(src)
 			if err != nil {
 				t.Fatal(err)

@@ -1,0 +1,36 @@
+<!-- What is in this folder, read by fs.wasm, the module beside this page.
+     A page cannot give itself that. The Want below asks for it, so opening
+     the page with a double click shows a question first, and nothing here
+     runs until it is allowed. -->
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x"
+       xmlns:fs="gooey.dev/packs/fs">
+  <Gooey.Packages>
+    <Package Id="gooey.dev/packs/fs" Mode="wasm"
+             Source="fs.wasm" Digest="@fs@">
+      <Want Access="fs:."/>
+    </Package>
+  </Gooey.Packages>
+  <Gooey.Resources>
+    <Style Key="title" Fg="#7dcfff" Bold="true"/>
+    <Style Key="panel" Fg="#3b6ea5"/>
+    <Style Key="dim" Fg="#7f8ea3"/>
+  </Gooey.Resources>
+
+  <x:Property Name="Files"      Type="records"/>
+  <x:Property Name="FilesError" Type="string"/>
+
+  <VStack>
+    <VStack Margin="2,1" Gap="1">
+      <Text Style="title">What is in this folder</Text>
+      <Button Content="Look" Click="{{fs:List `.` | into .Files}}"/>
+      <Border Title="files" Style="panel">
+        <ItemsView Items="{{.Files}}" Key="name" Height="12">
+          <ItemsView.ItemTemplate><Text>{{.name}}  {{.size}} bytes</Text></ItemsView.ItemTemplate>
+        </ItemsView>
+      </Border>
+      <Text>{{.FilesError}}</Text>
+      <Text Style="dim">it was allowed this folder and no other · ctrl+c quits</Text>
+    </VStack>
+  </VStack>
+</Gooey>

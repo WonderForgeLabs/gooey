@@ -4,14 +4,18 @@
 //! (`docs/specs/2026-12-21-gooey-packs-wasm.md` §7).
 //!
 //! A pack links only [`RUNTIME_IMPORTS`], over a context that grants
-//! nothing, and the capabilities its package was granted
-//! ([`crate::grants`]), and runs under fuel, an epoch deadline and a store limiter.
-//! Its results are read through raw types, so their sizes are checked
-//! before anything is copied out of its memory.
+//! nothing, the capabilities its package was granted ([`crate::grants`]),
+//! and the packages it may call (`calls`), and runs under fuel, an epoch
+//! deadline and a store limiter. The hostcall fuel bounds what is copied out
+//! of its memory.
+
+mod absent;
+mod calls;
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -19,8 +23,8 @@ use std::time::{Duration, Instant};
 
 use sha2::{Digest, Sha256};
 use wasmtime::component::{
-    Component, ComponentExportIndex, ComponentType, HasData, HasSelf, Instance, InstancePre, Lift,
-    Linker, Resource, ResourceTable, TypedFunc, WasmList, WasmStr,
+    Component, ComponentExportIndex, HasData, HasSelf, Instance, InstancePre, Linker, Resource,
+    ResourceTable, TypedFunc,
 };
 use wasmtime::{Config, Engine, ResourceLimiter, Store, Trap};
 use wasmtime_wasi::cli::{WasiCli, WasiCliView as _};
@@ -34,6 +38,7 @@ use wasmtime_wasi_http::{WasiHttpCtx, WasiHttpCtxView, WasiHttpView};
 use wasmtime_wasi_io::bytes::Bytes;
 
 use crate::commands::{Children, Command};
+use crate::compiled::CompiledPacks;
 use crate::events::Events;
 use crate::grants::{ARGUMENT_BYTES, Capability, DEFAULT_POLICY, Gate, Grant, Package};
 use crate::outbound::Outbound;
@@ -41,7 +46,7 @@ use crate::player::gooey::host::packs::{
     ArgShape, CallError, CallFailure, DigestMismatch, FinishedCall, FunctionInfo, Host, LoadError,
     Value,
 };
-use crate::player::gooey::pack::types::{Color, Kind, Positions, Signature};
+use crate::player::gooey::pack::types::{Positions, Signature};
 use crate::process::host_dir;
 use crate::remote::{
     PublicRegistry, Remote, SourceUrl, cache_entry, cache_entry_name, cache_escape, cache_root,
@@ -101,6 +106,9 @@ pub struct PackLimits {
     pub component_bytes: u64,
     /// WASM packages one run may load.
     pub packages: usize,
+    /// How many packages deep a call may go, the first one included, when
+    /// packages call each other. Each one is on the thread's stack.
+    pub chain: usize,
     /// Functions one describe may list, and the longest name.
     pub functions: usize,
     pub name_bytes: usize,
@@ -139,6 +147,7 @@ impl Default for PackLimits {
             table_elements: 1 << 20,
             component_bytes: 32 << 20,
             packages: 16,
+            chain: 8,
             functions: 256,
             name_bytes: 64,
             result_bytes: 1 << 20,
@@ -158,6 +167,10 @@ impl Default for PackLimits {
 pub struct PackPolicy {
     /// `false` refuses every load with `load-error::refused`.
     pub wasm: bool,
+    /// Strict mode: a pack calls no other pack, whatever was granted. A page
+    /// can turn it on for itself (`strict` in `hosts/wit/packs.wit`), and
+    /// nothing in a page turns it off.
+    pub strict: bool,
     pub limits: PackLimits,
     /// The capabilities given to packages. Only who starts the host adds
     /// one: nothing in a document does.
@@ -181,6 +194,9 @@ pub struct PackPolicy {
     /// The pack cache's root; `None` asks
     /// [`crate::remote::default_cache_dir`].
     pub cache_dir: Option<PathBuf>,
+    /// The packs' compiled code, kept between runs; `None` compiles them in
+    /// each run.
+    pub compiled: Option<CompiledPacks>,
     /// Told of every crossing into a pack; `None` tells no one.
     pub trace: Option<PackTrace>,
 }
@@ -214,12 +230,13 @@ impl std::fmt::Debug for PackTrace {
 #[derive(Clone, Debug)]
 pub struct PackEvent {
     /// `load`, `check`, `call`, `event` (a call for an event, told when
-    /// it ends) or `grant`.
+    /// it ends), `pack` (a call from another pack) or `grant`.
     pub op: &'static str,
     /// The package's document `Id`.
     pub id: String,
     /// `load`: the source and digest. `check`, `call` and `event`: the
-    /// function and its arguments. `grant`: the capability and the resource.
+    /// function and its arguments. `pack`: those, and the package that
+    /// calls. `grant`: the capability and the resource.
     pub request: String,
     /// The answer, as `Debug` prints it; for `grant`, `allowed` or
     /// `refused`.
@@ -247,6 +264,7 @@ impl Default for PackPolicy {
     fn default() -> Self {
         PackPolicy {
             wasm: true,
+            strict: false,
             limits: PackLimits::default(),
             grants: Vec::new(),
             decider: DEFAULT_POLICY.into(),
@@ -255,6 +273,7 @@ impl Default for PackPolicy {
             insecure_registries: Vec::new(),
             public_registries: vec![PublicRegistry::github()],
             cache_dir: None,
+            compiled: None,
             trace: None,
         }
     }
@@ -283,6 +302,10 @@ pub const RUNTIME_IMPORTS: &[&str] = &[
     "wasi:random/random",
 ];
 
+/// What strict mode refuses beside those, and a pack may import otherwise:
+/// they reach nothing. Rust's `HashMap` and Python seed their hashes with it.
+pub const HARMLESS_IMPORTS: &[&str] = &["wasi:random/insecure", "wasi:random/insecure-seed"];
+
 /// The type-only interface every pack imports.
 pub const TYPES_IMPORT: &str = "gooey:pack/types@0.1.0";
 
@@ -296,26 +319,52 @@ pub enum ImportProblem<'a> {
     Forbidden(&'a str),
 }
 
+/// What a component's imports need of the host.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Needs<'a> {
+    /// Each capability once, in import order.
+    pub capabilities: Vec<Capability>,
+    /// The interfaces another package has to offer.
+    pub packs: Vec<&'a str>,
+    /// The `wasi` interfaces this host does not give a pack. A call into one
+    /// ends the pack's call.
+    pub absent: Vec<&'a str>,
+}
+
 /// Reads a component's imports, in import order, against what a pack may
-/// import (spec §7.2 step 9), and returns the capabilities they need, each
-/// once. A name passes when it is [`TYPES_IMPORT`] exactly, a
-/// [`RUNTIME_IMPORTS`] entry followed by `@0.2.` and digits, or a
-/// capability's interface ([`Capability::of_import`]). The first that does
-/// not is the error: a `gooey:pack/…` import at another version is
+/// import (spec §7.2 step 9), and returns what they need. A name passes when
+/// it is [`TYPES_IMPORT`] exactly, a [`RUNTIME_IMPORTS`] entry followed by
+/// `@0.2.` and digits, a capability's interface ([`Capability::of_import`]),
+/// or, when not `strict`, one of [`HARMLESS_IMPORTS`], another `wasi`
+/// interface, which has nothing behind it, or an interface of neither
+/// `gooey` nor `wasi`, which is for another package to offer. The first that
+/// does not is the error: a `gooey:pack/…` import at another version is
 /// [`ImportProblem::OtherContract`], anything else
 /// [`ImportProblem::Forbidden`].
 pub fn check_imports<'a>(
     imports: impl IntoIterator<Item = &'a str>,
-) -> Result<Vec<Capability>, ImportProblem<'a>> {
-    let mut needs = Vec::new();
+    strict: bool,
+) -> Result<Needs<'a>, ImportProblem<'a>> {
+    let mut needs = Needs::default();
     for name in imports {
         if name == TYPES_IMPORT || is_runtime_import(name) {
             continue;
         }
         if let Some(capability) = Capability::of_import(name) {
-            if !needs.contains(&capability) {
-                needs.push(capability);
+            if !needs.capabilities.contains(&capability) {
+                needs.capabilities.push(capability);
             }
+            continue;
+        }
+        if !strict && matches_import(HARMLESS_IMPORTS, name) {
+            continue;
+        }
+        if !strict && name.starts_with("wasi:") {
+            needs.absent.push(name);
+            continue;
+        }
+        if !strict && is_another_packs(name) {
+            needs.packs.push(name);
             continue;
         }
         if let Some((_, version)) = name
@@ -330,8 +379,22 @@ pub fn check_imports<'a>(
     Ok(needs)
 }
 
+/// Whether `name` is an interface another package may offer: a namespace, a
+/// package and an interface, in a namespace the host does not answer for.
+fn is_another_packs(name: &str) -> bool {
+    let Some((namespace, rest)) = name.split_once(':') else {
+        return false;
+    };
+    rest.contains('/') && !matches!(namespace, "gooey" | "wasi")
+}
+
 fn is_runtime_import(name: &str) -> bool {
-    RUNTIME_IMPORTS.iter().any(|r| {
+    matches_import(RUNTIME_IMPORTS, name)
+}
+
+/// Whether `name` is one of `list` at a 0.2 version.
+fn matches_import(list: &[&str], name: &str) -> bool {
+    list.iter().any(|r| {
         name.strip_prefix(r)
             .and_then(|v| v.strip_prefix("@0.2."))
             .is_some_and(|patch| !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit()))
@@ -366,8 +429,11 @@ pub struct PackHost {
     /// Every digest compiled this run, whether its load succeeded or
     /// not: what `packages` bounds besides the loaded packs (Ruling 17).
     compiled: HashSet<String>,
-    /// The loaded packs, by document `Id`.
+    /// The loaded packs, by document `Id`: also those of a page that has
+    /// changed since.
     packs: HashMap<String, Loaded>,
+    /// The `Id`s of the page as it is now, in its order.
+    declared: Vec<String>,
     /// The event calls that are running.
     events: Events<Answer>,
     /// The programs they run.
@@ -403,6 +469,7 @@ impl PackHost {
             components: HashMap::new(),
             compiled: HashSet::new(),
             packs: HashMap::new(),
+            declared: Vec::new(),
             events: Events::new(),
             children: Children::default(),
             remote: None,
@@ -514,7 +581,33 @@ fn ticks(time: Duration) -> u64 {
     u64::try_from(ticks).unwrap_or(u64::MAX).max(1)
 }
 
+/// Gives `store` `ticks` from now.
+fn set_time(store: &mut Store<PackState>, ticks: u64) {
+    const YEAR: Duration = Duration::from_secs(365 * 24 * 60 * 60);
+    store.set_epoch_deadline(ticks);
+    let time = TICK.saturating_mul(u32::try_from(ticks).unwrap_or(u32::MAX));
+    store.data_mut().until = Instant::now() + time.min(YEAR);
+}
+
 impl Host for PackHost {
+    fn strict(&mut self) -> Result<(), String> {
+        if let Some(id) = (self.packs.iter())
+            .filter_map(|(id, pack)| pack.loose.then_some(id))
+            .min()
+        {
+            return Err(format!(
+                "package \"{id}\" is loaded, and strict mode refuses it; restart gooey to load \
+                 the page in strict mode"
+            ));
+        }
+        self.policy.strict = true;
+        Ok(())
+    }
+
+    fn declare(&mut self, ids: Vec<String>) -> Result<(), String> {
+        self.declare_packs(ids)
+    }
+
     fn load(
         &mut self,
         id: String,
@@ -656,7 +749,11 @@ impl PackHost {
             Some(c) => c.clone(),
             None => {
                 self.compiled.insert(digest.clone());
-                let c = Component::from_binary(&self.engine, &bytes).map_err(|e| {
+                let c = match &self.policy.compiled {
+                    Some(kept) => kept.component(&self.engine, &digest, &bytes),
+                    None => Component::from_binary(&self.engine, &bytes),
+                };
+                let c = c.map_err(|e| {
                     LoadError::Invalid(format!("{source} is not a WebAssembly component: {e:#}"))
                 })?;
                 self.components.insert(digest.clone(), c.clone());
@@ -673,7 +770,13 @@ impl PackHost {
         }
         drop(bytes);
         let ty = component.component_type();
-        let needs = match check_imports(ty.imports(&self.engine).map(|(name, _)| name)) {
+        let imports = || ty.imports(&self.engine).map(|(name, _)| name);
+        let loose = check_imports(imports(), true).is_err();
+        let Needs {
+            capabilities: needs,
+            packs: mut uses,
+            absent,
+        } = match check_imports(imports(), self.policy.strict) {
             Ok(needs) => needs,
             Err(ImportProblem::OtherContract(v)) => {
                 return Err(LoadError::Invalid(format!(
@@ -718,8 +821,22 @@ impl PackHost {
                 ))
             })?;
         }
-        let pre = self
-            .linker
+        // An interface of types alone asks for nothing.
+        uses.retain(|name| calls::has_functions(&self.engine, &ty, name));
+        let linked = match (&uses[..], &absent[..]) {
+            ([], []) => None,
+            _ => {
+                let mut linked = self.link_packs(&source, &asker.package, &component, &uses)?;
+                absent::link(&self.engine, &ty, &absent, &mut linked.linker)
+                    .map_err(|e| LoadError::Invalid(format!("{source} cannot be linked: {e:#}")))?;
+                Some(linked)
+            }
+        };
+        let (linker, depth, calls) = match &linked {
+            Some(linked) => (&linked.linker, linked.depth, linked.calls.clone()),
+            None => (&self.linker, 1, Vec::new()),
+        };
+        let pre = linker
             .instantiate_pre(&component)
             .map_err(|e| LoadError::Invalid(format!("{source} cannot be linked: {e:#}")))?;
         let no_export = |e: String| {
@@ -754,7 +871,7 @@ impl PackHost {
                         LoadError::Invalid(format!("{source}: {SIGNATURES_EXPORT}: {e:#}"))
                     })?;
                 live.prepare(limits, ticks)
-                    .and_then(|()| live.signatures(&typed, &functions))
+                    .and_then(|()| live.signatures(&typed, &functions, limits))
                     .map_err(|e| load_failure(&source, &e, &live.aftermath(), limits))?
                     .map_err(|rule| LoadError::Invalid(format!("{source}: signatures: {rule}")))?
             }
@@ -774,6 +891,10 @@ impl PackHost {
             exports,
             signatures,
             asker,
+            needs,
+            depth,
+            loose,
+            calls,
             live: None,
             failures: 0,
             time,
@@ -799,7 +920,7 @@ impl PackHost {
             let (result,) = live.check.call(&mut live.store, (name, args))?;
             Ok(match result {
                 Ok(()) => Ok(()),
-                Err(e) => Err(CallFailure::Pack(call_error(&e, &live.store, limits)?)),
+                Err(e) => Err(CallFailure::Pack(call_error(e, limits))),
             })
         })
     }
@@ -1157,6 +1278,8 @@ fn pack_linker(engine: &Engine) -> wasmtime::Result<Linker<PackState>> {
     sync::filesystem::types::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
     filesystem::preopens::add_to_linker::<T, WasiFilesystem>(l, T::filesystem)?;
     random::random::add_to_linker::<T, WasiRandom>(l, |s| s.ctx.random())?;
+    random::insecure::add_to_linker::<T, WasiRandom>(l, |s| s.ctx.random())?;
+    random::insecure_seed::add_to_linker::<T, WasiRandom>(l, |s| s.ctx.random())?;
     // Capabilities: linked here for every pack, and reached only by one
     // that `load` let past its grants.
     environment::add_to_linker::<T, HasSelf<T>>(l, |s| s)?;
@@ -1355,6 +1478,10 @@ struct PackState {
     /// When this event call must end. `None` in an instance whose calls
     /// the page waits for, where nothing may wait.
     due: Option<Instant>,
+    /// When the time of the running start or call is over ([`set_time`]).
+    until: Instant,
+    /// The packs this instance called, by `Id`.
+    callees: HashMap<String, calls::Callable>,
     /// `files.root`'s answer.
     files: Result<String, String>,
     http: WasiHttpCtx,
@@ -1430,6 +1557,7 @@ impl PackState {
             limiter: Limiter {
                 memory_bytes: limits.memory_bytes,
                 memory: 0,
+                together: Arc::default(),
                 table_elements: limits.table_elements,
                 instances: limits.instances,
                 memories: limits.memories,
@@ -1447,6 +1575,8 @@ impl PackState {
             },
             asker,
             due,
+            until: Instant::now(),
+            callees: HashMap::new(),
             files,
         }
     }
@@ -1547,6 +1677,9 @@ struct Limiter {
     memory_bytes: usize,
     /// The store's linear memory so far.
     memory: usize,
+    /// That of every store of one chain of calls: `memory_bytes` is for all
+    /// of them.
+    together: Arc<AtomicUsize>,
     table_elements: usize,
     instances: usize,
     memories: usize,
@@ -1562,6 +1695,13 @@ impl Limiter {
     }
 }
 
+/// The memory goes with the store.
+impl Drop for Limiter {
+    fn drop(&mut self) {
+        self.together.fetch_sub(self.memory, Relaxed);
+    }
+}
+
 impl ResourceLimiter for Limiter {
     fn memory_growing(
         &mut self,
@@ -1569,12 +1709,15 @@ impl ResourceLimiter for Limiter {
         desired: usize,
         _maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
+        // One thread runs a chain, so nothing changes `together` between.
+        let others = self.together.load(Relaxed) - self.memory;
         let total = self.memory.saturating_sub(current).saturating_add(desired);
-        if total > self.memory_bytes {
+        if total.saturating_add(others) > self.memory_bytes {
             self.refused_memory = true;
             return Ok(false);
         }
         self.memory = total;
+        self.together.store(others + total, Relaxed);
         Ok(true)
     }
 
@@ -1630,63 +1773,20 @@ impl Exports {
     }
 }
 
-/// `function-info`, with its name left in the pack's memory.
-#[derive(ComponentType, Lift)]
-#[component(record)]
-struct RawInfo {
-    name: WasmStr,
-    positions: Positions,
-}
-
-/// `signature`, with its name and its list left in the pack's memory.
-#[derive(ComponentType, Lift)]
-#[component(record)]
-struct RawSignature {
-    name: WasmStr,
-    parameters: WasmList<Kind>,
-    returns: Kind,
-}
-
-/// `value`, with its strings and bytes left in the pack's memory.
-#[derive(ComponentType, Lift)]
-#[component(variant)]
-enum RawValue {
-    #[component(name = "text")]
-    Text(WasmStr),
-    #[component(name = "int")]
-    Int(i64),
-    #[component(name = "boolean")]
-    Boolean(bool),
-    #[component(name = "float")]
-    Float(f64),
-    #[component(name = "duration")]
-    Duration(i64),
-    #[component(name = "color")]
-    Color(Color),
-    #[component(name = "json")]
-    Json(WasmStr),
-    #[component(name = "image")]
-    Image(WasmList<u8>),
-}
-
-/// `call-error`, with its message left in the pack's memory.
-#[derive(ComponentType, Lift)]
-#[component(variant)]
-enum RawCallError {
-    #[component(name = "unknown-function")]
-    UnknownFunction(WasmStr),
-    #[component(name = "bad-arguments")]
-    BadArguments(WasmStr),
-    #[component(name = "failed")]
-    Failed(WasmStr),
-}
-
 /// A pack that loaded: what starts its instances, and the run's tally.
 struct Loaded {
     pre: InstancePre<PackState>,
     exports: Exports,
     signatures: Vec<Signature>,
     asker: Asker,
+    /// The capabilities it imports.
+    needs: Vec<Capability>,
+    /// How many packages deep a call into it can go, itself included.
+    depth: usize,
+    /// Whether strict mode would have refused what it imports.
+    loose: bool,
+    /// The ids of the packages it calls, linked for as long as it is loaded.
+    calls: Vec<String>,
     /// `None` after a failure, when the next check or call starts a new
     /// one, and once the pack is past its call time (`keep`).
     live: Option<Live>,
@@ -1792,16 +1892,18 @@ impl Loaded {
     }
 }
 
-/// `check`, read raw.
-type CheckFunc = TypedFunc<(String, Vec<ArgShape>), (Result<(), RawCallError>,)>;
-/// `call`, read raw.
-type CallFunc = TypedFunc<(String, Vec<Value>), (Result<RawValue, RawCallError>,)>;
+type CheckFunc = TypedFunc<(String, Vec<ArgShape>), (Result<(), CallError>,)>;
+type CallFunc = TypedFunc<(String, Vec<Value>), (Result<Value, CallError>,)>;
 
-/// An instance and its typed exports.
+/// An instance and its typed exports. Each gives a value the host owns,
+/// copied while `TypedFunc::call` lifts it: before it returns, `call` runs
+/// the export's `post-return`, in which a pack frees its result, so nothing
+/// may be read from the pack's memory after it. The hostcall fuel bounds
+/// that copy, and the smaller limits are checked on what was copied.
 struct Live {
     store: Store<PackState>,
     instance: Instance,
-    describe: TypedFunc<(), (WasmList<RawInfo>,)>,
+    describe: TypedFunc<(), (Vec<FunctionInfo>,)>,
     check: CheckFunc,
     call: CallFunc,
 }
@@ -1819,7 +1921,7 @@ impl Live {
         let mut store = Store::new(pre.engine(), state);
         store.limiter(|s| &mut s.limiter);
         store.set_hostcall_fuel(hostcall_fuel(limits));
-        store.set_epoch_deadline(ticks);
+        set_time(&mut store, ticks);
         let started = store.set_fuel(limits.start_fuel).and_then(|()| {
             let instance = pre.instantiate(&mut store)?;
             Ok((
@@ -1846,7 +1948,7 @@ impl Live {
     fn prepare(&mut self, limits: &PackLimits, ticks: u64) -> wasmtime::Result<()> {
         self.store.data().stderr.clear();
         self.store.set_fuel(limits.call_fuel)?;
-        self.store.set_epoch_deadline(ticks);
+        set_time(&mut self.store, ticks);
         Ok(())
     }
 
@@ -1859,8 +1961,8 @@ impl Live {
     ) -> wasmtime::Result<Result<Value, CallFailure>> {
         let (result,) = self.call.call(&mut self.store, (name, args))?;
         match result {
-            Ok(v) => value(v, &self.store, limits),
-            Err(e) => Ok(Err(CallFailure::Pack(call_error(&e, &self.store, limits)?))),
+            Ok(v) => Ok(value(v, limits)),
+            Err(e) => Ok(Err(CallFailure::Pack(call_error(e, limits)))),
         }
     }
 
@@ -1868,91 +1970,53 @@ impl Live {
         Aftermath::of(&self.store)
     }
 
-    /// Runs `describe` and applies spec §3's rules to the raw list, each
-    /// before its part is copied. `Ok(Err(rule))` is the rule it broke.
+    /// Runs `describe` and applies spec §3's rules to its list.
+    /// `Ok(Err(rule))` is the rule it broke.
     fn describe(
         &mut self,
         limits: &PackLimits,
     ) -> wasmtime::Result<Result<Vec<FunctionInfo>, String>> {
-        // A list past the hostcall fuel is refused while it is lifted, before
-        // its length can be read: it holds more entries than the fuel covers.
-        let (list,) = match self.describe.call(&mut self.store, ()) {
-            Err(e) if is_hostcall_fuel(&e) => {
-                return Ok(Err(format!(
-                    "lists more than {} functions; a pack may list at most {}",
-                    hostcall_fuel(limits) / size_of::<RawInfo>(),
-                    limits.functions
-                )));
-            }
+        let (functions,) = match self.describe.call(&mut self.store, ()) {
+            Err(e) if is_hostcall_fuel(&e) => return Ok(Err(lists_too_much(limits))),
+            Err(e) if is_not_utf8(&e) => return Ok(Err(NOT_UTF8.into())),
             r => r?,
         };
-        if let Err(rule) = count_rule(list.len(), limits) {
+        if let Err(rule) = count_rule(functions.len(), limits) {
             return Ok(Err(rule));
         }
         let mut seen = HashSet::new();
-        let mut functions = Vec::with_capacity(list.len());
-        for i in 0..list.len() {
-            let info = match list.get(&mut self.store, i) {
-                None => wasmtime::bail!("describe: no entry {i}"),
-                Some(Err(e)) if is_hostcall_fuel(&e) => {
-                    return Ok(Err(format!(
-                        "a name is more than {} bytes; a name may be at most {}",
-                        hostcall_fuel(limits),
-                        limits.name_bytes
-                    )));
-                }
-                Some(info) => info?,
-            };
-            let name = info.name.to_str(&self.store).ok();
-            if let Err(rule) = function_rule(name.as_deref(), info.positions, &seen, limits) {
+        for f in &functions {
+            if let Err(rule) = function_rule(&f.name, f.positions, &seen, limits) {
                 return Ok(Err(rule));
             }
-            let name = name.unwrap_or_default().into_owned();
-            seen.insert(name.clone());
-            functions.push(FunctionInfo {
-                name,
-                positions: info.positions,
-            });
+            seen.insert(f.name.as_str());
         }
         Ok(Ok(functions))
     }
 
-    /// Runs `signatures` and applies the contract's rules to the raw list,
-    /// each before its part is copied. `Ok(Err(rule))` is the rule it
-    /// broke.
+    /// Runs `signatures` and applies the contract's rules to its list.
+    /// `Ok(Err(rule))` is the rule it broke.
     fn signatures(
         &mut self,
-        export: &TypedFunc<(), (WasmList<RawSignature>,)>,
+        export: &TypedFunc<(), (Vec<Signature>,)>,
         functions: &[FunctionInfo],
+        limits: &PackLimits,
     ) -> wasmtime::Result<Result<Vec<Signature>, String>> {
-        let (list,) = match export.call(&mut self.store, ()) {
-            Err(e) if is_hostcall_fuel(&e) => return Ok(Err("the list is too long".into())),
+        let (signatures,) = match export.call(&mut self.store, ()) {
+            Err(e) if is_hostcall_fuel(&e) => {
+                return Ok(Err(format!(
+                    "{}, and a function may have at most {PARAMETERS} parameters",
+                    lists_too_much(limits)
+                )));
+            }
+            Err(e) if is_not_utf8(&e) => return Ok(Err(NOT_UTF8.into())),
             r => r?,
         };
-        let mut signatures: Vec<Signature> = Vec::new();
-        for i in 0..list.len() {
-            let Some(raw) = list.get(&mut self.store, i) else {
-                wasmtime::bail!("signatures: no entry {i}");
-            };
-            let raw = match raw {
-                Err(e) if is_hostcall_fuel(&e) => {
-                    return Ok(Err("a name or a list is too long".into()));
-                }
-                raw => raw?,
-            };
-            let name = raw.name.to_str(&self.store).ok();
-            let name = name.unwrap_or_default().into_owned();
-            let parameters = raw.parameters.len();
-            if let Err(rule) = signature_rule(&name, parameters, functions, &signatures) {
+        for (i, s) in signatures.iter().enumerate() {
+            let parameters = s.parameters.len();
+            if let Err(rule) = signature_rule(&s.name, parameters, functions, &signatures[..i]) {
                 return Ok(Err(rule));
             }
-            let parameters = raw.parameters.iter(&mut self.store)?;
-            let parameters = parameters.collect::<wasmtime::Result<Vec<Kind>>>()?;
-            signatures.push(Signature {
-                name,
-                parameters,
-                returns: raw.returns,
-            });
         }
         Ok(Ok(signatures))
     }
@@ -1990,17 +2054,14 @@ fn count_rule(n: usize, limits: &PackLimits) -> Result<(), String> {
     Ok(())
 }
 
-/// One `describe` entry against spec §3's rules. `name` is `None` when it
-/// is not UTF-8; `seen` holds the names before it.
+/// One `describe` entry against spec §3's rules. `seen` holds the names
+/// before it.
 fn function_rule(
-    name: Option<&str>,
+    name: &str,
     positions: Positions,
-    seen: &HashSet<String>,
+    seen: &HashSet<&str>,
     limits: &PackLimits,
 ) -> Result<(), String> {
-    let Some(name) = name else {
-        return Err("a name is not UTF-8".into());
-    };
     if name.len() > limits.name_bytes {
         return Err(format!(
             "a name is {} bytes; a name may be at most {}",
@@ -2056,60 +2117,29 @@ fn is_function_name(name: &str) -> bool {
 }
 
 /// A pack's `call-error`, its message cut to `message_bytes`.
-fn call_error(
-    e: &RawCallError,
-    store: &Store<PackState>,
-    limits: &PackLimits,
-) -> wasmtime::Result<CallError> {
-    let cut = |m: &WasmStr| -> wasmtime::Result<String> {
-        Ok(cut(&m.to_str(store)?, limits.message_bytes))
-    };
-    Ok(match e {
-        RawCallError::UnknownFunction(m) => CallError::UnknownFunction(cut(m)?),
-        RawCallError::BadArguments(m) => CallError::BadArguments(cut(m)?),
-        RawCallError::Failed(m) => CallError::Failed(cut(m)?),
-    })
+fn call_error(e: CallError, limits: &PackLimits) -> CallError {
+    let cut = |m: String| cut(&m, limits.message_bytes);
+    match e {
+        CallError::UnknownFunction(m) => CallError::UnknownFunction(cut(m)),
+        CallError::BadArguments(m) => CallError::BadArguments(cut(m)),
+        CallError::Failed(m) => CallError::Failed(cut(m)),
+    }
 }
 
-/// A pack's result, copied out once its size is checked.
-fn value(
-    v: RawValue,
-    store: &Store<PackState>,
-    limits: &PackLimits,
-) -> wasmtime::Result<Result<Value, CallFailure>> {
-    let too_large = |n: usize| {
-        CallFailure::ResultTooLarge(format!(
+/// A pack's result, unless it is over `result_bytes`.
+fn value(v: Value, limits: &PackLimits) -> Result<Value, CallFailure> {
+    let n = match &v {
+        Value::Text(s) | Value::Json(s) => s.len(),
+        Value::Image(bytes) => bytes.len(),
+        _ => 0,
+    };
+    if n > limits.result_bytes {
+        return Err(CallFailure::ResultTooLarge(format!(
             "the pack returned {n} bytes; a result may be at most {}",
             limits.result_bytes
-        ))
-    };
-    let text = |s: &WasmStr| -> wasmtime::Result<Result<String, CallFailure>> {
-        let s = s.to_str(store)?;
-        Ok(if s.len() > limits.result_bytes {
-            Err(too_large(s.len()))
-        } else {
-            Ok(s.into_owned())
-        })
-    };
-    Ok(Ok(match v {
-        RawValue::Text(s) => match text(&s)? {
-            Ok(s) => Value::Text(s),
-            Err(e) => return Ok(Err(e)),
-        },
-        RawValue::Json(s) => match text(&s)? {
-            Ok(s) => Value::Json(s),
-            Err(e) => return Ok(Err(e)),
-        },
-        RawValue::Image(bytes) if bytes.len() > limits.result_bytes => {
-            return Ok(Err(too_large(bytes.len())));
-        }
-        RawValue::Image(bytes) => Value::Image(bytes.as_le_slice(store).to_vec()),
-        RawValue::Int(n) => Value::Int(n),
-        RawValue::Boolean(b) => Value::Boolean(b),
-        RawValue::Float(f) => Value::Float(f),
-        RawValue::Duration(d) => Value::Duration(d),
-        RawValue::Color(c) => Value::Color(c),
-    }))
+        )));
+    }
+    Ok(v)
 }
 
 /// What a failed start, describe, check or call was (spec §7.4).
@@ -2148,6 +2178,29 @@ fn classify(e: &wasmtime::Error, refused: bool) -> Failure {
 /// hands the host is lifted past it.
 fn hostcall_fuel(limits: &PackLimits) -> usize {
     limits.result_bytes.saturating_mul(4)
+}
+
+/// The rule a pack broke when [`is_not_utf8`]. It says "a string", not "a
+/// name": wasmtime gives the same error for a name in the answer and for a
+/// string the pack handed a host import on the way to it.
+const NOT_UTF8: &str = "a string is not UTF-8";
+
+/// Whether a string the host lifted is not UTF-8.
+fn is_not_utf8(e: &wasmtime::Error) -> bool {
+    e.downcast_ref::<std::str::Utf8Error>().is_some()
+}
+
+/// The rule a `describe` or `signatures` answer past [`hostcall_fuel`]
+/// broke. The answer is copied whole, so the host can't say which part was
+/// too long.
+fn lists_too_much(limits: &PackLimits) -> String {
+    format!(
+        "lists more than {} bytes; a pack may list at most {} functions, \
+         and a name may be at most {} bytes",
+        hostcall_fuel(limits),
+        limits.functions,
+        limits.name_bytes
+    )
 }
 
 fn is_hostcall_fuel(e: &wasmtime::Error) -> bool {
@@ -2279,6 +2332,7 @@ fn cut(s: &str, max: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::player::gooey::pack::types::Kind;
 
     /// A new empty directory for one test, removed when dropped.
     struct Scratch(PathBuf);
@@ -2428,11 +2482,14 @@ mod tests {
     #[test]
     fn check_imports_names_the_first_ungranted_interface() {
         assert_eq!(
-            check_imports([
-                "wasi:cli/stdout@0.2.12",
-                "wasi:sockets/tcp@0.2.12",
-                "gooey:host/process@0.1.0",
-            ]),
+            check_imports(
+                [
+                    "wasi:cli/stdout@0.2.12",
+                    "wasi:sockets/tcp@0.2.12",
+                    "gooey:host/process@0.1.0",
+                ],
+                true
+            ),
             Err(ImportProblem::Forbidden("wasi:sockets/tcp@0.2.12"))
         );
         let granted: Vec<String> = RUNTIME_IMPORTS
@@ -2440,34 +2497,107 @@ mod tests {
             .map(|r| format!("{r}@0.2.3"))
             .collect();
         assert_eq!(
-            check_imports(std::iter::once(TYPES_IMPORT).chain(granted.iter().map(String::as_str))),
-            Ok(vec![])
+            check_imports(
+                std::iter::once(TYPES_IMPORT).chain(granted.iter().map(String::as_str)),
+                true
+            ),
+            Ok(Needs::default())
         );
-        assert_eq!(
-            check_imports(["gooey:pack/types@0.2.0"]),
-            Err(ImportProblem::OtherContract("0.2.0"))
-        );
+        for strict in [false, true] {
+            assert_eq!(
+                check_imports(["gooey:pack/types@0.2.0"], strict),
+                Err(ImportProblem::OtherContract("0.2.0"))
+            );
+            let name = "gooey:pack/functions@0.1.0";
+            assert_eq!(
+                check_imports([name], strict),
+                Err(ImportProblem::Forbidden(name))
+            );
+        }
         for name in [
-            "gooey:pack/functions@0.1.0",
             "wasi:cli/stdout@0.3.0",
             "wasi:cli/stdout",
             "wasi:cli/stdout@0.2.",
             "wasi:cli/stdout@0.2.x",
         ] {
-            assert_eq!(check_imports([name]), Err(ImportProblem::Forbidden(name)));
+            assert_eq!(
+                check_imports([name], true),
+                Err(ImportProblem::Forbidden(name))
+            );
+        }
+    }
+
+    /// Outside strict mode a language's runtime may ask for what it will not
+    /// be given.
+    #[test]
+    fn check_imports_names_what_has_nothing_behind_it() {
+        let imports = [
+            "wasi:sockets/tcp@0.2.12",
+            "wasi:random/insecure-seed@0.2.12",
+            "wasi:cli/stdout@0.3.0",
+        ];
+        assert_eq!(
+            check_imports(imports, false),
+            Ok(Needs {
+                absent: vec![imports[0], imports[2]],
+                ..Needs::default()
+            })
+        );
+        for name in imports {
+            assert_eq!(
+                check_imports([name], true),
+                Err(ImportProblem::Forbidden(name))
+            );
+        }
+        // HTTP is a capability, whoever asks.
+        let http = "wasi:http/outgoing-handler@0.2.12";
+        assert_eq!(
+            check_imports([http], false).unwrap().capabilities,
+            [Capability::Net]
+        );
+    }
+
+    #[test]
+    fn check_imports_names_what_other_packs_must_offer() {
+        let imports = [TYPES_IMPORT, "acme:words/shout@0.1.0", "acme:words/count"];
+        let packs = vec![imports[1], imports[2]];
+        assert_eq!(
+            check_imports(imports, false),
+            Ok(Needs {
+                packs,
+                ..Needs::default()
+            })
+        );
+        // Strict mode, where no pack offers another anything.
+        assert_eq!(
+            check_imports(imports, true),
+            Err(ImportProblem::Forbidden(imports[1]))
+        );
+        // Not an interface a component can export.
+        for name in ["shout", "acme/words", "acme:words", "wasix:"] {
+            assert_eq!(
+                check_imports([name], false),
+                Err(ImportProblem::Forbidden(name))
+            );
         }
     }
 
     #[test]
     fn check_imports_names_the_capabilities_needed() {
         assert_eq!(
-            check_imports([
-                TYPES_IMPORT,
-                "gooey:host/environment@0.1.0",
-                "wasi:cli/stdout@0.2.12",
-                "gooey:host/environment@0.1.0",
-            ]),
-            Ok(vec![Capability::Env])
+            check_imports(
+                [
+                    TYPES_IMPORT,
+                    "gooey:host/environment@0.1.0",
+                    "wasi:cli/stdout@0.2.12",
+                    "gooey:host/environment@0.1.0",
+                ],
+                false
+            ),
+            Ok(Needs {
+                capabilities: vec![Capability::Env],
+                ..Needs::default()
+            })
         );
         // The player's own imports are not a pack's to have.
         for name in [
@@ -2476,7 +2606,7 @@ mod tests {
             "gooey:host/environment@0.2.0",
         ] {
             assert_eq!(
-                check_imports(["gooey:host/environment@0.1.0", name]),
+                check_imports(["gooey:host/environment@0.1.0", name], false),
                 Err(ImportProblem::Forbidden(name))
             );
         }
@@ -2583,31 +2713,27 @@ mod tests {
             Err("lists 3 functions; a pack may list at most 2".into())
         );
 
-        let seen: HashSet<String> = ["Upper".to_owned()].into();
+        let seen: HashSet<&str> = ["Upper"].into();
         let rule = |name, positions| function_rule(name, positions, &seen, &limits);
-        assert_eq!(rule(Some("Lower"), Positions::VALUE), Ok(()));
-        assert_eq!(rule(Some("_a9"), Positions::EVENT), Ok(()));
+        assert_eq!(rule("Lower", Positions::VALUE), Ok(()));
+        assert_eq!(rule("_a9", Positions::EVENT), Ok(()));
         assert_eq!(
-            rule(Some("Truncated"), Positions::VALUE),
+            rule("Truncated", Positions::VALUE),
             Err("a name is 9 bytes; a name may be at most 8".into())
         );
         for bad in ["", "9a", "a-b", "a.b", "é"] {
             assert_eq!(
-                rule(Some(bad), Positions::VALUE),
+                rule(bad, Positions::VALUE),
                 Err(format!("{bad} is not a markup function name"))
             );
         }
         assert_eq!(
-            rule(Some("Upper"), Positions::VALUE),
+            rule("Upper", Positions::VALUE),
             Err("Upper is listed twice".into())
         );
         assert_eq!(
-            rule(Some("Lower"), Positions::empty()),
+            rule("Lower", Positions::empty()),
             Err("Lower has no position".into())
-        );
-        assert_eq!(
-            rule(None, Positions::VALUE),
-            Err("a name is not UTF-8".into())
         );
     }
 

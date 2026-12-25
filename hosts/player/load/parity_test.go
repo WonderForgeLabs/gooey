@@ -56,13 +56,26 @@ type hostLoad struct{ id, source, digest string }
 // arguments with ",", or returns result when it is set. It records every
 // Load, and refuses the load of the Id refuse.
 type fakeHost struct {
-	loads  []hostLoad
-	result string
-	refuse string
+	loads     []hostLoad
+	result    string
+	refuse    string
+	strict    int
+	strictErr error
+	onLoad    func()
 }
+
+func (f *fakeHost) Strict() error {
+	f.strict++
+	return f.strictErr
+}
+
+func (f *fakeHost) Declare([]string) error { return nil }
 
 func (f *fakeHost) Load(id, source, digest string) ([]packs.Function, error) {
 	f.loads = append(f.loads, hostLoad{id, source, digest})
+	if f.onLoad != nil {
+		f.onLoad()
+	}
 	if id == f.refuse {
 		return nil, &packs.LoadError{Kind: packs.LoadInvalid, Message: "refused by the test"}
 	}
@@ -105,6 +118,58 @@ func TestAPageWithPackagesLoadsThemThroughTheHost(t *testing.T) {
 	want := []hostLoad{{"acme:a", "a.wasm", packDigest}}
 	if !slices.Equal(h.loads, want) {
 		t.Fatalf("the host saw loads %v, want %v", h.loads, want)
+	}
+}
+
+// strictly is page with its block asking for strict mode.
+func strictly(page fstest.MapFS) fstest.MapFS {
+	src := strings.Replace(string(page["page.gooey"].Data), "<Gooey.Packages>", `<Gooey.Packages Strict="true">`, 1)
+	return fstest.MapFS{"page.gooey": {Data: []byte(src)}}
+}
+
+func TestAPageCanTurnStrictModeOnBeforeItsPackagesLoad(t *testing.T) {
+	t.Cleanup(packs.Forget)
+	page := packPage(`<Text>x</Text>`)
+	h := &fakeHost{}
+	h.onLoad = func() {
+		if h.strict == 0 {
+			t.Error("a package was loaded before strict mode was on")
+		}
+	}
+	content, _, err := load.Document(strictly(page), "page.gooey", gooey.NewDispatcher(), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := content.Build(); err != nil {
+		t.Fatal(err)
+	}
+	if h.strict != 2 || len(h.loads) != 1 {
+		t.Errorf("strict %d times, %d loads; want once a build and 1", h.strict, len(h.loads))
+	}
+	plain := &fakeHost{}
+	if _, _, err := load.Document(page, "page.gooey", gooey.NewDispatcher(), plain); err != nil || plain.strict != 0 {
+		t.Errorf("a page that does not ask: strict %d times, err %v", plain.strict, err)
+	}
+}
+
+// The host knows whether it can still hold the page to strict mode, and why
+// not.
+func TestAReloadThatAsksForStrictModeAsksTheHost(t *testing.T) {
+	t.Cleanup(packs.Forget)
+	page := packPage(`<Text>x</Text>`)
+	h := &fakeHost{}
+	content, _, err := load.Document(page, "page.gooey", gooey.NewDispatcher(), h)
+	if err != nil {
+		t.Fatal(err)
+	}
+	page["page.gooey"] = strictly(page)["page.gooey"]
+	if _, err := content.Build(); err != nil || h.strict != 1 {
+		t.Errorf("strict %d times, err %v", h.strict, err)
+	}
+	h.strictErr = errors.New("too late\x1b")
+	const want = `<Gooey.Packages Strict="true">: too late\x1b`
+	if _, err := content.Build(); err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
 	}
 }
 

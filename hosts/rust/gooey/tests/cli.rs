@@ -2,8 +2,24 @@
 
 use std::process::{Command, Output, Stdio};
 
+/// gooey with a home and a cache of the tests' own, empty when they begin, so
+/// that no test finds packs an earlier run compiled, or leaves any in the real
+/// ones. Windows does not take its cache directory from the environment.
+fn command() -> Command {
+    static EMPTIED: std::sync::Once = std::sync::Once::new();
+    let home = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("gooey-cli-home");
+    EMPTIED.call_once(|| {
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+    });
+    let mut cmd = Command::new(env!("CARGO_BIN_EXE_gooey"));
+    cmd.env("HOME", &home)
+        .env("XDG_CACHE_HOME", home.join("cache"));
+    cmd
+}
+
 fn gooey(args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_gooey"))
+    command()
         .args(args)
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .stdin(Stdio::null())
@@ -202,7 +218,7 @@ impl OnPty {
         });
 
         let tty = || Stdio::from(slave.try_clone().unwrap());
-        let child = Command::new(env!("CARGO_BIN_EXE_gooey"))
+        let child = command()
             .args(args)
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .env("TERM", "xterm-256color")
@@ -241,6 +257,112 @@ impl OnPty {
 
     fn dump(&self) -> String {
         String::from_utf8_lossy(&self.screen.lock().unwrap()).into_owned()
+    }
+}
+
+/// [`pack_page`] whose package wants `access`, and `gooey`'s environment
+/// with a config directory of the test's own.
+#[cfg(unix)]
+fn asking_page(name: &str, access: &str) -> Option<(Scratch, String, String)> {
+    let body = "<Button Content=\"open\" Click=\"{{p:Read `note.txt` | into .Note}}\"/><Text>it says {{.Note}}.</Text>";
+    let (dir, page) = pack_page(name, "fs", body)?;
+    let text = std::fs::read_to_string(&page).unwrap();
+    let wants = format!("><Want Access=\"{access}\"/></Package>");
+    let text = text.replacen(
+        "\"/>\n  </Gooey.Packages>",
+        &format!("\"{wants}\n  </Gooey.Packages>"),
+        1,
+    );
+    assert!(text.contains(&wants), "{text}");
+    std::fs::write(&page, text).unwrap();
+    std::fs::create_dir(dir.0.join("docs")).unwrap();
+    std::fs::write(dir.0.join("docs").join("note.txt"), "read by the pack").unwrap();
+    let home = dir.0.join("home").to_str().unwrap().to_owned();
+    Some((dir, page, home))
+}
+
+/// A page opened with no --allow asks for what it wants in the terminal,
+/// before anything of it runs. A yes gives its packs that, and is
+/// remembered until a pack changes or `--forget-access`.
+#[cfg(unix)]
+#[test]
+fn a_page_asks_once_for_what_it_wants() {
+    let Some((dir, page, home)) = asking_page("ask-yes", "fs:docs") else {
+        return;
+    };
+    let envs = [("HOME", &home[..]), ("XDG_CONFIG_HOME", &home[..])];
+    let docs = dir.0.join("docs").canonicalize().unwrap();
+    let line = format!("- read the files in {}", docs.display());
+    let opens = |answer: Option<&[u8]>| {
+        let mut run = OnPty::spawn_with(&[&page], &envs);
+        if let Some(answer) = answer {
+            assert!(run.wait_for(0, b"[y/N] "), "{:?}", run.dump());
+            assert!(run.shown(0, line.as_bytes()), "{:?}", run.dump());
+            // Nothing of the page yet.
+            assert!(!run.shown(0, b"it says"), "{:?}", run.dump());
+            std::io::Write::write_all(&mut run.keys, answer).unwrap();
+        }
+        let up = run.wait_for(0, b"it says nothing yet.");
+        std::io::Write::write_all(&mut run.keys, b" ").unwrap();
+        let read = run.wait_for(0, b"read by the pack.");
+        let asked = run.shown(0, b"[y/N]");
+        let _ = run.child.kill();
+        let _ = run.child.wait();
+        assert!(up && read && asked == answer.is_some(), "{:?}", run.dump());
+    };
+    opens(Some(b"y\n"));
+    opens(None);
+    let forget = Command::new(env!("CARGO_BIN_EXE_gooey"))
+        .args(["settings", "--forget-access"])
+        .envs(envs)
+        .status();
+    assert!(forget.unwrap().success());
+    opens(Some(b"yes\n"));
+}
+
+/// Anything but a yes opens nothing, and is not remembered as one.
+#[cfg(unix)]
+#[test]
+fn a_page_that_is_not_allowed_is_not_opened() {
+    let Some((_dir, page, home)) = asking_page("ask-no", "fs:docs") else {
+        return;
+    };
+    let envs = [("HOME", &home[..]), ("XDG_CONFIG_HOME", &home[..])];
+    for answer in [&b"\n"[..], b"no\n"] {
+        let mut run = OnPty::spawn_with(&[&page], &envs);
+        assert!(run.wait_for(0, b"[y/N] "), "{:?}", run.dump());
+        std::io::Write::write_all(&mut run.keys, answer).unwrap();
+        let code = run.child.wait().unwrap().code();
+        assert!(
+            run.wait_for(0, b"page.gooey was not allowed that, so it was not opened"),
+            "{:?}",
+            run.dump()
+        );
+        assert_eq!(code, Some(1));
+        assert!(!run.shown(0, b"it says"), "{:?}", run.dump());
+    }
+}
+
+/// `--check` asks nobody: it says what is wrong with what a page wants,
+/// and else refuses the pack as it does without a <Want>.
+#[cfg(unix)]
+#[test]
+fn check_reads_what_a_page_wants_and_asks_nobody() {
+    for (access, wanted) in [
+        ("fs:nowhere", "asks for \"fs:nowhere\": "),
+        (
+            "sudo",
+            "want env:NAME, fs:DIR, net:https://HOST, exec:NAME=PROGRAM or pack:PACKAGE",
+        ),
+        ("fs:docs", "start gooey with --allow acme/p=fs:DIR"),
+    ] {
+        let Some((_dir, page, _)) = asking_page("ask-check", access) else {
+            return;
+        };
+        let out = gooey(&["--check", &page]);
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{access}: {err}");
+        assert!(err.contains(wanted), "{access}: {err}");
     }
 }
 
@@ -593,6 +715,7 @@ fn gooey_at(home: &std::path::Path, args: &[&str], envs: &[(&str, &std::ffi::OsS
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .stdin(Stdio::null())
         .env("HOME", home)
+        .env("XDG_CACHE_HOME", home.join("cache"))
         .env("XDG_CONFIG_HOME", home.join("config"))
         .env("XDG_DATA_HOME", home.join("data"))
         .env("APPDATA", home.join("config"));
@@ -709,7 +832,7 @@ fn allow_process_is_for_the_console_engine_only() {
 #[test]
 fn a_non_utf8_argument_is_a_usage_error() {
     use std::os::unix::ffi::OsStrExt;
-    let out = Command::new(env!("CARGO_BIN_EXE_gooey"))
+    let out = command()
         .arg("--check")
         .arg(std::ffi::OsStr::from_bytes(b"doc\xff.gooey"))
         .stdin(Stdio::null())

@@ -7,10 +7,18 @@ which languages can write a pack, and where a permission is decided. The
 details are in the specs, which it links. What is only an idea is under
 [Later, not built](#later-not-built), and nothing above that heading is.
 
-The short answer to "can any code call any other?" is **no, and here is the
-line**. A page can call any pack, in whatever language it is written, as
-long as the pack keeps gooey's one contract. A pack cannot call another
-pack, and cannot offer the page an interface of its own.
+The short answer to "can any code call any other?" is **nearly, and only
+where a grant says so**. A page can call any pack, in whatever language it is
+written, as long as the pack keeps gooey's one contract. A pack can call
+another pack through an interface of its own, once the person who runs the
+page allows it. A page cannot yet call such an interface, and a pack that
+reaches something cannot yet be called by another
+([#792](https://github.com/WonderForgeLabs/gooey/issues/792)). Calling a pack
+never gives the caller what that pack may reach.
+
+That is normal mode. In **strict mode** no pack calls another. The person who
+runs the page turns it on (`gooey --strict`), or the page does, and a page
+cannot turn it off.
 
 ## The parts
 
@@ -87,14 +95,16 @@ the [packs spec](specs/2026-12-21-gooey-packs-wasm.md) §3 and §4.
 | a Rust program that embeds `gooey-host` | a pack's function | yes, through `packs::PackHost`, the same way the player does |
 | a pack | the page | no: it answers, and never starts anything |
 | a pack | the host | only the interfaces below, each one granted |
-| a pack | another pack | no: such an import is refused at load ([#792](https://github.com/WonderForgeLabs/gooey/issues/792)) |
+| a pack | another pack | yes, through the host, with a grant for that pair, when the other one reaches nothing; not in strict mode |
 | a component | another, joined before gooey sees them | yes, see below |
 
 **Joining components yourself.** A pack's file may hold several components.
 Tools such as `wac plug` connect one component's import to another's export,
 with any WIT types the two agree on, and in any two languages. To gooey the
 result is one pack: one file, one digest, one set of limits, and one set of
-grants that all its parts share. Tried on 2026-12-24: a Rust pack that
+grants that all its parts share. That suits a part nobody else uses; a pack
+with an update or a grant of its own is better called through the host
+([grants spec](specs/2026-12-24-gooey-pack-grants.md) §6). Tried on 2026-12-24: a Rust pack that
 imports an interface of its own, `example:words/shout`, joined with a
 JavaScript component that exports it, drew the JavaScript's answer on a page.
 
@@ -111,13 +121,15 @@ principle. This is what has been built and run:
 | Language | State |
 |---|---|
 | **Go**, with componentize-go | Every pack in the repo, all covered by CI. `hosts/packs/packrt` is the shared part, and `math`, `chart`, `dates` and `cipher` are examples to copy |
-| **Rust**, for `wasm32-wasip2` | Tried by hand on 2026-12-24. A pack with one function loaded and drew. One with five was refused by a bug in the host ([#790](https://github.com/WonderForgeLabs/gooey/issues/790)), and one that uses a `HashMap` is refused for an import ([#791](https://github.com/WonderForgeLabs/gooey/issues/791)) |
-| **JavaScript**, with componentize-js | Tried by hand on 2026-12-24. Refused by the same bug as Rust; it works as a part joined into a pack |
-| **Python**, with componentize-py | Tried by hand on 2026-12-24. Refused: its runtime imports sockets ([#791](https://github.com/WonderForgeLabs/gooey/issues/791)) |
-| C, C#, others | Not tried |
+| **Rust**, for `wasm32-wasip2` | Tried by hand on 2026-12-24: a pack of five functions loads and answers |
+| **TypeScript and JavaScript**, with componentize-js | Tried by hand on 2026-12-24, on its QuickJS engine (1.5 MB) and on StarlingMonkey (11.4 MB): both load and answer |
+| **Python**, with componentize-py | Tried by hand on 2026-12-24: loads and answers. 17.3 MB, and 4 to 9 s to compile when it is not kept yet |
+| **C#**, with .NET 10's experimental WASI workload | Tried by hand on 2026-12-24: loads and answers. 2.7 MB, and 50 of the 64 MiB of memory a pack may have |
+| C, others | Not tried |
 
-So today Go is the language to write a pack in. Example packs in Rust and
-JavaScript, with CI behind them, are
+Strict mode keeps the short list of imports it had before, so there Python, C# and
+a Rust pack that uses a `HashMap` do not load. Only the Go packs have CI behind them. Example packs in Rust and
+JavaScript with CI are
 [#635](https://github.com/WonderForgeLabs/gooey/issues/635), and .NET,
 TypeScript and Python are
 [#787](https://github.com/WonderForgeLabs/gooey/issues/787).
@@ -126,8 +138,11 @@ What a pack must be, whatever the language:
 
 1. It exports `gooey:pack/functions@0.1.0`, with `utf8` strings.
 2. It imports nothing but `gooey:pack/types`, the WASI interfaces a language
-   runtime needs (`packs::RUNTIME_IMPORTS`, which reach nothing), and the
-   four capabilities below. Any other import is a load error that names it.
+   runtime needs (`packs::RUNTIME_IMPORTS`, which reach nothing), the
+   four capabilities below, and interfaces that other packs of the page
+   export. A runtime may ask for more of WASI, such as sockets: the pack
+   loads, and a call into it fails. Any other import is a load error that
+   names it. In strict mode, so are more of WASI and other packs' interfaces.
 3. It keeps nothing between calls. The host may start a new instance at any
    call, and gives each event call an instance of its own.
 4. It fits the limits on fuel, time, memory and result size
@@ -141,8 +156,9 @@ nowhere in the WIT, and a component cannot carry one.
 
 | Step | Where | What happens |
 |---|---|---|
-| The pack asks | its WIT imports | `environment`, `files`, `commands` or `wasi:http` each stand for one capability: `env`, `fs`, `exec`, `net` |
-| A person allows | the command line: `gooey --allow PACKAGE=…` | a scope, such as one variable or one folder. A page cannot grant itself anything |
+| The page asks | a `<Want>` in its `<Package>` | what each pack wants, in `--allow`'s words. It gives nothing |
+| The pack asks | its WIT imports | `environment`, `files`, `commands` or `wasi:http` each stand for one capability: `env`, `fs`, `exec`, `net`; another pack's interface stands for `pack` |
+| A person allows | the command line, `gooey --allow PACKAGE=…`, or the question gooey shows before a page that has a `<Want>` runs | a scope, such as one variable or one folder. A page cannot grant itself anything |
 | At load | the host, before any of the pack runs | it reads the imports, and refuses a pack that asks for a capability its package was not granted |
 | At each use | the host's own code behind each import | it asks the policy about this one variable, folder, address or command |
 | The decision | an Open Policy Agent policy, run as WASM in the host | allow or refuse. By default it allows exactly what was granted |
@@ -152,8 +168,8 @@ Two consequences are easy to miss:
 - **WASI is not where the line is.** A pack may import WASI's file system and
   environment, because language runtimes do; the host links them empty. Only
   a pack granted `fs` finds a directory there, read-only.
-- **A grant goes to a package**, by its `Id` or by the digest of its file, not
-  to a function or a page. All the parts of a joined pack share it.
+- **A grant goes to a package**, by its `Id` or by the digest of its file
+  (always the digest, for one given on the screen), not to a function. All the parts of a joined pack share it.
 
 The flags, the policy's input and each capability's rules are the
 [grants spec](specs/2026-12-24-gooey-pack-grants.md).
@@ -166,6 +182,7 @@ The flags, the policy's input and each capability's rules are the
 | The pack contract, `<Gooey.Packages>`, loading, limits, errors | [packs spec](specs/2026-12-21-gooey-packs-wasm.md) |
 | What a pack may reach | [grants spec](specs/2026-12-24-gooey-pack-grants.md) |
 | Fetching packs from a server, the cache, offline | [registry spec](specs/2026-12-22-gooey-pack-registry.md) |
+| How big a pack is, and what makes it smaller | [pack sizes](specs/2026-12-24-pack-sizes.md) |
 | The runner and its engines | [runner design](specs/2026-12-21-gooey-runner-design.md), [Web engine](specs/2026-12-21-gooey-web-engine.md) |
 | Building and running all of it | [hosts/README.md](../hosts/README.md) |
 
@@ -174,17 +191,14 @@ The flags, the policy's input and each capability's rules are the
 None of this works today. Each line is an idea or an open decision, kept here
 so that it is not mistaken for the parts above.
 
-- **A pack that calls another pack**, linked by the host from the page's own
-  `<Package>` entries, and whose grants such a call runs under
+- **A pack that reaches something, called by another pack**, and a pack that
+  loads another while the page runs, each with a grant
   ([#792](https://github.com/WonderForgeLabs/gooey/issues/792)).
 - **A pack with a typed WIT interface of its own** that a page can call, with
   its records mapped to a page's values (the same issue).
-- **Asking on the screen** when a page that was double-clicked needs a grant.
-  The owner decided for it on 2026-12-24
-  ([#793](https://github.com/WonderForgeLabs/gooey/issues/793)); until it is
-  built, such a page is refused.
 - **Functions that start on a request and stay warm**, called through a bus
-  and wherever they run
+  and wherever they run: the
+  [functions design](specs/2026-12-24-functions-runtime.md)
   ([#788](https://github.com/WonderForgeLabs/gooey/issues/788)).
 - **Sending a call elsewhere** in place of allow or refuse
   ([#637](https://github.com/WonderForgeLabs/gooey/issues/637)): to a remote

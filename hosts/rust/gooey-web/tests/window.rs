@@ -22,7 +22,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gooey_host::View;
-use gooey_web::{Engine, Gui, Pick, run};
+use gooey_web::{Ask, Engine, Gui, Pick, run};
 use wasmtime::{Result, bail, format_err};
 
 /// A page with Surface 3's calls. `picker` is the JS answer to the picker
@@ -250,6 +250,7 @@ mod x11 {
 
     /// The keysyms the tests press (X11 `keysymdef.h`).
     pub const RETURN: u32 = 0xff0d;
+    pub const TAB: u32 = 0xff09;
     pub const CONTROL_L: u32 = 0xffe3;
     pub const V: u32 = 0x0076;
     pub const X: u32 = 0x0078;
@@ -477,6 +478,15 @@ fn end() -> ! {
     unsafe { libc::_exit(0) }
 }
 
+/// A document that wants nothing of this computer.
+fn asks_nothing(_: &Path) -> Result<Option<Ask>> {
+    Ok(None)
+}
+
+fn never_asks(_: &Path) -> Result<Option<Ask>> {
+    panic!("the question was looked for")
+}
+
 fn never_plays(_: &Path, _: Arc<dyn View>) -> Result<i32> {
     panic!("the player ran")
 }
@@ -505,6 +515,7 @@ fn a_picked_document_plays_in_the_window() {
             );
             Ok(true)
         },
+        asks_nothing,
         move |file, view| {
             assert_eq!(file, expected);
             view.publish(hello_tree());
@@ -602,20 +613,7 @@ fn the_real_page_picks_types_and_pastes() {
     // An Enter before the picker shows reaches the page while it loads,
     // as a key the host drops (the picker is up): Enter goes again until
     // `on_pick` has run.
-    thread::spawn(move || {
-        let keys = x11::Keyboard::of("gooey");
-        let deadline = Instant::now() + Duration::from_secs(30);
-        while !seen.load(Ordering::SeqCst) {
-            if Instant::now() > deadline {
-                fail_now("Enter in the picker opened nothing for 30 s: the picker did not show");
-            }
-            keys.press(&[x11::RETURN]);
-            let sent = Instant::now();
-            while !seen.load(Ordering::SeqCst) && sent.elapsed() < Duration::from_secs(2) {
-                thread::sleep(Duration::from_millis(20));
-            }
-        }
-    });
+    thread::spawn(move || press_open(&x11::Keyboard::of("gooey"), &seen));
     let code = run(
         Gui {
             page: real_page(),
@@ -635,6 +633,7 @@ fn the_real_page_picks_types_and_pastes() {
             picked.store(true, Ordering::SeqCst);
             Ok(true)
         },
+        asks_nothing,
         |_, view| {
             // A player's error shows in the window until it is closed,
             // which no one does here: the test fails at once instead.
@@ -649,6 +648,86 @@ fn the_real_page_picks_types_and_pastes() {
         },
     );
     assert_eq!(code.unwrap(), 5);
+    end();
+}
+
+/// Presses Enter in the window's picker until `picked`.
+fn press_open(keys: &x11::Keyboard, picked: &AtomicBool) {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while !picked.load(Ordering::SeqCst) {
+        if Instant::now() > deadline {
+            fail_now("Enter in the picker opened nothing for 30 s: the picker did not show");
+        }
+        keys.press(&[x11::RETURN]);
+        let sent = Instant::now();
+        while !picked.load(Ordering::SeqCst) && sent.elapsed() < Duration::from_secs(2) {
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+}
+
+/// Runs the real page's picker and then its question, answers that with
+/// `answer`, and returns whether it was allowed and what `run` returned.
+fn asked_on_the_real_page(answer: &'static [u32]) -> (bool, i32) {
+    let asked = Arc::new(AtomicBool::new(false));
+    let allowed = Arc::new(AtomicBool::new(false));
+    let seen = asked.clone();
+    thread::spawn(move || {
+        let keys = x11::Keyboard::of("gooey");
+        press_open(&keys, &seen);
+        // The page is up, and draws the question in place of the picker.
+        thread::sleep(hold().max(Duration::from_secs(1)));
+        for key in answer {
+            keys.press(&[*key]);
+            thread::sleep(Duration::from_millis(200));
+        }
+        thread::sleep(Duration::from_secs(20));
+        fail_now("the question was not answered");
+    });
+    let (allow, was_allowed) = (allowed.clone(), allowed.clone());
+    let code = run(
+        Gui {
+            page: real_page(),
+            file: Some("/docs/hello.gooey".into()),
+            picker: Some(vec![Engine::Web, Engine::Console]),
+            preset: None,
+        },
+        |_, _| Ok(true),
+        move |_| {
+            asked.store(true, Ordering::SeqCst);
+            let allow = allow.clone();
+            Ok(Some(Ask {
+                file: "hello.gooey".into(),
+                lines: vec!["read the files in /docs".into()],
+                allow: Box::new(move || allow.store(true, Ordering::SeqCst)),
+            }))
+        },
+        move |_, _| {
+            if !was_allowed.load(Ordering::SeqCst) {
+                fail_now("the document ran before it was allowed");
+            }
+            Ok(6)
+        },
+    );
+    (allowed.load(Ordering::SeqCst), code.unwrap())
+}
+
+/// The question comes after the picker, on the real keyboard: the Enter
+/// that chose the engine does not answer it, and Tab reaches "Don't allow"
+/// first and "Allow" second.
+#[test]
+#[ignore = "needs a display"]
+fn the_real_page_asks_and_an_allow_runs_the_document() {
+    let answered = asked_on_the_real_page(&[x11::RETURN, x11::TAB, x11::TAB, x11::RETURN]);
+    assert_eq!(answered, (true, 6));
+    end();
+}
+
+#[test]
+#[ignore = "needs a display"]
+fn the_real_page_asks_and_a_no_runs_nothing() {
+    let answered = asked_on_the_real_page(&[x11::TAB, x11::RETURN]);
+    assert_eq!(answered, (false, 1));
     end();
 }
 
@@ -692,6 +771,7 @@ fn the_real_page_switches_to_native_controls() {
             preset: None,
         },
         |_, _| panic!("no pick"),
+        asks_nothing,
         |_, view| {
             if let Err(e) = switches(&*view) {
                 fail_now(&format!("{e:#}"));
@@ -757,6 +837,7 @@ fn a_document_opens_without_the_picker_and_ends_with_the_app() {
             preset: None,
         },
         |_, _| panic!("the picker ran"),
+        asks_nothing,
         |_, view| {
             view.publish(hello_tree());
             answer(&*view)?;
@@ -788,6 +869,7 @@ fn a_preset_opens_the_window_without_the_picker() {
             assert_eq!(*pick, preset);
             Ok(true)
         },
+        asks_nothing,
         |_, view| {
             view.publish(hello_tree());
             answer(&*view)?;
@@ -814,6 +896,7 @@ fn a_preset_console_starts_no_web_engine() {
             }),
         },
         |_, _| Ok(false),
+        never_asks,
         never_plays,
     );
     assert_eq!(code.unwrap(), 0);
@@ -856,6 +939,7 @@ fn a_console_pick_ends_the_loop() {
             assert_eq!(pick.engine, Engine::Console);
             Ok(false)
         },
+        never_asks,
         never_plays,
     );
     assert_eq!(code.unwrap(), 0);
@@ -873,6 +957,7 @@ fn a_cancel_is_1() {
             preset: None,
         },
         |_, _| panic!("a cancel is no pick"),
+        never_asks,
         never_plays,
     );
     assert_eq!(code.unwrap(), 1);
@@ -892,6 +977,7 @@ fn a_closed_picker_is_1() {
             preset: None,
         },
         |_, _| panic!("no pick"),
+        asks_nothing,
         never_plays,
     );
     closer.finish();
@@ -913,6 +999,7 @@ fn a_closed_window_ends_a_busy_player() {
             preset: None,
         },
         |_, _| panic!("the picker ran"),
+        asks_nothing,
         move |_, view| {
             view.publish(hello_tree());
             answer(&*view)?;
@@ -947,6 +1034,7 @@ fn a_failing_document_shows_its_error() {
             preset: None,
         },
         |_, _| panic!("the picker ran"),
+        asks_nothing,
         |_, _| {
             Err(format_err!(
                 "broken.gooey:3:5: unknown element <Buton>; did you mean <Button>?"
@@ -975,6 +1063,7 @@ fn an_on_pick_error_is_returned_when_the_window_closes() {
             }),
         },
         |_, _| Err(format_err!("cannot open /docs/gone.gooey")),
+        never_asks,
         never_plays,
     )
     .unwrap_err();
@@ -1023,6 +1112,7 @@ document.addEventListener("securitypolicyviolation", function (e) {
             preset: None,
         },
         |_, _| panic!("the picker ran"),
+        asks_nothing,
         move |_, view| {
             view.publish(hello_tree());
             loop {
