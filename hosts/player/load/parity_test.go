@@ -56,14 +56,18 @@ type hostLoad struct{ id, source, digest string }
 // arguments with ",", or returns result when it is set. It records every
 // Load, and refuses the load of the Id refuse.
 type fakeHost struct {
-	loads  []hostLoad
-	result string
-	refuse string
-	strict int
-	onLoad func()
+	loads     []hostLoad
+	result    string
+	refuse    string
+	strict    int
+	strictErr error
+	onLoad    func()
 }
 
-func (f *fakeHost) Strict() { f.strict++ }
+func (f *fakeHost) Strict() error {
+	f.strict++
+	return f.strictErr
+}
 
 func (f *fakeHost) Declare([]string) error { return nil }
 
@@ -128,7 +132,7 @@ func TestAPageCanTurnStrictModeOnBeforeItsPackagesLoad(t *testing.T) {
 	page := packPage(`<Text>x</Text>`)
 	h := &fakeHost{}
 	h.onLoad = func() {
-		if h.strict != 1 {
+		if h.strict == 0 {
 			t.Error("a package was loaded before strict mode was on")
 		}
 	}
@@ -139,8 +143,8 @@ func TestAPageCanTurnStrictModeOnBeforeItsPackagesLoad(t *testing.T) {
 	if _, err := content.Build(); err != nil {
 		t.Fatal(err)
 	}
-	if h.strict != 1 || len(h.loads) != 1 {
-		t.Errorf("strict %d times, %d loads; want 1 and 1", h.strict, len(h.loads))
+	if h.strict != 2 || len(h.loads) != 1 {
+		t.Errorf("strict %d times, %d loads; want once a build and 1", h.strict, len(h.loads))
 	}
 	plain := &fakeHost{}
 	if _, _, err := load.Document(page, "page.gooey", gooey.NewDispatcher(), plain); err != nil || plain.strict != 0 {
@@ -148,9 +152,9 @@ func TestAPageCanTurnStrictModeOnBeforeItsPackagesLoad(t *testing.T) {
 	}
 }
 
-// The packages of the page on screen were loaded without strict mode, so
-// the edit that asks for it says to restart, as a changed Digest does.
-func TestAReloadThatAsksForStrictModeNeedsARestart(t *testing.T) {
+// The host knows whether it can still hold the page to strict mode, and why
+// not.
+func TestAReloadThatAsksForStrictModeAsksTheHost(t *testing.T) {
 	t.Cleanup(packs.Forget)
 	page := packPage(`<Text>x</Text>`)
 	h := &fakeHost{}
@@ -159,11 +163,13 @@ func TestAReloadThatAsksForStrictModeNeedsARestart(t *testing.T) {
 		t.Fatal(err)
 	}
 	page["page.gooey"] = strictly(page)["page.gooey"]
-	if _, err := content.Build(); err == nil || !strings.Contains(err.Error(), "restart gooey") {
-		t.Errorf("got %v", err)
+	if _, err := content.Build(); err != nil || h.strict != 1 {
+		t.Errorf("strict %d times, err %v", h.strict, err)
 	}
-	if h.strict != 0 {
-		t.Error("the host was told")
+	h.strictErr = errors.New("too late\x1b")
+	const want = `<Gooey.Packages Strict="true">: too late\x1b`
+	if _, err := content.Build(); err == nil || err.Error() != want {
+		t.Errorf("got %v, want %q", err, want)
 	}
 }
 

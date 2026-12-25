@@ -111,7 +111,7 @@ func (n *native) Start(id, fn string, args []packs.Value) (uint64, error) {
 	return call, nil
 }
 
-func (n *native) Strict() {}
+func (n *native) Strict() error { return nil }
 
 func (n *native) Declare([]string) error { return nil }
 

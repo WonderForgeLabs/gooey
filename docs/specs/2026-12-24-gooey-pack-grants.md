@@ -376,7 +376,7 @@ embedding program with `PackPolicy::strict`; and a page, for itself, with
 `<Gooey.Packages Strict="true">`. Nothing in a page turns it off: any other
 value of `Strict` is a load error, and a page without it changes nothing. It
 is a mode of the run. A page edited to ask for it while it is open says to
-restart gooey.
+restart gooey, if it loaded a package that strict mode refuses.
 
 **What a call costs** beside the packs' own work, measured on 2026-12-24 with
 two small Rust components and wasmtime 52 on x64, each way the caller getting a

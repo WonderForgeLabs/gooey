@@ -169,8 +169,9 @@ func (e *LoadError) message() string {
 // Host is gooey:host/packs: the host loads, checks and calls packs by
 // their document Id.
 type Host interface {
-	// Strict holds the packs loaded after it to strict mode, for the run.
-	Strict()
+	// Strict holds the packs loaded after it to strict mode, for the run. It
+	// fails when one loaded before is one that strict mode refuses.
+	Strict() error
 	// Declare names the page's WASM packages, in its order: a pack may call
 	// only those above it. It fails when a loaded one calls another that is
 	// not above it any more.
@@ -205,26 +206,21 @@ var (
 	// keyed by Id. It is per host because the host is what holds them:
 	// the player has one (witHost), and each test's fake starts empty.
 	runs = map[Host]map[string]loadedPack{}
-	// strict is the hosts told Strict.
-	strict = map[Host]bool{}
 	// registered is the Ids whose markup providers Register registered
 	// and Forget has not yet removed.
 	registered = map[string]bool{}
 )
 
 // Strict holds the run to strict mode, for a page that asks for it. A page
-// that starts to ask after its packages were loaded is refused: they were
-// loaded without it. A page that stops asking changes nothing, and neither
-// does one in a host that is strict already.
+// that starts to ask while it is open is refused when it has a package that
+// strict mode refuses. A page that stops asking changes nothing.
 func Strict(h Host) error {
-	if h == nil || strict[h] {
+	if h == nil {
 		return nil
 	}
-	if len(runs[h]) > 0 {
-		return errors.New(`<Gooey.Packages Strict="true">: the packages were loaded without strict mode; restart gooey to load them in it`)
+	if err := h.Strict(); err != nil {
+		return fmt.Errorf(`<Gooey.Packages Strict="true">: %s`, EscapeControls(err.Error()))
 	}
-	h.Strict()
-	strict[h] = true
 	return nil
 }
 

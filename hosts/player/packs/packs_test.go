@@ -82,7 +82,7 @@ var fxFunctions = []packs.Function{
 	{Name: "Shout", Positions: packs.EventPosition},
 }
 
-func (f *fakeHost) Strict() {}
+func (f *fakeHost) Strict() error { return nil }
 
 func (f *fakeHost) Declare(ids []string) error {
 	f.declared = append(f.declared, ids)

@@ -230,11 +230,28 @@ type FinishedCall struct {
 }
 
 //go:wasmimport gooey:host/packs@0.1.0 strict
-func wasm_import_strict()
+func wasm_import_strict(arg0 uintptr)
 
-func Strict() {
+func Strict() witTypes.Result[witTypes.Unit, string] {
+	pinner := &runtime.Pinner{}
+	defer pinner.Unpin()
 
-	wasm_import_strict()
+	returnArea := uintptr(witRuntime.Allocate(pinner, (3 * 4), 4))
+	wasm_import_strict(returnArea)
+	var result witTypes.Result[witTypes.Unit, string]
+	switch uint8(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 0))) {
+	case 0:
+
+		result = witTypes.Ok[witTypes.Unit, string](witTypes.Unit{})
+	case 1:
+		value := unsafe.String((*uint8)(unsafe.Pointer(uintptr(*(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), 4))))), *(*uint32)(unsafe.Add(unsafe.Pointer(returnArea), (2 * 4))))
+
+		result = witTypes.Err[witTypes.Unit, string](value)
+	default:
+		panic("unreachable")
+	}
+	result0 := result
+	return result0
 
 }
 

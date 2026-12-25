@@ -569,8 +569,18 @@ fn set_time(store: &mut Store<PackState>, ticks: u64) {
 }
 
 impl Host for PackHost {
-    fn strict(&mut self) {
+    fn strict(&mut self) -> Result<(), String> {
+        if let Some(id) = (self.packs.iter())
+            .filter_map(|(id, pack)| pack.loose.then_some(id))
+            .min()
+        {
+            return Err(format!(
+                "package \"{id}\" is loaded, and strict mode refuses it; restart gooey to load \
+                 the page in strict mode"
+            ));
+        }
         self.policy.strict = true;
+        Ok(())
     }
 
     fn declare(&mut self, ids: Vec<String>) -> Result<(), String> {
@@ -739,11 +749,12 @@ impl PackHost {
         }
         drop(bytes);
         let ty = component.component_type();
-        let imports = ty.imports(&self.engine).map(|(name, _)| name);
+        let imports = || ty.imports(&self.engine).map(|(name, _)| name);
+        let loose = check_imports(imports(), true).is_err();
         let Needs {
             capabilities: needs,
             packs: uses,
-        } = match check_imports(imports, self.policy.strict) {
+        } = match check_imports(imports(), self.policy.strict) {
             Ok(needs) => needs,
             Err(ImportProblem::OtherContract(v)) => {
                 return Err(LoadError::Invalid(format!(
@@ -853,6 +864,7 @@ impl PackHost {
             asker,
             needs,
             depth,
+            loose,
             calls,
             live: None,
             failures: 0,
@@ -1740,6 +1752,8 @@ struct Loaded {
     needs: Vec<Capability>,
     /// How many packages deep a call into it can go, itself included.
     depth: usize,
+    /// Whether strict mode would have refused what it imports.
+    loose: bool,
     /// The ids of the packages it calls, linked for as long as it is loaded.
     calls: Vec<String>,
     /// `None` after a failure, when the next check or call starts a new

@@ -10,6 +10,7 @@ import (
 	hostpacks "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_host_packs"
 	packtypes "github.com/WonderForgeLabs/gooey/hosts/player/wit/imports/gooey_pack_types"
 	"github.com/WonderForgeLabs/gooey/render"
+	wittypes "go.bytecodealliance.org/pkg/wit/types"
 )
 
 // witHost is packs.Host over the host's gooey:host/packs import. It
@@ -17,10 +18,12 @@ import (
 // nothing else.
 type witHost struct{}
 
-func (witHost) Strict() { hostpacks.Strict() }
+func (witHost) Strict() error { return asError(hostpacks.Strict()) }
 
-func (witHost) Declare(ids []string) error {
-	if res := hostpacks.Declare(ids); res.IsErr() {
+func (witHost) Declare(ids []string) error { return asError(hostpacks.Declare(ids)) }
+
+func asError(res wittypes.Result[wittypes.Unit, string]) error {
+	if res.IsErr() {
 		return errors.New(res.Err())
 	}
 	return nil

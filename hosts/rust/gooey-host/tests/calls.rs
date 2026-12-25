@@ -327,9 +327,21 @@ fn in_strict_mode_no_pack_calls_another() {
     gives(from_the_start.call("b"), 1);
     // As a page turns it on.
     let mut asked = page(allow(&grants));
-    asked.host.strict();
+    asked.host.strict().unwrap();
     asked.load(&pack("b", &[])).unwrap();
     forbidden(asked.load(&pack("a", &["b"])));
+    // While it is open: also when it is strict already, or no pack that is
+    // loaded calls another.
+    from_the_start.host.strict().unwrap();
+    let mut open = page(allow(&grants)).with(&[pack("b", &[])]);
+    let mut calling = page(allow(&grants)).with(&[pack("b", &[]), pack("a", &["b"])]);
+    open.host.strict().unwrap();
+    forbidden(open.load(&pack("a", &["b"])));
+    assert_eq!(
+        calling.host.strict().unwrap_err(),
+        "package \"acme:a\" is loaded, and strict mode refuses it; restart gooey to load the page \
+         in strict mode"
+    );
 }
 
 /// The order of the page is what rules a cycle out: whichever of two packs
