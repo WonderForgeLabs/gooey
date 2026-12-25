@@ -47,7 +47,7 @@ jobs:
   # membership if that membership is set to private, so a genuine MEMBER can
   # be reported as `NONE` and the `audit-closed` job's `closed` gate below
   # skips them outright (same root cause as WonderForgeLabs/forge#2925 /
-  # issue-intake.yml's `recheck-membership` job). Unlike intake, this workflow
+  # the permission check in issue-intake.yml's `gate` job). Unlike intake, this workflow
   # has no label-triggered re-entry path to piggyback on, so re-check live via
   # the App token's `members:read` permission and, if trusted, re-invoke this
   # same workflow via `workflow_dispatch` scoped to just this issue number.
