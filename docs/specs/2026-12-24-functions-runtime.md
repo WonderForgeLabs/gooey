@@ -121,9 +121,16 @@ saves through an interface it has to be granted:
 
 ```wit
 interface state {
+  record saved { bytes: list<u8>, version: u64 }
+  variant save-error {
+    /// Another save came first: this instance's state is old (§4).
+    stale,
+    /// The store is down, full, or refused it: why, for a person.
+    failed(string),
+  }
   /// This key's saved bytes and their version; none when nothing is saved.
   load: func() -> result<option<saved>, string>;
-  /// Saves over exactly the version it read; stale when another save came first.
+  /// Saves over exactly the version it read, 0 for none, and gives the new one.
   save: func(bytes: list<u8>, over: u64) -> result<u64, save-error>;
 }
 ```

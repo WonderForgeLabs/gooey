@@ -50,8 +50,8 @@ the rest, though the host does the TLS and the pack never uses its own.
 | Removing names (`wasm-tools strip --all`) | 2% | not worth a trap without function names |
 | `wasm-opt -Oz` on `str` | 5.5% | not worth another tool in the build |
 | Fetching equal pieces of the seven small packs once (chunks of 1 to 16 KB) | 2 to 9% | the same runtime is laid out differently in every pack |
-| Six packs in one component | 3,694,462 bytes in place of 16,987,112 | one runtime in place of six, and one grant for all six |
-| TinyGo | 83 to 95% | the only large saving; §4 |
+| Six packs (str, sets, math, chart, cipher, dates) in one component | 3,694,462 bytes in place of 16,987,112 | one runtime in place of six, and one grant for all six |
+| TinyGo | 84 to 95% | the only large saving; §4 |
 
 A component can hold several modules that share one, but Go cannot link its
 runtime as a module of its own: it has no such build mode for WASM. So packs in
