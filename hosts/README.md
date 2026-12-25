@@ -270,7 +270,8 @@ one the host registered natively.
   required, and auto-merge does not wait for it, so look at it before you
   merge. A change that the published pack cannot load under, such as one to
   its WIT world, is red there until `main` has published new packs: merge
-  it, then move the pin in a pull request of its own.
+  it, then move the pin in a pull request of its own. Until then
+  `packs-publish` stays green and warns that the page is behind.
 
   `stocks` is a play-money game of buying low and selling high over live
   prices from CoinGecko. No real trade can be placed. It opens only when you
