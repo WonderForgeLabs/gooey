@@ -178,6 +178,7 @@ The flags, the policy's input and each capability's rules are the
 | The pack contract, `<Gooey.Packages>`, loading, limits, errors | [packs spec](specs/2026-12-21-gooey-packs-wasm.md) |
 | What a pack may reach | [grants spec](specs/2026-12-24-gooey-pack-grants.md) |
 | Fetching packs from a server, the cache, offline | [registry spec](specs/2026-12-22-gooey-pack-registry.md) |
+| How big a pack is, and what makes it smaller | [pack sizes](specs/2026-12-24-pack-sizes.md) |
 | The runner and its engines | [runner design](specs/2026-12-21-gooey-runner-design.md), [Web engine](specs/2026-12-21-gooey-web-engine.md) |
 | Building and running all of it | [hosts/README.md](../hosts/README.md) |
 
@@ -192,7 +193,8 @@ so that it is not mistaken for the parts above.
 - **A pack with a typed WIT interface of its own** that a page can call, with
   its records mapped to a page's values (the same issue).
 - **Functions that start on a request and stay warm**, called through a bus
-  and wherever they run
+  and wherever they run: the
+  [functions design](specs/2026-12-24-functions-runtime.md)
   ([#788](https://github.com/WonderForgeLabs/gooey/issues/788)).
 - **Sending a call elsewhere** in place of allow or refuse
   ([#637](https://github.com/WonderForgeLabs/gooey/issues/637)): to a remote
