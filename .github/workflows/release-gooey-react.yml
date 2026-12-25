@@ -1,0 +1,114 @@
+# Releases clients/web/gooey-react, the browser client of gooey.serve.v1, as
+# a GitHub Release: the npm tarball and its SHA-256 (#602). An asset and not
+# a registry, because GitHub's npm registry wants a token even for a public
+# package, and a fork's CI has none.
+#
+# package.json's version is the release: a push to main that raises it makes
+# `gooey-react-v<version>`. A version that is out already is left alone, so
+# a tarball that somebody has pinned never changes.
+#
+# Two jobs, so that what installs and runs packages from npm holds no token
+# that can write. ci.yml's `contract` job has tested the same build.
+name: Release gooey-react
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "clients/web/gooey-react/package.json"
+      - ".github/workflows/release-gooey-react.yml"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-gooey-react
+  cancel-in-progress: false
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.version.outputs.tag }}
+      released: ${{ steps.version.outputs.released }}
+      file: ${{ steps.pack.outputs.file }}
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - name: Read the version
+        id: version
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="gooey-react-v$(jq -er .version clients/web/gooey-react/package.json)"
+          # A list, not a look-up of the tag: a look-up answers "no" with an
+          # error, which a failed call gives too.
+          tags=$(gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name')
+          if grep -qxF "$tag" <<<"$tags"; then released=true; else released=false; fi
+          echo "$tag released=$released"
+          { echo "tag=$tag"; echo "released=$released"; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        if: steps.version.outputs.released == 'false'
+        with:
+          node-version: 24
+
+      - name: Pack
+        id: pack
+        if: steps.version.outputs.released == 'false'
+        working-directory: clients/web/gooey-react
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run package
+          mkdir "$RUNNER_TEMP/release"
+          mv dist/*.tgz "$RUNNER_TEMP/release/"
+          cd "$RUNNER_TEMP/release"
+          file=$(ls)
+          sha256sum "$file" | tee "$file.sha256"
+          { echo "file=$file"; echo "sha256=$(cut -d' ' -f1 "$file.sha256")"; } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: steps.version.outputs.released == 'false'
+        with:
+          name: gooey-react
+          path: ${{ runner.temp }}/release
+          if-no-files-found: error
+          retention-days: 1
+
+  release:
+    needs: build
+    if: needs.build.outputs.released == 'false'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gooey-react
+          path: dist
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.build.outputs.tag }}
+          FILE: ${{ needs.build.outputs.file }}
+          SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          cd dist
+          echo "$SHA256  $FILE" | sha256sum -c -
+          gh release create "$TAG" "$FILE" "$FILE.sha256" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "$TAG" --latest=false \
+            --notes "The browser client of gooey.serve.v1, as an npm tarball. How to use it: https://github.com/WonderForgeLabs/gooey/tree/$GITHUB_SHA/clients/web/gooey-react
+          SHA-256: \`$SHA256\`"

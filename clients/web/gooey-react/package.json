@@ -1,9 +1,9 @@
 {
   "name": "@wonderforgelabs/gooey-react",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "description": "Draws a gooey.serve.v1 surface in a browser with React",
-  "license": "UNLICENSED",
+  "license": "Apache-2.0",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
@@ -13,7 +13,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "build": "node build.mjs page",
     "sample": "node build.mjs sample",
-    "test": "tsc -p tsconfig.json && node build.mjs test sample && node --test \"dist/test/*.test.js\"",
+    "package": "node build.mjs package && npm pack --pack-destination dist ./dist/package",
+    "test": "tsc -p tsconfig.json && node build.mjs test sample package && node --test \"dist/test/*.test.js\"",
     "test:browser": "node build.mjs page test sample && node --test \"dist/test/*.browser.js\""
   },
   "dependencies": {

@@ -53,9 +53,24 @@ Content-Security-Policy needs `'wasm-unsafe-eval'` in its `script-src`.
 file server. When to run an app here and when on a host is in
 `docs/specs/2026-12-25-serve-in-the-page.md`.
 
-The package is not published yet
-([#602](https://github.com/WonderForgeLabs/gooey/issues/602)). The decision
-record is `docs/specs/2026-12-24-serve-web-client.md`.
+## Getting it
+
+Each version is a release of this repository, `gooey-react-v<version>`, with
+the npm tarball and its SHA-256. No registry and no token is needed, so a
+fork's CI can install it:
+
+```sh
+pnpm add https://github.com/WonderForgeLabs/gooey/releases/download/gooey-react-v0.1.0/wonderforgelabs-gooey-react-0.1.0.tgz
+```
+
+The lockfile keeps the tarball's hash. React is a peer dependency.
+
+To release, raise `version` in `package.json` (and run `npm install` for the
+lockfile) in the pull request that changes the library.
+`.github/workflows/release-gooey-react.yml` makes the release when it lands
+on `main`, and leaves a version that is released alone.
+
+The decision record is `docs/specs/2026-12-24-serve-web-client.md`.
 
 ## Working on it
 
