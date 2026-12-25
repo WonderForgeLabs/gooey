@@ -27,8 +27,8 @@ graph LR
   registry and grants. A pack that draws on a page today can be called here
   unchanged.
 - **A call** names a package, a function, an optional **key**, and carries its
-  arguments, a deadline, the chain of callers, an id and when it was first tried. It never names a
-  machine. That is the location transparency.
+  arguments, a deadline, the chain of callers, an id and when it was first
+  tried. It never names a machine. That is the location transparency.
 - **Dispatch** is one library in `gooey-host`, and it is the router of
   [#637](https://github.com/WonderForgeLabs/gooey/issues/637): allow, refuse,
   or send elsewhere. A page uses it in its own process, a server as a node of
@@ -180,10 +180,12 @@ do not meet, and none can stop another's call.
   was first tried, which a caller that retries leaves as it is, and the host
   refuses one that is older than that time before it runs.
 - **Any other** must be safe to repeat.
-- **A call made inside a call** gets its id from the host: the running call's id
-  and how many calls it has made before. So when a step is run again, the calls it
-  leads to carry the same ids, as long as the function makes them in the same
-  order. One that does not names the id itself.
+- **A call made inside a call** gets its id from the host: the running call's
+  caller and id, and how many calls it has made before. So when a step is run
+  again, the calls it leads to carry the same ids, all the way down, and two
+  workflows whose steps are both called 1 still do not meet. A function that does
+  not always make its calls in the same order gives each a name, which takes the
+  place of the count. The time of the first try is the running call's.
 
 Dispatch sees an interface, with two implementations: one in the process, for a
 page, tests and a single node; and one over the network (§11, choice 3).
