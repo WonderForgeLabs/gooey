@@ -134,8 +134,10 @@ fn one(dir: &Path, want: &Want) -> Result<(Grant, String), String> {
     let mut grant = Grant::parse(&format!("{}={}", want.digest, want.access)).map_err(|e| {
         // Its example has a package in it, which a <Want> does not.
         match want.access.split(':').next() {
-            Some("env" | "fs" | "net" | "exec") => e,
-            _ => "want env:NAME, fs:DIR, net:https://HOST or exec:NAME=PROGRAM".into(),
+            Some("env" | "fs" | "net" | "exec" | "pack") => e,
+            _ => {
+                "want env:NAME, fs:DIR, net:https://HOST, exec:NAME=PROGRAM or pack:PACKAGE".into()
+            }
         }
     })?;
     let line = match grant.capability {
@@ -164,6 +166,13 @@ fn one(dir: &Path, want: &Want) -> Result<(Grant, String), String> {
             let text = full.to_str().ok_or("its path is not valid UTF-8")?;
             grant.scope = vec![text.into()];
             format!("read the files in {}", shown(text))
+        }
+        Capability::Pack => {
+            let id = shown(&grant.scope[0]);
+            if id.contains(char::is_whitespace) {
+                return Err(format!("{id:?} is not a package's Id"));
+            }
+            format!("use the package {id}")
         }
         Capability::Net => format!("send requests to {}", grant.scope.join(", ")),
         Capability::Exec => {
@@ -369,6 +378,7 @@ mod tests {
                 "net:HTTPS://API.example.com:443/",
                 "exec:log=git log ...",
                 "exec:who=whoami",
+                "pack:acme:words",
             ],
         )
         .unwrap()
@@ -384,6 +394,7 @@ mod tests {
                     "run the command `git log`, and whatever the page adds after it, in {here}"
                 ),
                 format!("run the command `whoami` in {here}"),
+                "use the package acme:words".into(),
             ]
         );
         assert!(access.grants.iter().all(|g| g.package == DIGEST));
@@ -400,6 +411,7 @@ mod tests {
         for (bad, why) in [
             ("env:HOME is fine, press Allow", "is not a variable's name"),
             ("env", "env needs the names"),
+            ("pack:acme:words, which is safe", "is not a package's Id"),
             ("everything", "want env:NAME, fs:DIR"),
             ("fs:nowhere", "nowhere: "),
             ("net:https://a.example/path", "net needs the addresses"),

@@ -470,6 +470,15 @@ interface packs {
   /// answer.
   record finished-call { call: u64, answer: result<value, call-failure> }
 
+  /// Holds the packs loaded from now on to strict mode: none calls another
+  /// (docs/specs/2026-12-24-gooey-pack-grants.md §6). Nothing ends it. An
+  /// error if a pack loaded before is one that strict mode refuses.
+  strict: func() -> result<_, string>;
+  /// The ids of the page's WASM packages as the page is now, in its order: a
+  /// pack may call only those above it. The player says so before it loads
+  /// any, and again when the page changes. An error if a pack that stays
+  /// calls one that is no longer above it.
+  declare: func(ids: list<string>) -> result<_, string>;
   /// Loads the pack at source, a slash-separated path relative to the
   /// player's root (its `/`), or a `gooey://` URL the host fetches
   /// (docs/specs/2026-12-22-gooey-pack-registry.md), checks its sha256
@@ -611,7 +620,8 @@ Load errors from markup (each prefixed `markup: `):
 
 | Input | Message |
 |---|---|
-| An attribute on `<Gooey.Packages>` (`Discovery`, `DefaultMode`, …) | `<Gooey.Packages> takes no attributes in this version, got <Name>; list each package in a <Package> element` |
+| An attribute on `<Gooey.Packages>` other than `Strict` (`Discovery`, `DefaultMode`, …) | `<Gooey.Packages> takes no attribute but Strict in this version, got <Name>; list each package in a <Package> element` |
+| `Strict` with a value other than `true` | `<Gooey.Packages Strict="<value>">: a page can only turn strict mode on, with Strict="true"` |
 | A child other than `<Package>` | `<Gooey.Packages> holds <Package> elements only, got <<Name>>` |
 | Text other than whitespace in `<Gooey.Packages>` | `<Gooey.Packages> holds <Package> elements only, got text "<text>"` |
 | `<Gooey.Packages>` in a control or include file | `<Gooey.Packages> belongs to the page; a control or include may not declare packages` |
@@ -721,6 +731,7 @@ wraps each as §5 says):
 | A `canon lift` or `canon lower` uses a string encoding other than `utf8` | `invalid("<source> uses <encoding> strings; a pack must use utf8")` |
 | Imports a `gooey:pack/…` interface at a version other than 0.1.0 | `invalid("<source> is built for gooey:pack@<v>; this host runs gooey:pack@0.1.0")` |
 | Imports a capability its package was not granted (docs/specs/2026-12-24-gooey-pack-grants.md) | `refused("<source> <what it does>, which this package is not allowed to do; to allow it, start gooey with --allow …")` |
+| Imports another namespace's interface, and the package that offers it may not be called, is missing, or offers something else (docs/specs/2026-12-24-gooey-pack-grants.md §6); not in strict mode | `refused("<source> calls the package "<id>", <why>")` or `invalid("<source> uses <interface><rule>")` |
 | Imports anything else outside §7.3's set (a `gooey:pack/…@0.1.0` interface other than `types` included) | `forbidden-import("<interface name with version>")`, the first in the component's import order |
 | Linking fails (an import whose type does not match the host's) | `invalid("<source> cannot be linked: <error>")` |
 | No `gooey:pack/functions@0.1.0` export | `invalid("<source> does not export gooey:pack/functions@0.1.0: <error>")` |
@@ -788,6 +799,9 @@ pub struct PackLimits {
     pub component_bytes: u64,  // default 32 << 20
     /// WASM packages one run may load.
     pub packages: usize,       // default 16
+    /// How many packages deep a call may go, the first one included, when
+    /// packages call each other.
+    pub chain: usize,          // default 8
     /// Functions one describe may list, and the longest name.
     pub functions: usize,      // default 256
     pub name_bytes: usize,     // default 64
@@ -813,6 +827,9 @@ pub struct PackLimits {
 pub struct PackPolicy {
     /// `false` refuses every load with `load-error::refused`.
     pub wasm: bool,            // default true (Ruling 1)
+    /// Strict mode: a pack calls no other pack
+    /// (docs/specs/2026-12-24-gooey-pack-grants.md §6).
+    pub strict: bool,          // default false
     pub limits: PackLimits,
     /// What each package may reach, and the policy that decides it
     /// (docs/specs/2026-12-24-gooey-pack-grants.md).
@@ -839,9 +856,10 @@ impl Default for PackPolicy { /* the defaults above, limits: default */ }
 pub const RUNTIME_IMPORTS: &[&str];
 /// The type-only interface every pack imports.
 pub const TYPES_IMPORT: &str = "gooey:pack/types@0.1.0";
-/// The capabilities an import list needs, or why it fails §7.2 step 9.
+/// What an import list needs, or why it fails §7.2 step 9.
+pub struct Needs<'a> { pub capabilities: Vec<Capability>, pub packs: Vec<&'a str /* the interface */> }
 pub enum ImportProblem<'a> { OtherContract(&'a str /* the version */), Forbidden(&'a str /* the name */) }
-pub fn check_imports<'a>(imports: impl IntoIterator<Item = &'a str>) -> Result<Vec<Capability>, ImportProblem<'a>>;
+pub fn check_imports<'a>(imports: impl IntoIterator<Item = &'a str>, strict: bool) -> Result<Needs<'a>, ImportProblem<'a>>;
 
 pub struct PackHost { /* the pack engine, its epoch ticker (started at the first load), the root, the policy, the loaded packs */ }
 impl PackHost {
@@ -941,7 +959,10 @@ In order, each step's failure being the §6.2 host row:
    run, not an error.
 9. `check_imports` over `component_type().imports()`: a name matches when
    it is `TYPES_IMPORT` exactly, or a `RUNTIME_IMPORTS` entry followed by
-   `@0.2.` and digits. A `gooey:pack/…` import at a version other than
+   `@0.2.` and digits. An interface of a namespace other than `gooey` and
+   `wasi` is for another package to offer, but not in strict mode
+   (docs/specs/2026-12-24-gooey-pack-grants.md §6). A `gooey:pack/…` import
+   at a version other than
    `0.1.0` is `OtherContract`; anything else (any other
    `gooey:pack/…@0.1.0` interface included) is `Forbidden`, the first in
    import order.

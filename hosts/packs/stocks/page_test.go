@@ -111,6 +111,10 @@ func (n *native) Start(id, fn string, args []packs.Value) (uint64, error) {
 	return call, nil
 }
 
+func (n *native) Strict() error { return nil }
+
+func (n *native) Declare([]string) error { return nil }
+
 func (n *native) Finished() []packs.Finished {
 	n.mu.Lock()
 	defer n.mu.Unlock()

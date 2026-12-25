@@ -34,6 +34,21 @@ func Packages(src []byte) ([]PackageDecl, error) {
 	return readPackages(doc.pkgs, doc.ns)
 }
 
+// PackagesStrict is whether src's <Gooey.Packages> says Strict="true": the
+// page asks the host to hold its packages to strict mode
+// (docs/specs/2026-12-24-gooey-pack-grants.md §6). It applies the rules
+// Packages does, and false means only that the page does not ask.
+func PackagesStrict(src []byte) (bool, error) {
+	doc, err := parseDocument(src)
+	if err != nil {
+		return false, err
+	}
+	if _, err := readPackages(doc.pkgs, doc.ns); err != nil {
+		return false, err
+	}
+	return doc.pkgs.Attrs["Strict"] == "true", nil
+}
+
 // PackageWant is one <Want> of a wasm <Package>: something the page asks
 // that the package be allowed. It grants nothing. The host asks the person
 // who opened the page
@@ -127,12 +142,17 @@ func readPackages(slot Element, ns map[string]string) ([]PackageDecl, error) {
 }
 
 // checkPackagesBlock applies the block's own rules, the first rows of
-// §6.2: no attributes, <Package> children only, no text. A control file
+// §6.2: no attribute but Strict, <Package> children only, no text. A control file
 // runs them too (usercontrol.go), because they come before the row that
 // refuses the block in a control.
 func checkPackagesBlock(slot Element) error {
-	if names := sortedKeys(slot.Attrs); len(names) > 0 {
-		return fmt.Errorf("markup: <Gooey.Packages> takes no attributes in this version, got %s; list each package in a <Package> element", names[0])
+	for _, name := range sortedKeys(slot.Attrs) {
+		if name != "Strict" {
+			return fmt.Errorf("markup: <Gooey.Packages> takes no attribute but Strict in this version, got %s; list each package in a <Package> element", name)
+		}
+		if v := slot.Attrs[name]; v != "true" {
+			return fmt.Errorf(`markup: <Gooey.Packages Strict="%s">: a page can only turn strict mode on, with Strict="true"`, v)
+		}
 	}
 	for _, c := range slot.Children {
 		if c.Name != "Package" {

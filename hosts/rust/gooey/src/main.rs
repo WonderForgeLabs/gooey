@@ -14,7 +14,7 @@ use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use args::{Cmd, Engine, Render, USAGE, Usage};
+use args::{Cmd, Engine, Packs, Render, USAGE, Usage};
 use gooey_host::compiled::CompiledPacks;
 use gooey_host::escape;
 use gooey_host::packs::PackTrace;
@@ -87,30 +87,21 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
             Ok(0)
         }
         Cmd::Pull { reference } => Ok(pull(&reference)),
-        Cmd::Check {
-            file,
-            offline,
-            grants,
-        } => {
+        Cmd::Check { file, packs } => {
             let (dir, guest) = args::document(&file)?;
             if let Err(e) = access::asked(&file) {
                 say(&format!("gooey: {}", escape::controls(e)));
                 return Ok(1);
             }
-            Ok(play(check_options(
-                dir,
-                guest,
-                page_policy(offline, grants)?,
-            )))
+            Ok(play(check_options(dir, guest, page_policy(packs)?)))
         }
         Cmd::Run {
             file,
             engine: Engine::Web,
             render,
-            offline,
-            grants,
+            packs,
             ..
-        } => web(&file, render, offline, grants),
+        } => web(&file, render, packs),
         Cmd::Picker { file } => picker(file.as_deref()),
         Cmd::Register => registration(true),
         Cmd::Unregister => registration(false),
@@ -120,20 +111,14 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
             file,
             allow_process,
             engine: Engine::Console,
-            offline,
-            grants,
+            packs,
             ..
-        } => console(&file, allow_process, offline, grants),
+        } => console(&file, allow_process, packs),
     }
 }
 
 /// The document in this terminal.
-fn console(
-    file: &Path,
-    allow_process: bool,
-    offline: bool,
-    grants: Vec<Grant>,
-) -> Result<u8, Usage> {
+fn console(file: &Path, allow_process: bool, packs: Packs) -> Result<u8, Usage> {
     let (dir, guest) = args::document(file)?;
     if !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
         return Err(Usage(format!(
@@ -145,7 +130,7 @@ fn console(
     if allow_process {
         terminal::can_grant_processes().map_err(|e| Usage(e.to_string()))?;
     }
-    let mut packs = page_policy(offline, grants)?;
+    let mut packs = page_policy(packs)?;
     if packs.grants.is_empty() {
         match allowed_here(file) {
             Ok(grants) => packs.grants = grants,
@@ -340,19 +325,14 @@ fn absolute(file: &Path) -> Result<std::path::PathBuf, Usage> {
 
 /// `--engine web`: the document in a window.
 #[cfg(feature = "gui")]
-fn web(
-    file: &Path,
-    render: Option<Render>,
-    offline: bool,
-    grants: Vec<Grant>,
-) -> Result<u8, Usage> {
+fn web(file: &Path, render: Option<Render>, packs: Packs) -> Result<u8, Usage> {
     let gui_args = gooey_web::Gui {
         page: PAGE,
         file: Some(absolute(file)?),
         picker: None,
         preset: None,
     };
-    gui(gui_args, render, page_policy(offline, grants)?)
+    gui(gui_args, render, page_policy(packs)?)
 }
 
 /// `--picker`: always through the event loop, so its errors show in the
@@ -366,11 +346,12 @@ fn picker(file: Option<&Path>) -> Result<u8, Usage> {
     launch::free_explorer_console();
     let file = file.map(absolute).transpose()?;
     let remembered = engine::config_dir().as_deref().and_then(engine::load);
-    // Explorer's command line carries no --offline: GOOEY_OFFLINE does.
+    // Explorer's command line carries no --offline and no --strict:
+    // GOOEY_OFFLINE and GOOEY_STRICT do.
     gui(
         picker_gui(file, remembered),
         None,
-        page_policy(false, Vec::new())?,
+        page_policy(Packs::default())?,
     )
 }
 
@@ -556,12 +537,7 @@ fn gui_exit(result: wasmtime::Result<i32>) -> Result<u8, Usage> {
 }
 
 #[cfg(not(feature = "gui"))]
-fn web(
-    _file: &Path,
-    _render: Option<Render>,
-    _offline: bool,
-    _grants: Vec<Grant>,
-) -> Result<u8, Usage> {
+fn web(_file: &Path, _render: Option<Render>, _packs: Packs) -> Result<u8, Usage> {
     Err(no_gui("--engine web"))
 }
 
@@ -601,10 +577,11 @@ fn check_options(dir: std::path::PathBuf, guest: String, packs: PackPolicy) -> P
 /// says so. This is where `GOOEY_OFFLINE` and `GOOEY_INSECURE_REGISTRIES`
 /// are read.
 fn pack_policy(offline: bool, get: impl Fn(&str) -> Option<String>) -> PackPolicy {
-    let env_offline = get("GOOEY_OFFLINE").is_some_and(|v| !v.is_empty() && v != "0");
+    let on = |name: &str| get(name).is_some_and(|v| !v.is_empty() && v != "0");
     PackPolicy {
         remote: true,
-        offline: offline || env_offline,
+        strict: on("GOOEY_STRICT"),
+        offline: offline || on("GOOEY_OFFLINE"),
         insecure_registries: remote::insecure_from_env(get("GOOEY_INSECURE_REGISTRIES").as_deref()),
         ..PackPolicy::default()
     }
@@ -641,11 +618,13 @@ fn policy_for(policy: &PackPolicy, granted_to: Option<&Path>, file: &Path) -> Pa
 
 /// The policy a document runs under: this process's environment, with the
 /// trace [`TRACE_PACKS`] asks for.
-fn page_policy(offline: bool, grants: Vec<Grant>) -> Result<PackPolicy, Usage> {
+fn page_policy(packs: Packs) -> Result<PackPolicy, Usage> {
+    let set = pack_policy(packs.offline, |k| std::env::var(k).ok());
     let policy = PackPolicy {
-        grants,
+        strict: packs.strict || set.strict,
+        grants: packs.grants,
         compiled: compiled_packs(remote::default_compiled_dir()),
-        ..pack_policy(offline, |k| std::env::var(k).ok())
+        ..set
     };
     match std::env::var_os(TRACE_PACKS) {
         Some(file) => traced(policy, Path::new(&file)),
@@ -890,6 +869,9 @@ mod tests {
         assert!(!pack_policy(false, env(&[("GOOEY_OFFLINE", "0")])).offline);
         assert!(!pack_policy(false, env(&[("GOOEY_OFFLINE", "")])).offline);
         assert!(pack_policy(true, env(&[])).offline);
+        assert!(!pack_policy(false, env(&[])).strict);
+        assert!(pack_policy(false, env(&[("GOOEY_STRICT", "1")])).strict);
+        assert!(!pack_policy(false, env(&[("GOOEY_STRICT", "0")])).strict);
         let p = pack_policy(false, env(&[("GOOEY_INSECURE_REGISTRIES", "a.lan")]));
         assert_eq!(p.insecure_registries, vec!["a.lan".to_string()]);
         assert!(p.remote);

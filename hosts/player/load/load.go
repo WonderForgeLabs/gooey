@@ -95,7 +95,11 @@ func Document(fsys fs.FS, name string, disp *gooey.Dispatcher, host packs.Host) 
 	}
 	ctx := &markup.Context{Values: values, Dispatcher: disp}
 	p := &page{Content: markup.Page(fsys, name, ctx), fsys: fsys, name: name, host: host, ctx: ctx}
-	if err := p.register(pkgs); err != nil {
+	strict, err := markup.PackagesStrict(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := p.load(pkgs, strict); err != nil {
 		return nil, nil, err
 	}
 	return p, ctx, nil
@@ -130,7 +134,11 @@ func (p *page) Build() (gooey.Component, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := p.register(pkgs); err != nil {
+	strict, err := markup.PackagesStrict(src)
+	if err != nil {
+		return nil, err
+	}
+	if err := p.load(pkgs, strict); err != nil {
 		return nil, p.restore(err)
 	}
 	p.ctx.Named = map[string]gooey.Component{}
@@ -141,6 +149,16 @@ func (p *page) Build() (gooey.Component, error) {
 	}
 	p.built = pkgs
 	return root, nil
+}
+
+// load is register, after packs.Strict for a page that asks for it.
+func (p *page) load(pkgs []markup.PackageDecl, strict bool) error {
+	if strict {
+		if err := packs.Strict(p.host); err != nil {
+			return err
+		}
+	}
+	return p.register(pkgs)
 }
 
 // register runs packs.Register on pkgs, which first forgets every

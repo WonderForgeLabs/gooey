@@ -6,6 +6,11 @@ use std::collections::BTreeMap;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
+/// Room for `PackLimits::chain` packs that call each other, each with
+/// wasmtime's 512 KiB for its own code and the host's calls between. A
+/// thread that runs out of stack ends the program.
+const STACK: usize = 8 << 20;
+
 /// The calls that are running, and the answers not taken yet. `T` is an
 /// answer.
 pub(crate) struct Events<T> {
@@ -64,6 +69,7 @@ impl<T: Send + 'static> Events<T> {
         let send = self.send.clone();
         std::thread::Builder::new()
             .name("gooey-pack-event".into())
+            .stack_size(STACK)
             .spawn(move || {
                 let answer = work();
                 // No one is left to take it when the host is gone.
