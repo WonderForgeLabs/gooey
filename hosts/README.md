@@ -209,6 +209,10 @@ a script that checks that they do ([demo/README.md](demo/README.md)).
 
 ## WASM packs
 
+How the page, the host and the packs fit together, which languages can
+write a pack, and what may call what is [docs/wasm.md](../docs/wasm.md);
+this section is how to build and run them.
+
 A document can run a pack as a WASM component instead of the host's
 native copy. It names the component in `<Gooey.Packages>` by a path
 beside the document (or by a `gooey://` URL, "Pack registry" below) and
@@ -253,12 +257,14 @@ one the host registered natively.
   gooey hosts/packs/target/budget.gooey
   ```
 
-  The pages are `budget`, `diner`, `trip` and `secret`; `tampered`, which
+  The pages are `budget`, `diner`, `trip` and `secret`; `folder`, which asks
+  to read the folder it is in; `tampered`, which
   `gooey` refuses because its digest is not its pack's; and `download`,
   whose pack comes from a server (see Pack registry, below).
   `stocks` is a play-money game of buying low and selling high over live
   prices from CoinGecko. No real trade can be placed. It opens only when you
-  allow it that one address:
+  allow it that one address, which it asks you for, or you can say so
+  yourself:
 
   ```sh
   gooey --allow gooey.dev/packs/net=net:https://api.coingecko.com hosts/packs/target/stocks.gooey
@@ -289,8 +295,14 @@ one the host registered natively.
   gooey --allow 'gooey.dev/packs/exec=exec:status=git status --short' page.gooey
   ```
 
-  The package is named by its `Id` in the document, or by its `sha256:…`
-  digest to allow those bytes only. `env` lets a pack read the
+  A page can also ask: a `<Want Access="fs:docs"/>` in its `<Package>` says
+  what the pack wants, in the same words. Opened with no `--allow`, by a
+  double click say, `gooey` shows that before anything of the page runs, and
+  opens it once you allow it. It remembers a yes for that page until a pack
+  or what it wants changes; `gooey settings --forget-access` forgets them all.
+
+  In `--allow` the package is named by its `Id` in the document, or by its
+  `sha256:…` digest to allow those bytes only. `env` lets a pack read the
   variables named, and there is no way to allow them all; `fs` lets it read
   the files under one directory, and change nothing; `net` lets it send
   requests to the addresses named, and a server cannot send it on to
@@ -382,6 +394,23 @@ the pin:
   or `~/.cache` on Linux, `~/Library/Caches` on macOS, `%LOCALAPPDATA%`
   on Windows. Each load checks the entry's digest again, so `gooey`
   fetches a corrupted entry again and does not run it.
+- **Compiled packs** are in `gooey/compiled`, beside it, whichever way the
+  pack came. A pack is compiled the first time `gooey` meets its bytes.
+  Measured on four x64 cores, `str` takes 1.0 s to load then and 0.03 s
+  after that, and `net` 3.4 s and 0.17 s. wasmtime keeps the directory
+  below about 512 MB, and it may be deleted at any time.
+- **Our own packs** are at `gooey://ghcr.io/wonderforgelabs/gooey-packs`,
+  all in one package, which `ci.yml`'s `packs-publish` job fills from
+  `main` with `hosts/packs/publish.sh`. `gooey pull` gives the line for a
+  page:
+
+  ```sh
+  gooey pull gooey://ghcr.io/wonderforgelabs/gooey-packs:str
+  ```
+
+  The tag `str` is the newest one. A page pins the digest, and each
+  published digest keeps a tag of its own, so an older page keeps loading.
+  `hosts/packs/check-published.sh` loads them all as a guest.
 - **No credentials.** `gooey` sends none of yours. A 401 or 403 is a load
   error: `<source>: the server asks for credentials; gooey sends none`.
 - **An embedder** opts in: `gooey-host` `PackPolicy::remote` is `false`

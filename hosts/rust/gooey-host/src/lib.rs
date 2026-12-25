@@ -11,7 +11,6 @@ mod commands;
 pub mod escape;
 mod events;
 pub mod grants;
-pub mod net;
 mod outbound;
 pub mod packs;
 pub mod player;
@@ -33,7 +32,6 @@ use wasmtime_wasi::{FsPerms, I32Exit, WasiCtxBuilder};
 
 pub use commands::Command;
 pub use grants::{Capability, Grant};
-pub use net::NetPolicy;
 pub use packs::{PackLimits, PackPolicy};
 pub use player::{ConsoleSize, PlayerOptions, run_player, run_precompiled_player};
 pub use process::Handoff;

@@ -1,8 +1,7 @@
 //! Runs the player component (`hosts/player`): Gooey's core built by
 //! componentize-go, exporting `wasi:cli/run` and importing
-//! `gooey:host/net`, `gooey:host/packs`, `gooey:host/process`,
-//! `gooey:host/terminal` and `gooey:host/view` (the world `player` in
-//! `hosts/wit`).
+//! `gooey:host/packs`, `gooey:host/process`, `gooey:host/terminal` and
+//! `gooey:host/view` (the world `player` in `hosts/wit`).
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -13,7 +12,6 @@ use wasmtime::{Engine, Result, Store};
 use wasmtime_wasi::cli::{AsyncStdinStream, StdoutStream};
 use wasmtime_wasi::{I32Exit, WasiCtx, WasiCtxBuilder, WasiCtxView, WasiView};
 
-use crate::net::{NetHost, NetPolicy};
 use crate::packs::{PackHost, PackPolicy};
 use crate::player_config;
 use crate::process::{Handoff, ProcessHost};
@@ -46,8 +44,6 @@ pub struct PlayerOptions {
     pub console_size: Option<ConsoleSize>,
     /// What `gooey:host/packs` grants the document's WASM packages.
     pub packs: PackPolicy,
-    /// What `gooey:host/net` lets the page's web requests reach.
-    pub net: NetPolicy,
     /// `Some` attaches a view of the app to `gooey:host/view`
     /// ([`ViewHost::view`]). `None`, a console run: `attached` is false.
     pub view: Option<Arc<dyn View>>,
@@ -77,7 +73,6 @@ struct PlayerState {
     ctx: WasiCtx,
     table: ResourceTable,
     packs: PackHost,
-    net: NetHost,
     process: ProcessHost,
     terminal: TerminalHost,
     view: ViewHost,
@@ -147,9 +142,6 @@ fn run_here(opts: PlayerOptions, load: impl FnOnce(&Engine) -> Result<Component>
     gooey::host::packs::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| {
         &mut s.packs
     })?;
-    gooey::host::net::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| {
-        &mut s.net
-    })?;
     gooey::host::process::add_to_linker::<_, HasSelf<_>>(&mut linker, |s: &mut PlayerState| {
         &mut s.process
     })?;
@@ -182,7 +174,6 @@ fn run_here(opts: PlayerOptions, load: impl FnOnce(&Engine) -> Result<Component>
         ctx: wasi.build(),
         table: ResourceTable::new(),
         packs: PackHost::new(opts.dir.clone(), opts.packs)?,
-        net: NetHost::new(opts.net),
         process: ProcessHost {
             root: opts.dir,
             processes: opts.processes,

@@ -4,6 +4,7 @@
 
 use std::collections::HashMap;
 use std::io::{PipeReader, Read};
+use std::path::PathBuf;
 use std::process::{Child, Command as Process, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -16,6 +17,8 @@ pub struct Command {
     pub args: Vec<String>,
     /// Whether a pack may add arguments after those.
     pub more: bool,
+    /// The directory it starts in; `None` is this process's.
+    pub dir: Option<PathBuf>,
 }
 
 impl Command {
@@ -35,6 +38,7 @@ impl Command {
             program: words.remove(0),
             args: words,
             more,
+            dir: None,
         })
     }
 }
@@ -126,6 +130,9 @@ impl Children {
             if let Some(value) = std::env::var_os(name) {
                 process.env(name, value);
             }
+        }
+        if let Some(dir) = &command.dir {
+            process.current_dir(dir);
         }
         own_group(&mut process);
         let (stdout, out) = std::io::pipe().map_err(cannot)?;
@@ -337,6 +344,7 @@ mod tests {
             program: "sh".into(),
             args: vec!["-c".into(), script.into()],
             more: true,
+            dir: None,
         };
         let more = ["sh".into(), "a b;c".into()];
         Children::default().run(&command, &more, combined, 10, Instant::now() + time)
@@ -407,6 +415,20 @@ mod tests {
         }
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_command_starts_where_it_says() {
+        let command = Command {
+            program: "pwd".into(),
+            args: Vec::new(),
+            more: false,
+            dir: Some("/".into()),
+        };
+        let due = Instant::now() + Duration::from_secs(20);
+        let out = Children::default().run(&command, &[], false, 10, due);
+        assert_eq!(out.unwrap().stdout, b"/\n");
+    }
+
     /// Closing kills what runs, with what it started, and starts no more.
     #[cfg(unix)]
     #[test]
@@ -416,6 +438,7 @@ mod tests {
             program: "sh".into(),
             args: vec!["-c".into(), script.into()],
             more: false,
+            dir: None,
         };
         let far = Instant::now() + Duration::from_secs(600);
         let run = {

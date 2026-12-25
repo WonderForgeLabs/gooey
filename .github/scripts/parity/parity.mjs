@@ -101,12 +101,9 @@ const PLANS = {
   trip: [S({}, { has: ["nights away: 7"] })],
   secret: [S({}, { has: ["Phhw ph dw qrrq"] })],
   download: [S({}, { has: ["days between: 192", "Sunday, July 4, 2027"] })],
-  web: [
-    S({}, { has: ["press fetch"] }),
-    S(click("fetch"), { has: ["module github.com/WonderForgeLabs/gooey"], slow: true }),
-    // Its free tier may be spent for the runner's address: then its answer is a 429.
-    S(click("prices"), { lacks: ["press prices"], some: ['{"bitcoin":{"usd":', "429"], slow: true }),
-    S(click("elsewhere"), { has: ["ERROR: "], lacks: ["press elsewhere"], slow: true }),
+  folder: [
+    S({}, { has: ["What is in this folder", "allowed this folder and no other"], lacks: ["bytes"] }),
+    S(click("Look"), { has: [/budget\.gooey +\d+ bytes/], lacks: ["ERROR"] }),
   ],
   // Practice's made-up prices are the same each time. The last step is the
   // one live call: each engine makes its own, a moment apart, so there a
@@ -129,7 +126,7 @@ const PLANS = {
     S(click("[ Get prices ]"), { has: ["Couldn't get prices", "404"], lacks: ["Prices from"], slow: true }),
     S(click("[ Buy ]"), { has: ["Nothing traded", "cash $10,000.00"] }),
   ],
-  hello: [S({}, { has: ["hello"] }), S(click("rush")), S(click("Large")), S(click("read notes.txt"), { lacks: ["press the button"] }), S(click("name: w")), S(keys("end")), S(type("!"), { has: ["WORLD!"] })],
+  hello: [S({}, { has: ["hello"] }), S(click("rush")), S(click("Large")), S(click("read notes.txt"), { has: ["These notes come from notes.txt"], lacks: ["press the button"] }), S(click("name: w")), S(keys("end")), S(type("!"), { has: ["WORLD!"] })],
   // The WASM demo's two pages (hosts/demo).
   page: [
     S({}, { has: ["Upper     WONDERFORGE", "Concat    Focus Alpha Numeric Punct Space Nav Hover"] }),
@@ -141,6 +138,14 @@ const PLANS = {
     S(click("text: still")), S(keys("end")), S(type("!"), { has: ["STILL HERE!"], slow: true }),
   ],
 };
+
+// What a page is allowed when it is opened, so that it does not ask:
+// windows-ask.ps1 answers the question itself.
+const ALLOW = {
+  folder: ["--allow", `gooey.dev/packs/fs=fs:${pages}`],
+  stocks: ["--allow", "gooey.dev/packs/net=net:https://api.coingecko.com"],
+};
+ALLOW["stocks-error"] = ALLOW.stocks;
 
 // Gestures as a terminal sends them, and as the window's keys.
 const VT = { tab: "\t", "shift+tab": "\x1b[Z", enter: "\r", space: " ", backspace: "\x7f", up: "\x1b[A", down: "\x1b[B", right: "\x1b[C", left: "\x1b[D",
@@ -155,7 +160,7 @@ const vt = (g) => {
 };
 
 class Console {
-  constructor(page) { this.pid = +this.run("launch", COLS, ROWS, exe, "--engine", "console", page); }
+  constructor(page, allow) { this.pid = +this.run("launch", COLS, ROWS, exe, "--engine", "console", ...allow, page); }
   run(...a) {
     try { return execFileSync(conio, a.map(String), { encoding: "utf8", maxBuffer: 1 << 26, timeout: 30000 }).replace(/\r/g, ""); }
     catch (e) { throw new Error(`conio ${a[0]}: ${e.stdout?.trim() || e.message}`); }
@@ -182,9 +187,9 @@ class Web {
   // The runner's scripts run elevated, where WebView2 takes no options from
   // the environment; the workflow gives this port in its machine policy.
   port = 9333;
-  constructor(page) {
+  constructor(page, allow = []) {
     this.err = "";
-    this.child = spawn(exe, ["--engine", "web", ...(old ? [] : ["--render", desktop ? "desktop" : "cells"]), page], {
+    this.child = spawn(exe, ["--engine", "web", ...(old ? [] : ["--render", desktop ? "desktop" : "cells"]), ...allow, page], {
       stdio: ["ignore", "ignore", "pipe"] });
     this.child.stderr.on("data", (d) => { this.err += d; });
     this.ended = new Promise((r) => this.child.on("exit", (code) => { this.code = code; r(code); }));
@@ -425,7 +430,8 @@ async function page(name, plan) {
   const from = Date.now();
   if (switching) desktop = false;
   await portFree();
-  const con = new Console(file), web = new Web(file);
+  const allow = ALLOW[name] ?? [];
+  const con = new Console(file, allow), web = new Web(file, allow);
   try {
     await web.open();
     opened = true;
@@ -456,7 +462,6 @@ async function page(name, plan) {
         const pic = `${name}-${n}`;
         if (!desktop) con.shot(join(evidence, `${pic}-console.png`));
         await web.shot(join(evidence, `${pic}-${desktop ? "desktop" : "web"}.png`));
-        if (name === "web") say(flat(r.c).split("\n").filter((l) => /ERROR|bitcoin/.test(l)).map((l) => "  " + l).join("\n"));
         if (desktop) say(`      drawn: ${Object.entries(r.w.drawn).map(([k, v]) => `${v} ${k}`).join(", ")}`);
         if (!old && !desktop && !switching && (n === 0 || n === plan.length - 1)) {
           const k = colors(pic, r.c, r.w);

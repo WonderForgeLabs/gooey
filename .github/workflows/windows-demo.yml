@@ -86,16 +86,14 @@ jobs:
           OUT="$RUNNER_TEMP/packs" hosts/packs/build.sh
           git diff --exit-code hosts/packs/wit
           kit="$RUNNER_TEMP/parts/kit"
-          cp hosts/player/samples/modules/* "$kit/"
-          cp hosts/player/samples/pictures/pictures.gooey hosts/player/samples/web/web.gooey "$kit/"
+          # build.sh filled in the digests of these pages.
+          cp "$RUNNER_TEMP"/packs/*.gooey hosts/player/samples/pictures/pictures.gooey "$kit/"
           (cd hosts/player && go run ./samples/pictures/gen "$kit")
-          python3 .github/scripts/windows-kit-stocks.py hosts/player/samples/stocks.gooey "$kit/stocks.gooey"
           while read -r digest file; do
             name=${file%.wasm}
             (cd "$RUNNER_TEMP/packs" && "$RUNNER_TEMP/oras/oras" push \
               --oci-layout "$kit/modules/packs/$name:v1" \
               "$file:application/vnd.gooey.pack.v1+wasm")
-            sed -i "s/@$name@/$digest/" "$kit"/*.gooey
             if grep -q "Source=\"$file\"" "$kit"/*.gooey; then cp "$RUNNER_TEMP/packs/$file" "$kit/"; fi
           done < "$RUNNER_TEMP/packs/digests.txt"
           # The WASM demo's pages, with the packs they name.
@@ -266,7 +264,7 @@ jobs:
           set -euo pipefail
           cp .github/scripts/windows-kit-readme.md "$RUNNER_TEMP/kit/README.md"
           cd "$RUNNER_TEMP/kit"
-          rm -r gooey-registry.exe serve-modules.cmd download.gooey modules SHA256SUMS
+          rm -r gooey-registry.exe download.gooey modules SHA256SUMS
           if grep -l '127\.0\.0\.1:5000\|localhost:5000' *.gooey; then exit 1; fi
           find . -type f -print0 | sort -z | xargs -0 sha256sum > "$RUNNER_TEMP/SHA256SUMS"
           mv "$RUNNER_TEMP/SHA256SUMS" .
@@ -296,7 +294,13 @@ jobs:
           failed=0
           for page in *.gooey; do
             want=0; if [ "$page" = tampered.gooey ]; then want=1; fi
-            code=0; ./gooey.exe --check "$page" || code=$?
+            # --check asks nobody, so what these two want is allowed here.
+            allow=()
+            case $page in
+              stocks.gooey) allow=(--allow gooey.dev/packs/net=net:https://api.coingecko.com) ;;
+              folder.gooey) allow=(--allow gooey.dev/packs/fs=fs:.) ;;
+            esac
+            code=0; ./gooey.exe --check "${allow[@]}" "$page" || code=$?
             echo "$page: exit $code"
             [ $code = $want ] || failed=1
           done
@@ -341,6 +345,40 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  # The question that a page's <Want> asks, and the packs gooey keeps compiled.
+  # Each on a machine of its own, where no page was ever opened.
+  asks:
+    name: ${{ matrix.name }}
+    needs: exe
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: The question on the screen, script: windows-ask.ps1, part: ask }
+          - { name: Kept compiled packs, script: windows-compiled.ps1, part: compiled }
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gooey-windows-x64
+          path: ${{ runner.temp }}/gooey
+      - shell: powershell
+        env:
+          SCRIPT: ${{ matrix.script }}
+          PART: ${{ matrix.part }}
+        run: '& ".github\scripts\$env:SCRIPT" -Kit "$env:RUNNER_TEMP\gooey" -Evidence "$env:RUNNER_TEMP\evidence\$env:PART"'
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: evidence-${{ matrix.part }}
+          path: ${{ runner.temp }}/evidence
+          if-no-files-found: warn
+          retention-days: 7
+
   # Beside the steps above, on a machine of its own, with the exe as built.
   compare:
     name: "Compare the window with the console: ${{ matrix.pages }}${{ matrix.look && format(' ({0})', matrix.look) || '' }}"
@@ -352,19 +390,19 @@ jobs:
         include:
           - { part: 1, pages: 'quest,pizza,download,page' }
           - { part: 2, pages: 'files,colors,pictures,budget' }
-          - { part: 3, pages: 'web,stocks,stocks-error' }
+          - { part: 3, pages: 'folder,stocks,stocks-error' }
           - { part: 4, pages: 'signup,diner,trip,secret,hello,sandbox' }
           - { part: 5, pages: 'the earlier exe' }
           - { part: 6, pages: 'Windows Terminal' }
           - { part: 7, pages: 'the stock page on a desktop' }
           - { part: 11, look: desktop, pages: 'quest,pizza,download,page' }
           - { part: 12, look: desktop, pages: 'files,colors,pictures,budget' }
-          - { part: 13, look: desktop, pages: 'web,stocks,stocks-error' }
+          - { part: 13, look: desktop, pages: 'folder,stocks,stocks-error' }
           - { part: 14, look: desktop, pages: 'signup,diner,trip,secret,hello,sandbox' }
           # Changing the look after every step, with the window's switch and F9.
           - { part: 21, look: switch, pages: 'quest,pizza,download,page' }
           - { part: 22, look: switch, pages: 'files,colors,pictures,budget' }
-          - { part: 23, look: switch, pages: 'web,stocks,stocks-error' }
+          - { part: 23, look: switch, pages: 'folder,stocks,stocks-error' }
           - { part: 24, look: switch, pages: 'signup,diner,trip,secret,hello,sandbox' }
     runs-on: windows-latest
     timeout-minutes: 60
@@ -463,33 +501,3 @@ jobs:
           path: ${{ runner.temp }}/sixel
           if-no-files-found: warn
           retention-days: 7
-
-  # The pictures and the log, on a branch of their own, so they can be read
-  # with git. Only this job may write, and it runs none of the built code.
-  publish:
-    name: Save the evidence
-    needs: [windows, compare, kit-check]
-    if: always() && needs.windows.result != 'skipped' && needs.windows.result != 'cancelled'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
-        with:
-          pattern: evidence*
-          merge-multiple: true
-          path: evidence
-      - name: Push to demo/windows-evidence
-        env:
-          TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cd evidence
-          echo "commit $GITHUB_SHA, run $GITHUB_RUN_ID" > run.txt
-          git init -q -b demo/windows-evidence
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add .
-          git commit -q -m "Evidence of the Windows demo, run $GITHUB_RUN_ID"
-          git push -q --force "https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:demo/windows-evidence

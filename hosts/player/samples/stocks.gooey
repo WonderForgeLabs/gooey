@@ -4,9 +4,9 @@
      net:Get asks CoinGecko, over HTTPS and with no key, for eight xStocks:
      tokens that track the shares of Apple, Tesla and so on. They trade day
      and night, and their prices can differ from the stock exchange's. A page
-     can't allow itself the network, so you allow this one address when you
-     start gooey: hosts/README.md has the command, and so does the error
-     without it.
+     can't allow itself the network. The Want below asks you for this one
+     address the first time you open the page, unless you allowed it when you
+     started gooey: hosts/README.md has the command.
 
      Nothing is asked until Get prices is pressed. Practice needs no network
      and plays with made-up prices.
@@ -21,7 +21,9 @@
        xmlns:net="gooey.dev/packs/net"
        xmlns:stocks="gooey.dev/packs/stocks">
   <Gooey.Packages>
-    <Package Id="gooey.dev/packs/net" Mode="wasm" Source="net.wasm" Digest="@net@"/>
+    <Package Id="gooey.dev/packs/net" Mode="wasm" Source="net.wasm" Digest="@net@">
+      <Want Access="net:https://api.coingecko.com"/>
+    </Package>
     <Package Id="gooey.dev/packs/stocks" Mode="wasm" Source="stocks.wasm" Digest="@stocks@"/>
   </Gooey.Packages>
   <Gooey.Resources>

@@ -39,20 +39,7 @@ interface terminal {
   size: func() -> option<dimensions>;
 }
 
-/// The page's web requests. The host decides what one may reach
-/// (hosts/rust/gooey-host/src/net.rs).
-interface net {
-  /// Sends a request, `{"url": string, "hosts": [string]}`: a GET of url,
-  /// for a page that declares hosts. Returns at once with its number.
-  start: func(request: string) -> u32;
-  /// The answer to request id, once: `{"status": number, "body": string}`,
-  /// or `{"error": string}` for a request that got none. Empty while the
-  /// request is under way. Never blocks.
-  take: func(id: u32) -> list<string>;
-}
-
 world player {
-  import net;
   import packs;
   import process;
   import terminal;

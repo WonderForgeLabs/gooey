@@ -19,7 +19,7 @@ Say "Windows Terminal $($wt.VersionInfo.ProductVersion) $($wt.Directory.Name)"
 New-Item -ItemType File -Force (Join-Path $wt.DirectoryName '.portable') | Out-Null
 $failed = 0
 foreach ($page in 'pictures', 'colors', 'stocks') {
-  $term = Start-Process $wt.FullName -PassThru -ArgumentList '--maximized', "`"$Kit\gooey.exe`"", '--engine', 'console', "`"$Kit\$page.gooey`""
+  $term = Start-Process $wt.FullName -PassThru -ArgumentList '--maximized', "`"$Kit\gooey.exe`"", '--engine', 'console', '--allow', 'gooey.dev/packs/net=net:https://api.coingecko.com', "`"$Kit\$page.gooey`""
   Start-Sleep -Seconds 15
   if ($page -eq 'stocks') { # the first button has the focus: Get prices
     [System.Windows.Forms.SendKeys]::SendWait('{ENTER}')

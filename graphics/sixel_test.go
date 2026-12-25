@@ -399,3 +399,24 @@ func TestUnwrittenPixelsAreLeftAlone(t *testing.T) {
 		t.Errorf("stream starts %q, want background select 1", out[:min(len(out), 12)])
 	}
 }
+
+// A graphics new line after the last band opens one below the picture. In
+// foot that made a picture on the bottom row scroll the whole screen.
+func TestNoGraphicsNewLineAfterTheLastBand(t *testing.T) {
+	for _, tc := range []struct{ rows, cellH, newLines int }{
+		{1, 6, 0},   // one full band
+		{1, 20, 3},  // the last band is 2 px of 6
+		{3, 22, 10}, // 66 px, whole bands
+	} {
+		var out []byte
+		if err := (Sixel{}).Encode(&out, swatch(4, 4), 2, tc.rows, 10, tc.cellH); err != nil {
+			t.Fatal(err)
+		}
+		if n := strings.Count(string(out), "-"); n != tc.newLines {
+			t.Errorf("%d rows of %d px: %d graphics new lines, want %d", tc.rows, tc.cellH, n, tc.newLines)
+		}
+		if strings.HasSuffix(string(out), "-\x1b\\") {
+			t.Errorf("%d rows of %d px: the stream ends with a graphics new line", tc.rows, tc.cellH)
+		}
+	}
+}

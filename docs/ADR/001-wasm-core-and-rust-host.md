@@ -2,7 +2,8 @@
 
 ## Status
 
-Accepted (the owner, 2026-12-20 and 2026-12-21).
+Accepted (the owner, 2026-12-20 and 2026-12-21). The decision is unchanged;
+"As built" below says how much of it exists on 2026-12-24.
 
 ## Context
 
@@ -156,5 +157,16 @@ graph TD
   until `gooey.serve.v1` gains those fields; then the runner converges
   on it and on `clients/web/gooey-react`
   (`docs/specs/2026-12-21-gooey-web-engine.md`, Decisions).
-- Design: `docs/specs/2026-12-21-packages-and-wasm-functions.md`
-  (branch `docs/packages-and-wasm-functions`).
+- Design: `docs/specs/2026-12-21-packages-and-wasm-functions.md`.
+
+## As built (2026-12-24)
+
+[docs/wasm.md](../wasm.md) describes the parts as they are. Against the
+decisions above:
+
+| Decision | Built | Not built |
+|---|---|---|
+| 2, packs | components, pinned by digest, from a file beside the page or a registry (`gooey://`, `docs/specs/2026-12-22-gooey-pack-registry.md`) | signatures, plain `https://` sources, wasm-pkg names |
+| 3, the host's imports | `process`, `terminal` (the size, asked again as the app runs), `view` and `packs` for the player; environment, files, commands and `wasi:http` for a pack | secrets; files or a network for the player itself, beyond the page's own folder |
+| 4, the bridge | the player, a component, calls packs through `gooey:host/packs`, and a pack's capabilities come back to the host | packs for the Preview 1 module that `gooey-host` runs |
+| 5, policy | an OPA policy in the host, compiled to WASM, asked at the load and at each use of a capability (`docs/specs/2026-12-24-gooey-pack-grants.md`) | a decision for each call of a function, and reroute (#637, to the targets of #638 and #639); asking a person in the middle of a call, and named environment profiles (the packages design §6 and §7; no issue holds either) |

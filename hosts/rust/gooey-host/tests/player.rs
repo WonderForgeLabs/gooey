@@ -39,7 +39,6 @@ fn temp_dir(name: &str) -> PathBuf {
 
 fn check(dir: PathBuf, file: &str) -> PlayerOptions {
     PlayerOptions {
-        net: gooey_host::NetPolicy::default(),
         args: vec!["player".into(), "--check".into(), format!("/{file}")],
         env: Vec::new(),
         dir,
@@ -200,7 +199,6 @@ fn a_console_run_has_no_view() {
     let (keys, rx) = tokio::sync::mpsc::unbounded_channel();
     let shown = |s: &str| String::from_utf8_lossy(&screen.contents()).contains(s);
     let opts = PlayerOptions {
-        net: gooey_host::NetPolicy::default(),
         args: vec!["player".into(), "/hello.gooey".into()],
         env: vec![
             ("COLUMNS".into(), "120".into()),
@@ -272,7 +270,6 @@ fn a_click_that_reads_a_file_shows_the_file() {
         }
     };
     let opts = PlayerOptions {
-        net: gooey_host::NetPolicy::default(),
         args: vec!["player".into(), "/read.gooey".into()],
         env: vec![
             ("COLUMNS".into(), "40".into()),
@@ -346,7 +343,6 @@ fn a_click_that_fetches_shows_the_net_error() {
         }
     };
     let opts = PlayerOptions {
-        net: gooey_host::NetPolicy::default(),
         args: vec!["player".into(), "/fetch.gooey".into()],
         env: vec![
             ("COLUMNS".into(), "120".into()),
@@ -558,7 +554,6 @@ fn view_mode_of(
     stderr: Option<Box<dyn wasmtime_wasi::cli::StdoutStream + Sync>>,
 ) -> mpsc::Receiver<i32> {
     let opts = PlayerOptions {
-        net: gooey_host::NetPolicy::default(),
         args: vec!["player".into(), "--view".into(), format!("/{file}")],
         env: vec![
             ("COLUMNS".into(), "120".into()),

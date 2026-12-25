@@ -1,6 +1,12 @@
 # Packages and WASM functions: the Gooey document is the app
 
-Date: 2026-12-21. Status: design, for the owner's approval. Epic: #633.
+Date: 2026-12-21. Status: the design for epic #633, built in part. This is
+the whole plan as it was drawn, so read it as intent. What exists is in
+[docs/wasm.md](../wasm.md), whose "Later, not built" names what does not:
+of this document, the `wasm` and `native` modes, digests, the cache, the
+grants and the OPA policy are built; discovery, `http`, `serve` and
+`temporal` modes, configuration, signatures, component packages and
+composing packs with one another are not.
 
 ## 1. Intent
 

@@ -1,8 +1,11 @@
-# Packs as WASM packages, milestone 1: `str` and `sets`
+# Packs as WASM packages
 
 Date: 2026-12-21. Status: built, in PRs #668, #669, #670, #671, #675
 and #680, from the contract of round 3 (after contract reviews 1 and
-2). Epic: #633. Stacked on the `gooey` runner (PR #659).
+2), and extended in milestone 2 (#754, #755, #756, #757) with grants, event
+calls and typed values. Epic: #633.
+[docs/wasm.md](../wasm.md) is the short map of what this contract is part
+of.
 The design it builds on is
 `docs/specs/2026-12-21-packages-and-wasm-functions.md` (§3 the document,
 §5–§6 packs are components and the host keeps every rule, §7 policy, §12
@@ -537,7 +540,12 @@ reserved prefixes.
 - `<Package>` attributes: `Id` (required; the `xmlns` value that names
   the package), `Mode` (`native` or `wasm`; default `native`), `Source`
   and `Digest` (both required for `wasm`, refused for `native`). Each is
-  a literal. No child elements and no text.
+  a literal. No text.
+- A `wasm` `<Package>` holds `<Want Access="…"/>` elements only: what the
+  page asks that the package be allowed
+  (docs/specs/2026-12-24-gooey-pack-grants.md §5). `Access` is a literal,
+  and what it may say is the host's to judge. `markup.PackageWants` reads
+  them.
 - `Source` is a path as before, or `gooey://<host>[:<port>]/<name>` as
   the registry spec's "The document" says
   (docs/specs/2026-12-22-gooey-pack-registry.md). A path is relative to
@@ -613,9 +621,14 @@ Load errors from markup (each prefixed `markup: `):
 | `Mode` of `http`, `serve` or `temporal` | `<Package Id="<id>" Mode="<mode>">: mode <mode> is not supported yet; this version runs native and wasm packages` |
 | Any other `Mode` | `<Package Id="<id>" Mode="<mode>">: the modes are native and wasm` |
 | An attribute other than the four (`Endpoint`, …) | `<Package Id="<id>"> does not accept the attribute <Name>` |
-| A child element (`<Package.Configuration>`, …) | `<Package Id="<id>"> takes no child elements in this version, got <<Name>>` |
+| A child element other than `<Want>` (`<Package.Configuration>`, …) | `<Package Id="<id>"> holds <Want> elements only, got <<Name>>` |
 | Text other than whitespace in `<Package>` | `<Package Id="<id>"> takes no text` |
 | A `{{…}}` in an attribute | `<Package Id="<id>"> <Name> is read once, at load, and must be a literal` |
+| A `<Want>` with another attribute than `Access` | `<Package Id="<id>">: <Want> takes Access only, got <Name>` |
+| A `<Want>` without an `Access` | `<Package Id="<id>">: <Want> needs an Access, as in Access="fs:docs"` |
+| A `{{…}}` in an `Access` | `<Package Id="<id>">: a <Want>'s Access is read once, before the page opens, and must be a literal` |
+| Anything in a `<Want>` | `<Package Id="<id>">: <Want> takes no content` |
+| A `<Want>` in a `native` entry | `<Package Id="<id>" Mode="native"> takes no <Want>: a native package is the host's own` |
 | `wasm` without `Source` or `Digest` | `<Package Id="<id>" Mode="wasm"> needs Source and Digest` |
 | `native` with `Source` or `Digest` | `<Package Id="<id>" Mode="native"> takes no Source or Digest: a native package is the host's own` |
 | A `native` entry the host has no native provider for | `<Package Id="<id>" Mode="native">: this host has no native package "<id>"` |
@@ -714,7 +727,8 @@ wraps each as §5 says):
 | The limiter refuses a memory growth while it starts, whether the start fails at once or traps after | `invalid("<source> needs more memory than <limit> bytes to start")` |
 | The limiter refuses an instance, memory or table while it starts | `invalid("<source> needs more than <limit> <instances, memories or tables> to start")` |
 | Traps or runs out of fuel or time while starting or in `describe` (other than the two limiter rows above) | `trapped("<message>")`, as §4 |
-| `describe` breaks a §3 rule | `invalid("<source>: describe: <rule>")`, `<rule>` one of: `lists no function`; `lists <n> functions; a pack may list at most <limit>`; `a name is <n> bytes; a name may be at most <limit>`; `<name> is not a markup function name`; `<name> is listed twice`; `<name> has no position`; `a name is not UTF-8` |
+| `describe` breaks a §3 rule | `invalid("<source>: describe: <rule>")`, `<rule>` one of: `lists no function`; `lists <n> functions; a pack may list at most <limit>`; `a name is <n> bytes; a name may be at most <limit>`; `<name> is not a markup function name`; `<name> is listed twice`; `<name> has no position`; `a string is not UTF-8` (a name, or a string `describe` handed a host import); `lists more than <fuel> bytes; a pack may list at most <limit> functions, and a name may be at most <limit> bytes` (§7.4) |
+| `signatures` breaks a rule | `invalid("<source>: signatures: <rule>")`, `<rule>` one of: `entry <n> names no function it describes`; `<name> is listed twice`; `<name> has <n> parameters; a function may have at most 32`; `a string is not UTF-8`, as for `describe`; `lists more than <fuel> bytes; a pack may list at most <limit> functions, and a name may be at most <limit> bytes, and a function may have at most 32 parameters` (§7.4) |
 | An `Id` already loaded | `invalid("package \"<id>\" is already loaded")` |
 
 In the `gooey://` rows (docs/specs/2026-12-22-gooey-pack-registry.md),
@@ -814,6 +828,9 @@ pub struct PackPolicy {
     pub insecure_registries: Vec<String>, // default empty
     /// The pack cache's root; `None` asks `remote::default_cache_dir()`.
     pub cache_dir: Option<PathBuf>, // default None
+    /// The packs' compiled code, kept between runs; `None` compiles them in
+    /// each run. `gooey` opens `remote::default_compiled_dir()`.
+    pub compiled: Option<CompiledPacks>, // default None
 }
 impl Default for PackLimits { /* the defaults above */ }
 impl Default for PackPolicy { /* the defaults above, limits: default */ }
@@ -911,7 +928,15 @@ In order, each step's failure being the §6.2 host row:
    `component_bytes`. The bytes hashed are the bytes compiled.
 7. Take its sha256 and compare it with `digest`.
 8. Compile it with the pack engine. One compile per digest per run: a
-   second package with the same digest reuses the `Component`.
+   second package with the same digest reuses the `Component`. With
+   `policy.compiled` set, wasmtime's own cache keeps the compiled code
+   there between runs, keyed by the component's bytes, wasmtime's version
+   and the engine's settings (#799). The steps above still run at every
+   load: the bytes are read and their digest checked first. wasmtime runs
+   what it finds there, so the directory is the user's own, as the pack
+   cache is, and no pack can write to it (`fs` is read-only). A directory
+   that cannot be used is a note on `gooey`'s stderr and a compile in each
+   run, not an error.
 9. `check_imports` over `component_type().imports()`: a name matches when
    it is `TYPES_IMPORT` exactly, or a `RUNTIME_IMPORTS` entry followed by
    `@0.2.` and digits. A `gooey:pack/…` import at a version other than
@@ -920,8 +945,8 @@ In order, each step's failure being the §6.2 host row:
    import order.
 10. Link and pre-instantiate (`PackPre`); a link error and a missing
     export are `invalid` (§6.2's two rows).
-11. Start an instance (§7.4) and read `describe` through the raw type of
-    §7.4, applying §3's rules before any copy.
+11. Start an instance (§7.4) and read `describe`, applying §3's rules to
+    what it gave (§7.4).
 12. Keep it under `id`, and return the functions.
 
 ### 7.3 What a pack is linked with
@@ -973,13 +998,12 @@ wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
   import's argument) is decoded or copied past that bound. A result whose
   lift runs out of it is `result-too-large`, with the message of a result
   over `result_bytes` but `more than <fuel>` in place of its length, which
-  the lift never reached; a describe list past it is the `invalid` row
-  "lists more than <k> functions", and a describe name past it is
-  `invalid("<source>: describe: a name is more than <fuel> bytes; a name
-  may be at most <name_bytes>")`. A pack argument to a host import that
+  the lift never reached; a describe list past it, with its names, is the
+  `invalid` row "lists more than <fuel> bytes", and so is a signatures list. A
+  pack argument to a host import that
   runs out of it is reported the same way; `call_time` bounds a pack that
   repeats it (Ruling 13). Only `utf8` strings are loaded
-  (§6.2), so a UTF-8 result is borrowed, measured, then copied. The load
+  (§6.2). The load
   scan reads the string options of `canon lift` and `canon lower` only;
   the other intrinsics that take them (`task.return`, `stream.*`,
   `future.*`, `error-context.*`) fail to compile while the engine keeps
@@ -998,17 +1022,20 @@ wasi:filesystem/types, wasi:filesystem/preopens, wasi:random/random
   refused a growth.
 - **Fuel.** Starting an instance sets `start_fuel`; each `describe`,
   `check` and `call` first sets the fuel to `call_fuel`.
-- **Reading results.** The host reads `describe`, `check` and `call`
-  through typed functions whose strings and lists are raw: `describe`
-  returns `WasmList<RawInfo>`, `RawInfo { name: WasmStr, positions:
-  Positions }` (`#[derive(ComponentType, Lift)]`); `check` and `call`
-  return a raw mirror of `result<value, call-error>` whose `text`, `json`
-  and message payloads are `WasmStr` and whose `image` is `WasmList<u8>`.
-  `WasmList::len` is checked against `functions` (or `result_bytes`) and
-  each `WasmStr`, borrowed with `to_str` (no copy), against `name_bytes`
-  (or `result_bytes`, or cut to `message_bytes`) before anything is
-  copied. A result over `result_bytes` is `result-too-large("the pack
-  returned <n> bytes; a result may be at most <limit>")`.
+- **Reading results.** The host reads `describe`, `signatures`, `check` and
+  `call` through typed functions that give it values of its own
+  (`Vec<FunctionInfo>`, `result<value, call-error>`), copied while wasmtime
+  lifts them. It must be then: the canonical ABI lets a pack free a result
+  in its export's `post-return`, and wasmtime's `TypedFunc::call` runs that
+  before it returns. (Until 2026-12-24 the host read raw pointers
+  (`WasmStr`, `WasmList`) after the call. A Go pack hid that; a Rust or a
+  JavaScript pack was refused or gave garbage,
+  [#790](https://github.com/WonderForgeLabs/gooey/issues/790).) The hostcall
+  fuel above bounds every copy, `4 * result_bytes` for one answer. The
+  smaller limits are checked on the copy: `functions` and `name_bytes`,
+  `result_bytes`, and `message_bytes`, to which a message is cut. A result
+  over `result_bytes` is `result-too-large("the pack returned <n> bytes; a
+  result may be at most <limit>")`.
 - **Failures.** A call that fails with a wasmtime error drops the
   instance, and the next call starts a new one from the `PackPre`; a
   failure starting that instance is the call's failure, classified the
@@ -1234,7 +1261,9 @@ func Forget()
   each from 1 to 1000`. The player's argv grammar is `[player, "/<file>"]`,
   `[player, "--check", "/<file>"]` or `[player, "--snapshot",
   "<COLS>x<ROWS>", "/<file>"]`; anything else is the error `usage: player
-  [--check | --snapshot COLSxROWS] /<file>`, and a file argument that is
+  [--check | --view [--render=cells|desktop] | --snapshot COLSxROWS |
+  --wants] /<file>` (`--wants` prints what the page's packages ask for,
+  docs/specs/2026-12-24-gooey-pack-grants.md §5), and a file argument that is
   not a path under `/` is the error `"<arg>" is not a file path under /;
   usage: player [--check | --snapshot COLSxROWS] /<file>` (run.go's `%q
   is not a file path under /; %s`, with the new usage). `--snapshot` prints the
@@ -1324,13 +1353,14 @@ functions are listed in the plan's Task 0; the tests name its prefix
   `gooey:host/packs` and `gooey:host/process`; `check_imports` is
   unit-tested with `wasi:sockets/tcp@0.2.12`.
 
-## 11. Left to milestone 2
+## 11. After milestone 1
 
-- **Capability imports, behind the interceptor (#637).** In milestone 1
-  WASM calls pass no interceptor; #637 adds it at the player's provider.
-  `env`, `fs`, `net` and `exec` are done
+What milestone 1 left, and where each part stands on 2026-12-24.
+
+- **Capability imports:** done for `env`, `fs`, `net` and `exec`
   (docs/specs/2026-12-24-gooey-pack-grants.md §4). `RUNTIME_IMPORTS` stays the
-  runtime set; a grant adds named interfaces per package.
+  runtime set; a grant adds named interfaces per package. The interceptor
+  that would also see each call to a function (#637) is not built.
 - **Grants are OPA decisions** (Ruling 4): done, as
   docs/specs/2026-12-24-gooey-pack-grants.md. Environment profiles are
   not: a program that embeds the host can put its own policy in.
@@ -1339,6 +1369,8 @@ functions are listed in the plan's Task 0; the tests name its prefix
 - **Typed arguments and results:** done (§4, "Typed functions"). A value
   position other than text and `<Image Src>`, and an image from a page to a
   pack, are not.
-- `oci://`, `https://` and wasm-pkg sources, discovery, signatures, a
+- **Packs from a registry:** done, as `gooey://` sources
+  (docs/specs/2026-12-22-gooey-pack-registry.md).
+- Not built: `https://` and wasm-pkg sources, discovery, signatures, a
   compiled-component cache across runs, an import check with wasmparser
   before compiling, and `http`, `serve` and `temporal` modes.

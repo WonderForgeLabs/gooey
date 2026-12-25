@@ -9,11 +9,16 @@ drawing and buttons and boxes like a Windows program's. What you typed and
 picked stays. Windows Terminal draws pictures as sixel; an older console
 window draws them as blocks.
 
+`stocks` and `folder` want something from this computer, and a page can't
+take that by itself. The first time you open one, gooey shows what it wants
+and asks. It remembers a yes until the page wants something else or its
+module changes. `gooey.exe settings --forget-access` takes every yes back.
+
 | Page | What it shows |
 | --- | --- |
 | `stocks` | buy low, sell high with play money, real prices from CoinGecko |
 | `pictures` | pictures and see-through colors |
-| `web` | web requests from a page |
+| `folder` | what is in this folder, read by a module you allow |
 | `quest`, `pizza`, `colors`, `signup`, `files` | a story, a form, color pickers, checks, menus |
 | `budget`, `diner`, `trip`, `secret` | pages that use the module files beside them |
 | `page`, `sandbox` | what modules can do, and what happens when one misbehaves |

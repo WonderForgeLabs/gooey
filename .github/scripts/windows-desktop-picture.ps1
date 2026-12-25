@@ -54,7 +54,7 @@ Say "gooey.exe sha256 $sum"
 try { Set-DisplayResolution -Width 1920 -Height 1080 -Force | Out-Null; Start-Sleep -Seconds 3 }
 catch { Say "the desktop keeps its size: $_" }
 
-$p = Start-Process $exe -PassThru -ArgumentList '--engine', 'web', "`"$Kit\stocks.gooey`""
+$p = Start-Process $exe -PassThru -ArgumentList '--engine', 'web', '--allow', 'gooey.dev/packs/net=net:https://api.coingecko.com', "`"$Kit\stocks.gooey`""
 # The window by its title: gooey's main window is the console it started in.
 $h = [IntPtr]::Zero
 for ($i = 0; $i -lt 60 -and $h -eq [IntPtr]::Zero; $i++) { Start-Sleep -Seconds 1; $h = [Win]::FindWindow([NullString]::Value, 'stocks.gooey') }

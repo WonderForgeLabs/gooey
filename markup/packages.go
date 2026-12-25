@@ -20,9 +20,6 @@ type PackageDecl struct {
 	// Source and Digest are a wasm entry's file, or its gooey:// URL as
 	// written, and its sha256; empty for a native entry.
 	Source, Digest string
-	// Hosts is the net namespace's entry only: the hosts the page sends
-	// requests to, each host or host:port, separated by single spaces.
-	Hosts string
 }
 
 // Packages reads the <Gooey.Packages> block of src: one PackageDecl per
@@ -37,15 +34,45 @@ func Packages(src []byte) ([]PackageDecl, error) {
 	return readPackages(doc.pkgs, doc.ns)
 }
 
+// PackageWant is one <Want> of a wasm <Package>: something the page asks
+// that the package be allowed. It grants nothing. The host asks the person
+// who opened the page
+// (docs/specs/2026-12-24-gooey-pack-grants.md §5).
+type PackageWant struct {
+	// ID and Digest are the package's, as its <Package> declares them.
+	ID, Digest string
+	// Access is what it asks for, as written: "fs:docs". What that may
+	// say is the host's to judge; only it knows the capabilities.
+	Access string
+}
+
+// PackageWants reads the <Want> elements of src's <Gooey.Packages>, in
+// document order, applying the rules Packages does. A page that asks for
+// nothing gives nil.
+func PackageWants(src []byte) ([]PackageWant, error) {
+	doc, err := parseDocument(src)
+	if err != nil {
+		return nil, err
+	}
+	decls, err := readPackages(doc.pkgs, doc.ns)
+	if err != nil {
+		return nil, err
+	}
+	var wants []PackageWant
+	for i, d := range decls {
+		for _, w := range doc.pkgs.Children[i].Children {
+			wants = append(wants, PackageWant{ID: d.ID, Digest: d.Digest, Access: w.Attrs["Access"]})
+		}
+	}
+	return wants, nil
+}
+
 // errPackagesInControl is the refusal of a block in a control or include
 // file (usercontrol.go): the block belongs to the page alone.
 const errPackagesInControl = "markup: <Gooey.Packages> belongs to the page; a control or include may not declare packages"
 
 // packageAttrs are the attributes a <Package> accepts.
-var packageAttrs = map[string]bool{"Id": true, "Mode": true, "Source": true, "Digest": true, "Hosts": true}
-
-// netID is the one package whose entry takes Hosts.
-const netID = "gooey.dev/handlers/net"
+var packageAttrs = map[string]bool{"Id": true, "Mode": true, "Source": true, "Digest": true}
 
 // laterModes are the modes the spec names for a later milestone; each
 // gets its own message, so an author learns the mode is planned.
@@ -151,11 +178,13 @@ func readPackage(e Element, seen, named map[string]bool) (PackageDecl, error) {
 			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> does not accept the attribute %s", id, name)
 		}
 	}
-	if len(e.Children) > 0 {
-		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> takes no child elements in this version, got <%s>", id, e.Children[0].Name)
+	for _, c := range e.Children {
+		if c.Name != "Want" {
+			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> holds <Want> elements only, got <%s>", id, c.Name)
+		}
 	}
 	if props := sortedKeys(e.Props); len(props) > 0 {
-		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> takes no child elements in this version, got <%s>", id, e.Props[props[0]].Name)
+		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> holds <Want> elements only, got <%s>", id, e.Props[props[0]].Name)
 	}
 	if strings.TrimSpace(e.Text) != "" {
 		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> takes no text", id)
@@ -165,14 +194,9 @@ func readPackage(e Element, seen, named map[string]bool) (PackageDecl, error) {
 			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> %s is read once, at load, and must be a literal", id, name)
 		}
 	}
-	hosts, hasHosts := e.Attrs["Hosts"]
-	if hasHosts && id != netID {
-		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q> takes no Hosts: only %s sends requests", id, netID)
-	}
-	reach := strings.Fields(hosts)
-	for _, h := range reach {
-		if reason := remoteSourceReason(h + "/x"); reason != "" || strings.Contains(h, "/") {
-			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q>: Hosts %q: each host is a lowercase name or an address, with an optional :port, and no scheme or path", id, h)
+	for _, w := range e.Children {
+		if err := checkWant(id, mode, w); err != nil {
+			return PackageDecl{}, err
 		}
 	}
 	source, hasSource := e.Attrs["Source"]
@@ -181,7 +205,7 @@ func readPackage(e Element, seen, named map[string]bool) (PackageDecl, error) {
 		if hasSource || hasDigest {
 			return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=\"native\"> takes no Source or Digest: a native package is the host's own", id)
 		}
-		return PackageDecl{ID: id, Mode: mode, Hosts: strings.Join(reach, " ")}, nil
+		return PackageDecl{ID: id, Mode: mode}, nil
 	}
 	if !hasSource || !hasDigest {
 		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q Mode=\"wasm\"> needs Source and Digest", id)
@@ -208,6 +232,27 @@ func readPackage(e Element, seen, named map[string]bool) (PackageDecl, error) {
 		return PackageDecl{}, fmt.Errorf("markup: <Package Id=%q>: Digest %q must be sha256: and 64 lowercase hex digits", id, digest)
 	}
 	return PackageDecl{ID: id, Mode: mode, Source: source, Digest: digest}, nil
+}
+
+// checkWant applies the rules of one <Want> of the package id.
+func checkWant(id, mode string, e Element) error {
+	for _, name := range sortedKeys(e.Attrs) {
+		if name != "Access" {
+			return fmt.Errorf("markup: <Package Id=%q>: <Want> takes Access only, got %s", id, name)
+		}
+	}
+	access := e.Attrs["Access"]
+	switch {
+	case access == "":
+		return fmt.Errorf("markup: <Package Id=%q>: <Want> needs an Access, as in Access=\"fs:docs\"", id)
+	case strings.Contains(access, "{{"):
+		return fmt.Errorf("markup: <Package Id=%q>: a <Want>'s Access is read once, before the page opens, and must be a literal", id)
+	case len(e.Children) > 0 || len(e.Props) > 0 || strings.TrimSpace(e.Text) != "":
+		return fmt.Errorf("markup: <Package Id=%q>: <Want> takes no content", id)
+	case mode == "native":
+		return fmt.Errorf("markup: <Package Id=%q Mode=\"native\"> takes no <Want>: a native package is the host's own", id)
+	}
+	return nil
 }
 
 // remoteSourceReason checks the text after gooey:// against the first

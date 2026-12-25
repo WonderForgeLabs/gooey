@@ -53,7 +53,6 @@ fn draw(player: &[u8], folder: &Folder, name: &str) -> Result<Shot, String> {
             })),
             ..PackPolicy::default()
         },
-        net: gooey_host::NetPolicy::default(),
         view: None,
         stdin: None,
         stdout: Some(Box::new(out.clone())),

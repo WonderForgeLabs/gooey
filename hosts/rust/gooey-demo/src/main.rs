@@ -140,6 +140,7 @@ fn reach(url: &str) -> Result<u8, String> {
                 program: program.display().to_string(),
                 args: vec!["slow".into()],
                 more: false,
+                dir: None,
             }),
         });
         Ok(grants)
@@ -201,7 +202,6 @@ fn open(name: &str, allow: impl FnOnce(&Path) -> Result<Vec<Grant>, String>) -> 
     env.extend(terminal::color_env(|k| std::env::var(k).ok()));
     let err = MemoryOutputPipe::new(1 << 20);
     let options = PlayerOptions {
-        net: gooey_host::NetPolicy::default(),
         args: vec!["gooey".into(), format!("/{name}")],
         env,
         dir: folder.0.clone(),

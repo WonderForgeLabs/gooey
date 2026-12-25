@@ -11,7 +11,7 @@ use gooey_host::packs::{PackHost, PackTrace};
 use gooey_host::player::gooey::host::packs::{
     ArgShape, CallError, CallFailure, DigestMismatch, Host, LoadError, Value,
 };
-use gooey_host::player::gooey::pack::types::{Color, Positions};
+use gooey_host::player::gooey::pack::types::{Color, Kind, Positions, Signature};
 use gooey_host::{Grant, PackLimits, PackPolicy};
 use sha2::{Digest, Sha256};
 
@@ -94,12 +94,87 @@ fn setup_bytes(bytes: &[u8], policy: PackPolicy) -> Setup {
 }
 
 /// A hand-written pack whose `describe` lists `functions` entries: the
-/// first is `F` (value), the rest are blank. `call` asks for 10,000 more
+/// first two are `F` and `G` (value), the rest are blank. `call` asks for 10,000 more
 /// pages of memory, ignores the refusal and returns `text("ok")`; `check`
 /// traps.
 fn raw_pack(functions: usize) -> Vec<u8> {
     let wat = RAW_PACK.replace("FUNCTIONS", &functions.to_string());
     wat::parse_str(&wat).expect("the raw pack's WAT")
+}
+
+/// [`raw_pack`], keeping the canonical ABI's rule for its answers as Rust and
+/// JavaScript packs do: each lives until the export's `post-return`, which
+/// then overwrites it. `check` answers with an error instead of trapping, and
+/// it exports `signatures`, which types `G`.
+fn freeing_pack(functions: usize) -> String {
+    // The answers' bytes, kept out of reach at 8192 and copied down for each.
+    let fresh = "(memory.copy (i32.const 0) (i32.const 8192) (i32.const 1024))";
+    let mut wat = RAW_PACK.replace("FUNCTIONS", &functions.to_string());
+    for (was, now) in [
+        ("(data (i32.const 16)", "(data (i32.const 8208)".to_string()),
+        ("(data (i32.const 64)", "(data (i32.const 8256)".to_string()),
+        (
+            "(data (i32.const 96)",
+            // At 200 the entry: "G" at 222, two kinds at 220, a float.
+            r#"(data (i32.const 8392) "\de\00\00\00\01\00\00\00\dc\00\00\00\02\00\00\00\03")
+            (data (i32.const 8412) "\01\06G")
+            (data (i32.const 8288)"#
+                .to_string(),
+        ),
+        (
+            "(func (export \"describe\") (result i32)",
+            format!(
+                "(func (export \"free\") (param i32)
+                  (memory.fill (i32.const 0) (i32.const 0xff) (i32.const 1024)))
+                (func (export \"signatures\") (result i32) {fresh}
+                  (i32.store (i32.const 0) (i32.const 200))
+                  (i32.store (i32.const 4) (i32.const 1))
+                  (i32.const 0))
+                (func (export \"describe\") (result i32) {fresh}"
+            ),
+        ),
+        (
+            "(export \"call-error\" (type $err' (eq $err)))))",
+            r#"(export "call-error" (type $err' (eq $err)))
+            (type $kind (enum "text" "int" "boolean" "float" "duration" "color" "json" "image"))
+            (export "kind" (type $kind' (eq $kind)))
+            (type $sig (record (field "name" string) (field "parameters" (list $kind'))
+              (field "returns" $kind')))
+            (export "signature" (type $sig' (eq $sig)))))
+          (alias export $types "signature" (type $signature))"#
+                .to_string(),
+        ),
+        (
+            "(export \"gooey:pack/functions@0.1.0\" (instance $functions))",
+            r#"(export "gooey:pack/functions@0.1.0" (instance $functions))
+          (func $signatures (result (list $signature))
+            (canon lift (core func $i "signatures") (memory (core memory $i "memory")) (realloc (core func $i "realloc"))))
+          (instance $typed (export "signatures" (func $signatures)))
+          (export "gooey:pack/signatures@0.1.0" (instance $typed))"#
+                .to_string(),
+        ),
+        (
+            "(param i32 i32 i32 i32) (result i32) unreachable)",
+            format!(
+                "(param i32 i32 i32 i32) (result i32) {fresh}
+                  (i32.store8 (i32.const 128) (i32.const 1))
+                  (i32.store8 (i32.const 132) (i32.const 1))
+                  (i32.store (i32.const 136) (i32.const 96))
+                  (i32.store (i32.const 140) (i32.const 2))
+                  (i32.const 128))"
+            ),
+        ),
+        ("(drop (memory.grow (i32.const 10000)))", fresh.to_string()),
+        (
+            "(realloc (core func $i \"realloc\"))",
+            "(realloc (core func $i \"realloc\")) (post-return (core func $i \"free\"))"
+                .to_string(),
+        ),
+    ] {
+        assert!(wat.contains(was), "RAW_PACK has no {was}");
+        wat = wat.replace(was, &now);
+    }
+    wat
 }
 
 /// [`raw_pack`]'s component. It imports only the type-only
@@ -135,8 +210,8 @@ const RAW_PACK: &str = r#"(component
         (i32.xor (i32.sub (local.get 2) (i32.const 1)) (i32.const -1))))
       (global.set $next (i32.add (local.get $p) (local.get 3)))
       (local.get $p))
-    (data (i32.const 16) "\40\00\00\00\01\00\00\00\01")
-    (data (i32.const 64) "F")
+    (data (i32.const 16) "\40\00\00\00\01\00\00\00\01\00\00\00\41\00\00\00\01\00\00\00\01")
+    (data (i32.const 64) "FG")
     (data (i32.const 96) "ok")
     (func (export "describe") (result i32)
       (i32.store (i32.const 0) (i32.const 16))
@@ -1078,14 +1153,97 @@ fn a_describe_over_the_function_limit_is_invalid() {
 #[test]
 fn a_describe_past_the_hostcall_fuel_is_invalid() {
     let mut s = setup_bytes(&raw_pack(1_000_000), PackPolicy::default());
-    match s.load("raw") {
-        Err(LoadError::Invalid(m)) => assert!(
-            m.starts_with("p.wasm: describe: lists more than ")
-                && m.ends_with(" functions; a pack may list at most 256"),
-            "{m}"
-        ),
-        other => panic!("want invalid, got {other:?}"),
+    same(
+        s.load("raw"),
+        Err(LoadError::Invalid(
+            "p.wasm: describe: lists more than 4194304 bytes; a pack may list at most 256 \
+             functions, and a name may be at most 64 bytes"
+                .into(),
+        )),
+    );
+}
+
+#[test]
+fn an_answer_is_read_before_the_pack_frees_it() {
+    let mut s = setup_bytes(
+        &wat::parse_str(freeing_pack(2)).unwrap(),
+        PackPolicy::default(),
+    );
+    let fns = s.load("raw").unwrap();
+    same(
+        fns,
+        vec![
+            ("F".to_string(), Positions::VALUE),
+            ("G".to_string(), Positions::VALUE),
+        ],
+    );
+    same(
+        s.host.signatures("raw".into()),
+        vec![Signature {
+            name: "G".into(),
+            parameters: vec![Kind::Int, Kind::Json],
+            returns: Kind::Float,
+        }],
+    );
+    // Twice: the pack's memory is overwritten after each answer.
+    for _ in 0..2 {
+        same(
+            s.host.call("raw".into(), "F".into(), Vec::new()),
+            Ok(Value::Text("ok".into())),
+        );
+        same(
+            s.host.check("raw".into(), "F".into(), Vec::new()),
+            Err(CallFailure::Pack(CallError::BadArguments("ok".into()))),
+        );
     }
+}
+
+#[test]
+fn a_signature_past_the_hostcall_fuel_is_invalid() {
+    let wat = freeing_pack(2);
+    let two_kinds = r"\dc\00\00\00\02\00\00\00";
+    assert!(wat.contains(two_kinds));
+    // 6 MiB of kinds in the one entry.
+    let wat = wat.replace(two_kinds, r"\dc\00\00\00\00\00\60\00");
+    let mut s = setup_bytes(&wat::parse_str(&wat).unwrap(), PackPolicy::default());
+    same(
+        s.load("raw"),
+        Err(LoadError::Invalid(
+            "p.wasm: signatures: lists more than 4194304 bytes; a pack may list at most 256 \
+             functions, and a name may be at most 64 bytes, and a function may have at most 32 \
+             parameters"
+                .into(),
+        )),
+    );
+}
+
+#[test]
+fn a_signature_with_a_string_that_is_not_utf8_is_invalid() {
+    let wat = freeing_pack(2);
+    assert!(wat.contains(r"\01\06G"));
+    let wat = wat.replace(r"\01\06G", r"\01\06\ff");
+    let mut s = setup_bytes(&wat::parse_str(&wat).unwrap(), PackPolicy::default());
+    same(
+        s.load("raw"),
+        Err(LoadError::Invalid(
+            "p.wasm: signatures: a string is not UTF-8".into(),
+        )),
+    );
+}
+
+#[test]
+fn a_describe_with_a_string_that_is_not_utf8_is_invalid() {
+    let wat = RAW_PACK.replace("FUNCTIONS", "1").replace(
+        "(data (i32.const 64) \"FG\")",
+        "(data (i32.const 64) \"\\ff\")",
+    );
+    let mut s = setup_bytes(&wat::parse_str(&wat).unwrap(), PackPolicy::default());
+    same(
+        s.load("raw"),
+        Err(LoadError::Invalid(
+            "p.wasm: describe: a string is not UTF-8".into(),
+        )),
+    );
 }
 
 #[test]

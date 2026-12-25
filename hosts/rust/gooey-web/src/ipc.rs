@@ -11,7 +11,9 @@ use crate::{Engine, Pick};
 pub(crate) enum Ipc {
     /// The picker's answer.
     Pick(Pick),
-    /// The picker was dismissed.
+    /// What the document asks for is allowed.
+    Allow,
+    /// The picker was dismissed, or the question was answered with no.
     Cancel,
     /// A `gooey.view.v0` input event, as the page sent it.
     Input(String),
@@ -25,6 +27,7 @@ pub(crate) enum Ipc {
 #[serde(rename_all = "lowercase")]
 enum Message {
     Pick(WirePick),
+    Allow(IgnoredAny),
     Cancel(IgnoredAny),
     Keys(IgnoredAny),
     Click(IgnoredAny),
@@ -52,6 +55,7 @@ pub(crate) fn parse(text: &str) -> Ipc {
             }),
             None => Ipc::Ignored,
         },
+        Ok(Message::Allow(_)) => Ipc::Allow,
         Ok(Message::Cancel(_)) => Ipc::Cancel,
         Ok(
             Message::Keys(_)
@@ -96,7 +100,8 @@ mod tests {
     }
 
     #[test]
-    fn cancel_message_parses() {
+    fn allow_and_cancel_messages_parse() {
+        assert_eq!(parse(r#"{"allow":{}}"#), Ipc::Allow);
         assert_eq!(parse(r#"{"cancel":{}}"#), Ipc::Cancel);
     }
 
