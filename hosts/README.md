@@ -266,7 +266,11 @@ one the host registered natively.
   `packs-publish` job warns that it is behind, and
   `gooey pull gooey://ghcr.io/wonderforgelabs/gooey-packs:dates` prints
   the new one. The `gooey-windows` job loads the page as it is committed,
-  so a digest that nothing published fails there before a merge.
+  so a digest that nothing published shows red there. That check is not
+  required, and auto-merge does not wait for it, so look at it before you
+  merge. A change that the published pack cannot load under, such as one to
+  its WIT world, is red there until `main` has published new packs: merge
+  it, then move the pin in a pull request of its own.
 
   `stocks` is a play-money game of buying low and selling high over live
   prices from CoinGecko. No real trade can be placed. It opens only when you

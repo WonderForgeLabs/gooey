@@ -1596,9 +1596,11 @@ jobs:
 
       # The page as it is committed: its pack comes from GitHub's registry,
       # with no login and an empty cache. So a Digest there that names nothing
-      # published fails before the merge, and so does a change that packs
-      # already published do not load under. Retried, for the network's sake;
-      # the comparison below then has the pack in gooey's cache.
+      # published shows red on the pull request, and so does a change that
+      # packs already published do not load under. This job is not a required
+      # check, so it does not stop the merge (hosts/README.md says what to do).
+      # Retried, for the network's sake; the comparison below then has the
+      # pack in gooey's cache.
       - name: Load a page whose pack is on GitHub's registry
         shell: bash
         run: |
