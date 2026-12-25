@@ -175,10 +175,12 @@ do not meet, and none can stop another's call.
 
 - **A function that must not do its work twice** has a key, and keeps each id
   it has seen with the answer it gave, in its state, saved together with what the
-  work changed. A repeat gets that answer. It keeps them for as long as a caller
-  may still retry, a time that is part of the deployment. A call carries when it
-  was first tried, which a caller that retries leaves as it is, and the host
-  refuses one that is older than that time before it runs.
+  work changed. A repeat gets that answer. It keeps them for as long as a repeat
+  may still come, a time that is part of the deployment. A call carries when it
+  was first tried and an event when it was first sent. A retry leaves that as it
+  is, and so does sending an event again from the failed ones. The host refuses
+  anything older than that time before it runs. To run such an event anyway is a
+  person's decision, and makes it a new event.
 - **Any other** must be safe to repeat.
 - **A call made inside a call** gets its id from the host: the running call's
   caller and id, and how many calls it has made before. So when a step is run
