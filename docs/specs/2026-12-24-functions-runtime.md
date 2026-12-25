@@ -168,10 +168,20 @@ The bus does two jobs, and they promise different things:
 | Twice? | only if the caller retries | possible |
 | Its id | the caller's own, the same on a retry | the event's |
 
-A function can ask the host for the id of what it is running, through an import of
-its own. The host does not look for repeats. A function that must not do its work
-twice has a key, and keeps the ids it has seen in its state, saved together with
-what the work changed. Any other must be safe to repeat.
+The host does not look for repeats. It tells a function, through an import of its
+own, what it is running: the id, together with the caller it came from (§9). A
+repeat is the same id from the same caller, so two callers that both start at 1
+do not meet, and none can stop another's call.
+
+- **A function that must not do its work twice** has a key, and keeps the ids it
+  has seen in its state, saved together with what the work changed. It keeps each
+  one for as long as a caller may still retry, a time that is part of the
+  deployment, and a call older than that is refused before it runs.
+- **Any other** must be safe to repeat.
+- **A call made inside a call** gets its id from the host: the running call's id
+  and how many calls it has made before. So when a step is run again, the calls it
+  leads to carry the same ids, as long as the function makes them in the same
+  order. One that does not names the id itself.
 
 Dispatch sees an interface, with two implementations: one in the process, for a
 page, tests and a single node; and one over the network (§11, choice 3).
