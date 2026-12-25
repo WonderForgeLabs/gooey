@@ -85,7 +85,8 @@ Three things follow.
   the node.
 - **Eviction.** An instance idle for 15 minutes ends (Orleans' default age). When
   the node passes its memory limit, the longest idle ends first, whatever its
-  age. A keyed one saves its state before it goes.
+  age. Nothing is asked of it first: a keyed one saved inside the calls that
+  changed its state (§5).
 - **Reuse.** An instance only ever serves one package's grants and, where callers
   must not meet, one tenant. A function that must start clean each time says so,
   and gets a new instance for every call.
@@ -134,6 +135,11 @@ interface state {
   save: func(bytes: list<u8>, over: u64) -> result<u64, save-error>;
 }
 ```
+
+A function saves inside the call that changes its state, before it answers. So an
+answer means the change is kept, and an instance can end between two calls, by
+eviction, a new version or a node that dies, with nothing lost. There is no hook
+that runs at the end of an instance, because a node that dies would not run it.
 
 It sees its own key only, and cannot name another. Files, tables and queries are
 not this interface's work: a function that needs a database is granted one.
