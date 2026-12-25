@@ -8,6 +8,7 @@
 //! terminal work WASI cannot do, for the binaries.
 
 mod commands;
+pub mod compiled;
 pub mod escape;
 mod events;
 pub mod grants;
