@@ -109,6 +109,15 @@ test("a surface the program does not have is said to be one", async () => {
   await p.unmount();
 });
 
+test("a view that ended as it opened takes no act", async () => {
+  const t = wasmTransport({ surface: "other", program: program() });
+  const notices: Notice[] = [];
+  t.open({ roleSetVersion: 2 }, () => true, (n) => void notices.push(n));
+  await until("it ends", () => notices.at(-1)?.kind === "ended");
+  t.act({ nodeId: "r", action: { case: "invoke", value: "Click" } });
+  assert.deepEqual(notices.at(-1), { kind: "refused", message: "This page is not running, so nothing was done." });
+});
+
 test("a crash ends every view, and the next open starts the program again", async () => {
   const shared = program();
   const [a, b] = [await show(shared), await show(shared)];

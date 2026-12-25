@@ -174,6 +174,12 @@ class WasmSession implements Transport {
           end(OTHER_BUILD);
           return;
         }
+        // Go runs all that it can before open returns, so the view may have
+        // sent messages by now, and one of them may have been its last.
+        if (run !== this.#run) {
+          view.close();
+          return;
+        }
         this.#view = view;
       },
       (err: unknown) => {
@@ -209,7 +215,10 @@ class WasmSession implements Transport {
     }
     if (m.refused !== undefined) notice({ kind: "refused", message: m.refused });
     else if (m.snapshot !== undefined) onTree(fromJson(SnapshotSchema, m.snapshot));
-    else if (m.diff !== undefined && !onTree(fromJson(DiffSchema, m.diff))) this.#view?.again();
+    else if (m.diff !== undefined && !onTree(fromJson(DiffSchema, m.diff))) {
+      // Later, because the view is not here yet for a diff it sent as it opened.
+      queueMicrotask(() => this.#view?.again());
+    }
     notice({ kind: "live" });
   }
 }
