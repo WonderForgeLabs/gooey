@@ -397,8 +397,9 @@ the pin:
 - **Compiled packs** are in `gooey/compiled`, beside it, whichever way the
   pack came. A pack is compiled the first time `gooey` meets its bytes.
   Measured on four x64 cores, `str` takes 1.0 s to load then and 0.03 s
-  after that, and `net` 3.4 s and 0.17 s. wasmtime keeps the directory
-  below about 512 MB, and it may be deleted at any time.
+  after that, and `net` 3.4 s and 0.17 s. Each file has a checksum, and a
+  damaged one is compiled again. `gooey` keeps the directory below about
+  512 MB, and it may be deleted at any time.
 - **Our own packs** are at `gooey://ghcr.io/wonderforgelabs/gooey-packs`,
   all in one package, which `ci.yml`'s `packs-publish` job fills from
   `main` with `hosts/packs/publish.sh`. `gooey pull` gives the line for a
