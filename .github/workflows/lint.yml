@@ -20,6 +20,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with:
+          lfs: true
           persist-credentials: false
       - uses: WonderForgeLabs/ci-kit/lint@cf70f6ea1d0b34be0eacd4909cf1b2fc432f68e7 # v2.4.0
         with:

@@ -38,7 +38,7 @@ READ-ONLY: no pushes, no merges, no edits, no new comments. You report; someone 
 ## Two things about this repo's checks that will mislead you
 
 **1. The review's verdict is the commit status \`claude-review\`, not a job.** The merge gate publishes it for one commit: \`gh api repos/${SLUG}/commits/<head SHA>/status --jq '.statuses[] | select(.context == "claude-review")'\`.
-  - success: a review of exactly this commit exists, and every Blocking finding is fixed or tracked in an open \`pr-feedback\` issue. verdictSha is the head SHA. When the description says that it passed without a review (Dependabot, or a person with force_pass), that is the verdict too: verdictSha is the head SHA and verdictRendered is true. Say in verdictSummary that there was no review, and do not start one.
+  - success: a review of exactly this commit exists, and every Blocking finding is fixed or tracked in an open \`pr-feedback\` issue. verdictSha is the head SHA. When the description says that Dependabot's updates are checked by CI, or that a person passed the gate by hand (force_pass), that is the verdict too: verdictSha is the head SHA and verdictRendered is true. Say in verdictSummary that there was no review, and do not start one.
   - pending or missing: the review runs or has not started. No verdict is rendered yet.
   - failure: read its description and the gate's comment on the PR ("Merge gate failed"). Open Blocking findings and a hold label are verdicts. "The review did not finish" or "no summary" means that NO REVIEW EXISTS for this commit.
 
