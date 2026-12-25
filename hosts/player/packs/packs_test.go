@@ -3,7 +3,6 @@ package packs_test
 import (
 	"errors"
 	"maps"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -246,7 +245,7 @@ func TestRegisterSaysWhichPackagesThePageHas(t *testing.T) {
 		}
 	}
 	want := [][]string{{"acme:a", "acme:b"}, {"acme:b", "acme:a"}, {"acme:b"}}
-	if !reflect.DeepEqual(h.declared, want) {
+	if !slices.EqualFunc(h.declared, want, slices.Equal[[]string]) {
 		t.Fatalf("Declare was told %v, want %v", h.declared, want)
 	}
 
