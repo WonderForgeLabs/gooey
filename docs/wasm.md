@@ -174,6 +174,17 @@ Two consequences are easy to miss:
 The flags, the policy's input and each capability's rules are the
 [grants spec](specs/2026-12-24-gooey-pack-grants.md).
 
+## In a browser
+
+Everything above runs in `gooey`, on wasmtime. A browser runs no component,
+so neither the player nor a pack runs there. What does run in a browser is
+the engine of a served page: a Go program that calls `browser.Serve`
+(`serve/browser`), compiled for `GOOS=js GOARCH=wasm`, whose page
+`clients/web/gooey-react` draws with the browser's own controls. The markup
+is what a host serves, and none of this page's packs, grants or WIT is part
+of it. [The record](specs/2026-12-25-serve-in-the-page.md) says how, and
+when a page is better served from a host.
+
 ## Where the rest is written
 
 | Question | Document |
@@ -183,6 +194,7 @@ The flags, the policy's input and each capability's rules are the
 | What a pack may reach | [grants spec](specs/2026-12-24-gooey-pack-grants.md) |
 | Fetching packs from a server, the cache, offline | [registry spec](specs/2026-12-22-gooey-pack-registry.md) |
 | How big a pack is, and what makes it smaller | [pack sizes](specs/2026-12-24-pack-sizes.md) |
+| A served page that runs in the browser itself | [serve in the page](specs/2026-12-25-serve-in-the-page.md) |
 | The runner and its engines | [runner design](specs/2026-12-21-gooey-runner-design.md), [Web engine](specs/2026-12-21-gooey-web-engine.md) |
 | Building and running all of it | [hosts/README.md](../hosts/README.md) |
 

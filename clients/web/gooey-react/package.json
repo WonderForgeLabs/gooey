@@ -12,8 +12,9 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "build": "node build.mjs page",
-    "test": "tsc -p tsconfig.json && node build.mjs test && node --test \"dist/test/*.test.js\"",
-    "test:browser": "node build.mjs page test && node --test \"dist/test/*.browser.js\""
+    "sample": "node build.mjs sample",
+    "test": "tsc -p tsconfig.json && node build.mjs test sample && node --test \"dist/test/*.test.js\"",
+    "test:browser": "node build.mjs page test sample && node --test \"dist/test/*.browser.js\""
   },
   "dependencies": {
     "@bufbuild/protobuf": "^2.17.0",
