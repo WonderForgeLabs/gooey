@@ -17,9 +17,10 @@ rules whose violation is *silent*, and the commands that catch it.
 - Turn on auto-merge so the PR merges with no manual step: `gh pr merge <n> --auto --squash`. GitHub
   does not require the Claude review on this repo, so turn it on only when the commit status
   `claude-review` is green on the current commit. The merge gate sets it for a review of that
-  commit with no open Blocking finding, or when a person passes it by hand with a reason, which
-  the status names. The jobs of that workflow are not the check. Do not turn it on
-  for a stacked PR whose base is not `main`; the `land-a-pr` skill says how a stack lands.
+  commit with no open Blocking finding. It also sets it with no review for Dependabot's updates,
+  and when a person passes it by hand with a reason: the status names both. The jobs of that
+  workflow are not the check. Do not turn it on for a stacked PR whose base is not `main`; the
+  `land-a-pr` skill says how a stack lands.
 - GitHub keeps auto-merge on after a push, so a fix pushed then can merge before its review. Turn it
   off before you push (`gh pr merge <n> --disable-auto`), and on again when the review has passed for
   the new commit.
