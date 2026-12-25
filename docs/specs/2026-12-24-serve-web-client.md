@@ -130,7 +130,9 @@ suite asks, and names the role.
   `DefaultMaxSessionsPerSurface` of them. Past that, the oldest is dropped
   and opens again, no more often than every five seconds. A page many
   people watch needs `WithMaxSessionsPerSurface`.
-- `clients/web/gooey-react` is not published. That is #602.
+- `clients/web/gooey-react` is a release asset of this repository since
+  2026-12-25 (its README, "Getting it"). `Gooey.Maui`, the other half of
+  #602, does not exist yet.
 
 ## Tests
 
