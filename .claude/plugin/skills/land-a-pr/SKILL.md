@@ -228,8 +228,8 @@ never needed it. Split workflow commits out rather than merging that in.
 gh run watch <run-id>     # not a polling loop
 ```
 
-Back off rather than hammering; the `@claude` bot runs on a self-hosted pool shared
-with the whole org.
+Back off rather than hammering; GitHub-hosted jobs share the account's limit on
+concurrent jobs.
 
 ## Before you say it is ready
 
