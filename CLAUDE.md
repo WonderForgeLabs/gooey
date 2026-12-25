@@ -15,9 +15,9 @@ rules whose violation is *silent*, and the commands that catch it.
   the reason in the body on a line that starts with `Draft reason:`. To wait for CI or for the
   review is not a reason.
 - Turn on auto-merge so the PR merges with no manual step: `gh pr merge <n> --auto --squash`. GitHub
-  does not require the Claude review on this repo, so turn it on only when the review has passed: its
-  `[pr-review-summary]` comment gives a verdict on the current commit, and no finding is open. A green
-  `pr-review` check alone is not a pass; the run can post nothing and still exit 0. Do not turn it on
+  does not require the Claude review on this repo, so turn it on only when the commit status
+  `claude-review` is green on the current commit. The merge gate sets it, and only for a review of
+  that commit with no open Blocking finding. The jobs of that workflow are not the check. Do not turn it on
   for a stacked PR whose base is not `main`; the `land-a-pr` skill says how a stack lands.
 - GitHub keeps auto-merge on after a push, so a fix pushed then can merge before its review. Turn it
   off before you push (`gh pr merge <n> --disable-auto`), and on again when the review has passed for
@@ -417,7 +417,7 @@ the Verify section gives about counts in prose.) Examples are **vetted, not test
 module's tests still do not run under `-race` in CI.
 
 A workflow's `runs-on` says where it runs. The tests (`ci.yml`) and the
-Claude review (`claude-code-review.yml`) run on GitHub-hosted runners, which
+Claude review (`claude-review.yml`) run on GitHub-hosted runners, which
 are free for a public repo. Concurrent jobs are capped per account, at a
 number that depends on the plan, which is why the packing still matters: a leg
 per module would let one push take the whole allowance, and the review waits

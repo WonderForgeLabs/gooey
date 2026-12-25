@@ -163,9 +163,7 @@ jobs:
 
       # The same for .github/scripts: rust-toolchain-pin.yml and
       # build-outside.yml run their scripts weekly, so the scripts' own suites
-      # run here. (The review
-      # mirror's assert-review-rendered_test.sh is run by
-      # reviewmirror_test.go, and this glob does not match it.)
+      # run here.
       - name: Run workflow script shell tests
         run: |
           shopt -s nullglob

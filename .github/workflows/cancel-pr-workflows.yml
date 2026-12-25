@@ -49,10 +49,10 @@ jobs:
           SKIP_WORKFLOWS=(
             "Cancel PR Workflows on Close"
             "Claude Code"
+            "Claude review"
             "Create Follow-Up Issues from PR"
             "Issue Intake"
             "Issue Reopen Audit"
-            "PR Review with Progress Tracking"
           )
 
           # Only runs a pull request started. A PR's head can be a long-lived

@@ -10,7 +10,7 @@ name: Vendor autofix
 # Dependabot branches live in this repo, but GitHub withholds repository
 # secrets from `pull_request` runs triggered by Dependabot and hands them a
 # READ-ONLY token (anti-exfiltration: a compromised dependency bump must not
-# be able to read secrets). The same rule is why claude-code-review.yml skips
+# be able to read secrets). The same rule is why claude-review.yml skips
 # the review for dependabot. So a plain `pull_request` workflow physically
 # cannot push the fix, and pull_request_target — which runs in the BASE repo's
 # context with a writable token — is the only trigger that can.
@@ -200,7 +200,7 @@ jobs:
           # Called out rather than silently worked around, because the fix is
           # a policy decision and not a line of YAML: it needs an identity
           # whose pushes DO trigger CI — the WF_RUNNERS_APP token
-          # claude-code-review.yml already uses, or a PAT. Wiring a writable
+          # claude.yml already uses, or a PAT. Wiring a writable
           # App token into a pull_request_target job is exactly the escalation
           # this file's header is careful about, so it wants a deliberate yes
           # rather than my assumption. Until then a maintainer re-runs CI once
