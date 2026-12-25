@@ -33,7 +33,9 @@ func TestPRCloseLeavesClaudeRunsAlone(t *testing.T) {
 	claude := 0
 	for _, f := range files {
 		body := readFileString(t, f)
-		runsClaude := strings.Contains(body, "uses: anthropics/claude-code-action@")
+		// ci-kit's claude-review runs the same action, one level down.
+		runsClaude := strings.Contains(body, "uses: anthropics/claude-code-action@") ||
+			strings.Contains(body, "uses: WonderForgeLabs/ci-kit/claude-review@")
 		if runsClaude {
 			claude++
 		}
