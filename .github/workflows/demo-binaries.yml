@@ -70,7 +70,7 @@ jobs:
           set -euo pipefail
           OUT="$RUNNER_TEMP/modules" hosts/player/build.sh
           OUT="$RUNNER_TEMP/modules" hosts/packs/build.sh
-          (cd "$RUNNER_TEMP/modules" && sha256sum *.wasm)
+          (cd "$RUNNER_TEMP/modules" && sha256sum -- *.wasm)
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -127,14 +127,14 @@ jobs:
           cp "target/release/gooey-demo${{ matrix.exe }}" "$modules/out/$FILE"
 
       - name: Check the results come from the modules
-        run: hosts/demo/target/out/$FILE prove
+        run: hosts/demo/target/out/"$FILE" prove
 
       - name: Type into the live page
         if: runner.os != 'Windows'
         run: |
           set -euo pipefail
-          python3 hosts/demo/live.py hosts/demo/target/out/$FILE
-          python3 hosts/demo/live.py hosts/demo/target/out/$FILE reach
+          python3 hosts/demo/live.py "hosts/demo/target/out/$FILE"
+          python3 hosts/demo/live.py "hosts/demo/target/out/$FILE" reach
 
       - name: Type into the live page, in a Windows console
         if: runner.os == 'Windows'

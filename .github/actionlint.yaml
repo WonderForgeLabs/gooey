@@ -1,0 +1,18 @@
+# Runner labels that actionlint cannot know.
+self-hosted-runner:
+  labels:
+    - forge-runners-small-vsphere
+    - forge-runners-default-vsphere
+    - forge-runners-agent-vsphere
+paths:
+  .github/workflows/**/*.yml:
+    ignore:
+      # A literal `$` or backtick in single quotes is on purpose here.
+      - SC2016
+  # project-ops has the source of these two. Fix them there.
+  .github/workflows/issue-reopen-audit.yml:
+    ignore:
+      - SC2337
+  .github/workflows/good-first-issue-claim.yml:
+    ignore:
+      - SC2337
