@@ -212,8 +212,9 @@ var (
 )
 
 // Strict holds the run to strict mode, for a page that asks for it. A page
-// that starts to ask while it is open is refused when it has a package that
-// strict mode refuses. A page that stops asking changes nothing.
+// that starts to ask while it is open is refused when this run has loaded a
+// package that strict mode refuses, even one the page no longer declares. A
+// page that stops asking changes nothing.
 func Strict(h Host) error {
 	if h == nil {
 		return nil
