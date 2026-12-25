@@ -2,7 +2,6 @@
 self-hosted-runner:
   labels:
     - forge-runners-small-vsphere
-    - forge-runners-default-vsphere
     - forge-runners-agent-vsphere
 paths:
   .github/workflows/**/*.yml:
