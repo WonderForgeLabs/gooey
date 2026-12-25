@@ -228,7 +228,7 @@ never needed it. Split workflow commits out rather than merging that in.
 gh run watch <run-id>     # not a polling loop
 ```
 
-Back off rather than hammering; the reviews run on a self-hosted pool shared
+Back off rather than hammering; the `@claude` bot runs on a self-hosted pool shared
 with the whole org.
 
 ## Before you say it is ready
