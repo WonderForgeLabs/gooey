@@ -197,9 +197,12 @@ Three questions, each answered by the policy that decides a pack's grants today:
 2. **May this function reach that?** The pack's grants, as today, asked at each
    use.
 3. **May it reach it for this caller?** In a chain, something is reached only if
-   every function in the chain may reach it, or its owner granted lending
-   ([grants spec](2026-12-24-gooey-pack-grants.md) §6). So nobody gains access by
-   calling a function that has more.
+   every function in the chain may reach it. So nobody gains access by calling a
+   function that has more. The exception is lending: a separate grant, made by
+   whoever runs the system, that lets one named function use its own access for
+   its callers. The [grants spec](2026-12-24-gooey-pack-grants.md) has the same
+   rule for packs on a page, where lending is not built either
+   ([#792](https://github.com/WonderForgeLabs/gooey/issues/792)).
 
 Grants are part of the deployment, held for a digest, and the same on every node.
 A node that does not have them, or cannot read its policy, refuses. Strict mode
