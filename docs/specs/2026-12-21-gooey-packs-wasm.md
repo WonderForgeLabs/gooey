@@ -929,11 +929,13 @@ In order, each step's failure being the §6.2 host row:
 7. Take its sha256 and compare it with `digest`.
 8. Compile it with the pack engine. One compile per digest per run: a
    second package with the same digest reuses the `Component`. With
-   `policy.compiled` set, wasmtime's own cache keeps the compiled code
-   there between runs, keyed by the component's bytes, wasmtime's version
-   and the engine's settings (#799). The steps above still run at every
-   load: the bytes are read and their digest checked first. wasmtime runs
-   what it finds there, so the directory is the user's own, as the pack
+   `policy.compiled` set, `src/compiled.rs` keeps the compiled code there
+   between runs, in a file for each digest, wasmtime version and set of
+   engine settings (#799). The steps above still run at every load: the
+   bytes are read and their digest checked first. Each file starts with a
+   sha256 of its name and code, which wasmtime's own cache does not have:
+   one that does not match is compiled again and replaced (#803). That
+   finds damage, not malice, so the directory is the user's own, as the pack
    cache is, and no pack can write to it (`fs` is read-only). A directory
    that cannot be used is a note on `gooey`'s stderr and a compile in each
    run, not an error.
