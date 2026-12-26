@@ -2132,15 +2132,10 @@ func nodeOf(src string) (*node, error) {
 				// node.markup already writes every entry in Attrs back
 				// out verbatim, so a declaration that survives the read
 				// survives the write, the save, and an edit made
-				// through the properties pane. What the pane cannot do
-				// is ADD one: valueEditor.Write (properties.go) only
-				// ever writes p.name, and p.name comes from the
-				// element's DECLARED attributes, so there is nowhere to
-				// type a free-form attribute name — that is #500. This
-				// comment claimed the opposite until review of #501,
-				// contradicting both the PR body and
-				// doccontext_test.go's own note, in a repo that treats
-				// a comment as a claim under test.
+				// through the properties pane. The pane's own way to
+				// add one is a row of its own on the document root,
+				// because no element DECLARES an xmlns attribute: see
+				// namespaceRow (declare.go).
 				//
 				// Dropping it here was the only end that leaked: a
 				// document opened through the file browser lost its
@@ -3615,6 +3610,9 @@ type attrRow struct {
 	// and a string comparison repeated three times is three chances to
 	// spell it differently.
 	body bool
+	// ns marks the one row that edits the document root's namespace
+	// declarations, for the same reason. See declare.go.
+	ns bool
 }
 
 // BodyRowName is how the body row is labelled in the properties grid.
@@ -3724,6 +3722,9 @@ func (ed *editor) attrRows() []attrRow {
 			values:   ed.valueSet(a),
 			modified: isModified(a, v),
 		})
+	}
+	if target == ed.doc() {
+		rows = append(rows, ed.namespaceRow(target))
 	}
 	// Grouped by category, then by name inside a group — the Visual
 	// Studio categorised view. AttrsFor returns name order, so this is a
@@ -4746,6 +4747,12 @@ func (ed *editor) describe(r attrRow) {
 	head := r.cat + " · " + r.name
 	if d := r.doc; d != "" {
 		ed.editDoc.Set(head + " — " + d)
+		return
+	}
+	if r.kind == string(markup.KindCommand) {
+		// The dropdown holds the live commands only, and a handler
+		// expression is not in it, so the pane says how one is typed.
+		ed.editDoc.Set(head + ": pick a command,\nor esc, then e to type {{prefix:Func}}")
 		return
 	}
 	tail := r.legal
