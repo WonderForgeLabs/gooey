@@ -36,6 +36,10 @@ func check(fn string, args []pure.Arg) error {
 }
 
 func call(fn string, args []packrt.Value) (packrt.Value, error) {
+	// check has seen to it, for a host that asked it.
+	if len(args) != 1 {
+		return packrt.Value{}, errors.New(fn + " takes 1 argument")
+	}
 	text := packrt.Texts(args)[0]
 	if fn == "Reverse" {
 		letters := []rune(text)
