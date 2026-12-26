@@ -515,8 +515,8 @@ every goroutine until a key arrived.
     process import. `host.Run` on `wasip1` calls the runner registered
     with `host.SetRunner`, and the player component registers one that
     uses the `gooey:host` `process` import (see `gooey` above).
-  - The commands CI's `rust` job runs are in the root `CLAUDE.md`,
-    Verify.
+  - The commands CI's `rust-inputs` and `rust` jobs run are in the root
+    `CLAUDE.md`, Verify.
 - `wasmtime/run.sh`: the Wasmtime CLI with the steps above.
 - `dotnet/WasmHost`: a demo host in .NET on the Wasmtime NuGet package.
   It does the same steps from C#. .NET's console writes its own

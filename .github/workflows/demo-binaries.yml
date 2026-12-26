@@ -10,7 +10,7 @@ name: Demo binaries
 on:
   pull_request:
     # What the file is made of, besides the Go core the player embeds:
-    # ci.yml's rust job draws the demo's pages with a player built from it.
+    # ci.yml's rust-inputs job draws the demo's pages with a player built from it.
     paths:
       - hosts/demo/**
       - hosts/packs/**
@@ -49,7 +49,7 @@ jobs:
           go-version-file: go.work
           cache: false
 
-      # The version and digest of ci.yml's `rust` job. The archive holds the
+      # The version and digest of ci.yml's `rust-inputs` job. The archive holds the
       # binary as 0644.
       - name: Install componentize-go v0.5.4
         env:
