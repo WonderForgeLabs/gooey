@@ -55,7 +55,9 @@ func statusOf(err error) error {
 		return status.Error(codes.Internal, e.Error())
 	}
 	if _, ok := status.FromError(err); ok {
-		return err // a converter's own refusal, on its way into an ActResult
+		// It has a code already: a converter's own refusal on its way into an
+		// ActResult, or a stream's error, such as a client that canceled.
+		return err
 	}
 	return status.Error(codes.Unknown, err.Error())
 }

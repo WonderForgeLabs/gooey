@@ -101,6 +101,8 @@ func TestAPatchIsAddressedByTheElementItPutsIn(t *testing.T) {
 		"resources":     `<Gooey.Resources><Resource Key="Pad" Type="int" Value="3"/></Gooey.Resources>`,
 		"packages":      `<Gooey.Packages></Gooey.Packages>`,
 		"a declaration": `<x:Property Name="Title" Type="string" Default="hi"/>`,
+		"both": `<x:Property Name="Title" Type="string" Default="hi"/>` +
+			`<Gooey.Resources><Resource Key="Pad" Type="int" Value="3"/></Gooey.Resources>`,
 	} {
 		s := swapped(t)
 		patch := func(as string) error {

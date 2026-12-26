@@ -938,10 +938,10 @@ export function mount(win: Window & typeof globalThis): void {
   // WebKit sends both for one commit, so the element is emptied as it is read.
   let composing = false;
   let composedIn: TreeNode | null = null;
-  // Set from when keyboard() drops a composition until the browser reports its
-  // end, or the next one starts. That report can come when the element is
-  // emptied, when it loses the focus or, where the input method is a program
-  // of its own, later, and with the text still there.
+  // Set from when keyboard() drops a composition until the next one starts or
+  // other text comes. The browser can report the dropped one's end when the
+  // element is emptied, when it loses the focus or, where the input method is
+  // a program of its own, later, and with its text before or after that.
   let dropped = false;
   // Whether the focused field f is the one that is composed in. A node's id is
   // its place in the tree, so the field has another one when something comes
@@ -972,7 +972,7 @@ export function mount(win: Window & typeof globalThis): void {
     composedIn = focusedField(root);
     ime.className = "composing";
   });
-  ime.addEventListener("compositionend", () => { commit(); dropped = false; });
+  ime.addEventListener("compositionend", commit);
   // The element's own history is of text the app has had already.
   ime.addEventListener("beforeinput", (e) => { if (e.inputType?.startsWith("history")) e.preventDefault(); });
   ime.addEventListener("input", (ev) => {
