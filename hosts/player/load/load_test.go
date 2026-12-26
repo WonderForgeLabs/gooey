@@ -294,3 +294,33 @@ func TestWantsIsWhatThePackagesAskForAsJSON(t *testing.T) {
 		}
 	}
 }
+
+func TestPackagesAreTheWasmOnesAsJSON(t *testing.T) {
+	digest := "sha256:" + strings.Repeat("a", 64)
+	page := func(attrs, packages string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte(`<Gooey xmlns:a="acme:t/a" xmlns:s="gooey.dev/handlers/str"><Gooey.Packages` + attrs + `>` +
+			packages + `</Gooey.Packages><Text>x</Text></Gooey>`)}
+	}
+	a := `<Package Id="acme:t/a" Mode="wasm" Source="not-there.wasm" Digest="` + digest + `"/>`
+	fsys := fstest.MapFS{
+		"p.gooey":      page("", a+`<Package Id="gooey.dev/handlers/str"/>`),
+		"strict.gooey": page(` Strict="true"`, a),
+		"none.gooey":   {Data: []byte(`<Gooey><Text>x</Text></Gooey>`)},
+		"bad.gooey":    page("", `<Package/>`),
+	}
+	one := `[{"id":"acme:t/a","source":"not-there.wasm","digest":"` + digest + `"}]`
+	for name, want := range map[string]string{
+		"p.gooey":      `{"strict":false,"packages":` + one + "}\n",
+		"strict.gooey": `{"strict":true,"packages":` + one + "}\n",
+		"none.gooey":   `{"strict":false,"packages":[]}` + "\n",
+	} {
+		if got, err := load.Packages(fsys, name); err != nil || string(got) != want {
+			t.Errorf("Packages(%s) = %q, %v; want %q", name, got, err, want)
+		}
+	}
+	for _, name := range []string{"bad.gooey", "missing.gooey"} {
+		if got, err := load.Packages(fsys, name); err == nil {
+			t.Errorf("Packages(%s) = %q, and no error", name, got)
+		}
+	}
+}

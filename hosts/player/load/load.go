@@ -305,6 +305,42 @@ func Wants(fsys fs.FS, name string) ([]byte, error) {
 	return append(b, '\n'), err
 }
 
+// Packages is the document's WASM packages, for a host that serves them and
+// draws nothing (docs/functions.md): a JSON object of "strict", whether the
+// page asks for strict mode, and "packages", an array of {"id", "source",
+// "digest"} in document order, with a final newline. A package of Gooey's own
+// is not there: it is part of the player. It loads nothing.
+func Packages(fsys fs.FS, name string) ([]byte, error) {
+	src, err := fs.ReadFile(fsys, name)
+	if err != nil {
+		return nil, err
+	}
+	decls, err := markup.Packages(src)
+	if err != nil {
+		return nil, err
+	}
+	strict, err := markup.PackagesStrict(src)
+	if err != nil {
+		return nil, err
+	}
+	type pack struct {
+		ID     string `json:"id"`
+		Source string `json:"source"`
+		Digest string `json:"digest"`
+	}
+	out := struct {
+		Strict   bool   `json:"strict"`
+		Packages []pack `json:"packages"`
+	}{strict, []pack{}}
+	for _, d := range decls {
+		if d.Mode == "wasm" {
+			out.Packages = append(out.Packages, pack{d.ID, d.Source, d.Digest})
+		}
+	}
+	b, err := json.Marshal(out)
+	return append(b, '\n'), err
+}
+
 // Check builds the document once, with no terminal, and returns the
 // error loading it gives: bad markup, an undeclared or ungranted
 // namespace, a binding to a name the page does not declare. host is as

@@ -1,6 +1,7 @@
 //! The command line: what to do, and which document.
 
 use std::fmt;
+use std::net::{Ipv4Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 
 use gooey_host::escape;
@@ -48,6 +49,25 @@ pub struct Packs {
     pub grants: Vec<Grant>,
 }
 
+/// How many instances `gooey serve` keeps, as its options say it: each for
+/// one package, or for all with `None`. The last one that fits a package
+/// holds, and one that names it comes before one for all.
+#[derive(Debug, Default, PartialEq)]
+pub struct Keeps {
+    /// `--warm [PACKAGE=]N`.
+    pub warm: Vec<(Option<String>, usize)>,
+    /// `--most [PACKAGE=]N`.
+    pub most: Vec<(Option<String>, usize)>,
+    /// `--clean PACKAGE`.
+    pub clean: Vec<String>,
+}
+
+/// Where `gooey serve` listens when it is not told.
+pub const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 7373);
+
+/// The most that `--warm` and `--most` take.
+const INSTANCES: usize = 1024;
+
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
 pub enum Cmd {
@@ -71,6 +91,13 @@ pub enum Cmd {
     },
     Pull {
         reference: String,
+    },
+    /// Answers web requests with the functions of the document's packages.
+    Serve {
+        file: PathBuf,
+        listen: SocketAddr,
+        keeps: Keeps,
+        packs: Packs,
     },
     /// Makes gooey the handler for `.gooey` files, for the current user.
     Register,
@@ -100,6 +127,8 @@ pub const USAGE: &str =
        gooey --render cells|desktop [--allow GRANT]... [--strict] [--offline] FILE.gooey
        gooey --picker [FILE.gooey]
        gooey --check [--allow GRANT]... [--strict] [--offline] FILE.gooey
+       gooey serve [--listen 127.0.0.1:PORT] [--warm [PACKAGE=]N] [--most [PACKAGE=]N]
+             [--clean PACKAGE] [--allow GRANT]... [--strict] [--offline] FILE.gooey
        gooey pull gooey://HOST[:PORT]/NAME:TAG
        gooey pull gooey://HOST[:PORT]/NAME@sha256:HEX
        gooey register | unregister
@@ -113,7 +142,11 @@ its digest.
        'PACKAGE=exec:NAME=PROGRAM ARG...'   run that command, by that name;
                                     a last ... lets the page add arguments
        PACKAGE=pack:PACKAGE         call that other package of the document
-With --strict, or GOOEY_STRICT=1, no package calls another.";
+With --strict, or GOOEY_STRICT=1, no package calls another.
+gooey serve answers web requests of this machine with the functions of the
+document's WASM packages. A package has at most --most instances (8), of which
+--warm (0) are started before a call needs them; with --clean each call gets a
+new one.";
 
 fn usage(msg: impl Into<String>) -> Usage {
     Usage(format!("{}\n{USAGE}", msg.into()))
@@ -151,8 +184,8 @@ fn in_app_bundle(exe: &Path) -> bool {
         && app.extension().is_some_and(|e| e == "app")
 }
 
-/// Parses the arguments after the program name. `register`,
-/// `unregister` and `settings` are commands only as the first argument;
+/// Parses the arguments after the program name. `pull`, `serve`,
+/// `register`, `unregister` and `settings` are commands only as the first argument;
 /// `gooey -- register` runs a document named `register`. `--picker` with
 /// no file is valid only when `macos` is true: only macOS hands the
 /// document over after the start. `--allow-process` applies to the
@@ -162,6 +195,7 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
     if let Some((first, rest)) = argv.split_first() {
         match first.as_str() {
             "pull" => return parse_pull_args(rest),
+            "serve" => return parse_serve_args(rest),
             "register" | "unregister" => {
                 if let Some(extra) = rest.first() {
                     return Err(usage(format!(
@@ -209,20 +243,7 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             "--check" => check = true,
             "--picker" => picker = true,
             "--allow-process" => allow_process = true,
-            "--allow" => match args.next() {
-                Some(grant) => packs.grants.push(Grant::parse(grant).map_err(|e| {
-                    usage(format!(
-                        "--allow {}: {}",
-                        escape::controls(grant),
-                        escape::controls(e)
-                    ))
-                })?),
-                None => {
-                    return Err(usage(
-                        "--allow needs PACKAGE=env:NAME, PACKAGE=fs:DIR, PACKAGE=net:https://HOST, PACKAGE=exec:NAME=PROGRAM or PACKAGE=pack:PACKAGE",
-                    ));
-                }
-            },
+            "--allow" => packs.grants.push(grant(args.next())?),
             "--offline" => packs.offline = true,
             "--strict" => packs.strict = true,
             "--engine" => {
@@ -293,12 +314,7 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             "--picker takes no --strict; set GOOEY_STRICT=1 instead",
         ));
     }
-    let calls = |g: &Grant| g.capability == Capability::Pack;
-    if packs.strict && packs.grants.iter().any(calls) {
-        return Err(usage(
-            "with --strict no package calls another, so --allow PACKAGE=pack:PACKAGE does not apply",
-        ));
-    }
+    strict_calls_nothing(&packs)?;
     if picker && allow_process {
         return Err(usage(
             "--picker grants nothing, so --allow-process does not apply",
@@ -337,6 +353,107 @@ pub fn parse(argv: &[String], macos: bool) -> Result<Cmd, Usage> {
             packs,
         }
     })
+}
+
+/// `--allow`'s value.
+fn grant(value: Option<&String>) -> Result<Grant, Usage> {
+    let Some(grant) = value else {
+        return Err(usage(
+            "--allow needs PACKAGE=env:NAME, PACKAGE=fs:DIR, PACKAGE=net:https://HOST, PACKAGE=exec:NAME=PROGRAM or PACKAGE=pack:PACKAGE",
+        ));
+    };
+    Grant::parse(grant).map_err(|e| {
+        usage(format!(
+            "--allow {}: {}",
+            escape::controls(grant),
+            escape::controls(e)
+        ))
+    })
+}
+
+fn strict_calls_nothing(packs: &Packs) -> Result<(), Usage> {
+    let calls = |g: &Grant| g.capability == Capability::Pack;
+    if packs.strict && packs.grants.iter().any(calls) {
+        return Err(usage(
+            "with --strict no package calls another, so --allow PACKAGE=pack:PACKAGE does not apply",
+        ));
+    }
+    Ok(())
+}
+
+/// `gooey serve`'s arguments, after the word `serve`.
+fn parse_serve_args(rest: &[String]) -> Result<Cmd, Usage> {
+    let mut packs = Packs::default();
+    let mut keeps = Keeps::default();
+    let mut listen: Option<SocketAddr> = None;
+    let mut file: Option<PathBuf> = None;
+    let mut only_files = false;
+    let mut args = rest.iter();
+    while let Some(a) = args.next() {
+        if only_files || !a.starts_with('-') || a == "-" {
+            if file.is_some() {
+                return Err(usage("more than one file"));
+            }
+            file = Some(PathBuf::from(a));
+            continue;
+        }
+        match a.as_str() {
+            "--" => only_files = true,
+            "--allow" => packs.grants.push(grant(args.next())?),
+            "--offline" => packs.offline = true,
+            "--strict" => packs.strict = true,
+            "--listen" => {
+                if listen.is_some() {
+                    return Err(usage("--listen is given more than once"));
+                }
+                let address = args.next().and_then(|a| a.parse().ok());
+                listen = Some(address.ok_or_else(|| {
+                    usage("--listen needs an address and a port, such as 127.0.0.1:7373")
+                })?);
+            }
+            "--warm" => keeps.warm.push(instances(a, args.next(), 0)?),
+            "--most" => keeps.most.push(instances(a, args.next(), 1)?),
+            "--clean" => match args.next() {
+                Some(package) => keeps.clean.push(package.clone()),
+                None => return Err(usage("--clean needs PACKAGE")),
+            },
+            _ => {
+                return Err(usage(format!(
+                    "serve has no option {}",
+                    escape::controls(a)
+                )));
+            }
+        }
+    }
+    strict_calls_nothing(&packs)?;
+    let Some(file) = file else {
+        return Err(usage("no file given"));
+    };
+    Ok(Cmd::Serve {
+        file,
+        listen: listen.unwrap_or(LISTEN),
+        keeps,
+        packs,
+    })
+}
+
+/// `[PACKAGE=]N`, with N at least `least`.
+fn instances(
+    option: &str,
+    value: Option<&String>,
+    least: usize,
+) -> Result<(Option<String>, usize), Usage> {
+    let (package, n) = match value.and_then(|v| v.rsplit_once('=')) {
+        Some((package, n)) => (Some(package.to_owned()), Some(n)),
+        None => (None, value.map(String::as_str)),
+    };
+    let n = n.and_then(|n| n.parse().ok());
+    match n.filter(|n| (least..=INSTANCES).contains(n)) {
+        Some(n) => Ok((package, n)),
+        None => Err(usage(format!(
+            "{option} needs N or PACKAGE=N, with N from {least} to {INSTANCES}"
+        ))),
+    }
 }
 
 /// `gooey pull`'s arguments, after the word `pull`.
@@ -790,5 +907,76 @@ mod tests {
         let missing = d.join("nope.gooey");
         let e = document(&missing).unwrap_err();
         assert!(e.0.contains(&missing.display().to_string()), "{e}");
+    }
+
+    #[test]
+    fn serve_takes_an_address_and_how_many_to_keep() {
+        assert_eq!(
+            p(&["serve", "a.gooey"]),
+            Ok(Cmd::Serve {
+                file: "a.gooey".into(),
+                listen: "127.0.0.1:7373".parse().unwrap(),
+                keeps: Keeps::default(),
+                packs: Packs::default(),
+            })
+        );
+        let all = [
+            "serve",
+            "--listen",
+            "[::1]:0",
+            "--warm",
+            "2",
+            "--warm",
+            "acme/a=1",
+            "--most",
+            "acme/a=3",
+            "--clean",
+            "acme/b",
+            "--allow",
+            "acme/a=env:HOME",
+            "--offline",
+            "--",
+            "--strict",
+        ];
+        assert_eq!(
+            p(&all),
+            Ok(Cmd::Serve {
+                file: "--strict".into(),
+                listen: "[::1]:0".parse().unwrap(),
+                keeps: Keeps {
+                    warm: vec![(None, 2), (Some("acme/a".into()), 1)],
+                    most: vec![(Some("acme/a".into()), 3)],
+                    clean: vec!["acme/b".into()],
+                },
+                packs: Packs {
+                    offline: true,
+                    strict: false,
+                    grants: vec![Grant::parse("acme/a=env:HOME").unwrap()],
+                },
+            })
+        );
+    }
+
+    #[test]
+    fn serve_says_what_is_wrong() {
+        for (args, says) in [
+            (&["serve"][..], "no file given"),
+            (&["serve", "a", "b"], "more than one file"),
+            (&["serve", "--check", "a"], "serve has no option --check"),
+            (&["serve", "--listen", "7373", "a"], "--listen needs"),
+            (&["serve", "--listen"], "--listen needs"),
+            (&["serve", "--warm", "x", "a"], "--warm needs"),
+            (&["serve", "--warm", "p=-1", "a"], "from 0 to 1024"),
+            (&["serve", "--most", "0", "a"], "from 1 to 1024"),
+            (&["serve", "--most", "1025", "a"], "from 1 to 1024"),
+            (&["serve", "--clean"], "--clean needs"),
+            (
+                &["serve", "--strict", "--allow", "a=pack:b", "a"],
+                "with --strict",
+            ),
+        ] {
+            let error = p(args).unwrap_err().0;
+            assert!(error.contains(says), "{args:?}: {error}");
+        }
     }
 }

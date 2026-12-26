@@ -1518,6 +1518,7 @@ dependencies = [
 name = "gooey-host"
 version = "0.1.0"
 dependencies = [
+ "base64 0.23.1",
  "bytes",
  "crossterm",
  "dirs",
@@ -1525,6 +1526,8 @@ dependencies = [
  "http",
  "http-body",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "libc",
  "oci-client",
  "rcgen",
@@ -3856,6 +3859,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-link 0.101.0",
