@@ -849,10 +849,10 @@ for (const ends of ["value", "blur", "later", "never"]) test(`text half composed
   assert.ok(!composing(), "two fields with no names");
   if (ends === "later") { value = word; fire("compositionend"); }
   assert.deepEqual(posted, []);
-  fire("compositionstart");
-  value = word;
-  fire("compositionend");
-  assert.deepEqual(posted, [text(word)], "the next composition is the field's");
+  if (ends === "never") fire("compositionstart");
+  fire("input", word);
+  if (ends === "never") fire("compositionend");
+  assert.deepEqual(posted, [text(word)], "what comes next is the field's");
 });
 
 test("undo in the input method's element does not send its text again", () => {

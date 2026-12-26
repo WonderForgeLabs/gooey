@@ -919,7 +919,7 @@ export function mount(win: Window & typeof globalThis): void {
       dropped = true;
       ime.value = "";
       app.focus({ preventScroll: true });
-      commit();
+      composed();
     }
     if (doc.activeElement !== to) to.focus({ preventScroll: true });
   }
@@ -938,10 +938,10 @@ export function mount(win: Window & typeof globalThis): void {
   // WebKit sends both for one commit, so the element is emptied as it is read.
   let composing = false;
   let composedIn: TreeNode | null = null;
-  // Set from when keyboard() drops a composition until the next one starts. A
-  // browser can report the end of the dropped one when the element is emptied,
-  // when it loses the focus or, where the input method is a program of its
-  // own, later, and with the text still there.
+  // Set from when keyboard() drops a composition until the browser reports its
+  // end, or the next one starts. That report can come when the element is
+  // emptied, when it loses the focus or, where the input method is a program
+  // of its own, later, and with the text still there.
   let dropped = false;
   // Whether the focused field f is the one that is composed in. A node's id is
   // its place in the tree, so the field has another one when something comes
@@ -952,12 +952,18 @@ export function mount(win: Window & typeof globalThis): void {
     const like = (n: TreeNode | null): boolean => n?.role === "field" && n.name === was?.name && n.label === was?.label;
     return was !== null && like(f) && (f.id === was.id || !like(nodeAt(root, was.id)));
   }
-  function commit(): void {
+  // Ends the page's side of a composition: it empties the element and
+  // returns what was in it.
+  function composed(): string {
     composing = false;
     ime.className = "";
     ime.style.width = "";
     const t = ime.value;
     ime.value = "";
+    return t;
+  }
+  function commit(): void {
+    const t = composed();
     if (t && live() && !dropped) post({ keys: { text: t } });
   }
   ime.addEventListener("compositionstart", () => {
@@ -966,7 +972,7 @@ export function mount(win: Window & typeof globalThis): void {
     composedIn = focusedField(root);
     ime.className = "composing";
   });
-  ime.addEventListener("compositionend", commit);
+  ime.addEventListener("compositionend", () => { commit(); dropped = false; });
   // The element's own history is of text the app has had already.
   ime.addEventListener("beforeinput", (e) => { if (e.inputType?.startsWith("history")) e.preventDefault(); });
   ime.addEventListener("input", () => {
