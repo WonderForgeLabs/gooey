@@ -916,11 +916,10 @@ export function mount(win: Window & typeof globalThis): void {
     // is nobody's text, least of all the next element's: it is dropped, and
     // leaving the element ends its composition.
     if (composing && !(f && isComposedIn(f))) {
-      dropping = true;
+      dropped = true;
       ime.value = "";
       app.focus({ preventScroll: true });
-      ime.value = "";
-      dropping = false;
+      composed();
     }
     if (doc.activeElement !== to) to.focus({ preventScroll: true });
   }
@@ -939,10 +938,11 @@ export function mount(win: Window & typeof globalThis): void {
   // WebKit sends both for one commit, so the element is emptied as it is read.
   let composing = false;
   let composedIn: TreeNode | null = null;
-  // Set while keyboard() ends a composition for nothing. A browser can report
-  // that end when the element is emptied or when it loses the focus, and
-  // with the text still there.
-  let dropping = false;
+  // Set from when keyboard() drops a composition until the browser reports its
+  // end, or the next one starts. That report can come when the element is
+  // emptied, when it loses the focus or, where the input method is a program
+  // of its own, later, and with the text still there.
+  let dropped = false;
   // Whether the focused field f is the one that is composed in. A node's id is
   // its place in the tree, so the field has another one when something comes
   // before it. Then it is the same field unless the old place still holds one
@@ -950,26 +950,41 @@ export function mount(win: Window & typeof globalThis): void {
   function isComposedIn(f: TreeNode): boolean {
     const was = composedIn;
     const like = (n: TreeNode | null): boolean => n?.role === "field" && n.name === was?.name && n.label === was?.label;
-    return like(f) && (f.id === was?.id || !like(nodeAt(root, was?.id)));
+    return was !== null && like(f) && (f.id === was.id || !like(nodeAt(root, was.id)));
   }
-  function commit(): void {
+  // Ends the page's side of a composition: it empties the element and
+  // returns what was in it.
+  function composed(): string {
     composing = false;
     ime.className = "";
     ime.style.width = "";
     const t = ime.value;
     ime.value = "";
-    if (t && live() && !dropping) post({ keys: { text: t } });
+    return t;
+  }
+  function commit(): void {
+    const t = composed();
+    if (t && live() && !dropped) post({ keys: { text: t } });
   }
   ime.addEventListener("compositionstart", () => {
     composing = true;
+    dropped = false;
     composedIn = focusedField(root);
     ime.className = "composing";
   });
-  ime.addEventListener("compositionend", commit);
+  ime.addEventListener("compositionend", () => { commit(); dropped = false; });
   // The element's own history is of text the app has had already.
   ime.addEventListener("beforeinput", (e) => { if (e.inputType?.startsWith("history")) e.preventDefault(); });
-  ime.addEventListener("input", () => {
-    if (!composing) { commit(); return; }
+  ime.addEventListener("input", (ev) => {
+    const e = ev as InputEvent;
+    if (!composing) {
+      // Text of the dropped composition says so. Anything else, such as an
+      // emoji panel's, is new, and the field's that has the focus now.
+      if (dropped && (e.isComposing || e.inputType?.includes("Composition"))) { ime.value = ""; return; }
+      dropped = false;
+      commit();
+      return;
+    }
     ime.style.width = "0";
     ime.style.width = px(ime.scrollWidth + 2); // and its caret
   });
@@ -1074,9 +1089,10 @@ export function mount(win: Window & typeof globalThis): void {
   const live = (): boolean => !dead && mode === "tree" && root !== null;
   app.addEventListener("mousedown", (e) => {
     if (!live()) return;
-    // A mouse's back and forward buttons are not the app's.
+    // A mouse's back and forward buttons are not the app's, and the page has
+    // no history to go through.
     const button = BUTTONS[e.button];
-    if (!button) return;
+    if (!button) { e.preventDefault(); return; }
     // Before the press: it ends a composition, whose text is the field's that
     // was typed in.
     screen.classList.add("pressing");
@@ -1095,7 +1111,7 @@ export function mount(win: Window & typeof globalThis): void {
   const onBar = (e: MouseEvent): boolean => bar.contains(e.target as Node | null) && !screen.classList.contains("pressing");
   doc.addEventListener("mouseup", (e) => {
     const button = BUTTONS[e.button], bars = onBar(e);
-    if (!button) return;
+    if (!button) { e.preventDefault(); return; }
     screen.classList.remove("pressing");
     if (!live()) return;
     if (!bars) mouse("release", e, button);

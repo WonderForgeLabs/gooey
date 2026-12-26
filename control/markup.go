@@ -1,8 +1,6 @@
 package control
 
 import (
-	"bytes"
-	"encoding/xml"
 	"errors"
 	"fmt"
 	"maps"
@@ -581,41 +579,26 @@ type fragInfo struct {
 	attrs map[string]bool
 }
 
-// fragmentRoot scans the source for the single child element of <Gooey>
-// and reports its attributes. It runs after markup.Build has accepted
-// the same bytes, so the document shape is already established; this is
-// presence extraction, not a second validator.
+// fragmentRoot finds the element the patch puts in the tree and reports its
+// attributes. That is not the first child of <Gooey>: a fragment is a
+// document, so <x:Property> declarations and the root's own slots, such as
+// <Gooey.Resources>, may come before it. It runs after markup.Build has
+// accepted the same bytes, so exactly one element is left; this is presence
+// extraction, not a second validator.
 func fragmentRoot(src []byte) (fragInfo, error) {
-	dec := xml.NewDecoder(bytes.NewReader(src))
-	depth := 0
-	for {
-		tok, err := dec.Token()
-		if err != nil {
-			return fragInfo{}, fmt.Errorf("markup: %v", err)
-		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			depth++
-			if depth < 2 {
-				continue // the <Gooey> envelope
-			}
-			info := fragInfo{attrs: map[string]bool{}}
-			for _, at := range t.Attr {
-				if at.Name.Space == "xmlns" || (at.Name.Space == "" && at.Name.Local == "xmlns") {
-					continue
-				}
-				key := at.Name.Local
-				if at.Name.Space != "" && !strings.Contains(key, ".") {
-					// encoding/xml resolves a dotted attribute prefix
-					// (Grid.Row) as a namespace; put the spelling back.
-					key = at.Name.Space + "." + at.Name.Local
-				}
-				info.attrs[key] = true
-				if key == "Name" {
-					info.name = at.Value
-				}
-			}
-			return info, nil
-		}
+	doc, err := markup.Parse(src) // files the slots under Props, not Children
+	if err != nil {
+		return fragInfo{}, err
 	}
+	for _, e := range doc.Children {
+		if e.Space == markup.XNamespace {
+			continue // a declaration
+		}
+		info := fragInfo{name: e.Attrs["Name"], attrs: map[string]bool{}}
+		for key := range e.Attrs {
+			info.attrs[key] = true
+		}
+		return info, nil
+	}
+	return fragInfo{}, fmt.Errorf("markup: <Gooey> must have exactly one child")
 }

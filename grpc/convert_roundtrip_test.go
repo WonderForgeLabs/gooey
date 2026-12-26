@@ -71,8 +71,39 @@ func TestAColorKeepsItsAlphaOnTheWire(t *testing.T) {
 		}
 	}
 	old := &controlv1.Color{Set: true, Red: 1}
-	if got := colorFromProto(old); got.Alpha() != 255 {
-		t.Errorf("a color from a peer without the field has alpha %d, want 255", got.Alpha())
+	if got, err := colorFromProto(old); err != nil || got.Alpha() != 255 {
+		t.Errorf("a color from a peer without the field has alpha %d (%v), want 255", got.Alpha(), err)
+	}
+}
+
+// A channel is 8 bits in the app and 32 on the wire. One that does not fit
+// is refused, as other input that names no value is, and does not wrap
+// round to another color.
+func TestAColorChannelOver255IsRefused(t *testing.T) {
+	for name, c := range map[string]*controlv1.Color{
+		"red":          {Set: true, Red: 300},
+		"green":        {Set: true, Green: 256},
+		"blue":         {Set: true, Blue: 1 << 31},
+		"transparency": {Set: true, Transparency: 256},
+	} {
+		v, err := valueFromProto(&controlv1.TypedValue{Kind: &controlv1.TypedValue_ColorValue{ColorValue: c}})
+		if err == nil {
+			t.Errorf("%v was taken as %+v", c, v.Color)
+			continue
+		}
+		wantCode(t, err, codes.InvalidArgument, name)
+	}
+
+	// An act of an attached session is refused with the same code.
+	at := attach(t, newHarness(t), &controlv1.Subscription{})
+	at.welcome()
+	at.act(1, &controlv1.Act{Act: &controlv1.Act_SetProperty{SetProperty: &controlv1.SetPropertyRequest{
+		Name:  "Note",
+		Value: &controlv1.TypedValue{Kind: &controlv1.TypedValue_ColorValue{ColorValue: &controlv1.Color{Set: true, Red: 300}}},
+	}}})
+	r := awaitResult(t, at, 1)
+	if want := "the color's red is 300; it goes from 0 to 255"; codes.Code(r.GetCode()) != codes.InvalidArgument || r.GetMessage() != want {
+		t.Errorf("the act answered %v %q, want InvalidArgument %q", codes.Code(r.GetCode()), r.GetMessage(), want)
 	}
 }
 
