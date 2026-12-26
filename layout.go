@@ -21,6 +21,11 @@ type Thickness struct{ L, T, R, B int }
 func M(all int) Thickness   { return Thickness{all, all, all, all} }
 func MH(h, v int) Thickness { return Thickness{h, v, h, v} }
 
+// within is what t leaves of r: never less than nothing.
+func (t Thickness) within(r Rect) Rect {
+	return Rect{X: r.X + t.L, Y: r.Y + t.T, W: max(0, r.W-t.L-t.R), H: max(0, r.H-t.T-t.B)}
+}
+
 type Align uint8
 
 const (
@@ -398,12 +403,28 @@ func layoutTree(root Component, cols, rows int) {
 	// keeps the others) leaves its queue behind, and those components are
 	// not in this tree.
 	lateArrange = clearToCap(lateArrange)
-	root.Measure(Size{cols, rows})
-	root.Arrange(Rect{0, 0, cols, rows})
+	slot := rootSlot(root, cols, rows)
+	root.Measure(Size{slot.W, slot.H})
+	root.Arrange(slot)
 	for i := 0; i < len(lateArrange); i++ { // ArrangeLate may add to it
 		lateArrange[i].ArrangeLate()
 	}
 	lateArrange = clearToCap(lateArrange)
+}
+
+// rootSlot is the rect a tree's root is measured and arranged in: the
+// screen, less the root's own margin (#808).
+//
+// The margin is ALL the root gets of what MeasureChild and ArrangeChild do.
+// It has no parent whose slot it could be a part of, so it fills the
+// screen: an explicit size, an alignment and a visibility on it still do
+// nothing (collectPaint has the visibility half).
+func rootSlot(root Component, cols, rows int) Rect {
+	screen := Rect{0, 0, cols, rows}
+	if l := LayoutOf(root); l != nil {
+		return l.Margin.within(screen)
+	}
+	return screen
 }
 
 // MeasureChild measures w within avail, applying margin, explicit
@@ -496,12 +517,7 @@ func ArrangeChild(w Component, slot Rect) {
 		w.Arrange(Rect{slot.X, slot.Y, 0, 0})
 		return
 	}
-	content := Rect{
-		X: slot.X + l.Margin.L,
-		Y: slot.Y + l.Margin.T,
-		W: max(0, slot.W-l.Margin.L-l.Margin.R),
-		H: max(0, slot.H-l.Margin.T-l.Margin.B),
-	}
+	content := l.Margin.within(slot)
 	dw := max(0, l.desired.W-l.Margin.L-l.Margin.R)
 	dh := max(0, l.desired.H-l.Margin.T-l.Margin.B)
 	final := content

@@ -151,7 +151,7 @@ func TestBothPaintPathsAgree(t *testing.T) {
 //
 // A ROOT IS THE ONLY PLACE THIS IS OBSERVABLE. Compose and Composer both
 // call root.Arrange directly, bypassing the ArrangeChild sandwich, so a
-// root keeps full-screen bounds whatever its Visibility says and its
+// root keeps the screen less its margin whatever its Visibility says and its
 // children keep theirs. Below the root ArrangeChild zeroes a Collapsed
 // child's rect, every fill in paintOne becomes a no-op, and the two
 // paths cannot be told apart — which is why a differential harness over

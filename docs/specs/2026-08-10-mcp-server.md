@@ -454,9 +454,13 @@ starting point will write them again.
   alignment are applied by `MeasureChild`/`ArrangeChild`, the sandwich the root
   — being nobody's child — never passes through. Measured with a root declaring
   `Margin`, `Width`, `Height`, `HAlign` and `VAlign` together: it reported the
-  full terminal. `mcp.TestTheRootAlwaysFillsTheScreen` pins it, so the
+  full terminal. `mcp.TestTheRootFillsTheScreenButForItsMargin` pins it, so the
   *replacement* claim fails rather than rots if the root ever starts honouring
-  its own size. The reason the tool survives is the contract — the result IS
+  its own size. (The margin part has been true since
+  [#808](https://github.com/WonderForgeLabs/gooey/issues/808), 2026-12-26: a
+  root now fills the screen less its margin, because a margin that did nothing
+  and said nothing was a bug. Size and alignment still do nothing on a root.)
+  The reason the tool survives is the contract — the result IS
   this session's visible surface whatever its scope — not a disagreement about
   numbers.
 

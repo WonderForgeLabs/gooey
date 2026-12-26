@@ -263,7 +263,7 @@ Below the root the prune bought nothing: `ArrangeChild` zeroes a
 `Collapsed` child's rect, and a zero rect makes every fill in `paintOne`
 a no-op. **At the root it diverged**, because `Compose` and `Composer`
 both call `root.Arrange` directly and bypass the `ArrangeChild` sandwich,
-so a collapsed root keeps full-screen bounds and its children keep
+so a collapsed root keeps the screen less its margin and its children keep
 theirs:
 
 ```

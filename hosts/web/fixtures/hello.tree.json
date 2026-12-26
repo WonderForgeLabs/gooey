@@ -12,9 +12,9 @@
       "gap": 0
     },
     "bounds": {
-      "x": 0,
+      "x": 1,
       "y": 0,
-      "w": 120,
+      "w": 118,
       "h": 40
     },
     "children": [
@@ -23,9 +23,9 @@
         "role": "text",
         "label": "hello, WORLD",
         "bounds": {
-          "x": 0,
+          "x": 1,
           "y": 0,
-          "w": 120,
+          "w": 118,
           "h": 1
         }
       },
@@ -38,9 +38,9 @@
         },
         "focused": true,
         "bounds": {
-          "x": 0,
+          "x": 1,
           "y": 1,
-          "w": 120,
+          "w": 118,
           "h": 1
         },
         "caret": 0
@@ -54,9 +54,9 @@
           "switch": false
         },
         "bounds": {
-          "x": 0,
+          "x": 1,
           "y": 2,
-          "w": 120,
+          "w": 118,
           "h": 1
         }
       },
@@ -72,23 +72,23 @@
           ],
           "spans": [
             [
-              0,
+              1,
               7
             ],
             [
-              8,
+              9,
               8
             ],
             [
-              17,
+              18,
               7
             ]
           ]
         },
         "bounds": {
-          "x": 0,
+          "x": 1,
           "y": 3,
-          "w": 120,
+          "w": 118,
           "h": 1
         }
       },
@@ -97,9 +97,9 @@
         "role": "button",
         "label": "read notes.txt",
         "bounds": {
-          "x": 0,
+          "x": 1,
           "y": 4,
-          "w": 120,
+          "w": 118,
           "h": 1
         }
       },
@@ -108,9 +108,9 @@
         "role": "text",
         "label": "press the button to read notes.txt",
         "bounds": {
-          "x": 0,
+          "x": 1,
           "y": 5,
-          "w": 120,
+          "w": 118,
           "h": 1
         }
       },
@@ -119,9 +119,9 @@
         "role": "text",
         "label": "tab moves focus · ctrl+c quits",
         "bounds": {
-          "x": 0,
+          "x": 1,
           "y": 6,
-          "w": 120,
+          "w": 118,
           "h": 1
         }
       }
@@ -144,83 +144,83 @@
     "rows": [
       [
         {
-          "x": 0,
+          "x": 1,
           "w": 12,
           "t": "hello, WORLD"
         }
       ],
       [
         {
-          "x": 0,
+          "x": 1,
           "w": 5,
           "t": "name:"
         },
         {
-          "x": 6,
+          "x": 7,
           "w": 1,
           "t": "w",
           "s": 1
         },
         {
-          "x": 7,
+          "x": 8,
           "w": 4,
           "t": "orld"
         }
       ],
       [
         {
-          "x": 0,
+          "x": 1,
           "w": 8,
           "t": "[ ] rush"
         }
       ],
       [
         {
-          "x": 1,
+          "x": 2,
           "w": 5,
           "t": "Small"
         },
         {
-          "x": 7,
+          "x": 8,
           "w": 1,
           "t": "│",
           "s": 2
         },
         {
-          "x": 8,
+          "x": 9,
           "w": 8,
           "t": " Medium ",
           "s": 3
         },
         {
-          "x": 16,
+          "x": 17,
           "w": 1,
           "t": "│",
           "s": 2
         },
         {
-          "x": 18,
+          "x": 19,
           "w": 5,
           "t": "Large"
         }
       ],
       [
         {
-          "x": 0,
+          "x": 1,
           "w": 18,
           "t": "[ read notes.txt ]"
         }
       ],
       [
         {
-          "x": 0,
+          "x": 1,
           "w": 34,
           "t": "press the button to read notes.txt"
         }
       ],
       [
         {
-          "x": 0,
+          "x": 1,
           "w": 30,
           "t": "tab moves focus · ctrl+c quits"
         }

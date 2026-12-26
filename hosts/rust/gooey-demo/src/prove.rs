@@ -23,7 +23,8 @@ impl Shot {
     fn row(&self, label: &str) -> &str {
         self.screen
             .lines()
-            .map(|l| l.trim_matches('│'))
+            // The page's margin, then its boxes' sides.
+            .map(|l| l.trim().trim_matches('│'))
             .find_map(|l| l.strip_prefix(label))
             .map_or("(no such row)", str::trim)
     }
