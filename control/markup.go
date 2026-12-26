@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -119,8 +120,15 @@ func (s *Service) SwapMarkup(source string, regs []Registration) ([]string, erro
 		return nil, deniedf("this session is scoped to island %q; SwapMarkup replaces the whole page and reassigns every Name=, which no island grant can authorize — use PatchMarkup on your island", s.grant.Island)
 	}
 	unregister, err := s.register(regs)
+	// Deferred, for a build that panics: the transport recovers that, and
+	// the page it was for is not there.
+	built := false
+	defer func() {
+		if !built {
+			unregister()
+		}
+	}()
 	if err != nil {
-		unregister()
 		return nil, err
 	}
 	// The name table and the declared-surface registry are rebuilt by the
@@ -131,9 +139,9 @@ func (s *Service) SwapMarkup(source string, regs []Registration) ([]string, erro
 	root, restore, err := s.scratchBuild(source)
 	if err != nil {
 		restore()
-		unregister()
 		return nil, buildErr(err)
 	}
+	built = true
 	s.host.Swap(root)
 	return namesOf(s.bind.Named), nil
 }
@@ -196,24 +204,48 @@ func buildErr(err error) error {
 // Declared, a pruned Values left committed would silently narrow the
 // host's own context.
 //
+// # What a build writes into Values
+//
+// A <Validate> publishes its message there under a name of its own, over
+// whatever had it. restore takes that back too, or a document that was only
+// checked would leave its names in the app and replace one of the app's.
+// The map is the host's, so it is refilled and not replaced. A scoped build
+// writes into its pruned copy, which goes.
+//
+// A build that panics restores before the panic goes on: the transport
+// recovers it, and the app has to keep its names.
+//
 // What is deliberately NOT pruned: Components, Handlers, Rules, Styles
 // and Includes. Those are already host registrations — the grant model
 // this extends — and narrowing them per-guest is the capability
 // handshake, which is a later question by explicit direction.
 func (s *Service) scratchBuild(src string) (root gooey.Component, restore func(), err error) {
 	prevNamed, prevDecl := s.bind.Named, s.bind.Declared
+	full, before := s.bind.Values, maps.Clone(s.bind.Values)
 	fresh := func() { s.bind.Named, s.bind.Declared = map[string]gooey.Component{}, nil }
 	fresh()
-	restore = func() { s.bind.Named, s.bind.Declared = prevNamed, prevDecl }
+	restore = func() {
+		s.bind.Named, s.bind.Declared = prevNamed, prevDecl
+		s.bind.Values = full
+		clear(full)
+		maps.Copy(full, before)
+	}
+	returned := false
+	defer func() {
+		if !returned {
+			restore()
+		}
+	}()
 
 	if !s.scoped() {
 		root, err = markup.Build([]byte(src), s.bind)
+		returned = true
 		return root, restore, err
 	}
 
-	full := s.bind.Values
 	s.bind.Values = s.grantedValues()
 	root, err = markup.Build([]byte(src), s.bind)
+	returned = true
 	s.bind.Values = full
 	if err == nil {
 		return root, restore, nil
@@ -329,7 +361,7 @@ func (s *Service) PatchMarkup(name, source string) ([]string, error) {
 		restore()
 		return nil, buildErr(err)
 	}
-	newNamed, newDecl := s.bind.Named, s.bind.Declared
+	newNamed, newDecl, newValues := s.bind.Named, s.bind.Declared, maps.Clone(s.bind.Values)
 
 	frag, err := fragmentRoot([]byte(source))
 	if err != nil {
@@ -368,6 +400,11 @@ func (s *Service) PatchMarkup(name, source string) ([]string, error) {
 
 	// Commit. No failure paths below this line.
 	s.bind.Named = prevNamed
+	if s.bind.Values == nil {
+		s.bind.Values = newValues
+	} else {
+		maps.Copy(s.bind.Values, newValues) // what a <Validate> published
+	}
 	if len(newDecl) > 0 && s.bind.Declared == nil {
 		s.bind.Declared = map[gooey.Component]markup.DeclaredSurface{}
 	}

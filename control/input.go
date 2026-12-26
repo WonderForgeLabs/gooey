@@ -65,17 +65,8 @@ func (s *Service) SendKeys(text string, gestures []string) ([]bool, error) {
 	if err != nil {
 		return nil, err
 	}
-	if s.scoped() {
-		if s.islandRoot() == nil {
-			return nil, s.islandGone()
-		}
-		f := c.Focus().Focused()
-		if f == nil {
-			return nil, deniedf("nothing is focused, and a scoped session may only send keys while focus is inside its island %q; call SetFocus on an element you own first", s.grant.Island)
-		}
-		if !s.islandSet()[f] {
-			return nil, deniedf("focus is on a %T outside this session's island %q; keys go where focus is, so sending them would type into the host's tree", f, s.grant.Island)
-		}
+	if err := s.mayType(c); err != nil {
+		return nil, err
 	}
 	var events []input.Event
 	for _, r := range text {
@@ -93,10 +84,36 @@ func (s *Service) SendKeys(text string, gestures []string) ([]bool, error) {
 	}
 	consumed := make([]bool, len(events))
 	for i, ev := range events {
+		// Asked again for each key, because a key can move focus: tab walks
+		// out of the island, and enter runs a command that focuses anything.
+		if i > 0 {
+			if err := s.mayType(c); err != nil {
+				return nil, deniedf("the first %d of %d keys were sent, and the rest were not: %v", i, len(events), err)
+			}
+		}
 		consumed[i] = c.Handle(ev)
 		s.echo(ev, consumed[i])
 	}
 	return consumed, nil
+}
+
+// mayType guards one key event against the grant: focus, which is where the
+// key would go, must be inside the island.
+func (s *Service) mayType(c *gooey.Composer) error {
+	if !s.scoped() {
+		return nil
+	}
+	if s.islandRoot() == nil {
+		return s.islandGone()
+	}
+	f := c.Focus().Focused()
+	if f == nil {
+		return deniedf("nothing is focused, and a scoped session may only send keys while focus is inside its island %q; call SetFocus on an element you own first", s.grant.Island)
+	}
+	if !s.islandSet()[f] {
+		return deniedf("focus is on a %T outside this session's island %q; keys go where focus is, so sending them would type into the host's tree", f, s.grant.Island)
+	}
+	return nil
 }
 
 // SendPointer injects one pointer event. Hit-testing, hover and

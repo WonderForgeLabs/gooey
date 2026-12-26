@@ -1563,10 +1563,12 @@ struct Part<'a> {
     kept: bool,
 }
 
+/// The number that this process gives its next part file.
+static NEXT_PART: AtomicU64 = AtomicU64::new(0);
+
 impl<'a> Part<'a> {
     fn new(dir: &'a CacheDir, digest: &str) -> Part<'a> {
-        static N: AtomicU64 = AtomicU64::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
+        let n = NEXT_PART.fetch_add(1, Ordering::Relaxed);
         let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
         Part {
             dir,
@@ -1887,8 +1889,10 @@ mod tests {
         let cache = Scratch::new("part-left");
         let digest = sha256(b"a pack");
         let hex = digest.trim_start_matches("sha256:");
-        // The numbers that this process gives its part files next.
-        for n in 0..64 {
+        // The numbers that this process gives its part files next, with room
+        // for the tests that run beside this one.
+        let next = NEXT_PART.load(Ordering::Relaxed);
+        for n in next..next + 64 {
             let left = format!(".{hex}.{}.{n}.part", std::process::id());
             std::fs::write(cache.0.join("sha256").join(left), b"a p").unwrap();
         }

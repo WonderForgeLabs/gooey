@@ -189,6 +189,9 @@ pub fn restore_on_signal() -> Result<()> {
                 !matches!(signo, SIGINT | SIGQUIT) || INTERRUPTED.load(Ordering::SeqCst)
             };
             if let Some(signo) = signals.forever().find(ends) {
+                // Before the terminal, whose writes wait while its output is
+                // stopped (ctrl+s).
+                crate::commands::close_all();
                 match take_terminal() {
                     Some(mut tty) => restore_to(&mut tty),
                     None => restore(),

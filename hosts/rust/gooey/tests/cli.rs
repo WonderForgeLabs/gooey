@@ -380,6 +380,26 @@ fn a_page_asks_once_for_what_it_wants() {
     opens(Some(b"yes\n"));
 }
 
+/// A page that wants what a pattern would name is not opened: it says so,
+/// where a question would promise what no answer could give.
+#[cfg(unix)]
+#[test]
+fn a_page_that_wants_a_pattern_is_an_error() {
+    let Some((_dir, page, home)) = asking_page("ask-star", "net:https://*.example.com") else {
+        return;
+    };
+    let envs = [("HOME", &home[..]), ("XDG_CONFIG_HOME", &home[..])];
+    let mut run = OnPty::spawn_with(&[&page], &envs);
+    let code = run.child.wait().unwrap().code();
+    assert!(
+        run.wait_for(0, b"a * stands for nothing in net"),
+        "{:?}",
+        run.dump()
+    );
+    assert_eq!(code, Some(1));
+    assert!(!run.shown(0, b"[y/N]"), "{:?}", run.dump());
+}
+
 /// Anything but a yes opens nothing, and is not remembered as one.
 #[cfg(unix)]
 #[test]

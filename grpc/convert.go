@@ -105,11 +105,18 @@ func kindFromProto(k controlv1.ValueKind) control.Kind {
 
 // ---- typed values ----
 
+// wireText is s as a proto string may carry it. A Go string can hold bytes
+// that are not UTF-8, such as a file name or a child process's output, and
+// one of them makes the whole message fail to encode: every read of the
+// app, and the end of an attached session. They become U+FFFD, which is
+// what the screen shows for them.
+func wireText(s string) string { return strings.ToValidUTF8(s, "\uFFFD") }
+
 func valueToProto(v control.Value) *controlv1.TypedValue {
 	tv := &controlv1.TypedValue{}
 	switch v.Kind {
 	case control.KindString:
-		tv.Kind = &controlv1.TypedValue_StringValue{StringValue: v.Str}
+		tv.Kind = &controlv1.TypedValue_StringValue{StringValue: wireText(v.Str)}
 	case control.KindInt:
 		tv.Kind = &controlv1.TypedValue_IntValue{IntValue: v.Int}
 	case control.KindBool:
@@ -135,7 +142,7 @@ func valueToProto(v control.Value) *controlv1.TypedValue {
 			fields := make(map[string]*controlv1.TypedValue, len(row))
 			for k, f := range row {
 				if ftv := valueToProto(f); ftv != nil {
-					fields[k] = ftv
+					fields[wireText(k)] = ftv
 				}
 			}
 			rows[i] = &controlv1.Record{Fields: fields}
@@ -256,7 +263,7 @@ func nodeToProto(n *control.Node) *controlv1.TreeNode {
 		ChildrenElided: int32(n.ChildrenElided),
 		Control:        n.Control,
 		Role:           n.Role,
-		AccessibleName: n.AccessibleName,
+		AccessibleName: wireText(n.AccessibleName),
 	}
 	if n.States != (gooey.States{}) {
 		tn.States = &controlv1.SemanticStates{
@@ -264,7 +271,7 @@ func nodeToProto(n *control.Node) *controlv1.TreeNode {
 			Checked:  n.States.Checked,
 			Selected: n.States.Selected,
 			Busy:     n.States.Busy,
-			Invalid:  n.States.Invalid,
+			Invalid:  wireText(n.States.Invalid),
 		}
 	}
 	if n.SemanticValue.Kind != control.KindUnspecified {
