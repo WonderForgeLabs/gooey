@@ -461,6 +461,22 @@ test("a mouse's back and forward buttons press nothing", () => {
   assert.equal(posted.length, 1);
 });
 
+// A browser that drags text sends no mouse event until it is dropped, and
+// then no mouseup: the app would get a press with no move and no release.
+test("a drag that starts on selected text is the app's, not the browser's", () => {
+  const { window, g, doc, mouse } = setup();
+  const drag = () => {
+    const e = new window.Event("dragstart", { bubbles: true, cancelable: true });
+    doc.querySelector("#view")!.firstElementChild!.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  g.tree(msg(empty, { rows: [[at(0, "selected")]] }));
+  mouse("mousedown", 2, 0);
+  assert.ok(drag());
+  gooeyOf(window).error({ message: "boom" });
+  assert.ok(!drag(), "an error's text can be dragged out");
+});
+
 test("the wheel is one event for each step", () => {
   const { g, posted, mouse } = setup();
   g.tree(msg(empty));
