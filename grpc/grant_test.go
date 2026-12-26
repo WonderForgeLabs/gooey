@@ -540,6 +540,37 @@ func TestGrantSendsKeysOnlyWhileFocusIsInsideTheIsland(t *testing.T) {
 	})
 }
 
+// One call holds many keys, and a key can move focus. Tab walks out of the
+// island, and what follows it in the same call must not reach the host.
+func TestGrantStopsKeysThatFollowFocusOutOfTheIsland(t *testing.T) {
+	r := newIslandRig(t)
+	if _, err := r.left.ctl.SetFocus(context.Background(), &controlv1.SetFocusRequest{Name: "LeftBox"}); err != nil {
+		t.Fatalf("own focus: %v", err)
+	}
+	_, err := r.left.ctl.SendKeys(context.Background(), &controlv1.SendKeysRequest{Gestures: []string{"a", "tab", "x", "y"}})
+	wantCode(t, err, codes.PermissionDenied, "the first 2 of 4 keys were sent")
+	r.onUI(func() {
+		if got := r.vm.right.Get(); got != "R0" {
+			t.Errorf("keys after the tab reached the peer's TextBox: %q", got)
+		}
+		if got := r.vm.left.Get(); !strings.Contains(got, "a") {
+			t.Errorf("the key before the tab did not reach its own TextBox: %q", got)
+		}
+	})
+	// The host's own endpoint types through a tab as before.
+	if _, err := r.host.ctl.SetFocus(context.Background(), &controlv1.SetFocusRequest{Name: "LeftBox"}); err != nil {
+		t.Fatalf("host focus: %v", err)
+	}
+	if _, err := r.host.ctl.SendKeys(context.Background(), &controlv1.SendKeysRequest{Gestures: []string{"tab", "x"}}); err != nil {
+		t.Fatalf("host keys: %v", err)
+	}
+	r.onUI(func() {
+		if got := r.vm.right.Get(); !strings.Contains(got, "x") {
+			t.Errorf("the host's key did not follow focus: %q", got)
+		}
+	})
+}
+
 func TestGrantSendsPointerOnlyInsideTheIsland(t *testing.T) {
 	r := newIslandRig(t)
 
