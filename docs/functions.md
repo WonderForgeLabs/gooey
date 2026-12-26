@@ -61,8 +61,8 @@ Two headers of an answer say how the call went: `Gooey-Instance` is `warm` or
 `started`, and `Server-Timing` has the milliseconds it waited for its turn
 (`wait`), started an instance (`start`) and ran (`run`).
 
-A call has 30 seconds, or what its `Gooey-Timeout-Ms` header says, waiting
-included. A client that goes away does not stop its call.
+A call has 30 seconds, or what its `Gooey-Timeout-Ms` header says, up to 60
+seconds, waiting included. A client that goes away does not stop its call.
 
 ### When there is no result
 
