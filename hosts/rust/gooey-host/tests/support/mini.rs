@@ -17,6 +17,9 @@ pub struct Pack {
     pub imports: &'static str,
     pub core_imports: &'static str,
     pub core_with: &'static str,
+    /// What `check` does with its name and its arguments, each a pointer and
+    /// a length. Zeros are at 256: a call that it lets through.
+    pub check: &'static str,
 }
 
 pub fn pack(name: &'static str, uses: &[&'static str]) -> Pack {
@@ -28,6 +31,7 @@ pub fn pack(name: &'static str, uses: &[&'static str]) -> Pack {
         imports: "",
         core_imports: "",
         core_with: "",
+        check: "(i32.const 256)",
     }
 }
 
@@ -60,7 +64,7 @@ impl Pack {
             "i32" => ("(i32.wrap_i64", "(i64.extend_i32_s"),
             _ => ("(block (result i64)", "(block (result i64)"),
         };
-        let name = self.name;
+        let (name, check) = (self.name, self.check);
         let wat = format!(
             r#"(component
   (import "gooey:pack/types@0.1.0" (instance $types
@@ -98,7 +102,7 @@ impl Pack {
       (i32.store (i32.const 0) (i32.const 16))
       (i32.store (i32.const 4) (i32.const 1))
       (i32.const 0))
-    (func (export "check") (param i32 i32 i32 i32) (result i32) (i32.const 256))
+    (func (export "check") (param i32 i32 i32 i32) (result i32) {check})
     (func $run (param i64) (result i64) {run})
     (func (export "run") (param {core}) (result {core})
       {narrow} (call $run {widen} (local.get 0)))))

@@ -14,7 +14,7 @@ use gooey_host::packs::node::{
     Call, Deployed, Doing, Done, Failed, Instance, Keep, Node, NodeLimits, STACK,
 };
 use gooey_host::packs::{PackHost, PackLimits, PackPolicy, PackTrace};
-use gooey_host::player::gooey::host::packs::{CallFailure, LoadError, Value};
+use gooey_host::player::gooey::host::packs::{CallError, CallFailure, LoadError, Value};
 use support::mini::{Pack, digest, pack};
 
 /// What `worker`'s function does with its argument: any other number is how
@@ -523,8 +523,114 @@ fn a_package_that_does_not_load_is_named() {
     assert_eq!(id, "acme:a");
 }
 
-/// A pack that calls another: the one it calls stays warm with it, under the
-/// later call's deadline.
+/// The pack's `check` runs before each call, as it does when a page loads: a
+/// call that it refuses does not run, and its instance stays.
+#[test]
+fn a_call_that_the_pack_refuses_does_not_run() {
+    // It lets through one argument that is one character long, and answers
+    // with what it was told of any other: a text that is known as
+    // `bad-arguments`, and a value that is not as `failed`.
+    let picky = || Pack {
+        check: r#"(if (result i32) (i32.eq (i32.load offset=8 (local.get 2)) (i32.const 1))
+          (then (i32.const 256))
+          (else
+            (i32.store8 (i32.const 272) (i32.const 1))
+            (i32.store8 (i32.const 276)
+              (i32.add (i32.const 1) (i32.load8_u (local.get 2))))
+            (i32.store (i32.const 280) (i32.load offset=4 (local.get 2)))
+            (i32.store (i32.const 284) (i32.load offset=8 (local.get 2)))
+            (i32.const 272)))"#,
+        ..worker("w")
+    };
+    // One failure would pause it.
+    let limits = NodeLimits {
+        failures: 1,
+        ..NodeLimits::default()
+    };
+    let served = load(policy(&[picky()]), limits, &[(picky(), Keep::default())]).unwrap();
+    let with = |value: Value| Call {
+        args: vec![value],
+        ..asks("w", 0)
+    };
+    gives(&served.node.call(asks("w", 0)), Instance::Started, 1);
+    for (value, want) in [
+        (Value::Int(-1), CallError::BadArguments("-1".into())),
+        (
+            Value::Text("some".into()),
+            CallError::BadArguments("some".into()),
+        ),
+        (Value::Boolean(true), CallError::BadArguments("true".into())),
+        (Value::Float(0.5), CallError::Failed("argument1".into())),
+    ] {
+        let done = served.node.call(with(value));
+        assert!(
+            matches!(&done.answer, Err(Failed::Ran(CallFailure::Pack(e)))
+                if format!("{e:?}") == format!("{want:?}")),
+            "{done:?}, want {want:?}"
+        );
+        assert_eq!(done.instance, Some(Instance::Warm));
+    }
+    // It counts its calls, and had none of those.
+    gives(&served.node.call(asks("w", 0)), Instance::Warm, 2);
+}
+
+/// A pack that waits as many milliseconds as its argument, or until its call
+/// must end, and answers its argument.
+fn sleeper(name: &'static str) -> Pack {
+    let mut pack = pack(name, &[]).run(
+        r#"(local $timer i32)
+        (local.set $timer (call $after (i64.mul (local.get 0) (i64.const 1000000))))
+        (call $block (local.get $timer))
+        (call $drop (local.get $timer))
+        (local.get 0)"#,
+    );
+    pack.imports = r#"(import "wasi:io/poll@0.2.0" (instance $poll
+        (export "pollable" (type $pollable (sub resource)))
+        (export "[method]pollable.block" (func (param "self" (borrow $pollable))))))
+      (alias export $poll "pollable" (type $pollable))
+      (import "wasi:clocks/monotonic-clock@0.2.0" (instance $clock
+        (alias outer 1 $pollable (type $outer))
+        (export "pollable" (type $timer (eq $outer)))
+        (export "subscribe-duration" (func (param "when" u64) (result (own $timer))))))
+      (core func $after (canon lower (func $clock "subscribe-duration")))
+      (core func $block (canon lower (func $poll "[method]pollable.block")))
+      (core func $drop (canon resource.drop $pollable))"#;
+    pack.core_imports = r#"(import "uses" "after" (func $after (param i64) (result i32)))
+      (import "uses" "block" (func $block (param i32)))
+      (import "uses" "drop" (func $drop (param i32)))"#;
+    pack.core_with = r#"(export "after" (func $after)) (export "block" (func $block))
+      (export "drop" (func $drop))"#;
+    pack
+}
+
+/// The package that a warm instance calls was there for its earlier calls
+/// too, and waits as long as this one may.
+#[test]
+fn what_a_function_calls_has_the_later_calls_deadline() {
+    let packs = || {
+        let through = pack("a", &["b"]).run("(call $b (local.get 0))");
+        [sleeper("b"), through]
+    };
+    let mut policy = policy(&packs());
+    policy
+        .grants
+        .push(Grant::parse("acme:a=pack:acme:b").unwrap());
+    let kept = packs().map(|p| (p, Keep::default()));
+    let served = load(policy, NodeLimits::default(), &kept).unwrap();
+    let short = Duration::from_secs(2);
+    let first = served.node.call(Call {
+        time: short,
+        ..asks("a", 0)
+    });
+    gives(&first, Instance::Started, 0);
+    // That call's time is over.
+    std::thread::sleep(short);
+    let second = served.node.call(asks("a", 500));
+    gives(&second, Instance::Warm, 500);
+    assert!(second.ran >= Duration::from_millis(500), "{second:?}");
+}
+
+/// A pack that calls another: the one it calls stays warm with it.
 #[test]
 fn a_function_calls_another_package() {
     let packs = || [worker("b"), pack("a", &["b"])];

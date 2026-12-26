@@ -1,8 +1,9 @@
 //! Packs run as functions: a call names a package and a function, and gets a
 //! warm instance, or one that is started when none is warm
 //! (`docs/specs/2026-12-24-functions-runtime.md` §3, §7). This is one node,
-//! for functions without a key: nothing here is kept between two calls, and
-//! nothing reaches another machine.
+//! for functions without a key: nothing is kept for a caller or a key between
+//! two calls (a warm instance keeps its own memory, unless [`Keep::clean`]),
+//! and nothing reaches another machine.
 //!
 //! A page's packs and a node's are the same: the same files, digests, grants
 //! and limits, loaded by the same [`PackHost`]. What differs is who calls and
@@ -43,7 +44,9 @@ pub struct NodeLimits {
     /// first. Those that run a call are each held to
     /// [`PackLimits::memory_bytes`] and not to this.
     pub memory_bytes: usize,
-    /// Failures in a row after which a package is paused.
+    /// Failures in a row after which a package is paused, those of instances
+    /// that [`Keep::least`] starts among them. After a pause, one more
+    /// failure with no answer between pauses it again.
     pub failures: u32,
     /// The first pause. Each one after it, with no answer between, is twice
     /// as long, up to `longest_pause`.
@@ -71,7 +74,8 @@ pub struct Keep {
     /// Instances that are started before a call needs them, and stay
     /// however long they are idle and whatever memory the node uses.
     pub least: usize,
-    /// Calls of the package that run at once, and so its instances.
+    /// Calls of the package that run at once, and so the instances that run
+    /// one. With `clean`, `least` idle ones are there beside them.
     pub most: usize,
     /// Each call gets an instance that has run no other call.
     pub clean: bool,
@@ -101,7 +105,8 @@ pub struct Deployed {
 pub struct Call {
     /// Who calls, as whoever took the call knows it from the connection. The
     /// policy is asked whether it may, as it is for a package that calls
-    /// another: `CALLER=pack:PACKAGE` grants it.
+    /// another: `CALLER=pack:PACKAGE` grants it. A name that is also a
+    /// package's Id would have what that package was granted.
     pub caller: String,
     pub package: String,
     pub function: String,
