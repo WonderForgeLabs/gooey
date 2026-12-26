@@ -109,7 +109,8 @@ rust_toolchain() {
 rust_crates() {
   cd hosts/rust || return 1
   local target=x86_64-unknown-linux-gnu
-  cargo fetch --locked --offline --target "$target" ||
+  # rustup would download a missing toolchain for the offline look too, with no time limit.
+  RUSTUP_AUTO_INSTALL=0 cargo fetch --locked --offline --target "$target" ||
     in_time cargo fetch --locked --target "$target"
 }
 
