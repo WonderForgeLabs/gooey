@@ -972,7 +972,7 @@ export function mount(win: Window & typeof globalThis): void {
     composedIn = focusedField(root);
     ime.className = "composing";
   });
-  ime.addEventListener("compositionend", commit);
+  ime.addEventListener("compositionend", () => { commit(); dropped = false; });
   // The element's own history is of text the app has had already.
   ime.addEventListener("beforeinput", (e) => { if (e.inputType?.startsWith("history")) e.preventDefault(); });
   ime.addEventListener("input", (ev) => {
