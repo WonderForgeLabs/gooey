@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType><_IsLibraryMode>true</_IsLibraryMode>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <RuntimeIdentifier>wasi-wasm</RuntimeIdentifier>
+    <PublishTrimmed>true</PublishTrimmed>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <WasmSingleFileBundle>true</WasmSingleFileBundle>
+    <WasmBuildNative>true</WasmBuildNative>
+    <NoWarn>$(NoWarn);CS0219;CS8981</NoWarn>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Remove="gen/**;obj/**;bin/**" />
+    <Compile Include="gen/*.cs" />
+    <TrimmerRootAssembly Include="hello" RootMode="All" />
+    <LinkerArg Include="-mexec-model=reactor" />
+    <LinkerArg Include="-Wl,--component-type,$(MSBuildProjectDirectory)/gen/PackWorld_component_type.wit" />
+  </ItemGroup>
+</Project>

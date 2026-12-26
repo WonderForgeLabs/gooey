@@ -1,0 +1,22 @@
+# A pack in Rust. It is no member of hosts/rust's workspace: it is built for
+# WebAssembly, with a profile of its own.
+[package]
+name = "hello"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+wit-bindgen = "0.64"
+
+[profile.release]
+opt-level = "s"
+lto = true
+strip = true
+codegen-units = 1
+panic = "abort"
+
+[workspace]

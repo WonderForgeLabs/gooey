@@ -154,7 +154,9 @@ updates:
   # The Rust host's workspace (hosts/rust). Its Cargo.lock is committed, and
   # CI builds --locked.
   - package-ecosystem: cargo
-    directory: '/hosts/rust'
+    directories:
+      - '/hosts/rust'
+      - '/hosts/functions/rust'
     schedule:
       interval: weekly
     groups:
@@ -162,6 +164,24 @@ updates:
         patterns:
           - '*'
     open-pull-requests-limit: 3
+
+  # What the packs of hosts/functions are built with. wit-bindgen's command
+  # and wasi-sdk are in ci.yml, where nothing moves them.
+  - package-ecosystem: npm
+    directory: '/hosts/functions/typescript'
+    schedule:
+      interval: weekly
+    groups:
+      functions-npm:
+        patterns:
+          - '*'
+    open-pull-requests-limit: 1
+
+  - package-ecosystem: pip
+    directory: '/hosts/functions/python'
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
 
   # The actions, among them WonderForgeLabs/ci-kit, which holds the review, the
   # merge gate and the linters. ci-kit has a pull request of its own, for all its parts:
