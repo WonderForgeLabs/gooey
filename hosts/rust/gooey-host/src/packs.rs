@@ -11,6 +11,7 @@
 
 mod absent;
 mod calls;
+pub mod node;
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -237,13 +238,15 @@ impl std::fmt::Debug for PackTrace {
 #[derive(Clone, Debug)]
 pub struct PackEvent {
     /// `load`, `check`, `call`, `event` (a call for an event, told when
-    /// it ends), `pack` (a call from another pack) or `grant`.
+    /// it ends), `pack` (a call from another pack), `function` (a call of a
+    /// [`node::Node`]) or `grant`.
     pub op: &'static str,
     /// The package's document `Id`.
     pub id: String,
     /// `load`: the source and digest. `check`, `call` and `event`: the
     /// function and its arguments. `pack`: those, and the package that
-    /// calls. `grant`: the capability and the resource.
+    /// calls. `function`: those, and who calls. `grant`: the capability and
+    /// the resource.
     pub request: String,
     /// The answer, as `Debug` prints it; for `grant`, `allowed` or
     /// `refused`.
@@ -1632,6 +1635,7 @@ impl PackState {
                 memory: 0,
                 growing: 0,
                 together: Arc::default(),
+                node: Arc::default(),
                 table_elements: limits.table_elements,
                 instances: limits.instances,
                 memories: limits.memories,
@@ -1653,6 +1657,14 @@ impl PackState {
             callees: HashMap::new(),
             files,
         }
+    }
+}
+
+impl PackState {
+    /// Moves the end of an event call's waits.
+    fn wait_until(&mut self, due: Instant) {
+        self.due = Some(due);
+        self.outbound.due = Some(due);
     }
 }
 
@@ -1757,6 +1769,9 @@ struct Limiter {
     /// That of every store of one chain of calls: `memory_bytes` is for all
     /// of them.
     together: Arc<AtomicUsize>,
+    /// That of every store of a [`node::Node`], which counts it and does not
+    /// limit it here.
+    node: Arc<AtomicUsize>,
     table_elements: usize,
     instances: usize,
     memories: usize,
@@ -1776,6 +1791,7 @@ impl Limiter {
 impl Drop for Limiter {
     fn drop(&mut self) {
         self.together.fetch_sub(self.memory, Relaxed);
+        self.node.fetch_sub(self.memory, Relaxed);
     }
 }
 
@@ -1795,6 +1811,7 @@ impl ResourceLimiter for Limiter {
             return Ok(false);
         }
         self.growing = total.saturating_sub(self.memory);
+        self.node.fetch_add(self.growing, Relaxed);
         self.memory = total;
         self.together.store(others + total, Relaxed);
         Ok(true)
@@ -1804,6 +1821,7 @@ impl ResourceLimiter for Limiter {
         let growth = std::mem::take(&mut self.growing);
         self.memory -= growth;
         self.together.fetch_sub(growth, Relaxed);
+        self.node.fetch_sub(growth, Relaxed);
         Ok(())
     }
 
@@ -2035,6 +2053,19 @@ impl Live {
         self.store.data().stderr.clear();
         self.store.set_fuel(limits.call_fuel)?;
         set_time(&mut self.store, ticks);
+        Ok(())
+    }
+
+    /// Before each call of an instance that is used for more than one event
+    /// call: what [`event_call`] gives a new one, until `due`.
+    fn renew(&mut self, limits: &PackLimits, due: Instant) -> wasmtime::Result<()> {
+        self.store.set_fuel(limits.event_fuel)?;
+        let left = due.saturating_duration_since(Instant::now());
+        set_time(&mut self.store, ticks(left));
+        let state = self.store.data_mut();
+        state.stderr.clear();
+        state.limiter.forget_refusals();
+        state.wait_until(due);
         Ok(())
     }
 
@@ -2454,6 +2485,7 @@ mod tests {
             memory: 0,
             growing: 0,
             together: together.clone(),
+            node: Arc::default(),
             table_elements: 0,
             instances: 1,
             memories: 1,
@@ -2475,6 +2507,7 @@ mod tests {
         assert_eq!(grow.call(&mut store, 20).unwrap(), -1);
         assert_eq!(store.data().memory, 2 * page);
         assert_eq!(together.load(Relaxed), 2 * page);
+        assert_eq!(store.data().node.load(Relaxed), 2 * page);
         assert!(store.data().refused_memory);
     }
 

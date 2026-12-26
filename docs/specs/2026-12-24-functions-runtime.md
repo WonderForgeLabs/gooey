@@ -1,6 +1,9 @@
 # Functions that start on a request and stay warm
 
-- **Status:** design, nothing built. The owner decides §11 first. Epic
+- **Status:** the first step of §12 is being built, on `gooey-host`, as the
+  owner asked on 2026-12-25; its first part is `packs::node`
+  ([#809](https://github.com/WonderForgeLabs/gooey/issues/809)), and no program
+  uses it yet. The rest is design, and the owner decides §11 first. Epic
   [#785](https://github.com/WonderForgeLabs/gooey/issues/785), this part
   [#788](https://github.com/WonderForgeLabs/gooey/issues/788).
 - **Builds on:** [WASM in gooey](../wasm.md), which says who may call whom
