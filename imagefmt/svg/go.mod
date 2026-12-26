@@ -15,7 +15,7 @@ module github.com/WonderForgeLabs/gooey/imagefmt/svg
 go 1.27.5
 
 require (
-	github.com/WonderForgeLabs/gooey v0.0.0-20261224075343-772f95178a1b
+	github.com/WonderForgeLabs/gooey v0.0.0-20261226095040-282b473fc648
 	github.com/srwiley/oksvg v0.0.0-20221011165216-be6e8873101c
 	github.com/srwiley/rasterx v0.0.0-20220730225603-2ab79fcdd4ef
 )
