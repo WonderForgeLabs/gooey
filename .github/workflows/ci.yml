@@ -1096,7 +1096,7 @@ jobs:
           lfs: true
 
       # The Go that go.work names, as in the `test` job.
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
           cache: false
@@ -1130,6 +1130,7 @@ jobs:
         with:
           toolchain: ${{ steps.toolchain.outputs.channel }}
           targets: wasm32-wasip2
+          components: rustfmt, clippy
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -1171,6 +1172,16 @@ jobs:
           cd hosts/functions/csharp
           dotnet --version
           dotnet workload install wasi-experimental
+
+      # `rust` does this for hosts/rust, and this crate is not in there.
+      - name: Check the Rust pack
+        working-directory: hosts/functions/rust
+        run: |
+          set -euo pipefail
+          cargo fmt --check
+          cargo clippy --locked --release --target wasm32-wasip2 --target-dir target -- -D warnings
+        env:
+          RUSTUP_TOOLCHAIN: ${{ steps.toolchain.outputs.channel }}
 
       - name: Build the pack in each language
         env:
@@ -1901,7 +1912,7 @@ jobs:
   # repository) must name this job, `gooey-runner`, as a required check;
   # until it does a red build above does not block a merge.
   gooey-runner:
-    needs: [discover, rust-inputs, rust, gooey-linux, gooey-binaries, gooey-windows, gooey-macos]
+    needs: [discover, rust-inputs, functions, rust, gooey-linux, gooey-binaries, gooey-windows, gooey-macos]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -1912,6 +1923,7 @@ jobs:
           DISCOVER_RESULT: ${{ needs.discover.result }}
           RUST_RUNS: ${{ needs.discover.outputs.rust }}
           INPUTS_RESULT: ${{ needs.rust-inputs.result }}
+          FUNCTIONS_RESULT: ${{ needs.functions.result }}
           RUST_RESULT: ${{ needs.rust.result }}
           LINUX_RESULT: ${{ needs.gooey-linux.result }}
           BINARIES_RESULT: ${{ needs.gooey-binaries.result }}
@@ -1921,6 +1933,7 @@ jobs:
           set -euo pipefail
           echo "discover:       $DISCOVER_RESULT (rust job runs: $RUST_RUNS)"
           echo "rust-inputs:    $INPUTS_RESULT"
+          echo "functions:      $FUNCTIONS_RESULT"
           echo "rust:           $RUST_RESULT"
           echo "gooey-linux:    $LINUX_RESULT"
           echo "gooey-binaries: $BINARIES_RESULT"
@@ -1933,6 +1946,7 @@ jobs:
             *) echo "::error::discover did not say whether the rust job runs"; exit 1 ;;
           esac
           [ "$INPUTS_RESULT" = "$want" ] || { echo "::error::rust-inputs is $INPUTS_RESULT, want $want"; exit 1; }
+          [ "$FUNCTIONS_RESULT" = "$want" ] || { echo "::error::functions is $FUNCTIONS_RESULT, want $want"; exit 1; }
           [ "$RUST_RESULT" = "$want" ] || { echo "::error::rust is $RUST_RESULT, want $want"; exit 1; }
           [ "$LINUX_RESULT" = "$want" ] || { echo "::error::gooey-linux is $LINUX_RESULT, want $want"; exit 1; }
           [ "$BINARIES_RESULT" = "$want" ] || { echo "::error::gooey-binaries is $BINARIES_RESULT, want $want"; exit 1; }

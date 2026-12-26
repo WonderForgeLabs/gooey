@@ -26,6 +26,8 @@ func init() {
 	})
 }
 
+// check has no word on a name that is not in Functions: packrt answers
+// unknown-function for one.
 func check(fn string, args []pure.Arg) error {
 	if len(args) != 1 {
 		return errors.New(fn + " takes 1 argument")
