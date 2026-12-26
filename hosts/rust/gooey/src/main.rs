@@ -572,10 +572,11 @@ fn check_options(dir: std::path::PathBuf, guest: String, packs: PackPolicy) -> P
     }
 }
 
-/// The pack policy of a run or a check: packs from a Gooey server are
-/// fetched, and only read from the cache when `offline` or `GOOEY_OFFLINE`
-/// says so. This is where `GOOEY_OFFLINE` and `GOOEY_INSECURE_REGISTRIES`
-/// are read.
+/// The pack policy of a run or a check: a pack of a Gooey server is looked
+/// for in the directories of `GOOEY_PACK_STORES`, then in the cache, and
+/// then fetched, which `offline` or `GOOEY_OFFLINE` leaves out. This is
+/// where `GOOEY_OFFLINE`, `GOOEY_PACK_STORES` and
+/// `GOOEY_INSECURE_REGISTRIES` are read.
 fn pack_policy(offline: bool, get: impl Fn(&str) -> Option<String>) -> PackPolicy {
     let on = |name: &str| get(name).is_some_and(|v| !v.is_empty() && v != "0");
     PackPolicy {
@@ -583,8 +584,18 @@ fn pack_policy(offline: bool, get: impl Fn(&str) -> Option<String>) -> PackPolic
         strict: on("GOOEY_STRICT"),
         offline: offline || on("GOOEY_OFFLINE"),
         insecure_registries: remote::insecure_from_env(get("GOOEY_INSECURE_REGISTRIES").as_deref()),
+        stores: stores_from_env(get("GOOEY_PACK_STORES").as_deref()),
         ..PackPolicy::default()
     }
+}
+
+/// The directories of a `GOOEY_PACK_STORES` value, separated as `PATH` is.
+/// A relative one is left out, as an unset one is: it would name another
+/// directory for each place that gooey is started from.
+fn stores_from_env(value: Option<&str>) -> Vec<PathBuf> {
+    std::env::split_paths(value.unwrap_or(""))
+        .filter(|dir| dir.is_absolute())
+        .collect()
 }
 
 /// The packs' compiled code in `dir`. Without it every run compiles its
@@ -875,5 +886,16 @@ mod tests {
         let p = pack_policy(false, env(&[("GOOEY_INSECURE_REGISTRIES", "a.lan")]));
         assert_eq!(p.insecure_registries, vec!["a.lan".to_string()]);
         assert!(p.remote);
+        assert!(p.stores.is_empty());
+    }
+
+    #[test]
+    fn pack_stores_are_absolute_directories_in_order() {
+        assert!(stores_from_env(None).is_empty());
+        assert!(stores_from_env(Some("")).is_empty());
+        let dir = std::env::temp_dir();
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        let value = std::env::join_paths([&a, Path::new("relative"), &b]).unwrap();
+        assert_eq!(stores_from_env(value.to_str()), vec![a, b]);
     }
 }

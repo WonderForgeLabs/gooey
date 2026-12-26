@@ -403,9 +403,28 @@ the pin:
   `gooey://ghcr.io/OWNER/NAME`. It gives any guest a token and sends the
   bytes from `pkg-containers.githubusercontent.com`; `gooey` allows both
   for `ghcr.io` only (`gooey-host` `PackPolicy::public_registries`).
+- **Pack stores** are directories of packs that came with the machine, for
+  an image or an appliance that ships `gooey`. `GOOEY_PACK_STORES` lists
+  them, separated as `PATH` is (a relative one is left out). `gooey` looks
+  for a `gooey://` source in each store, then in the cache, and only then
+  asks the server. A store is laid out as the cache is, one file
+  `sha256/<hex>` for each pack:
+
+  ```sh
+  mkdir -p /srv/gooey-packs/sha256
+  while read -r digest file; do
+    cp "hosts/packs/target/$file" "/srv/gooey-packs/sha256/${digest#sha256:}"
+  done < hosts/packs/target/digests.txt
+  GOOEY_PACK_STORES=/srv/gooey-packs gooey --offline page.gooey
+  ```
+
+  `gooey` only reads a store. An entry whose bytes are not its digest's is
+  passed over and stays there.
 - **`--offline`**, or `GOOEY_OFFLINE` set to a value that is not empty
-  and not `0`, reads the cache only. A miss is a load error:
-  `<source>: <digest> is not in the pack cache, and gooey is offline`.
+  and not `0`, reads the stores and the cache only. A miss is a load error:
+  `<source>: <digest> is not in the pack cache, and gooey is offline`. With
+  stores it says `is not in a pack store or the pack cache`, and names each
+  store entry that it passed over.
   `gooey pull` ignores `GOOEY_OFFLINE` and takes no `--offline`: given
   one, it exits 2 with its usage error.
 - **The cache** is `gooey/packs/sha256/<hex>` under the user cache
@@ -435,7 +454,7 @@ the pin:
   error: `<source>: the server asks for credentials; gooey sends none`.
 - **An embedder** opts in: `gooey-host` `PackPolicy::remote` is `false`
   by default, and the `gooey` binary sets it. `gooey-host` reads no
-  `GOOEY_*` variable; the `gooey` binary fills `offline` and
+  `GOOEY_*` variable; the `gooey` binary fills `offline`, `stores` and
   `insecure_registries` from them.
 - **Tests.** `gooey-host/tests/remote.rs` and `gooey/tests/pull.rs` run
   the fetch, the cache and `gooey pull` against an in-test server, and
