@@ -99,6 +99,36 @@ twice as long each time after that, up to a minute. An answer ends it.
 A pack's compiled code is kept on disk between runs
 (`gooey-host` `compiled`), so a restart does not compile it again.
 
+## Traces and metrics
+
+They go to an [OpenTelemetry](https://opentelemetry.io) collector, by the
+standard variables, and nowhere when none names one:
+
+```console
+$ OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 gooey serve shout.gooey
+```
+
+They are sent over HTTP (`http/protobuf`), not gRPC. The service is `gooey`
+unless `OTEL_SERVICE_NAME` or `OTEL_RESOURCE_ATTRIBUTES` says otherwise. If the
+collector cannot be reached, `gooey` says so once and goes on answering.
+
+**A trace of each call.** A request with a `traceparent` joins its caller's
+trace. The call is one span, `PACKAGE/FUNCTION`, with `faas.coldstart` true
+when an instance was started for it. Below it are `wait` (when it had to wait
+for its turn), `start` (when an instance was started) and one `call package` for
+each call a pack makes to another.
+
+| Metric | What it counts |
+|---|---|
+| `faas.invocations`, `faas.errors`, `faas.timeouts` | calls that were answered, failed, or ran out of time |
+| `faas.coldstarts` | calls that started an instance |
+| `gooey.function.refused` | calls that did not run, by `gooey.reason`: `unknown`, `refused`, `busy`, `paused`, `waited`, `bad_arguments` <!-- symbols: not-go gooey.reason --> |
+| `faas.invoke_duration`, `faas.init_duration`, `gooey.function.wait_duration` | seconds inside the function, to start an instance, and until the call's turn |
+| `gooey.function.instances`, `gooey.function.waiting`, `gooey.node.memory` | instances by `gooey.state` (`idle`, `busy`), calls that wait, and bytes, as they are now |
+
+The function is in `faas.name`. No argument, no result and no name that only a
+caller made up is in a trace or a metric.
+
 ## Who may call, and what a function may do
 
 **Only programs on this machine.** Nothing here says who a caller is yet, so

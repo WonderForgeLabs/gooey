@@ -30,6 +30,7 @@ use tokio::sync::Semaphore;
 use crate::packs::node::{Call, Done, Failed, Instance, Node, Offered, STACK};
 use crate::player::gooey::host::packs::{CallError, CallFailure, Value};
 use crate::player::gooey::pack::types::{Color, Kind};
+use crate::telemetry::{self, Span};
 
 /// Who a request comes from, as the grant policy is asked: `http=pack:ID`
 /// lets the programs of this machine call the package `ID`.
@@ -41,6 +42,9 @@ pub const TIMEOUT: HeaderName = HeaderName::from_static("gooey-timeout-ms");
 /// `started`.
 pub const INSTANCE: HeaderName = HeaderName::from_static("gooey-instance");
 const SERVER_TIMING: HeaderName = HeaderName::from_static("server-timing");
+
+/// Where a function is, as a trace names it.
+const ROUTE: &str = "/functions/{package}/{function}";
 
 /// What a call has when its request does not say.
 const TIME: Duration = Duration::from_secs(30);
@@ -211,10 +215,42 @@ impl Door {
         if method != Method::POST {
             return only("POST");
         }
-        match self.call(rest, request).await {
-            Ok(done) => reply(done),
-            Err(refused) => refused,
-        }
+        let telemetry = self.node.telemetry();
+        let caller = telemetry.caller(request.headers());
+        let kind = opentelemetry::trace::SpanKind::Server;
+        // Renamed when the function is known: a caller's words name no span.
+        let span = telemetry.span(&caller, kind, format!("POST {ROUTE}"), Vec::new());
+        span.is("http.request.method", "POST");
+        span.is("http.route", ROUTE);
+        span.is("url.scheme", "http");
+        span.is("faas.trigger", "http");
+        let reply = match self.call(rest, request, &span).await {
+            Ok(done) => {
+                if let Some(instance) = done.instance {
+                    span.is("faas.coldstart", instance == Instance::Started);
+                }
+                if let Some(fuel) = done.fuel {
+                    span.is("gooey.fuel", i64::try_from(fuel).unwrap_or(i64::MAX));
+                }
+                if let Err(e) = &done.answer {
+                    let what = telemetry::outcome(e);
+                    // A server's span has not failed when its caller did.
+                    if telemetry::by_caller(e) {
+                        span.is("error.type", what);
+                    } else {
+                        span.failed(what);
+                    }
+                }
+                reply(done)
+            }
+            Err(refused) => {
+                span.is("error.type", "not_called");
+                refused
+            }
+        };
+        let status = i64::from(reply.status().as_u16());
+        span.is("http.response.status_code", status);
+        reply
     }
 
     /// What there is, and what each package is doing.
@@ -249,7 +285,12 @@ impl Door {
 
     /// Runs the call that `request` is for. The error is its answer when it
     /// is none.
-    async fn call(&self, path: &str, request: Request<Incoming>) -> Result<Done, Reply> {
+    async fn call(
+        &self,
+        path: &str,
+        request: Request<Incoming>,
+        span: &Span,
+    ) -> Result<Done, Reply> {
         let bad = |detail: &str| problem(StatusCode::BAD_REQUEST, "bad request", detail);
         // An Id has slashes in it, as they are or as %2F; a function's name
         // has none.
@@ -300,7 +341,16 @@ impl Door {
             ));
         }
         let args = match self.node.offer(&package) {
-            Some(offer) => arguments(offer, function, &body).map_err(|e| bad(&e))?,
+            Some(offer) => {
+                if offer.functions.iter().any(|f| f.name == function) {
+                    let name = format!("{package}/{function}");
+                    span.name(name.clone());
+                    span.is("faas.name", name);
+                    span.is("gooey.package", package.clone());
+                    span.is("gooey.package.digest", offer.digest.clone());
+                }
+                arguments(offer, function, &body).map_err(|e| bad(&e))?
+            }
             // The node says what is not there.
             None => Vec::new(),
         };
@@ -310,6 +360,7 @@ impl Door {
             function: function.into(),
             args,
             time,
+            within: span.context().clone(),
         };
         let Ok(thread) = self.threads.clone().try_acquire_owned() else {
             let done = Failed::Busy("too many calls are running".into());

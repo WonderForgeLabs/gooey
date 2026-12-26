@@ -13,6 +13,7 @@ use gooey_host::packs::node::{Deployed, Keep, Node, NodeLimits, Offered, STACK};
 use gooey_host::player::gooey::host::packs::LoadError;
 use gooey_host::player::gooey::pack::types::Kind;
 use gooey_host::serve::{self, CALLER};
+use gooey_host::telemetry::Telemetry;
 use gooey_host::terminal;
 use gooey_host::{Capability, Grant, MemoryOutputPipe, PackPolicy, PlayerOptions, escape};
 use serde::Deserialize;
@@ -47,6 +48,13 @@ pub fn serve(file: &Path, listen: SocketAddr, keeps: &Keeps, packs: Packs) -> Re
             Err(code) => return Ok(code),
         }
     }
+    let get = |name: &str| std::env::var(name).ok();
+    let tell = |line: &str| eprintln!("gooey: {}", escape::controls(line));
+    let telemetry = match Telemetry::from_env(get, tell) {
+        Ok(telemetry) => telemetry,
+        Err(e) => return Ok(failed(escape::controls(e))),
+    };
+    policy.telemetry = telemetry.clone();
     let declared = match declared(&dir, guest) {
         Ok(declared) => declared,
         Err(code) => return Ok(code),
@@ -76,7 +84,10 @@ pub fn serve(file: &Path, listen: SocketAddr, keeps: &Keeps, packs: Packs) -> Re
         let node = Node::new(host, packages, NodeLimits::default())
             .map_err(|(id, e)| format!("{id}: {}", why(e)))?;
         let address = listener.local_addr().map_err(|e| e.to_string())?;
-        let welcome = welcome(&file, address, node.offers());
+        let mut welcome = welcome(&file, address, node.offers());
+        if telemetry.is_on() {
+            welcome = format!("Traces and metrics are sent, as OTEL_* says.\n{welcome}");
+        }
         let stop = async move {
             let stop = serve::asked_to_stop();
             // Now a signal stops it as it should, so it can say it is there.
@@ -88,7 +99,9 @@ pub fn serve(file: &Path, listen: SocketAddr, keeps: &Keeps, packs: Packs) -> Re
                 Err(_) => std::future::pending().await,
             }
         };
-        serve::serve(Arc::new(node), listener, stop).map_err(|e| e.to_string())
+        let served = serve::serve(Arc::new(node), listener, stop);
+        telemetry.stop();
+        served.map_err(|e| e.to_string())
     };
     let thread = std::thread::Builder::new()
         .name("gooey-serve".into())

@@ -107,6 +107,7 @@ fn one(keep: Keep, limits: NodeLimits) -> Served {
 
 fn asks(package: &str, n: i64) -> Call {
     Call {
+        within: gooey_host::telemetry::Context::new(),
         caller: "test".into(),
         package: format!("acme:{package}"),
         function: "F".into(),
