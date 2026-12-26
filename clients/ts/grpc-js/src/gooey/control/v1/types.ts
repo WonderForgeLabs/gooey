@@ -164,6 +164,15 @@ export interface Color {
      * @generated from protobuf field: uint32 blue = 4
      */
     blue: number;
+    /**
+     * 255 minus the alpha, 0 to 255: 0 is opaque, and 255 shows only what
+     * is under it. It is the transparency and not the alpha so that a peer
+     * that does not know the field, and sends or reads none, means an
+     * opaque color.
+     *
+     * @generated from protobuf field: uint32 transparency = 5
+     */
+    transparency: number;
 }
 /**
  * PropertyDeclaration is one <x:Property> — the wire form of
@@ -1143,7 +1152,8 @@ class Color$Type extends MessageType<Color> {
             { no: 1, name: "set", kind: "scalar", T: 8 /*ScalarType.BOOL*/ },
             { no: 2, name: "red", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
             { no: 3, name: "green", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
-            { no: 4, name: "blue", kind: "scalar", T: 13 /*ScalarType.UINT32*/ }
+            { no: 4, name: "blue", kind: "scalar", T: 13 /*ScalarType.UINT32*/ },
+            { no: 5, name: "transparency", kind: "scalar", T: 13 /*ScalarType.UINT32*/ }
         ]);
     }
     create(value?: PartialMessage<Color>): Color {
@@ -1152,6 +1162,7 @@ class Color$Type extends MessageType<Color> {
         message.red = 0;
         message.green = 0;
         message.blue = 0;
+        message.transparency = 0;
         if (value !== undefined)
             reflectionMergePartial<Color>(this, message, value);
         return message;
@@ -1172,6 +1183,9 @@ class Color$Type extends MessageType<Color> {
                     break;
                 case /* uint32 blue */ 4:
                     message.blue = reader.uint32();
+                    break;
+                case /* uint32 transparency */ 5:
+                    message.transparency = reader.uint32();
                     break;
                 default:
                     let u = options.readUnknownField;
@@ -1197,6 +1211,9 @@ class Color$Type extends MessageType<Color> {
         /* uint32 blue = 4; */
         if (message.blue !== 0)
             writer.tag(4, WireType.Varint).uint32(message.blue);
+        /* uint32 transparency = 5; */
+        if (message.transparency !== 0)
+            writer.tag(5, WireType.Varint).uint32(message.transparency);
         let u = options.writeUnknownFields;
         if (u !== false)
             (u == true ? UnknownFieldHandler.onWrite : u)(this.typeName, message, writer);
