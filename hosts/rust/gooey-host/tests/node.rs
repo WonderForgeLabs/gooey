@@ -423,6 +423,28 @@ fn the_least_are_there_before_a_call_and_stay() {
     wait(&served.node, |d| d.warm == 2);
 }
 
+/// One that runs a call will be there for the next, so it is one of the least.
+#[test]
+fn past_the_memory_a_busy_one_is_one_of_the_least() {
+    let keep = Keep {
+        least: 1,
+        ..Keep::default()
+    };
+    let limits = NodeLimits {
+        memory_bytes: 0,
+        ..NodeLimits::default()
+    };
+    let served = one(keep, limits);
+    let node = served.node.clone();
+    let long = in_thread(move || node.call(asks("w", 2000)));
+    wait(&served.node, |d| d.busy == 1);
+    gives(&served.node.call(asks("w", 0)), Instance::Started, 1);
+    let doing = &served.node.doing()[0];
+    assert_eq!((doing.busy, doing.warm), (1, 0), "{doing:?}");
+    assert!(long.join().unwrap().answer.is_ok());
+    assert_eq!(served.node.doing()[0].warm, 1);
+}
+
 #[test]
 fn past_the_memory_the_one_idle_longest_ends_first() {
     let packs = ["w", "x"].map(worker);

@@ -116,7 +116,9 @@ not sent as JSON.
 **A function may do what the package was granted**, by the same `--allow` as
 for a page ([grants](specs/2026-12-24-gooey-pack-grants.md)): `gooey serve
 --allow gooey.dev/packs/env=env:HOME page.gooey`. A page with a `<Want>` is
-asked about in the terminal, once. Web requests are a caller like any other to
+asked about in the terminal, once. What it was allowed when it was opened does
+not count here: then only you could have it do that, and now every user of the
+machine can. Web requests are a caller like any other to
 the policy, named `http`, and starting `gooey serve` grants them the packages
 of the page.
 

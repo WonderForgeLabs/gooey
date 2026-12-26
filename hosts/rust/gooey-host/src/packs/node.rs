@@ -524,6 +524,8 @@ impl Inner {
         // Held until here: an instance that was given back is there for the
         // call whose turn this makes it.
         drop(turn);
+        // And now it is counted once.
+        self.make_room();
         if served.keep.least > 0 && (served.keep.clean || done.answer.is_err()) {
             self.sweep.notify_all();
         }
@@ -653,7 +655,6 @@ impl Inner {
     fn give_back(&self, at: usize, live: Live) {
         let since = Instant::now();
         self.lock().of[at].idle.push(Idle { live, since });
-        self.make_room();
     }
 
     /// Ends the instances idle longest while the node is past its memory.

@@ -31,6 +31,9 @@ pub struct Access {
     pub grants: Vec<Grant>,
     /// The same for a person to read, one line each, after "It asks to".
     pub lines: Vec<String>,
+    /// For `gooey serve`: a page is driven by who opened it, and this by
+    /// every user of the machine. So it is asked and remembered apart.
+    served: bool,
 }
 
 /// One `<Want>`, as the player's `--wants` prints it.
@@ -106,6 +109,7 @@ fn read(page: PathBuf, dir: &Path, wants: &[Want]) -> Result<Option<Access>, Str
         page,
         grants: Vec::new(),
         lines: Vec::new(),
+        served: false,
     };
     for want in wants {
         let (grant, line) = one(dir, want).map_err(|e| {
@@ -245,6 +249,19 @@ fn shown(text: &str) -> String {
 }
 
 impl Access {
+    /// The same for a page that is served.
+    pub fn served(self) -> Access {
+        Access {
+            served: true,
+            ..self
+        }
+    }
+
+    /// What does not happen without an "Allow".
+    pub fn what(&self) -> &'static str {
+        if self.served { "served" } else { "opened" }
+    }
+
     /// The page's file name, for the question.
     pub fn name(&self) -> String {
         shown(&self.page.file_name().unwrap_or_default().to_string_lossy())
@@ -277,12 +294,13 @@ impl Access {
         std::fs::rename(&new, &file)
     }
 
-    /// A file for each page, so that two pages opened at once cannot lose
+    /// A file for each page, and one for it when it is served, so that two pages opened at once cannot lose
     /// each other's answer.
     fn file(&self, config: &Path) -> PathBuf {
         let page = Sha256::digest(self.page.as_os_str().as_encoded_bytes());
         let name: String = page.iter().map(|b| format!("{b:02x}")).collect();
-        directory(config).join(name + ".json")
+        let kind = if self.served { ".served.json" } else { ".json" };
+        directory(config).join(name + kind)
     }
 
     /// Asks in this terminal, which is not in raw mode. Anything but a
@@ -311,9 +329,15 @@ impl Access {
         for line in &self.lines {
             text.push_str(&format!("  - {line}\n"));
         }
-        text.push_str(
-            "Nothing of it has run yet. Allow this, now and the next times it opens? [y/N] ",
-        );
+        let next = if self.served {
+            text.push_str("Every user and program of this machine could have it do that.\n");
+            "it is served"
+        } else {
+            "it opens"
+        };
+        text.push_str(&format!(
+            "Nothing of it has run yet. Allow this, now and the next times {next}? [y/N] "
+        ));
         text
     }
 }

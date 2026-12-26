@@ -150,7 +150,7 @@ fn console(file: &Path, allow_process: bool, packs: Packs) -> Result<u8, Usage> 
     }
     let mut packs = page_policy(packs)?;
     if packs.grants.is_empty() {
-        match allowed_here(file) {
+        match allowed_here(access::asked(file)) {
             Ok(grants) => packs.grants = grants,
             Err(code) => return Ok(code),
         }
@@ -228,11 +228,11 @@ fn panic_for_tests(opts: &mut PlayerOptions) {
     }));
 }
 
-/// What the packs of `file` may do, asked in this terminal unless the page
-/// asks for nothing or was allowed it before. The error is the exit code
-/// of a page that was not allowed.
-fn allowed_here(file: &Path) -> Result<Vec<Grant>, u8> {
-    let access = access::asked(file).map_err(|e| {
+/// What a page's packs may do, asked in this terminal unless the page `asked`
+/// for nothing or was allowed it before. The error is the exit code of a page
+/// that was not allowed.
+fn allowed_here(asked: Result<Option<access::Access>, String>) -> Result<Vec<Grant>, u8> {
+    let access = asked.map_err(|e| {
         eprintln!("gooey: {}", escape::controls(e));
         1
     })?;
@@ -250,8 +250,9 @@ fn allowed_here(file: &Path) -> Result<Vec<Grant>, u8> {
         }
         Ok(false) => {
             eprintln!(
-                "gooey: {} was not allowed that, so it was not opened",
-                access.name()
+                "gooey: {} was not allowed that, so it was not {}",
+                access.name(),
+                access.what()
             );
             Err(1)
         }

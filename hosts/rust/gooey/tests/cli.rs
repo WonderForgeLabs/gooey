@@ -400,6 +400,68 @@ fn a_page_that_wants_a_pattern_is_an_error() {
     assert!(!run.shown(0, b"[y/N]"), "{:?}", run.dump());
 }
 
+/// Every user of the machine can call what is served, so what a page was
+/// allowed when it was opened does not count there, nor the other way round.
+#[cfg(unix)]
+#[test]
+fn a_page_that_is_served_asks_for_itself() {
+    let Some((_dir, page, home)) = asking_page("ask-served", "fs:docs") else {
+        return;
+    };
+    let envs = [("HOME", &home[..]), ("XDG_CONFIG_HOME", &home[..])];
+    let serve = ["serve", "--listen", "127.0.0.1:0", &page];
+    let on_pty = |args: &[&str], answer: &[u8], then: &[u8]| {
+        let mut run = OnPty::spawn_with(args, &envs);
+        let asked = run.wait_for(0, b"[y/N] ");
+        std::io::Write::write_all(&mut run.keys, answer).unwrap();
+        let after = run.wait_for(0, then);
+        let _ = run.child.kill();
+        let _ = run.child.wait();
+        assert!(asked && after, "{args:?}: {:?}", run.dump());
+        run.dump()
+    };
+    // Without a terminal, for a script: what it says, and whether it serves.
+    let quietly = || {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_gooey"))
+            .args(serve)
+            .envs(envs)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let mut said = String::new();
+        let mut out = std::io::BufReader::new(child.stdout.take().unwrap());
+        std::io::BufRead::read_line(&mut out, &mut said).unwrap();
+        let _ = child.kill();
+        let mut err = String::new();
+        std::io::Read::read_to_string(&mut child.stderr.take().unwrap(), &mut err).unwrap();
+        let _ = child.wait();
+        (said.contains("http://127.0.0.1:"), err)
+    };
+
+    on_pty(&[&page], b"y\n", b"it says nothing yet.");
+    let (serves, err) = quietly();
+    assert!(
+        !serves && err.contains("Serve it once in a terminal"),
+        "{err}"
+    );
+    on_pty(&serve, b"n\n", b"so it was not served");
+    let question = on_pty(&serve, b"y\n", b"ctrl+c stops this.");
+    assert!(question.contains("Every user and program"), "{question:?}");
+    let (serves, err) = quietly();
+    assert!(serves, "{err}");
+
+    // And that one does not open a page.
+    let forget = Command::new(env!("CARGO_BIN_EXE_gooey"))
+        .args(["settings", "--forget-access"])
+        .envs(envs)
+        .status();
+    assert!(forget.unwrap().success());
+    on_pty(&serve, b"y\n", b"ctrl+c stops this.");
+    on_pty(&[&page], b"n\n", b"so it was not opened");
+}
+
 /// Anything but a yes opens nothing, and is not remembered as one.
 #[cfg(unix)]
 #[test]

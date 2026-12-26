@@ -17,6 +17,7 @@ use gooey_host::terminal;
 use gooey_host::{Capability, Grant, MemoryOutputPipe, PackPolicy, PlayerOptions, escape};
 use serde::Deserialize;
 
+use crate::access::Access;
 use crate::args::{self, Keeps, Packs, Usage};
 use crate::{access, allowed_here, engine, page_policy, report, run_player};
 
@@ -130,13 +131,15 @@ fn failed(why: impl std::fmt::Display) -> u8 {
     1
 }
 
-/// What the packages may do, when no `--allow` says it: as for a run in this
-/// terminal, and without one only what was allowed before.
+/// What the packages may do, when no `--allow` says it: what the page asks for
+/// and was allowed for being served. What it was allowed when it was opened
+/// does not count, because then nobody else could have it do that.
 fn allowed(file: &Path) -> Result<Vec<Grant>, u8> {
+    let asked = access::asked(file).map(|asked| asked.map(Access::served));
     if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() {
-        return allowed_here(file);
+        return allowed_here(asked);
     }
-    let asked = access::asked(file).map_err(|e| failed(escape::controls(e)))?;
+    let asked = asked.map_err(|e| failed(escape::controls(e)))?;
     let Some(asked) = asked else {
         return Ok(Vec::new());
     };
@@ -144,7 +147,7 @@ fn allowed(file: &Path) -> Result<Vec<Grant>, u8> {
         return Ok(asked.grants);
     }
     Err(failed(format!(
-        "{} asks to use this computer. It wants to:\n  - {}\nStart it once in a terminal to be \
+        "{} asks to use this computer. It wants to:\n  - {}\nServe it once in a terminal to be \
          asked, or say with --allow what it may do",
         asked.name(),
         asked.lines.join("\n  - ")
@@ -280,7 +283,11 @@ fn sample(kind: Kind) -> &'static str {
         Kind::Duration => "1000000000",
         Kind::Color => r##""#3366ff""##,
         Kind::Json => "[1, 2, 3]",
-        Kind::Image => r#""iVBORw0KGgo=""#,
+        // One dot, as a PNG.
+        Kind::Image => concat!(
+            r#""iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9"#,
+            r#"awAAAABJRU5ErkJggg==""#
+        ),
     }
 }
 
