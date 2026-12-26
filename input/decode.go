@@ -258,6 +258,12 @@ func decodeEsc(b []byte, d deadline) (Event, int, bool) {
 		if k, ok := finalKey(b[2]); ok {
 			return KeyOf(Named(k)), 3, true
 		}
+		// F1 to F4 in xterm's encoding. There is no Key for them, so they are
+		// swallowed like F5 and up (CSI 15 ~). As the Esc key plus two letters,
+		// F1 closed the dialog and typed "OP".
+		if b[2] >= 'P' && b[2] <= 'S' {
+			return Event{}, 3, false
+		}
 		return KeyOf(Named(KeyEsc)), 1, true
 	default:
 		// ESC + key in the same read is alt+key.
@@ -330,6 +336,17 @@ func decodeCSI(b []byte, d deadline) (Event, int, bool) {
 		return Event{}, 0, false
 	}
 	params, final, n := string(b[2:i]), b[i], i+1
+
+	// F1 to F5 on the Linux console: ESC [ [ and a letter. No CSI ends in '[',
+	// so the letter is part of the key and not one that the user typed.
+	if params == "" && final == '[' {
+		if len(b) > n {
+			return Event{}, n + 1, false
+		}
+		if !idle {
+			return Event{}, 0, false
+		}
+	}
 
 	// Mouse reports share the CSI shape: SGR carries a '<' parameter
 	// prefix, the legacy X10 form is a bare CSI M with three binary bytes
