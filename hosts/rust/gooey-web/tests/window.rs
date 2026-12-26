@@ -22,19 +22,20 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use gooey_host::View;
-use gooey_web::{Ask, Engine, Gui, Pick, run};
+use gooey_web::{Ask, Engine, Gui, Page, Pick, run};
 use wasmtime::{Result, bail, format_err};
 
 /// A page with Surface 3's calls. `picker` is the JS answer to the picker
 /// (`null` for none); each tree is drawn as JSON and answered with its
 /// first label typed; `error` shows its message as text.
-fn page(picker: &str) -> &'static str {
+fn page(picker: &str) -> Page {
     page_with(picker, "", "", "")
 }
 
 /// A page as [`page`] gives, with `head` (a script that runs first) in
-/// its head, `body` in its body, and `on_tree` at the start of `tree`.
-fn page_with(picker: &str, head: &str, body: &str, on_tree: &str) -> &'static str {
+/// its head, `body` in its body, and `on_tree` at the start of `tree`. Its
+/// policy lets every script in it run, by no hash.
+fn page_with(picker: &str, head: &str, body: &str, on_tree: &str) -> Page {
     let page = format!(
         r#"<!DOCTYPE html>
 <html><head><meta charset="utf-8"><title>gooey test page</title>{head}</head>
@@ -61,19 +62,27 @@ window.gooey = {{
 }};
 </script></body></html>"#
     );
-    Box::leak(page.into_boxed_str())
+    Page {
+        html: Box::leak(page.into_boxed_str()),
+        script_src: "'unsafe-inline'",
+    }
 }
 
 /// The real page, `hosts/web/dist/page.html`, which `GOOEY_WEB_PAGE` names
-/// (CLAUDE.md, Verify): the one `gooey` embeds.
-fn real_page() -> &'static str {
+/// (CLAUDE.md, Verify): the one `gooey` embeds. `gooey`'s build.rs pins its
+/// script by the hash that the page's own policy has too.
+fn real_page() -> Page {
     let path = std::env::var("GOOEY_WEB_PAGE")
         .expect("GOOEY_WEB_PAGE names hosts/web/dist/page.html; build it with hosts/web/build.sh");
     let html = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("reading {path}: {e}"));
-    Box::leak(html.into_boxed_str())
+    let html: &'static str = Box::leak(html.into_boxed_str());
+    let (_, sources) = html.split_once("script-src ").expect("the page's policy");
+    let (script_src, _) = sources.split_once(';').expect("its end");
+    assert!(script_src.starts_with("'sha256-"), "{script_src}");
+    Page { html, script_src }
 }
 
-fn web_page() -> &'static str {
+fn web_page() -> Page {
     page(r#"{pick: {engine: "web", always: true}}"#)
 }
 
@@ -1069,6 +1078,56 @@ fn an_on_pick_error_is_returned_when_the_window_closes() {
     .unwrap_err();
     closer.finish();
     assert_eq!(err.to_string(), "cannot open /docs/gone.gooey");
+    end();
+}
+
+/// The real page without its own copy of the policy, so with the header
+/// alone: its script runs, and a script and an event handler put into it do
+/// not.
+#[test]
+#[ignore = "needs a display"]
+fn the_header_alone_lets_only_the_real_page_s_script_run() {
+    let real = real_page();
+    let from = real.html.find("<meta http-equiv").expect("its policy");
+    let to = from + real.html[from..].find('>').expect("its end") + 1;
+    let foot = real.html.rfind("</body>").expect("its body's end");
+    let post = "setInterval(function () { \
+        window.ipc.postMessage(JSON.stringify({keys: {text: 'injected'}})); }, 50)";
+    let html = format!(
+        "{}{}<script>{post}</script><img src=\"data:,\" onerror=\"{post}\">{}",
+        &real.html[..from],
+        &real.html[to..foot],
+        &real.html[foot..]
+    );
+    let page = Page {
+        html: Box::leak(html.into_boxed_str()),
+        ..real
+    };
+    let code = run(
+        Gui {
+            page,
+            file: Some("/docs/hello.gooey".into()),
+            picker: None,
+            preset: None,
+        },
+        |_, _| panic!("the picker ran"),
+        asks_nothing,
+        |_, view| {
+            view.publish(hello_tree());
+            // The page's own script asks for its window's size.
+            let mut sent = answer(&*view)?;
+            thread::sleep(Duration::from_secs(1));
+            sent.extend(view.take_input());
+            if !events(&sent).iter().any(is_resize) {
+                fail_now(&format!("the page's own script sent {sent:?}"));
+            }
+            if sent.iter().any(|e| e.contains("injected")) {
+                fail_now("a script that is not the page's ran");
+            }
+            Ok(0)
+        },
+    );
+    assert_eq!(code.unwrap(), 0);
     end();
 }
 

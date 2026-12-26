@@ -724,11 +724,16 @@ func (x *Record) GetFields() map[string]*TypedValue {
 // is either an explicit RGB or "unset, use the terminal default", and
 // all-zero RGB (black) must stay distinguishable from unset.
 type Color struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Set           bool                   `protobuf:"varint,1,opt,name=set,proto3" json:"set,omitempty"`
-	Red           uint32                 `protobuf:"varint,2,opt,name=red,proto3" json:"red,omitempty"`
-	Green         uint32                 `protobuf:"varint,3,opt,name=green,proto3" json:"green,omitempty"`
-	Blue          uint32                 `protobuf:"varint,4,opt,name=blue,proto3" json:"blue,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Set   bool                   `protobuf:"varint,1,opt,name=set,proto3" json:"set,omitempty"`
+	Red   uint32                 `protobuf:"varint,2,opt,name=red,proto3" json:"red,omitempty"`
+	Green uint32                 `protobuf:"varint,3,opt,name=green,proto3" json:"green,omitempty"`
+	Blue  uint32                 `protobuf:"varint,4,opt,name=blue,proto3" json:"blue,omitempty"`
+	// 255 minus the alpha, 0 to 255: 0 is opaque, and 255 shows only what
+	// is under it. It is the transparency and not the alpha so that a peer
+	// that does not know the field, and sends or reads none, means an
+	// opaque color.
+	Transparency  uint32 `protobuf:"varint,5,opt,name=transparency,proto3" json:"transparency,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -787,6 +792,13 @@ func (x *Color) GetGreen() uint32 {
 func (x *Color) GetBlue() uint32 {
 	if x != nil {
 		return x.Blue
+	}
+	return 0
+}
+
+func (x *Color) GetTransparency() uint32 {
+	if x != nil {
+		return x.Transparency
 	}
 	return 0
 }
@@ -2081,12 +2093,13 @@ const file_gooey_control_v1_types_proto_rawDesc = "" +
 	"\x06fields\x18\x01 \x03(\v2$.gooey.control.v1.Record.FieldsEntryR\x06fields\x1aW\n" +
 	"\vFieldsEntry\x12\x10\n" +
 	"\x03key\x18\x01 \x01(\tR\x03key\x122\n" +
-	"\x05value\x18\x02 \x01(\v2\x1c.gooey.control.v1.TypedValueR\x05value:\x028\x01\"U\n" +
+	"\x05value\x18\x02 \x01(\v2\x1c.gooey.control.v1.TypedValueR\x05value:\x028\x01\"y\n" +
 	"\x05Color\x12\x10\n" +
 	"\x03set\x18\x01 \x01(\bR\x03set\x12\x10\n" +
 	"\x03red\x18\x02 \x01(\rR\x03red\x12\x14\n" +
 	"\x05green\x18\x03 \x01(\rR\x05green\x12\x12\n" +
-	"\x04blue\x18\x04 \x01(\rR\x04blue\"\x9f\x01\n" +
+	"\x04blue\x18\x04 \x01(\rR\x04blue\x12\"\n" +
+	"\ftransparency\x18\x05 \x01(\rR\ftransparency\"\x9f\x01\n" +
 	"\x13PropertyDeclaration\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12/\n" +
 	"\x04type\x18\x02 \x01(\x0e2\x1b.gooey.control.v1.ValueKindR\x04type\x12'\n" +
