@@ -42,6 +42,7 @@ fn gooey(cache: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env_remove("GOOEY_OFFLINE")
         .env_remove("GOOEY_INSECURE_REGISTRIES")
+        .env_remove("GOOEY_PACK_STORES")
         .env("XDG_CACHE_HOME", cache)
         .stdin(Stdio::null());
     for (k, v) in env {
@@ -220,6 +221,25 @@ fn gooey_check_fetches_a_remote_pack() {
         server.seen().iter().any(|s| s.path.contains("/blobs/")),
         "the pack was not fetched"
     );
+}
+
+#[test]
+fn an_offline_check_takes_a_pack_from_a_store() {
+    let Some(bytes) = fixture() else { return };
+    let digest = digest_of(&bytes);
+    let store = TempDir::new();
+    let entries = store.0.join("sha256");
+    std::fs::create_dir(&entries).unwrap();
+    std::fs::write(entries.join(&digest["sha256:".len()..]), &bytes).unwrap();
+    let dir = page("gooey://packs.example/acme/fx", &digest);
+    let cache = TempDir::new();
+    let file = dir.0.join("page.gooey");
+    let out = gooey(
+        &cache.0,
+        &[("GOOEY_PACK_STORES", store.0.to_str().unwrap())],
+        &["--check", "--offline", file.to_str().unwrap()],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
 }
 
 #[test]

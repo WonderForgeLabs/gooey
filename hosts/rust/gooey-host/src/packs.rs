@@ -182,7 +182,8 @@ pub struct PackPolicy {
     /// `false` refuses every `gooey://` source with `load-error::refused`
     /// (`docs/specs/2026-12-22-gooey-pack-registry.md`).
     pub remote: bool,
-    /// Read the pack cache only: a miss is `load-error::not-found`.
+    /// Read [`PackPolicy::stores`] and the pack cache only: a miss is
+    /// `load-error::not-found`.
     pub offline: bool,
     /// The registries fetched over http: `host` or `host:port`, as
     /// [`crate::remote::SourceUrl::registry`] writes them; one without a
@@ -191,6 +192,12 @@ pub struct PackPolicy {
     /// The registries that give any guest a token and send a pack's bytes
     /// from another host. By default GitHub's; empty for none.
     pub public_registries: Vec<PublicRegistry>,
+    /// Directories of packs that came with the machine, each laid out as the
+    /// pack cache is (`sha256/<hex>`). A `gooey://` source is looked for in
+    /// each, in order, before the cache and before any request. They are
+    /// only read: an entry with other bytes than its digest is passed over
+    /// and stays where it is.
+    pub stores: Vec<PathBuf>,
     /// The pack cache's root; `None` asks
     /// [`crate::remote::default_cache_dir`].
     pub cache_dir: Option<PathBuf>,
@@ -272,6 +279,7 @@ impl Default for PackPolicy {
             offline: false,
             insecure_registries: Vec::new(),
             public_registries: vec![PublicRegistry::github()],
+            stores: Vec::new(),
             cache_dir: None,
             compiled: None,
             trace: None,
@@ -477,8 +485,8 @@ impl PackHost {
     }
 
     /// Spec §7.2 step 4's remote branch, (a) to (g): the bytes of a
-    /// `gooey://` source, from the cache or fetched into it, checked
-    /// against `digest`.
+    /// `gooey://` source, from a store, or from the cache or fetched into
+    /// it, checked against `digest`.
     fn remote_pack(&mut self, source: &str, digest: &str) -> Result<Vec<u8>, LoadError> {
         let policy = &self.policy;
         let limit = policy.limits.component_bytes;
@@ -496,6 +504,17 @@ impl PackHost {
         if let Some(m) = rewrite_error(source, &url, &reference) {
             return Err(LoadError::Invalid(m));
         }
+        let entry_name = cache_entry_name(digest);
+        let mut damaged = Vec::new();
+        for store in &policy.stores {
+            let entry = cache_entry(store, digest);
+            match read_pack(store, &entry, Place::Store(&entry_name), limit) {
+                Ok(bytes) if sha256(&bytes) == digest => return Ok(bytes),
+                Err(LoadError::NotFound(_)) => {}
+                // Not run, and not removed: a store is somebody else's.
+                Ok(_) | Err(_) => damaged.push(entry),
+            }
+        }
         let root = cache_root(policy).ok_or_else(|| {
             LoadError::Invalid(format!(
                 "{source}: there is no user cache directory to keep packs in"
@@ -505,7 +524,6 @@ impl PackHost {
             return Err(LoadError::Invalid(m));
         }
         let entry = cache_entry(&root, digest);
-        let entry_name = cache_entry_name(digest);
         let place = Place::Cache(&entry_name);
         match read_pack(&root, &entry, place, limit) {
             Ok(bytes) if sha256(&bytes) == digest => return Ok(bytes),
@@ -516,8 +534,11 @@ impl PackHost {
             _ => remove_entry(&root, digest),
         }
         if policy.offline {
-            return Err(LoadError::NotFound(format!(
-                "{source}: {digest} is not in the pack cache, and gooey is offline"
+            return Err(LoadError::NotFound(offline_miss(
+                source,
+                digest,
+                !policy.stores.is_empty(),
+                &damaged,
             )));
         }
         let remote =
@@ -573,6 +594,22 @@ impl PackHost {
     fn deadline_ticks(&self) -> u64 {
         ticks(self.policy.limits.call_deadline)
     }
+}
+
+/// The offline row. With stores it says that they were looked in too, and
+/// names an entry there that was passed over: with no request to make, that
+/// entry is why the page does not load.
+fn offline_miss(source: &str, digest: &str, stores: bool, damaged: &[PathBuf]) -> String {
+    let places = if stores {
+        "a pack store or the pack cache"
+    } else {
+        "the pack cache"
+    };
+    let mut m = format!("{source}: {digest} is not in {places}, and gooey is offline");
+    for entry in damaged {
+        m.push_str(&format!("; {} does not hold it", entry.display()));
+    }
+    m
 }
 
 /// The epoch ticks in `time`, at least one.
@@ -1055,12 +1092,14 @@ pub(crate) enum Place<'a> {
     Document(&'a str),
     /// A cache entry, `sha256/<hex>`, under the cache root.
     Cache(&'a str),
+    /// An entry of a store, `sha256/<hex>`, under the store's directory.
+    Store(&'a str),
 }
 
 impl Place<'_> {
     fn file(&self) -> &str {
         match self {
-            Place::Document(name) | Place::Cache(name) => name,
+            Place::Document(name) | Place::Cache(name) | Place::Store(name) => name,
         }
     }
 
@@ -1068,6 +1107,7 @@ impl Place<'_> {
         match self {
             Place::Document(_) => "the document's root",
             Place::Cache(_) => "the cache root",
+            Place::Store(_) => "the pack store",
         }
     }
 
@@ -1077,6 +1117,7 @@ impl Place<'_> {
                 format!("{source}: a pack's Source must name a file inside the document's root")
             }
             Place::Cache(entry) => format!("{entry}: it leads outside the cache root"),
+            Place::Store(entry) => format!("{entry}: it leads outside the pack store"),
         }
     }
 }
@@ -1126,7 +1167,7 @@ fn read_pack_between(
     // it is an error at once.
     let looks = match place {
         Place::Document(_) => 1,
-        Place::Cache(_) => CACHE_LOOKS,
+        Place::Cache(_) | Place::Store(_) => CACHE_LOOKS,
     };
     let mut look = 0;
     let (file, meta) = loop {
