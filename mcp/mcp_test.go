@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"image"
 	"io"
+	"math"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -686,6 +687,96 @@ func TestTreeSnapshotCarriesStatesAndImageValue(t *testing.T) {
 	if img["name"] != "photo.png" || img["mediaType"] != "image/png" {
 		t.Errorf("Pic semanticValue = %v", byName["Pic"]["semanticValue"])
 	}
+}
+
+// JSON has no NaN and no infinity, and an app's ratio is 0/0 before there is
+// anything to divide. Such a number is left out; it used to leave the client
+// with no answer at all.
+func TestANumberJSONCannotSayIsLeftOut(t *testing.T) {
+	_, values := newVM()
+	values["Ratio"] = prop.NewSource(math.NaN())
+	app := newTestAppWith(t, `<Gooey><VStack><Rate Name="R" Of="{{.Ratio}}"/><Text Name="Next">still here</Text></VStack></Gooey>`, values, func(ctx *markup.Context) {
+		ctx.Includes = fstest.MapFS{"rate.gooey": &fstest.MapFile{Data: []byte(`<Gooey xmlns:x="wonderforge.io/gooey/x">
+  <x:Property Name="Of" Type="float"/>
+  <Text>a rate</Text>
+</Gooey>`)}}
+	})
+	s, err := New(app, Options{Context: app.ctx, Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	call := func(tool string) string {
+		t.Helper()
+		structured, _, isErr := callWithin(t, s, tool)
+		if isErr || structured == "" {
+			t.Fatalf("%s failed over one number", tool)
+		}
+		return structured
+	}
+
+	var list struct{ Values []map[string]any }
+	if err := json.Unmarshal([]byte(call("list_values")), &list); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, v := range list.Values {
+		if v["name"] != "Ratio" {
+			continue
+		}
+		found = true
+		if _, has := v["value"]; has || v["type"] != "number" {
+			t.Errorf("Ratio = %v; want a number with no value", v)
+		}
+	}
+	if !found {
+		t.Error("list_values lost the property")
+	}
+	if tree := call("tree_snapshot"); !strings.Contains(tree, "still here") || !strings.Contains(tree, `"name":"Of","type":"float"`) {
+		t.Errorf("tree_snapshot lost part of the page: %s", tree)
+	}
+}
+
+// A result that does not encode is the tool's error, never a call that no
+// one answers.
+func TestAResultThatDoesNotEncodeIsAToolError(t *testing.T) {
+	_, _, s, _ := setup(t)
+	s.register(&Tool{Name: "odd", OutputSchema: object(map[string]any{}), Run: func(args) (any, error) {
+		return map[string]any{"n": math.NaN()}, nil
+	}})
+	if _, text, isErr := callWithin(t, s, "odd"); !isErr || !strings.Contains(text, "could not encode result") {
+		t.Errorf("answer = %q, isError = %v", text, isErr)
+	}
+}
+
+// callWithin calls a tool that takes no arguments, and fails the test when
+// no answer comes. The client's own calls would wait for one for ever.
+func callWithin(t *testing.T, s *Server, tool string) (structured, text string, isErr bool) {
+	t.Helper()
+	srv := httptest.NewServer(s.Handler())
+	t.Cleanup(srv.Close)
+	req, _ := http.NewRequest(http.MethodPost, srv.URL, strings.NewReader(
+		`{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"`+tool+`","arguments":{}}}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Accept", "application/json, text/event-stream")
+	resp, err := (&http.Client{Timeout: 5 * time.Second}).Do(req)
+	if err != nil {
+		t.Fatalf("%s: %v", tool, err)
+	}
+	defer resp.Body.Close()
+	var out struct {
+		Result struct {
+			IsError           bool
+			StructuredContent json.RawMessage
+			Content           []struct{ Text string }
+		}
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+		t.Fatalf("%s: %v", tool, err)
+	}
+	if len(out.Result.Content) > 0 {
+		text = out.Result.Content[0].Text
+	}
+	return string(out.Result.StructuredContent), text, out.Result.IsError
 }
 
 func TestTreeSnapshotDepth(t *testing.T) {
