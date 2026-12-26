@@ -35,31 +35,24 @@ jobs:
         with:
           lfs: true
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          registry-url: 'https://npm.pkg.github.com'
-          scope: '@wonderforgelabs'
-
+      # Each takes its version from the tag, and leaves one alone that is published.
       - name: Publish @wonderforgelabs/gooey-control-connect
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cd clients/ts/connect
-          npm ci
-          npm version --no-git-tag-version "${GITHUB_REF_NAME#v}"
-          npm run build
-          npm publish
+        uses: WonderForgeLabs/ci-kit/npm-publish@6e24f91d7f575ec1c0d5631b68bc82a377cd58fe # v2.7.0
+        with:
+          directory: clients/ts/connect
+          config: |
+            node:
+              node-version: 22
+              scope: '@wonderforgelabs'
 
       - name: Publish @wonderforgelabs/gooey-control-grpc
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cd clients/ts/grpc-js
-          npm ci
-          npm version --no-git-tag-version "${GITHUB_REF_NAME#v}"
-          npm run build
-          npm publish
+        uses: WonderForgeLabs/ci-kit/npm-publish@6e24f91d7f575ec1c0d5631b68bc82a377cd58fe # v2.7.0
+        with:
+          directory: clients/ts/grpc-js
+          config: |
+            node:
+              node-version: 22
+              scope: '@wonderforgelabs'
 
   python:
     runs-on: ubuntu-latest
