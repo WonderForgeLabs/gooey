@@ -1,4 +1,18 @@
 {
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "startup|resume",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"$CLAUDE_PROJECT_DIR\"/.claude/cloud-setup.sh",
+            "timeout": 600
+          }
+        ]
+      }
+    ]
+  },
   "enabledPlugins": {
     "project-ops@wonderforgelabs-project-ops": true,
     "gh-stack@wonderforgelabs-project-ops": true

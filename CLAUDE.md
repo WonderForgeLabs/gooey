@@ -178,6 +178,24 @@ stash it with a message, then switch. Never a bare `git stash` (the stash
 is repo-global and shared with every one of those agents) and never
 `git reset --hard` — the edits at the root are the one copy.
 
+## Cloud sessions
+
+A Claude Code cloud session (`CLAUDE_CODE_REMOTE=true`) starts from a fresh
+clone without the tools the next section needs, often shallow and with LFS
+pointers instead of files. `.claude/cloud-setup.sh` fixes all of that, and
+`.claude/settings.json` runs it when a session starts or resumes. **A
+thread of a Claude project does not run a repo's hooks**, so there, run it
+yourself before the first build or test. A second run takes under a second:
+
+```sh
+.claude/cloud-setup.sh
+```
+
+It names what it could not install, and does nothing on any other machine.
+It holds no version: it reads `ci.yml`, `hosts/rust/rust-toolchain.toml`
+and `go.work`, so move a pin there. A tool that Verify starts to need goes
+into the script too.
+
 ## Verify
 
 ```sh
