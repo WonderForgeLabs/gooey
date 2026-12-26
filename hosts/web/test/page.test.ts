@@ -445,6 +445,38 @@ test("the mouse is reported at its cell", () => {
   assert.equal((doc.querySelector("#screen") as HTMLElement).style.cursor, "pointer");
 });
 
+test("a mouse's back and forward buttons press nothing", () => {
+  const { g, doc, posted, mouse } = setup();
+  g.tree(msg(page({ role: "button", label: "Erase", bounds: b(0, 0, 9, 1) })));
+  posted.length = 0;
+  for (const button of [3, 4]) {
+    mouse("mousedown", 2, 0, { button });
+    mouse("mouseup", 2, 0, { button });
+  }
+  assert.deepEqual(posted, []);
+  // One let go of during a drag does not end the drag.
+  mouse("mousedown", 2, 0);
+  mouse("mouseup", 2, 0, { button: 3, buttons: 1 });
+  assert.ok(doc.querySelector("#screen")!.classList.contains("pressing"));
+  assert.equal(posted.length, 1);
+});
+
+// A browser that drags text sends no mouse event until it is dropped, and
+// then no mouseup: the app would get a press with no move and no release.
+test("a drag that starts on selected text is the app's, not the browser's", () => {
+  const { window, g, doc, mouse } = setup();
+  const drag = () => {
+    const e = new window.Event("dragstart", { bubbles: true, cancelable: true });
+    doc.querySelector("#view")!.firstElementChild!.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  g.tree(msg(empty, { rows: [[at(0, "selected")]] }));
+  mouse("mousedown", 2, 0);
+  assert.ok(drag());
+  gooeyOf(window).error({ message: "boom" });
+  assert.ok(!drag(), "an error's text can be dragged out");
+});
+
 test("the wheel is one event for each step", () => {
   const { g, posted, mouse } = setup();
   g.tree(msg(empty));
@@ -891,6 +923,21 @@ test("ctrl+v is left to the browser so the paste event fires", () => {
   const e = key({ key: "v", ctrlKey: true });
   assert.deepEqual(posted, []);
   assert.ok(!e.defaultPrevented);
+});
+
+// On a layout of another script a key's character is no Latin letter, and
+// its place on the keyboard says which one it stands for.
+test("ctrl with a letter of another script is the Latin letter of that key", () => {
+  assert.deepEqual(k("\u0441", { ctrlKey: true, code: "KeyC" }), gest("ctrl+c"));
+  assert.deepEqual(k("\u0424", { ctrlKey: true, shiftKey: true, code: "KeyA" }), gest("ctrl+shift+a"));
+  assert.deepEqual(k("\u03c3", { ctrlKey: true, code: "KeyS" }), gest("ctrl+s"));
+  // A Latin letter is the layout's own, wherever its key is.
+  assert.deepEqual(k("a", { ctrlKey: true, code: "KeyQ" }), gest("ctrl+a"));
+  assert.deepEqual(k("\u0441", { code: "KeyC" }), text("\u0441"), "typed, it is itself");
+  const { key, posted } = setup();
+  assert.ok(!key({ key: "\u043c", ctrlKey: true, code: "KeyV" }).defaultPrevented, "the browser pastes");
+  assert.ok(!key({ key: "\u0441", ctrlKey: true, code: "KeyC" }).defaultPrevented, "the browser copies");
+  assert.deepEqual(posted, [gest("ctrl+c")]);
 });
 
 test("the page never posts close", () => {

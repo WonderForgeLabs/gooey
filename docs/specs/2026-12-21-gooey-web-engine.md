@@ -222,7 +222,9 @@ the rule binds the first one that does.
   `input/key.go` `keyNames`.
   A letter with ctrl and shift is `ctrl+shift+a`: `input.ParseGesture`
   reads it as `ctrl+a`, since a terminal sends one byte for both, but it is
-  not the quit key as `ctrl+c` is.
+  not the quit key as `ctrl+c` is. On a layout of another script, ctrl with a
+  letter is the Latin letter of that key (`ctrl+c` for `ctrl+с`), which is
+  all `input.ParseGesture` takes.
 - What an input method commits is `text` too, sent once, at the end of its
   composition (added 2026-12-26,
   [#677](https://github.com/WonderForgeLabs/gooey/issues/677)). The keys it
