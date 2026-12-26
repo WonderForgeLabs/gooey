@@ -107,12 +107,12 @@ jobs:
       # module for ANY workflow checkout without it. The repo keeps
       # *.wav/*.gif/*.png in LFS and checkout defaults to lfs:false, which
       # hands the job pointer TEXT in their place with no error raised.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           lfs: true
 
       # The same Go as ci.yml, from the same file.
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         id: setup-go
         with:
           go-version-file: go.work
