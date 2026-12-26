@@ -109,7 +109,8 @@ listed at the end.
 3. **A dependency from outside the tree is allowed per part.** A heavy one,
    such as an SDK or a protocol stack, lives in a nested module, so nobody
    who uses the core compiles it
-   ([record](../specs/2026-08-10-pack-distribution.md)).
+   ([record](../specs/2026-08-10-pack-distribution.md)). One that only the
+   tests need is marked so, since it is in the module's `go.mod` all the same.
 4. **Reaching the machine is named.** Only the parts in the last column open
    a socket, start a process or call JavaScript. The rest compute and draw.
 5. **Nothing imports a program.** A test may reach up into other parts, since
@@ -155,8 +156,8 @@ What an app opts into: behavior for a page, drawing, and the calls a client may 
 | **pack logic** | What a pack computes, as functions on text. The native pack and the WASM pack share it | `handlers/pure`, `handlers/env/envcore`, `handlers/exec/execcore`, `handlers/fs/fscore`, `handlers/net/netcore`, `handlers/sets/setscore`, `handlers/str/strcore` |  |  |  |
 | **handlers** | The packs an app can register with no heavy dependency: net, fs, env, str, sets, prop | `handlers/env`, `handlers/fs`, `handlers/net`, `handlers/prop`, `handlers/sets`, `handlers/str`, `handlers/pure/purenative` | core, markup, pack logic, prop |  |  |
 | **handlers/exec** | Commands from an allowlist, for a page to run | `handlers/exec` | core, markup, pack logic | `github.com/itchyny/gojq` | `os/exec` |
-| **handlers/temporal** | Temporal workflows and activities, for a page to start | `handlers/temporal` | core, markup | `go.temporal.io` |  |
-| **packs/temporal-*** | Activities over Temporal's own API, one module per domain. They know nothing of gooey | `packs/temporal-batch`, `packs/temporal-history`, `packs/temporal-namespace`, `packs/temporal-operator`, `packs/temporal-schedule`, `packs/temporal-taskqueue`, `packs/temporal-visibility`, `packs/temporal-workflow` |  | `go.temporal.io`, `google.golang.org/protobuf` |  |
+| **handlers/temporal** | Temporal workflows and activities, for a page to start | `handlers/temporal` | core, markup | `go.temporal.io`; only in tests: `google.golang.org/grpc`, `google.golang.org/protobuf` |  |
+| **packs/temporal-*** | Activities over Temporal's own API, one module per domain. They know nothing of gooey | `packs/temporal-batch`, `packs/temporal-history`, `packs/temporal-namespace`, `packs/temporal-operator`, `packs/temporal-schedule`, `packs/temporal-taskqueue`, `packs/temporal-visibility`, `packs/temporal-workflow` |  | `go.temporal.io`, `google.golang.org/protobuf`; only in tests: `google.golang.org/grpc` |  |
 | **imagefmt/svg** | SVG files, for apps that ask for them | `imagefmt/svg` | imaging | `github.com/srwiley` |  |
 | **paint** | 2D drawing into pictures | `paint` | render | `github.com/fogleman/gg` |  |
 | **paint/shapes** | Drawn shapes as markup elements | `paint/shapes` | core, graphics, markup, paint, render | `github.com/fogleman/gg` |  |
@@ -185,7 +186,7 @@ The contracts and the runtime.
 
 | Part | What it is | Folders | May import | From outside | Reaches |
 |---|---|---|---|---|---|
-| **core** | Package gooey: components, layout, the Composer, input routing, App | `.` | graphics, input, prop, render, term, viewport |  | `os/exec` |
+| **core** | Package gooey: components, layout, the Composer, input routing, App | `.` | graphics, input, prop, render, term, viewport | only in tests: `gopkg.in/yaml.v3` | `os/exec` |
 
 ### Foundations
 
@@ -231,8 +232,8 @@ These packages may import something that the rest of their part may not.
 
 The page and the test read one table, `Parts` in `internal/arch/map.go`. To
 add a package, give it to a part there. To allow an import, add it to that
-part's `Uses`, `ThirdParty` or `Powers`, or as an `Only` with its reason when
-a single package needs it. Then write this page again:
+part's `Uses`, `ThirdParty`, `TestThirdParty` or `Powers`, or as an `Only`
+with its reason when a single package needs it. Then write this page again:
 
 ```sh
 go test ./internal/arch -update

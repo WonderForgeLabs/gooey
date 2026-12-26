@@ -62,6 +62,9 @@ type Part struct {
 	// decided: see docs/specs/2026-08-10-pack-distribution.md.
 	ThirdParty []string
 
+	// TestThirdParty are the ones that only its tests may use.
+	TestThirdParty []string
+
 	// Powers are the standard packages it may use that reach the machine or
 	// the network (see powers). "net" allows net/http too.
 	Powers []string
@@ -161,10 +164,11 @@ var Parts = []Part{
 
 	{
 		Name: "core", Layer: Core, Page: guide,
-		What:   "package gooey: components, layout, the Composer, input routing, App",
-		Dirs:   []string{"."},
-		Uses:   []string{"graphics", "input", "prop", "render", "term", "viewport"},
-		Powers: []string{"os/exec"},
+		What:           "package gooey: components, layout, the Composer, input routing, App",
+		Dirs:           []string{"."},
+		Uses:           []string{"graphics", "input", "prop", "render", "term", "viewport"},
+		Powers:         []string{"os/exec"},
+		TestThirdParty: []string{"gopkg.in/yaml.v3"},
 	},
 
 	{
@@ -219,10 +223,11 @@ var Parts = []Part{
 	},
 	{
 		Name: "handlers/temporal", Layer: Services, Page: guide,
-		What:       "Temporal workflows and activities, for a page to start",
-		Dirs:       []string{"handlers/temporal"},
-		Uses:       []string{"core", "markup"},
-		ThirdParty: []string{"go.temporal.io"},
+		What:           "Temporal workflows and activities, for a page to start",
+		Dirs:           []string{"handlers/temporal"},
+		Uses:           []string{"core", "markup"},
+		ThirdParty:     []string{"go.temporal.io"},
+		TestThirdParty: []string{"google.golang.org/grpc", "google.golang.org/protobuf"},
 	},
 	{
 		Name: "packs/temporal-*", Layer: Services, Page: guide,
@@ -232,7 +237,8 @@ var Parts = []Part{
 			"packs/temporal-operator", "packs/temporal-schedule", "packs/temporal-taskqueue",
 			"packs/temporal-visibility", "packs/temporal-workflow",
 		},
-		ThirdParty: []string{"go.temporal.io", "google.golang.org/protobuf"},
+		ThirdParty:     []string{"go.temporal.io", "google.golang.org/protobuf"},
+		TestThirdParty: []string{"google.golang.org/grpc"},
 	},
 	{
 		Name: "imagefmt/svg", Layer: Services, Page: guide,
@@ -357,4 +363,4 @@ var Parts = []Part{
 var powers = []string{"net", "os/exec", "plugin", "syscall/js", "C"}
 
 // harmless are packages below a power that only handle text.
-var harmless = []string{"net/netip", "net/url"}
+var harmless = []string{"net/mail", "net/netip", "net/textproto", "net/url"}

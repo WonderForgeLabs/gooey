@@ -121,8 +121,15 @@ func partTables(parts []Part) string {
 			if p.Layer == Programs {
 				uses = "everything"
 			}
+			outside := list(p.ThirdParty, "`")
+			if len(p.TestThirdParty) > 0 {
+				if outside != "" {
+					outside += "; "
+				}
+				outside += "only in tests: " + list(p.TestThirdParty, "`")
+			}
 			fmt.Fprintf(&b, "| **%s** | %s | %s | %s | %s | %s |\n", p.Name, upperFirst(p.What),
-				list(p.Dirs, "`"), uses, list(p.ThirdParty, "`"), list(p.Powers, "`"))
+				list(p.Dirs, "`"), uses, outside, list(p.Powers, "`"))
 		}
 	}
 	b.WriteString("\n")

@@ -24,21 +24,23 @@ type Package struct {
 }
 
 // Scan reads the imports of every Go file below fsys, whatever its build
-// constraints. It skips vendor, testdata, node_modules and dot-directories.
+// constraints. It skips vendor and node_modules, and what the go command does
+// not see either: testdata, and names that start with a dot or an underscore.
 func Scan(fsys fs.FS) (map[string]Package, error) {
 	pkgs := map[string]Package{}
 	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
+		n := d.Name()
+		hidden := p != "." && (n[0] == '.' || n[0] == '_')
 		if d.IsDir() {
-			switch n := d.Name(); {
-			case n == "vendor", n == "testdata", n == "node_modules", len(n) > 1 && n[0] == '.':
+			if hidden || n == "vendor" || n == "testdata" || n == "node_modules" {
 				return fs.SkipDir
 			}
 			return nil
 		}
-		if !strings.HasSuffix(p, ".go") {
+		if hidden || !strings.HasSuffix(p, ".go") {
 			return nil
 		}
 		src, err := fs.ReadFile(fsys, p)
@@ -193,21 +195,43 @@ func (c *checker) pkg(dir string, pkg Package) {
 	}
 	c.used[key(p.Name, "dir", pattern)] = true
 
-	for _, imp := range slices.Sorted(maps.Keys(pkg.TestImports)) {
-		// A test may reach across parts: the core's own tests drive real
-		// components. It may not lean on a program.
-		if to, ok := dirOf(imp); ok && p.Layer != Programs {
-			if q, _ := partOf(c.parts, to); q != nil && q.Layer == Programs {
-				c.add("%s imports %s, a program. Not even a test may", pkg.TestImports[imp], to)
-			}
-		}
-	}
 	if p.Layer == Programs {
 		return
+	}
+	for _, imp := range slices.Sorted(maps.Keys(pkg.TestImports)) {
+		c.testImp(p, dir, imp, pkg.TestImports[imp])
 	}
 	for _, imp := range slices.Sorted(maps.Keys(pkg.Imports)) {
 		c.imp(p, dir, imp, pkg.Imports[imp])
 	}
+}
+
+// testImp checks one import of a test of p. A test may reach across parts: the
+// core's own tests drive real components. It may not lean on a program, and a
+// dependency from outside is as much a part of its module as any other.
+func (c *checker) testImp(p *Part, dir, imp, file string) {
+	if to, ok := dirOf(imp); ok {
+		if q, _ := partOf(c.parts, to); q != nil && q.Layer == Programs {
+			c.add("%s imports %s, a program. Not even a test may", file, to)
+		}
+		return
+	}
+	if !thirdParty(imp) || slices.ContainsFunc(p.ThirdParty, func(a string) bool { return under(imp, a) }) ||
+		slices.ContainsFunc(p.Only, func(e Exception) bool { return e.Dir == dir && under(imp, e.Import) }) {
+		return
+	}
+	for _, a := range p.TestThirdParty {
+		if under(imp, a) {
+			c.used[key(p.Name, "test", a)] = true
+			return
+		}
+	}
+	c.add("%s imports %s, and the map does not allow the tests of %q that dependency", file, imp, p.Name)
+}
+
+func thirdParty(imp string) bool {
+	host, _, _ := strings.Cut(imp, "/")
+	return strings.Contains(host, ".")
 }
 
 // imp checks one import of a package of p.
@@ -220,7 +244,7 @@ func (c *checker) imp(p *Part, dir, imp, file string) {
 			return // an unplaced package is reported where it is declared
 		}
 		what, kind, allowed = q.Name, "part", p.Uses
-	} else if host, _, _ := strings.Cut(imp, "/"); strings.Contains(host, ".") {
+	} else if thirdParty(imp) {
 		kind, allowed = "third party", p.ThirdParty
 	} else if isPower(imp) {
 		kind, allowed = "power", p.Powers
@@ -268,6 +292,7 @@ func (c *checker) unused() {
 		known := slices.DeleteFunc(slices.Clone(p.Uses), func(u string) bool { return c.part(u) == nil })
 		check("part", known, "part %q may use %q and does not. Remove it from the map")
 		check("third party", p.ThirdParty, "part %q may import %s and does not. Remove it from the map")
+		check("test", p.TestThirdParty, "the tests of %q may import %s and do not. Remove it from the map")
 		check("power", p.Powers, "part %q may import %s and does not. Remove it from the map")
 		for _, e := range p.Only {
 			if !c.used[key(p.Name, "only", e.Dir+" "+e.Import)] {

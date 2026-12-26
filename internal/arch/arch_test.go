@@ -87,7 +87,8 @@ func small() []Part {
 	return []Part{
 		{Name: "base", Layer: Foundations, What: "w", Page: "p", Dirs: []string{"base"},
 			ThirdParty: []string{"example.com/light"}},
-		{Name: "core", Layer: Core, What: "w", Page: "p", Dirs: []string{"."}, Uses: []string{"base"}},
+		{Name: "core", Layer: Core, What: "w", Page: "p", Dirs: []string{"."}, Uses: []string{"base"},
+			TestThirdParty: []string{"example.com/testing"}},
 		{Name: "tools", Layer: Services, What: "w", Page: "p", Dirs: []string{"tools/..."},
 			Uses: []string{"core"}, Powers: []string{"net"},
 			Only: []Exception{{Dir: "tools/run", Import: "os/exec", Why: "it runs things"}}},
@@ -112,13 +113,16 @@ func whole() map[string]string {
 	return map[string]string{
 		"base/a.go":              "strings example.com/light/v2",
 		"core.go":                "~/base",
-		"core_test.go":           "~/tools/net example.com/anything",
+		"core_test.go":           "~/tools/net example.com/testing/x",
 		"tools/net/a.go":         "~ net/http net/url",
 		"tools/run/a.go":         "os/exec",
 		"cmd/app/a.go":           "~ ~/base ~/tools/run example.com/heavy os/exec",
 		"vendor/x/a.go":          "example.com/heavy",
 		"base/testdata/a.go":     "~/cmd/app",
 		".claude/worktrees/a.go": "~/cmd/app",
+		"_old/a.go":              "~/cmd/app",
+		"base/_a.go":             "~/cmd/app",
+		"base/.a.go":             "~/cmd/app",
 	}
 }
 
@@ -127,6 +131,7 @@ func TestTheCheckCatchesEachKindOfDrift(t *testing.T) {
 		files map[string]string // over whole
 		parts func([]Part) []Part
 		want  string // in the only problem
+		more  bool   // the mistake causes other problems too
 	}{
 		"nothing wrong": {},
 		"an import nobody allowed": {
@@ -165,6 +170,45 @@ func TestTheCheckCatchesEachKindOfDrift(t *testing.T) {
 		"a test that imports a program": {
 			files: map[string]string{"base/a_test.go": "~/cmd/app"},
 			want:  "base/a_test.go imports cmd/app, a program",
+		},
+		"a dependency that only a test has": {
+			files: map[string]string{"base/a_test.go": "example.com/testing"},
+			want:  `the map does not allow the tests of "base" that dependency`,
+		},
+		"a dependency of tests that is gone": {
+			files: map[string]string{"core_test.go": ""},
+			want:  `the tests of "core" may import example.com/testing and do not`,
+		},
+		"a dependency of tests in the code": {
+			files: map[string]string{"b.go": "example.com/testing"},
+			want:  "b.go imports example.com/testing",
+		},
+		"two parts with one name": {
+			parts: func(p []Part) []Part {
+				return append(p, Part{Name: "base", Layer: Foundations, What: "w", Page: "p"})
+			},
+			want: `two parts named "base"`,
+		},
+		"a folder in two parts": {
+			parts: func(p []Part) []Part { p[1].Dirs = append(p[1].Dirs, "cmd/..."); return p },
+			want:  `gives cmd/... to both "core" and "programs"`,
+			more:  true,
+		},
+		"a part with no page": {
+			parts: func(p []Part) []Part { p[0].Page = ""; return p },
+			want:  `part "base" needs a What and a Page`,
+		},
+		"a part that says nothing": {
+			parts: func(p []Part) []Part { p[0].What = ""; return p },
+			want:  `part "base" needs a What and a Page`,
+		},
+		"an exception for another part's folder": {
+			parts: func(p []Part) []Part {
+				p[1].Only = []Exception{{Dir: "tools/run", Import: "os/exec", Why: "w"}}
+				return p
+			},
+			want: "tools/run, which is not one of its folders",
+			more: true,
 		},
 		"an allowance nobody uses": {
 			parts: func(p []Part) []Part { p[2].Uses = append(p[2].Uses, "base"); return p },
@@ -206,7 +250,8 @@ func TestTheCheckCatchesEachKindOfDrift(t *testing.T) {
 				}
 				return
 			}
-			if len(got) != 1 || !strings.Contains(got[0], tc.want) {
+			says := func(p string) bool { return strings.Contains(p, tc.want) }
+			if !slices.ContainsFunc(got, says) || len(got) > 1 && !tc.more {
 				t.Errorf("got %q, want one problem that says %q", got, tc.want)
 			}
 		})
