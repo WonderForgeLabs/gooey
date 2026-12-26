@@ -10,70 +10,52 @@ import (
 	"github.com/WonderForgeLabs/gooey/prop"
 )
 
-// countedBox counts the walks over its child.
-type countedBox struct {
+// box is an element whose children a test can take away.
+type box struct {
 	leaf
-	kids  []gooey.Component
-	walks int
+	kids []gooey.Component
 }
 
-func (b *countedBox) ChildComponents() []gooey.Component { b.walks++; return b.kids }
+func (b *box) ChildComponents() []gooey.Component { return b.kids }
 
 // typist is a page whose island, Mine, holds the focused TextBox. Its enter
 // key runs onEnter.
-func typist(t *testing.T, onEnter func(*Service)) (*Service, *countedBox, *prop.Property[string]) {
+func typist(t *testing.T, onEnter func(*Service)) (*Service, *box, *prop.Property[string]) {
 	t.Helper()
-	box, text := &countedBox{}, prop.NewSource("")
+	mine, text := &box{}, prop.NewSource("")
 	var s *Service
 	s = NewService(&swapHost{}, &markup.Context{
 		Values: map[string]any{"Text": text, "Enter": gooey.Command(func() { onEnter(s) })},
-		Components: map[string]markup.Builder{"Counted": func(e markup.Element, ctx *markup.Context) (gooey.Component, error) {
+		Components: map[string]markup.Builder{"Mine": func(e markup.Element, ctx *markup.Context) (gooey.Component, error) {
 			kids, _, err := markup.BuildChildren(e, ctx)
-			box.kids = kids
-			return box, err
+			mine.kids = kids
+			return mine, err
 		}},
 	})
-	if _, err := s.SwapMarkup(`<Gooey><VStack><Counted Name="Mine"><TextBox Name="Box" Text="{{.Text}}"><KeyBinding Gesture="enter" Command="{{.Enter}}"/></TextBox></Counted></VStack></Gooey>`, nil); err != nil {
+	if _, err := s.SwapMarkup(`<Gooey><VStack><Mine Name="Mine"><TextBox Name="Box" Text="{{.Text}}"><KeyBinding Gesture="enter" Command="{{.Enter}}"/></TextBox></Mine></VStack></Gooey>`, nil); err != nil {
 		t.Fatal(err)
 	}
 	s.grant = Island("Mine", "Text")
 	if err := s.Focus("Box"); err != nil {
 		t.Fatal(err)
 	}
-	return s, box, text
+	return s, mine, text
 }
 
-// The island is walked for the first key, and not again while focus stays:
-// a guest that types a paragraph would walk its whole subtree a rune.
-func TestKeysThatDoNotMoveFocusWalkTheIslandOnce(t *testing.T) {
-	s, box, text := typist(t, nil)
-	walks := func(keys string) int {
-		box.walks = 0
-		if _, err := s.SendKeys(keys, nil); err != nil {
-			t.Fatal(err)
-		}
-		return box.walks
-	}
-	one, many := walks("a"), walks(strings.Repeat("b", 50))
-	if one == 0 || many != one {
-		t.Errorf("one key walked the island %d times, and 50 keys %d times; want the same, and not 0", one, many)
-	}
-	if got := len(text.Get()); got != 51 {
-		t.Errorf("%d keys were typed, want 51", got)
-	}
-}
-
-// A key can run a command that takes the island away and leaves focus where
-// it was. What follows it is refused, for the reason that stopped it.
+// A key can run a command that takes the island away, or the element that has
+// the focus out of the island, and leaves focus where it was. What follows it is refused, for the reason that stopped it.
 func TestKeysAreRefusedOnceTheIslandIsNotTheOneFocusIsIn(t *testing.T) {
 	for name, tc := range map[string]struct {
-		enter func(*Service)
+		enter func(*Service, *box)
 		want  string
 	}{
-		"gone":            {func(s *Service) { delete(s.bind.Named, "Mine") }, "names no element"},
-		"another element": {func(s *Service) { s.bind.Named["Mine"] = &leaf{} }, "outside this session's island"},
+		"gone":            {func(s *Service, _ *box) { delete(s.bind.Named, "Mine") }, "names no element"},
+		"another element": {func(s *Service, _ *box) { s.bind.Named["Mine"] = &leaf{} }, "outside this session's island"},
+		"emptied":         {func(_ *Service, mine *box) { mine.kids = nil }, "outside this session's island"},
 	} {
-		s, _, text := typist(t, tc.enter)
+		var mine *box
+		s, made, text := typist(t, func(s *Service) { tc.enter(s, mine) })
+		mine = made
 		_, err := s.SendKeys("a", []string{"enter", "b"})
 		var e *Error
 		if !errors.As(err, &e) || !strings.Contains(e.Msg, "the first 2 of 3 keys were sent") || !strings.Contains(e.Msg, tc.want) {

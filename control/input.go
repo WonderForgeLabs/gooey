@@ -84,32 +84,20 @@ func (s *Service) SendKeys(text string, gestures []string) ([]bool, error) {
 		return nil, invalidf("SendKeys needs text or gestures")
 	}
 	consumed := make([]bool, len(events))
-	focus, island := s.typingInto(c)
 	for i, ev := range events {
-		// Asked again when a key moved focus, as tab does when it walks out
-		// of the island, or when the island is another element or gone,
-		// after a command that changed the page. Not for every key: the
-		// answer walks the island's whole subtree.
-		if f, in := s.typingInto(c); f != focus || in != island {
+		// Asked again for each key, because a key can move focus: tab walks
+		// out of the island, and enter runs a command that can focus
+		// anything or move the focused element itself.
+		if i > 0 {
 			if err := s.mayType(c); err != nil {
 				return nil, &Error{Kind: err.Kind, Msg: fmt.Sprintf(
 					"the first %d of %d keys were sent, and the rest were not: %v", i, len(events), err)}
 			}
-			focus, island = f, in
 		}
 		consumed[i] = c.Handle(ev)
 		s.echo(ev, consumed[i])
 	}
 	return consumed, nil
-}
-
-// typingInto is the two elements mayType's answer is about, and nil for an
-// unscoped service, which mayType never refuses.
-func (s *Service) typingInto(c *gooey.Composer) (focus, island gooey.Component) {
-	if !s.scoped() {
-		return nil, nil
-	}
-	return c.Focus().Focused(), s.islandRoot()
 }
 
 // mayType guards one key event against the grant: focus, which is where the
