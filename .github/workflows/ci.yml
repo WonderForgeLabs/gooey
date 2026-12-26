@@ -1265,6 +1265,7 @@ jobs:
           test -s "$RUNNER_TEMP/player/player.wasm"
           test -s "$RUNNER_TEMP/packs/digests.txt"
           test -s "$RUNNER_TEMP/packs/fixture.wasm"
+          test -s "$RUNNER_TEMP/functions/hello.gooey"
           {
             echo "GOOEY_PLAYER_WASM=$RUNNER_TEMP/player/player.wasm"
             echo "GOOEY_PACKS_DIR=$RUNNER_TEMP/packs"
