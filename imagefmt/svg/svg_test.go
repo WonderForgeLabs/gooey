@@ -1,6 +1,7 @@
 package svg
 
 import (
+	"image"
 	"image/color"
 	"strings"
 	"testing"
@@ -42,6 +43,40 @@ func TestOversizedDocumentIsCappedPreservingAspect(t *testing.T) {
 	b := img.Bounds()
 	if b.Dx() != 1024 || b.Dy() != 512 {
 		t.Fatalf("rasterized to %v, want 1024×512 (capped, aspect kept)", b)
+	}
+}
+
+// A viewBox names its own origin, and a scaled document starts there: the
+// corner of the viewBox is the corner of the picture, at any scale.
+func TestViewBoxOriginIsScaledWithTheDocument(t *testing.T) {
+	// A red square in the left half of the viewBox, as in fixture.
+	const small = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="10 10 20 10"><rect x="10" y="10" width="10" height="10" fill="#ff0000"/></svg>`
+	const large = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="1024 1024 4096 2048"><rect x="1024" y="1024" width="2048" height="2048" fill="#ff0000"/></svg>`
+
+	enlarged, err := RasterizeAt(strings.NewReader(small), 80, 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	capped, err := imaging.Decode(strings.NewReader(large), "large.svg")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, img := range map[string]image.Image{"RasterizeAt": enlarged, "Decode": capped} {
+		w, h := img.Bounds().Dx(), img.Bounds().Dy()
+		// Both sides of each edge of the square: the picture's own corners and
+		// the middle, where the square ends.
+		for _, p := range []struct {
+			x, y int
+			red  bool
+		}{
+			{1, 1, true}, {1, h - 2, true}, {w/2 - 2, 1, true}, {w/2 - 2, h - 2, true},
+			{w/2 + 1, 1, false}, {w/2 + 1, h - 2, false}, {w - 2, h - 2, false},
+		} {
+			r, _, _, a := img.At(p.x, p.y).RGBA()
+			if red := a != 0 && r >= 0x8000; red != p.red {
+				t.Errorf("%s, %d×%d: red at (%d,%d) is %v, want %v", name, w, h, p.x, p.y, red, p.red)
+			}
+		}
 	}
 }
 
