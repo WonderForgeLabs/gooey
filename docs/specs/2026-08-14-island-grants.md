@@ -103,7 +103,7 @@ hide, and hiding is the stronger option wherever it is available.
 | `RegisterProperties` | **refuse** unless every new name falls under a granted prefix |
 | `UnregisterNames` | **refuse** the whole batch unless every name is granted. Added 2026-12-26: until then a guest could take the host's names out of the context, and the host's next page that bound one did not build |
 | `SetFocus(name)` | **refuse** unless inside the island |
-| `SendKeys` | **refuse** unless the CURRENTLY FOCUSED component is inside the island. Keys are not name-addressed; they go where focus is. Asked before each key of a call since 2026-12-26, because a key such as tab moves focus: the keys after it are refused, and the message says how many were sent |
+| `SendKeys` | **refuse** unless the CURRENTLY FOCUSED component is inside the island. Keys are not name-addressed; they go where focus is. Asked again within a call since 2026-12-26 whenever a key moved focus, as tab does, or changed which element the island is: the keys after it are refused, and the message says how many were sent |
 | `SendPointer` | **refuse** unless `FocusManager.MouseTarget(ev)` — where dispatch would actually route it — is inside the island |
 | `SwapMarkup` | **refuse**, always. No island grant can authorize it |
 | `GetDeclaredSchema("")` | **refuse** — empty source means the host's own running document |
