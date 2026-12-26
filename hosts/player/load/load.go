@@ -33,7 +33,9 @@ import (
 // (Declaration.AbsentValue, which carries the Default) and puts it in
 // Context.Values. Those handles are the document's whole state: a
 // TextBox bound to {{.Who}} writes the same property a Text reading
-// {{.Who}} shows.
+// {{.Who}} shows. A build of the page after an edit declares it again: a
+// property with the Type it had keeps its handle, and so its value; any
+// other gets a new one, and what the page no longer declares is gone.
 //
 // The grants are the str, sets and env value namespaces (env with no
 // names granted), the fs handler namespace rooted at fsys, which is the
@@ -66,17 +68,9 @@ func Document(fsys fs.FS, name string, disp *gooey.Dispatcher, host packs.Host) 
 	if err != nil {
 		return nil, nil, err
 	}
-	decls, err := markup.Declarations(src)
+	values, types, err := declare(src, nil, nil)
 	if err != nil {
 		return nil, nil, err
-	}
-	values := make(map[string]any, len(decls))
-	for _, d := range decls {
-		v, err := d.AbsentValue()
-		if err != nil {
-			return nil, nil, err
-		}
-		values[d.Name] = v
 	}
 
 	// Process-wide, and each call replaces the last call's grants (the fs
@@ -94,7 +88,7 @@ func Document(fsys fs.FS, name string, disp *gooey.Dispatcher, host packs.Host) 
 		return nil, nil, err
 	}
 	ctx := &markup.Context{Values: values, Dispatcher: disp}
-	p := &page{Content: markup.Page(fsys, name, ctx), fsys: fsys, name: name, host: host, ctx: ctx}
+	p := &page{Content: markup.Page(fsys, name, ctx), fsys: fsys, name: name, host: host, ctx: ctx, types: types}
 	strict, err := markup.PackagesStrict(src)
 	if err != nil {
 		return nil, nil, err
@@ -105,8 +99,37 @@ func Document(fsys fs.FS, name string, disp *gooey.Dispatcher, host packs.Host) 
 	return p, ctx, nil
 }
 
-// page is markup.Page (whose Watch it keeps) with the page's packages
-// registered before each build.
+// declare is Context.Values for the page src, and the Type of each property
+// it declares, when values and types were those before: a property that is
+// declared with the Type it had keeps its handle, one that is not declared
+// any more is left out, and what the caller of Document put into the
+// Context stays.
+func declare(src []byte, values map[string]any, types map[string]string) (map[string]any, map[string]string, error) {
+	decls, err := markup.Declarations(src)
+	if err != nil {
+		return nil, nil, err
+	}
+	next := make(map[string]any, len(values)+len(decls))
+	for name, h := range values {
+		if _, ok := types[name]; !ok {
+			next[name] = h
+		}
+	}
+	now := make(map[string]string, len(decls))
+	for _, d := range decls {
+		h := values[d.Name]
+		if was, ok := types[d.Name]; !ok || was != d.Type {
+			if h, err = d.AbsentValue(); err != nil {
+				return nil, nil, err
+			}
+		}
+		next[d.Name], now[d.Name] = h, d.Type
+	}
+	return next, now, nil
+}
+
+// page is markup.Page (whose Watch it keeps) with the page's properties
+// declared and its packages registered before each build.
 type page struct {
 	gooey.Content
 	fsys fs.FS
@@ -116,15 +139,18 @@ type page struct {
 	// built is the <Gooey.Packages> of the last page that built: the
 	// packages the screen still up reaches.
 	built []markup.PackageDecl
+	// types is the Type of each property that page declares.
+	types map[string]string
 }
 
 // Build reads the page once, registers the packages its
-// <Gooey.Packages> declares (register) and builds it from the same
-// bytes, clearing Context.Named and Context.Declared first as
-// markup.Page's build does. When the registration or the build fails,
-// it registers the last built page's packages again (restore): the App
-// keeps that page's tree on screen, and a row an ItemsView realizes
-// later resolves its providers then.
+// <Gooey.Packages> declares (register), declares its properties (declare)
+// and builds it from the same bytes, clearing Context.Named and
+// Context.Declared first as markup.Page's build does. When the
+// registration or the build fails, it registers the last built page's
+// packages again (restore) and puts its properties and names back: the App
+// keeps that page's tree on screen, and a row an ItemsView realizes later
+// resolves its providers and its paths then.
 func (p *page) Build() (gooey.Component, error) {
 	src, err := fs.ReadFile(p.fsys, p.name)
 	if err != nil {
@@ -138,16 +164,23 @@ func (p *page) Build() (gooey.Component, error) {
 	if err != nil {
 		return nil, err
 	}
+	values, types, err := declare(src, p.ctx.Values, p.types)
+	if err != nil {
+		return nil, err
+	}
 	if err := p.load(pkgs, strict); err != nil {
 		return nil, p.restore(err)
 	}
+	last := *p.ctx
+	p.ctx.Values = values
 	p.ctx.Named = map[string]gooey.Component{}
 	p.ctx.Declared = nil
 	root, err := markup.Load(pinned{FS: p.fsys, name: p.name, data: src}, p.name, p.ctx)
 	if err != nil {
+		p.ctx.Values, p.ctx.Named, p.ctx.Declared = last.Values, last.Named, last.Declared
 		return nil, p.restore(err)
 	}
-	p.built = pkgs
+	p.built, p.types = pkgs, types
 	return root, nil
 }
 

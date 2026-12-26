@@ -1290,9 +1290,11 @@ func Forget()
   load does (Ruling 16): a reload may add or drop packages within a run,
   an entry it drops loses its providers, an entry it adds loads through
   the host, and a changed `Source` or `Digest` of an `Id` this run
-  already loaded stays refused (Ruling 6). When a build fails, in
+  already loaded stays refused (Ruling 6). The page's `<x:Property>`
+  declarations are read again with it: one declared with the same `Type`
+  keeps its value. When a build fails, in
   `packs.Register` or after it, the content registers the packages of the
-  last page that built again: the App keeps that page on screen, and a
+  last page that built again, and keeps its properties: the App keeps that page on screen, and a
   row an `ItemsView` realizes later resolves its providers then. Each of
   those packages is one the host loaded this run, as declared, so this
   loads nothing and is refused nothing.
