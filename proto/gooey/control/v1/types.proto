@@ -113,6 +113,11 @@ message Color {
   uint32 red = 2;
   uint32 green = 3;
   uint32 blue = 4;
+  // 255 minus the alpha, 0 to 255: 0 is opaque, and 255 shows only what
+  // is under it. It is the transparency and not the alpha so that a peer
+  // that does not know the field, and sends or reads none, means an
+  // opaque color.
+  uint32 transparency = 5;
 }
 
 // PropertyDeclaration is one <x:Property> — the wire form of
