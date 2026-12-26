@@ -520,6 +520,41 @@ func TestAnEventFunctionDeliversItsResult(t *testing.T) {
 	b.eventually(t, two, "7")
 }
 
+// Two calls for one target can end in the other order: a search for "a"
+// that is still running when one for "ab" is answered. The target keeps
+// the answer of the call that was started last, a failure's text too.
+func TestASlowAnswerDoesNotReplaceANewerOne(t *testing.T) {
+	h := &fakeHost{}
+	mustRegister(t, h)
+	in, out, other := prop.NewSource("a"), prop.NewSource("-"), prop.NewSource("-")
+	b := mustBuild(t, `<HStack><Button Name="go" Content="go" Click="{{fx:Shout .In | into .Out}}"/>`+
+		`<Button Name="again" Content="again" Click="{{fx:Shout .In | into .Out}}"/>`+
+		`<Button Name="other" Content="other" Click="{{fx:Shout .In | into .Other}}"/></HStack>`,
+		map[string]any{"In": in, "Out": out, "Other": other})
+	clicker(t, b, "go")()
+	in.Set("ab")
+	clicker(t, b, "again")()
+	clicker(t, b, "other")()
+	h.finish(packs.Finished{Call: 2, Value: said("AB")})
+	b.eventually(t, out, "AB")
+	h.finish(packs.Finished{Call: 1, Value: said("A")}, packs.Finished{Call: 3, Value: said("O")})
+	b.eventually(t, other, "O")
+	if got := out.Get(); got != "AB" {
+		t.Fatalf("the target holds %q, the answer to a click before the last one; want %q", got, "AB")
+	}
+
+	// Answers that come in order all show, and a call that did not start
+	// is no newer than those that run.
+	clicker(t, b, "go")()
+	h.start = func(string, string, []packs.Value) (uint64, error) {
+		return 0, &packs.Failure{Kind: packs.FailBusy, Message: "too many"}
+	}
+	clicker(t, b, "go")()
+	b.eventually(t, out, "ERROR: fx:Shout: too many")
+	h.finish(packs.Finished{Call: 4, Value: said("C")})
+	b.eventually(t, out, "C")
+}
+
 func TestAnEventCallThatDoesNotStartIsAnError(t *testing.T) {
 	h := &fakeHost{start: func(string, string, []packs.Value) (uint64, error) {
 		return 0, &packs.Failure{Kind: packs.FailBusy, Message: "too many"}
