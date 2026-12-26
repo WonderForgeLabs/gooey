@@ -75,7 +75,7 @@ jobs:
       count: ${{ steps.mods.outputs.count }}
       rust: ${{ steps.rust.outputs.run }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           lfs: true
 
@@ -501,14 +501,14 @@ jobs:
       # after a full clone is the measurement. The other three checkout
       # steps in this file stay at the default — none of them asks git
       # anything about history. Raised in review of #497.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           lfs: true
           fetch-depth: ${{ matrix.depth }}
 
       # go.work names the newest Go any module in the tree needs. No cache:
       # vendor/ already holds the dependencies.
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
           cache: false
@@ -679,13 +679,13 @@ jobs:
     # and Python.
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           lfs: true
 
       # go.work names the newest Go any module in the tree needs. No cache:
       # vendor/ already holds the dependencies.
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
           cache: false
@@ -882,7 +882,7 @@ jobs:
       # conformance suite, then the page that grpc/web embeds, built again
       # and compared with the committed one, then that page in the image's
       # Chrome against grpc/cmd/webdemo. jsdom needs Node 22.22 or 24.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
 
@@ -909,7 +909,7 @@ jobs:
           go -C grpc build -o "$GOOEY_WEBDEMO" ./cmd/webdemo
           GOOEY_CHROME=$(command -v google-chrome) npm --prefix clients/web/gooey-react run test:browser
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
           name: web-page-pictures
@@ -950,12 +950,12 @@ jobs:
     needs: discover
     if: needs.discover.outputs.rust == 'true'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
 
       # The Go that go.work names, as in the `test` job.
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.work
           cache: false
@@ -1063,19 +1063,19 @@ jobs:
           go vet ./host $pkgs $packs
 
       # gooey-binaries embeds this very file, so it is built once.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: player-wasm
           path: ${{ runner.temp }}/player/player.wasm
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sample-pictures
           path: ${{ runner.temp }}/pictures
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gooey-packs
           path: |
@@ -1086,7 +1086,7 @@ jobs:
           if-no-files-found: error
 
       # The tests' own pack, for gooey-linux, which runs the same tests.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gooey-packs-fixture
           path: ${{ runner.temp }}/packs/fixture.wasm
@@ -1131,7 +1131,7 @@ jobs:
           cp hosts/web/dist/page.html "$RUNNER_TEMP/web/page.html"
 
       # gooey-linux, gooey-binaries and gooey-macos embed this very file.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: web-page
           path: ${{ runner.temp }}/web/page.html
@@ -1239,16 +1239,16 @@ jobs:
       PACKS_IMAGE: ghcr.io/wonderforgelabs/gooey-packs
       GOOEY_PACKS_DIR: ${{ github.workspace }}/packs
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: gooey-packs
           path: packs
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: gooey-linux-x64-console
           path: gooey-bin
@@ -1322,21 +1322,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: player-wasm
           path: ${{ runner.temp }}/player
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-page
           path: ${{ runner.temp }}/web
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: gooey-packs*
           merge-multiple: true
@@ -1351,7 +1351,7 @@ jobs:
       # digest); a miss restores the newest entry for an older key. The
       # target dir is several GB, against the repository's cache quota: a
       # run that evicts other caches is a reason to cache the registry only.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ${{ runner.temp }}/gooey-cargo-home
@@ -1367,7 +1367,7 @@ jobs:
           GOOEY_CARGO_HOME: ${{ runner.temp }}/gooey-cargo-home
         run: .github/scripts/gooey-linux-gui.sh gooey-linux-gui:ci
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gooey-linux-x64
           path: hosts/rust/target/release/gooey
@@ -1415,7 +1415,7 @@ jobs:
       run:
         working-directory: hosts/rust
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
 
@@ -1427,12 +1427,12 @@ jobs:
           done
           clang --version
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: player-wasm
           path: ${{ runner.temp }}/player
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-page
           path: ${{ runner.temp }}/web
@@ -1464,7 +1464,7 @@ jobs:
       # ziglang.org can take minutes to send this file (6 and 11 minutes in
       # two runs on 2026-12-23), so runs share one download. The checksum is
       # checked on every run, whether or not the file came from the cache.
-      - uses: actions/cache@v4
+      - uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/zig/zig.tar.xz
           key: zig-x86_64-linux-${{ env.ZIG_VERSION }}-${{ env.ZIG_SHA256 }}
@@ -1508,7 +1508,7 @@ jobs:
 
       # cargo-xwin's download (the CRT and SDK, then splatted), keyed on the
       # versions above and cargo-xwin's own.
-      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/xwin
           key: xwin-${{ env.CARGO_XWIN_VERSION }}-${{ env.XWIN_VERSION }}-${{ env.XWIN_CRT_VERSION }}-${{ env.XWIN_SDK_VERSION }}
@@ -1554,13 +1554,13 @@ jobs:
           .github/scripts/check-windows-imports.sh "$objdump" \
             hosts/rust/target/x86_64-pc-windows-msvc/release/gooey.exe
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gooey-linux-x64-console
           path: hosts/rust/target/x86_64-unknown-linux-musl/release/gooey
           if-no-files-found: error
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gooey-windows-x64
           path: hosts/rust/target/x86_64-pc-windows-msvc/release/gooey.exe
@@ -1577,11 +1577,11 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: gooey-windows-x64
           path: ${{ runner.temp }}/gooey
@@ -1612,12 +1612,12 @@ jobs:
           echo "::error::download.gooey did not load its pack from GitHub's registry"
           exit 1
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: gooey-packs
           path: ${{ runner.temp }}/packs
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: sample-pictures
           path: ${{ runner.temp }}/pictures
@@ -1630,7 +1630,7 @@ jobs:
             -Evidence "$env:RUNNER_TEMP\evidence"
 
       # Pictures of both, for a person to look at when they differ.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: failure()
         with:
           name: windows-parity
@@ -1651,16 +1651,16 @@ jobs:
       run:
         working-directory: hosts/rust
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           lfs: true
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: player-wasm
           path: ${{ runner.temp }}/player
 
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: web-page
           path: ${{ runner.temp }}/web
@@ -1708,7 +1708,7 @@ jobs:
         working-directory: .
         run: time hosts/rust/target/release/gooey --check hosts/player/samples/hello.gooey
 
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: gooey-macos-arm64
           path: hosts/rust/target/release/gooey
@@ -1770,17 +1770,17 @@ jobs:
       contents: read
       packages: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           lfs: true
 
-      - uses: docker/setup-buildx-action@v3
+      - uses: docker/setup-buildx-action@v4
 
       # Pull requests build the image to catch Dockerfile regressions, but
       # only pushes to main and v* tags publish it.
       - name: Log in to GHCR
         if: github.event_name == 'push'
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -1788,7 +1788,7 @@ jobs:
 
       - name: Docker metadata
         id: meta
-        uses: docker/metadata-action@v5
+        uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE }}
           tags: |
@@ -1798,7 +1798,7 @@ jobs:
             type=sha
 
       - name: Build and push
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           push: ${{ github.event_name == 'push' }}

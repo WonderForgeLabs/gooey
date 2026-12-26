@@ -105,7 +105,7 @@ jobs:
       # lfs: true because TestEveryCheckoutFetchesLFS requires it of every
       # workflow checkout in this repo; without it the job silently gets
       # pointer text in place of every *.wav/*.gif/*.png.
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha }}
           # 1, not 0. A single-commit push needs no history, and on a repo
@@ -132,7 +132,7 @@ jobs:
           [ -n "$version" ] || { echo "::error::main's go.work names no Go version"; exit 1; }
           echo "version=$version" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ steps.go.outputs.version }}
           cache: false

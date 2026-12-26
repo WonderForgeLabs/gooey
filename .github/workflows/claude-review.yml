@@ -71,7 +71,7 @@ jobs:
       head-sha: ${{ steps.head.outputs.sha }}
       result: ${{ steps.review.outputs.result }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: refs/pull/${{ env.PR }}/head
           fetch-depth: 0
