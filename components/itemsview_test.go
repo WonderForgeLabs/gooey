@@ -162,6 +162,42 @@ func reversedRow(b *render.Buffer, y, w int) bool {
 	return true
 }
 
+// TestHighlightSurvivesARepaintThatIsNotTheRowsOwn: the cells under the
+// highlight are also written again when the panel behind the list repaints, and
+// when a component of the template does for a reason that is not in the item.
+// A row that is not selected pays nothing for it.
+func TestHighlightSurvivesARepaintThatIsNotTheRowsOwn(t *testing.T) {
+	src, sel := prop.NewSource(stories("a", "b", "c")), prop.NewSource(1)
+	title, clock := Str("Items (3)"), Str("10:00")
+	list := &ItemsView{Items: Items(src, projectStory), Selected: sel, Highlight: true,
+		Template: func(map[string]any) (gooey.Component, error) { return &Text{Content: clock}, nil }}
+	panel := &Border{Child: list, Title: title, Background: Col(render.RGB(10, 20, 30))}
+	c := gooey.NewComposer(panel, 20, 5)
+	c.Frame()
+
+	for _, tc := range []struct {
+		name    string
+		change  func()
+		painted int
+	}{
+		// The panel fills its bounds, so all in it repaints: the list, three
+		// rows with a Text each, and one highlight out of three.
+		{"the panel's title", func() { title.Set("Items (4)") }, 1 + 1 + 3*2 + 1},
+		{"a value from outside the item", func() { clock.Set("10:01") }, 3 + 1},
+	} {
+		tc.change()
+		f, painted := c.Frame()
+		for y := 1; y <= 3; y++ {
+			if got, want := f.Cells.At(1, y).Style.Reverse, y == 2; got != want {
+				t.Errorf("%s changed: row %d highlighted = %v, want %v", tc.name, y, got, want)
+			}
+		}
+		if painted != tc.painted {
+			t.Errorf("%s changed: painted %d components, want %d", tc.name, painted, tc.painted)
+		}
+	}
+}
+
 func TestWindowFollowsSelectionAndReusesRows(t *testing.T) {
 	_, sel, v, c := newList(t, numbered(20), 20, 4)
 	c.Frame()
