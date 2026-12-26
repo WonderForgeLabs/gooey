@@ -1,6 +1,7 @@
 package control
 
 import (
+	"fmt"
 	"strings"
 
 	"github.com/WonderForgeLabs/gooey"
@@ -85,10 +86,12 @@ func (s *Service) SendKeys(text string, gestures []string) ([]bool, error) {
 	consumed := make([]bool, len(events))
 	for i, ev := range events {
 		// Asked again for each key, because a key can move focus: tab walks
-		// out of the island, and enter runs a command that focuses anything.
+		// out of the island, and enter runs a command that can focus
+		// anything or move the focused element itself.
 		if i > 0 {
 			if err := s.mayType(c); err != nil {
-				return nil, deniedf("the first %d of %d keys were sent, and the rest were not: %v", i, len(events), err)
+				return nil, &Error{Kind: err.Kind, Msg: fmt.Sprintf(
+					"the first %d of %d keys were sent, and the rest were not: %v", i, len(events), err)}
 			}
 		}
 		consumed[i] = c.Handle(ev)
@@ -99,7 +102,7 @@ func (s *Service) SendKeys(text string, gestures []string) ([]bool, error) {
 
 // mayType guards one key event against the grant: focus, which is where the
 // key would go, must be inside the island.
-func (s *Service) mayType(c *gooey.Composer) error {
+func (s *Service) mayType(c *gooey.Composer) *Error {
 	if !s.scoped() {
 		return nil
 	}
