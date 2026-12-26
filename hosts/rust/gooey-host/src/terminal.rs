@@ -196,7 +196,6 @@ pub fn restore_on_signal() -> Result<()> {
                     Some(mut tty) => restore_to(&mut tty),
                     None => restore(),
                 }
-                crate::commands::close_all();
                 std::process::exit(128 + signo);
             }
         })

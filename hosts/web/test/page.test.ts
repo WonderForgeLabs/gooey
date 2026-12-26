@@ -855,10 +855,15 @@ for (const ends of ["value", "blur", "later", "never"]) test(`text half composed
       assert.equal(value, "");
     }
   }
+  if (ends === "later") {
+    // Or its last text comes after its end.
+    fire("compositionend");
+    value = word;
+    ime.dispatchEvent(Object.assign(new window.Event("input", { bubbles: true }), { inputType: "insertFromComposition" }));
+  }
   assert.deepEqual(posted, []);
   fire("input", "\u{1f600}");
   assert.deepEqual(posted, [text("\u{1f600}")], "an emoji panel's text is the field's");
-  if (ends === "later") { value = word; fire("compositionend"); }
 });
 
 test("undo in the input method's element does not send its text again", () => {

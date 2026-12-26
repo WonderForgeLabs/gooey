@@ -1,6 +1,7 @@
 package components
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -273,6 +274,55 @@ func TestEnterOnAShrunkListActivatesTheHighlightedRow(t *testing.T) {
 	c.HandleKey(input.Named(input.KeyEnter))
 	if opened != "item2" {
 		t.Errorf("enter opened %q with Selected = %d, want the highlighted item2", opened, sel.Get())
+	}
+}
+
+// TestAButtonInAHighlightedRowIsClicked: the highlight lies over the whole
+// row, and the pointer goes through it. A press beside the button is still
+// the row's.
+func TestAButtonInAHighlightedRowIsClicked(t *testing.T) {
+	src, sel := prop.NewSource(stories("a", "b", "c")), prop.NewSource(0)
+	pressed := 0
+	list := &ItemsView{Items: Items(src, projectStory), Selected: sel, Highlight: true,
+		Template: func(map[string]any) (gooey.Component, error) {
+			return &HStack{Children: []gooey.Component{&Button{Content: Str("go"), Click: gooey.Command(func() { pressed++ })}}}, nil
+		}}
+	c := gooey.NewComposer(list, 20, 3)
+	c.Frame()
+	click := func(x, y int) {
+		c.HandleMouse(input.MouseEvent{Kind: input.MousePress, X: x, Y: y, Button: input.ButtonLeft})
+		c.HandleMouse(input.MouseEvent{Kind: input.MouseRelease, X: x, Y: y, Button: input.ButtonLeft})
+		c.Frame()
+	}
+	for y := range 2 { // the highlighted row, and one that is not
+		if click(1, y); pressed != y+1 {
+			t.Errorf("a click on the button of row %d: %d presses, want %d", y, pressed, y+1)
+		}
+	}
+	if click(15, 2); sel.Get() != 2 {
+		t.Errorf("a click beside the button of row 2 selects %d", sel.Get())
+	}
+}
+
+// TestATemplateErrorGoesWithTheRowThatHadIt: the view shows why a row could
+// not be built for as long as it cannot.
+func TestATemplateErrorGoesWithTheRowThatHadIt(t *testing.T) {
+	src, _, v, c := newList(t, stories("bad"), 30, 3)
+	build := v.Template
+	v.Template = func(vals map[string]any) (gooey.Component, error) {
+		if src.Get()[0].Title == "bad" {
+			return nil, errors.New("no such style")
+		}
+		return build(vals)
+	}
+	c.Frame()
+	if v.Err() == nil {
+		t.Fatal("the row was built, so this test checks nothing")
+	}
+	src.Set(stories("good"))
+	f, _ := c.Frame()
+	if got := row(f.Cells, 0); v.Err() != nil || !strings.HasPrefix(got, "good") {
+		t.Errorf("the list shows %q and its error is %v, after the item was replaced", got, v.Err())
 	}
 }
 

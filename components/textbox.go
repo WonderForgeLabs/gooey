@@ -1009,13 +1009,13 @@ func (t *TextBox) selectWord() {
 		return
 	}
 	i := clamp(t.Caret(), 0, len(runes)-1)
-	c := class(runes[i])
+	c := classAt(runes, i)
 	lo := i
-	for lo > 0 && class(runes[lo-1]) == c {
+	for lo > 0 && classAt(runes, lo-1) == c {
 		lo--
 	}
 	hi := i + 1
-	for hi < len(runes) && class(runes[hi]) == c {
+	for hi < len(runes) && classAt(runes, hi) == c {
 		hi++
 	}
 	// Both edges on cluster boundaries. Render reverses a whole cluster for a
@@ -1073,25 +1073,30 @@ func class(r rune) runeClass {
 	return classPunct
 }
 
+// classAt is the class of runes[i] in its text. A combining mark, and a
+// joiner between two letters (Hindi, Persian), belongs to the rune it
+// follows: on its own it is no letter, and a word would end at it.
+func classAt(runes []rune, i int) runeClass {
+	for i > 0 && (unicode.IsMark(runes[i]) || runes[i] == '\u200c' || runes[i] == '\u200d') {
+		i--
+	}
+	return class(runes[i])
+}
+
 // snapOut moves i off the inside of a grapheme cluster, outward in the
 // direction it was travelling — left for a leftward walk, right for a
 // rightward one. A position already on a boundary is returned unchanged.
 //
-// IT IS THE CLASS TABLE THAT MAKES THIS NECESSARY, and the reason is
-// narrow enough to be worth writing down: class() sorts a combining
-// mark into classPunct, because unicode.IsSpace, IsLetter and IsDigit
-// are all false for an Mn. So the class boundary the word walks stop at
-// falls BETWEEN a base letter and its accent, which is the middle of
-// one cluster. Measured:
+// IT IS THE CLASS TABLE THAT MAKES THIS NECESSARY. classAt keeps a mark
+// with its base, but one cluster can still hold runes of two classes: a
+// sign that Unicode calls a prepended mark, such as U+0600 (Arabic number
+// sign), is classPunct and joins the digit after it. So a class boundary
+// can fall in the middle of one cluster:
 //
-//	"ab" + U+0301   wordLeft(3)  = 2   cluster "b́" is [1,3)
-//	"a" + U+0301 + "b"
-//	                wordRight(0) = 1   cluster "á" is [0,2)
+//	U+0600 + "12"   wordRight(0) = 1   the first cluster is [0,2)
 //
 // and from there every destructive outcome moveKey's doc enumerates for
-// the arrow key is reachable through ctrl+arrow instead: typing moves
-// the accent onto the typed rune, backspace deletes the base and
-// reattaches the orphan mark to its neighbour.
+// the arrow key is reachable through ctrl+arrow instead.
 //
 // NOT IN setCaret, which would cover these and selectWord at one choke
 // point and is the wrong place: setText sets caret+len(ins), where a
@@ -1111,14 +1116,14 @@ func snapOut(runes []rune, i int, rightward bool) int {
 // boundary — see snapOut.
 func wordLeft(runes []rune, i int) int {
 	i = clamp(i, 0, len(runes))
-	for i > 0 && class(runes[i-1]) == classSpace {
+	for i > 0 && classAt(runes, i-1) == classSpace {
 		i--
 	}
 	if i == 0 {
 		return 0
 	}
-	c := class(runes[i-1])
-	for i > 0 && class(runes[i-1]) == c {
+	c := classAt(runes, i-1)
+	for i > 0 && classAt(runes, i-1) == c {
 		i--
 	}
 	return snapOut(runes, i, false)
@@ -1128,14 +1133,14 @@ func wordLeft(runes []rune, i int) int {
 // cluster boundary — see snapOut.
 func wordRight(runes []rune, i int) int {
 	i = clamp(i, 0, len(runes))
-	for i < len(runes) && class(runes[i]) == classSpace {
+	for i < len(runes) && classAt(runes, i) == classSpace {
 		i++
 	}
 	if i == len(runes) {
 		return i
 	}
-	c := class(runes[i])
-	for i < len(runes) && class(runes[i]) == c {
+	c := classAt(runes, i)
+	for i < len(runes) && classAt(runes, i) == c {
 		i++
 	}
 	return snapOut(runes, i, true)
