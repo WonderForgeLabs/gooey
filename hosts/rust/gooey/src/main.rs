@@ -819,8 +819,6 @@ mod tests {
     #[test]
     fn the_page_is_served_with_its_script_s_hash() {
         assert_eq!(page_scripts::sources(PAGE.html), Ok(PAGE.script_src.into()));
-        let (head, _) = PAGE.html.split_once("</head>").unwrap();
-        assert!(head.contains(&format!("script-src {};", PAGE.script_src)));
         assert!(PAGE.script_src.starts_with("'sha256-"));
     }
 

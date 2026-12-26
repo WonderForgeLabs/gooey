@@ -102,6 +102,29 @@ fn gooey_pull_of_a_missing_tag_exits_one() {
     );
 }
 
+/// The registry's own words reach the terminal with their controls escaped:
+/// the error names the layer types it was sent.
+#[test]
+fn gooey_pull_escapes_what_the_server_says() {
+    let digest = digest_of(b"a pack");
+    let m = manifest(&[("text/\x1b[2J\u{9b}31mhi\nthere", &digest, 6)]);
+    let server = TestRegistry::start(vec![(
+        manifest_path(NAME, "v1"),
+        Reply::ok(m.clone())
+            .header("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+            .header("Docker-Content-Digest", &digest_of(&m)),
+    )]);
+    let cache = TempDir::new();
+    let arg = format!("gooey://127.0.0.1:{}/{NAME}:v1", server.port());
+    let out = gooey(&cache.0, &[], &["pull", &arg]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(
+        err.ends_with("its layers are: text/\\x1b[2J\\u009b31mhi\\x0athere\n"),
+        "{err:?}"
+    );
+}
+
 /// A server whose `acme/fx:v1` manifest answers with `header` as its
 /// `Docker-Content-Digest`, and the manifest's own digest.
 fn server_with_header(header: &str) -> (TestRegistry, String) {

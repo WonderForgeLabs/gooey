@@ -69,8 +69,10 @@ window.gooey = {{
 }
 
 /// The real page, `hosts/web/dist/page.html`, which `GOOEY_WEB_PAGE` names
-/// (CLAUDE.md, Verify): the one `gooey` embeds. `gooey`'s build.rs pins its
-/// script by the hash that the page's own policy has too.
+/// (CLAUDE.md, Verify): the one `gooey` embeds. Its `script_src` is what the
+/// page's own policy names, which has to be what `gooey`'s build.rs hands
+/// over for the same page (`gooey/src/page_scripts.rs`, `sources`, which
+/// refuses a page where the two differ).
 fn real_page() -> Page {
     let path = std::env::var("GOOEY_WEB_PAGE")
         .expect("GOOEY_WEB_PAGE names hosts/web/dist/page.html; build it with hosts/web/build.sh");

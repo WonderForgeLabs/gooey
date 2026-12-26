@@ -889,6 +889,12 @@ export function mount(win: Window & typeof globalThis): void {
     return null;
   };
 
+  const nodeAt = (n: TreeNode | null, id: string | undefined): TreeNode | null => {
+    if (!n || n.id === id) return n;
+    for (const c of n.children ?? []) { const at = nodeAt(c, id); if (at) return at; }
+    return null;
+  };
+
   // The cell of a field's caret: the block the app draws there, or the glyph
   // it reverses.
   function caretCell(b: Bounds, s: Screen): [number, number] {
@@ -906,6 +912,16 @@ export function mount(win: Window & typeof globalThis): void {
     const f = live() ? focusedField(root) : null;
     const typed = f && f.hints?.kind !== "password" && !screen.classList.contains("pressing") && !selectedText();
     const to = typed ? ime : app;
+    // The app took its focus off the field that is composed in. Half a word
+    // is nobody's text, least of all the next element's: it is dropped, and
+    // leaving the element ends its composition.
+    if (composing && !(f && isComposedIn(f))) {
+      dropping = true;
+      ime.value = "";
+      app.focus({ preventScroll: true });
+      ime.value = "";
+      dropping = false;
+    }
     if (doc.activeElement !== to) to.focus({ preventScroll: true });
   }
   function placeIme(msg: TreeMessage): void {
@@ -922,15 +938,33 @@ export function mount(win: Window & typeof globalThis): void {
   // composition or, with none (an emoji panel, dictation), at the input event.
   // WebKit sends both for one commit, so the element is emptied as it is read.
   let composing = false;
+  let composedIn: TreeNode | null = null;
+  // Set while keyboard() ends a composition for nothing. A browser can report
+  // that end when the element is emptied or when it loses the focus, and
+  // with the text still there.
+  let dropping = false;
+  // Whether the focused field f is the one that is composed in. A node's id is
+  // its place in the tree, so the field has another one when something comes
+  // before it. Then it is the same field unless the old place still holds one
+  // like it.
+  function isComposedIn(f: TreeNode): boolean {
+    const was = composedIn;
+    const like = (n: TreeNode | null): boolean => n?.role === "field" && n.name === was?.name && n.label === was?.label;
+    return like(f) && (f.id === was?.id || !like(nodeAt(root, was?.id)));
+  }
   function commit(): void {
     composing = false;
     ime.className = "";
     ime.style.width = "";
     const t = ime.value;
     ime.value = "";
-    if (t && live()) post({ keys: { text: t } });
+    if (t && live() && !dropping) post({ keys: { text: t } });
   }
-  ime.addEventListener("compositionstart", () => { composing = true; ime.className = "composing"; });
+  ime.addEventListener("compositionstart", () => {
+    composing = true;
+    composedIn = focusedField(root);
+    ime.className = "composing";
+  });
   ime.addEventListener("compositionend", commit);
   // The element's own history is of text the app has had already.
   ime.addEventListener("beforeinput", (e) => { if (e.inputType?.startsWith("history")) e.preventDefault(); });

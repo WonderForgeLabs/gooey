@@ -799,6 +799,52 @@ test("the keyboard is on the input method's element only for a field", () => {
   assert.ok(active() === ime);
 });
 
+// The app's focus moves while a word is half composed. ends says when the
+// browser reports the end of the composition: at the change of the element's
+// value or at its blur, and then with the text put back.
+for (const ends of ["value", "blur"]) test(`text half composed is dropped with the field it is in (${ends})`, () => {
+  const { posted, app, ime, show, fire, active } = composer();
+  const word = "\u306b\u307b";
+  let value = "", focus = app.focus;
+  Object.defineProperty(ime, "value", {
+    get: () => value,
+    set: (v: string) => { if (ends === "value" && value && !v && ime.className) fire("compositionend"); value = v; },
+  });
+  app.focus = () => { focus(); if (ends === "blur" && ime.className) { value = word; fire("compositionend"); } };
+  const half = () => { fire("compositionstart"); fire("input", word); };
+  const composing = () => ime.className === "composing";
+  const button = { id: "r/0", role: "button", label: "Go", bounds: b(0, 0, 6, 1) };
+  const first: TreeNode = { id: "r/0", role: "field", name: "First", focused: true, bounds: b(0, 0, 9, 1) };
+  const second: TreeNode = { ...first, id: "r/1", name: "Second", bounds: b(0, 1, 9, 1) };
+
+  show(page(first));
+  half();
+  show(page({ ...first, value: "abc" }));
+  assert.ok(composing(), "the same field, drawn again");
+  show(page({ id: "r/0", role: "text", label: "connecting", bounds: b(0, 0, 9, 1) }, { ...first, id: "r/1" }));
+  assert.ok(composing(), "the same field, with a line before it now");
+
+  show(page({ ...button, focused: true }));
+  assert.ok(!composing() && active() === app, "a button has the focus");
+
+  show(page(first, { ...second, focused: false }));
+  half();
+  show(page({ ...first, focused: false }, second));
+  assert.ok(!composing(), "the next field has the focus");
+  assert.ok(active() === ime, "and can compose");
+
+  half();
+  show(page(button, { ...second, name: "Third" }));
+  assert.ok(!composing(), "another field is in its place");
+
+  const plain = { ...second, name: undefined };
+  show(page({ ...plain, id: "r/0" }, { ...plain, focused: false }));
+  half();
+  show(page({ ...plain, id: "r/0", focused: false }, plain));
+  assert.ok(!composing(), "two fields with no names");
+  assert.deepEqual(posted, []);
+});
+
 test("undo in the input method's element does not send its text again", () => {
   const { window, ime } = composer();
   const undone = (inputType: string) => {
@@ -887,8 +933,8 @@ test("a paste posts one paste event and no keys", () => {
 });
 
 // WebKit enables its Paste command (a key binding, or macOS's Edit menu)
-// on a page with no editable element only when a beforepaste listener
-// cancels the event (WebCore Editor::canDHTMLPaste).
+// with no editable element focused only when a beforepaste listener cancels
+// the event (WebCore Editor::canDHTMLPaste).
 function beforepaste(doc: Document) {
   const e = new (doc.defaultView as unknown as { Event: typeof Event }).Event("beforepaste", { bubbles: true, cancelable: true });
   doc.dispatchEvent(e);

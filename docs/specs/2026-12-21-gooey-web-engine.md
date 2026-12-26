@@ -279,6 +279,9 @@ shortcuts, so nothing is composed there.
   Chromium and WebKit are known to send. On macOS a letter held in a field
   can open the accent menu, whose choice would come after the letter and not
   replace it (unmeasured).
+- An Enter that ends a composition only ends it. A Korean input method
+  composes every syllable, so a line that ends in one takes a second Enter
+  (unmeasured).
 
 **Fixtures:** `hosts/web/fixtures/*.tree.json` are tree messages, and
 `*.input.json` arrays of input events. The player's tests produce the
