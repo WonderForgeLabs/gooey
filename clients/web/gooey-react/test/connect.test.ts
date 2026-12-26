@@ -25,7 +25,7 @@ function run(replies: Reply[], pollMs = 5, fits: (tree: Tree) => boolean = () =>
       const rpc = String(input).split("/").at(-1)!;
       calls.push({ rpc, body, init: init! });
       if (body.act?.dismissed) return new Response("{}", { headers: { "Content-Type": "application/json" } });
-      const r = replies.length > 1 ? replies.shift()! : replies[0]!;
+      const r = await (replies.length > 1 ? replies.shift()! : replies[0]!);
       if (r instanceof Error) throw r;
       if (r instanceof Response) return r.clone() as Response;
       return new Response(JSON.stringify(r), { headers: { "Content-Type": "application/json" } });
@@ -128,6 +128,30 @@ test("an act whose answer never came is said, not sent twice", async () => {
   assert.ok(t.seen.includes("lost"));
   assert.equal(t.calls.filter((c) => c.rpc === "Act").length, 1);
   t.transport.close();
+});
+
+/** Runs a transport whose first Get is held open until answer gets its reply. */
+async function asking(...rest: Reply[]) {
+  let answer!: (r: Response) => void;
+  const held = new Promise<Response>((resolve) => { answer = resolve; });
+  const t = run([opened, held as unknown as Response, ...rest]);
+  await t.until(() => t.calls.length === 2);
+  return { ...t, answer };
+}
+
+test("an act that waits while the connection breaks, or the session ends, is said to be undone", async () => {
+  for (const [reply, said] of [
+    [refusal("unavailable", 503), "refused: Not connected, so nothing was sent."],
+    [refusal("failed_precondition", 400), "refused: The page had to open again, so nothing was done. Try once more."],
+  ] as const) {
+    const t = await asking({ diff: step(1, 1) });
+    t.transport.act(press);
+    t.answer(reply);
+    await t.until(() => t.seen.some((s) => s.startsWith("refused")));
+    assert.ok(t.seen.includes(said), JSON.stringify(t.seen));
+    assert.equal(t.calls.filter((c) => c.rpc === "Act").length, 0);
+    t.transport.close();
+  }
 });
 
 test("a refused act shows the server's words, and the whole tree follows", async () => {
