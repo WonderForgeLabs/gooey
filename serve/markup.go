@@ -172,7 +172,7 @@ func patch(page []byte, name string, src []byte) ([]byte, error) {
 	var keep bytes.Buffer
 	for _, a := range old.el.Attr {
 		k := a.Name.Local
-		if a.Name.Space != "" || attr(fresh.el, k) != "" || !strings.Contains(k, ".") && !slices.Contains(parentsAttributes, k) {
+		if a.Name.Space != "" || states(fresh.el, k) || !strings.Contains(k, ".") && !slices.Contains(parentsAttributes, k) {
 			continue
 		}
 		keep.WriteString(" " + k + `="`)
@@ -180,6 +180,9 @@ func patch(page []byte, name string, src []byte) ([]byte, error) {
 		keep.WriteByte('"')
 	}
 	at := fresh.start + len("<") + len(fresh.el.Name.Local)
+	if prefix := fresh.el.Name.Space; prefix != "" { // a raw token's space is its prefix
+		at += len(prefix) + len(":")
+	}
 	return slices.Concat(page[:old.start], src[fresh.start:at], keep.Bytes(), src[at:fresh.end], page[old.end:]), nil
 }
 
@@ -234,6 +237,11 @@ func attr(el xml.StartElement, name string) string {
 		}
 	}
 	return ""
+}
+
+// states says that el has the attribute, empty or not.
+func states(el xml.StartElement, name string) bool {
+	return slices.ContainsFunc(el.Attr, func(a xml.Attr) bool { return a.Name.Space == "" && a.Name.Local == name })
 }
 
 // sameNamespaces refuses a patch that uses a prefix the page does not have,

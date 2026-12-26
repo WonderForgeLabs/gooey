@@ -105,6 +105,7 @@ func (v *View) reshaped(err error) error {
 		return err
 	}
 	v.surface.Version++
+	clear(v.asked) // the requests of the old markup are dropped, and their IDs with them
 	v.whole()
 	return nil
 }

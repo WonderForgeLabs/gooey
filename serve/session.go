@@ -192,8 +192,9 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 	rerr := ss.run(func() {
 		var b built
 		if b, err = ss.buildOver(s.Markup, s.Values); err != nil {
-			// The stored markup is the host's, not the client's: the
-			// error is no refusal of the client, and its chain is cut.
+			// The surface is the host's, its markup and its values, not
+			// the client's: the error is no refusal of the client, and
+			// its chain is cut.
 			err = fmt.Errorf("serve: the surface cannot be built: %s", err)
 			return
 		}

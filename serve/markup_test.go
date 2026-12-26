@@ -162,11 +162,24 @@ func TestPatchMarkupChangesOneElement(t *testing.T) {
 	if src := string(s.Markup()); !strings.Contains(src, `<Button Grid.Col="1" Visibility="{{.Shown}}" Name="Go" Content="Went"/>`) {
 		t.Errorf("the patched button lost its place: %s", src)
 	}
+	// An empty attribute is stated too: it is refused as what it is, not as
+	// one that is there twice.
+	if _, err := s.PatchMarkup("Go", fragment(`<Button Name="Go" Grid.Col="" Content="Went"/>`)); err == nil || !strings.Contains(err.Error(), "Grid.Col") {
+		t.Errorf("an empty Grid.Col gave %v", err)
+	}
 	if _, err := s.PatchMarkup("Go", fragment(`<Button Name="Go" Grid.Col="0" Visibility="Hidden" Content="Went"/>`)); err != nil {
 		t.Fatal(err)
 	}
 	if src := string(s.Markup()); strings.Count(src, "Visibility") != 1 || strings.Contains(src, `Grid.Col="1"`) {
 		t.Errorf("the patch's own layout is not all there is: %s", src)
+	}
+}
+
+func TestAPatchMayHaveAPrefix(t *testing.T) {
+	page := `<g:Gooey xmlns:g="wonderforge.io/gooey/2026"><g:Grid Cols="*,*"><g:Text Name="A" Grid.Col="1">a</g:Text></g:Grid></g:Gooey>`
+	got, err := patch([]byte(page), "A", []byte(`<g:Gooey xmlns:g="wonderforge.io/gooey/2026"><g:Text Name="A">b</g:Text></g:Gooey>`))
+	if want := strings.Replace(page, `Name="A" Grid.Col="1">a<`, `Grid.Col="1" Name="A">b<`, 1); err != nil || string(got) != want {
+		t.Errorf("the page is %s, %v", got, err)
 	}
 }
 
