@@ -2,6 +2,7 @@ package mcp
 
 import (
 	"encoding/json"
+	"math"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/control"
@@ -51,8 +52,8 @@ func renderNode(n *control.Node) map[string]any {
 	if st := renderStates(n.States); len(st) > 0 {
 		m["states"] = st
 	}
-	if n.SemanticValue.Kind != control.KindUnspecified {
-		m["semanticValue"] = valueAny(n.SemanticValue)
+	if v := valueAny(n.SemanticValue); v != nil {
+		m["semanticValue"] = v
 	}
 	if len(n.Props) > 0 {
 		props := make(map[string]any, len(n.Props))
@@ -108,7 +109,8 @@ func renderStates(st gooey.States) map[string]any {
 
 // valueAny turns a typed control.Value into the JSON-native form this
 // surface renders: durations as their String() form, colors as #rrggbb,
-// everything else as itself.
+// everything else as itself. It is nil for what JSON cannot say, which a
+// caller leaves out: a NaN or an infinity, such as an app's 0/0.
 func valueAny(v control.Value) any {
 	switch v.Kind {
 	case control.KindString:
@@ -118,6 +120,9 @@ func valueAny(v control.Value) any {
 	case control.KindBool:
 		return v.Bool
 	case control.KindFloat:
+		if math.IsNaN(v.Float) || math.IsInf(v.Float, 0) {
+			return nil
+		}
 		return v.Float
 	case control.KindDuration:
 		return v.Duration.String()
@@ -149,7 +154,9 @@ func renderDeclared(ds []control.DeclaredValue) []map[string]any {
 	for _, d := range ds {
 		e := map[string]any{"name": d.Name, "type": d.Type.String()}
 		if d.Value != nil {
-			e["value"] = valueAny(*d.Value)
+			if v := valueAny(*d.Value); v != nil {
+				e["value"] = v
+			}
 		} else if d.GoType != "" {
 			e["goType"] = d.GoType
 		}

@@ -693,8 +693,12 @@ func (e *serveEntry) snapshot(n *serve.Node, rev int64) *servev1.Snapshot {
 func requestsToServeProto(rs []serve.CapabilityRequest) []*servev1.CapabilityRequest {
 	var out []*servev1.CapabilityRequest
 	for _, r := range rs {
+		args := slices.Clone(r.Args)
+		for i, a := range args {
+			args[i] = wireText(a)
+		}
 		out = append(out, &servev1.CapabilityRequest{
-			RequestId: r.RequestID, Capability: r.Capability, Fn: r.Fn, NodeId: r.NodeID, Args: r.Args,
+			RequestId: r.RequestID, Capability: r.Capability, Fn: r.Fn, NodeId: r.NodeID, Args: args,
 		})
 	}
 	return out
@@ -819,7 +823,7 @@ func nodeToServeProto(n *serve.Node) *servev1.Node {
 		return nil
 	}
 	out := &servev1.Node{
-		Id: n.ID, Role: string(n.Role), Name: n.Name,
+		Id: n.ID, Role: string(n.Role), Name: wireText(n.Name),
 		Value:   serveValueToProto(n.Value),
 		States:  statesToServeProto(n.States),
 		Hints:   hintsToServeProto(n.Hints),
@@ -833,7 +837,7 @@ func nodeToServeProto(n *serve.Node) *servev1.Node {
 }
 
 func statesToServeProto(s gooey.States) *servev1.States {
-	return &servev1.States{Disabled: s.Disabled, Checked: s.Checked, Selected: s.Selected, Busy: s.Busy, Invalid: s.Invalid}
+	return &servev1.States{Disabled: s.Disabled, Checked: s.Checked, Selected: s.Selected, Busy: s.Busy, Invalid: wireText(s.Invalid)}
 }
 
 func actionsToServeProto(as []serve.Action) []*servev1.Action {
@@ -865,7 +869,7 @@ func serveValueToProto(v any) *controlv1.TypedValue {
 	case nil:
 		return nil
 	case string:
-		return &controlv1.TypedValue{Kind: &controlv1.TypedValue_StringValue{StringValue: x}}
+		return &controlv1.TypedValue{Kind: &controlv1.TypedValue_StringValue{StringValue: wireText(x)}}
 	case int:
 		return &controlv1.TypedValue{Kind: &controlv1.TypedValue_IntValue{IntValue: int64(x)}}
 	case int64:
@@ -906,6 +910,7 @@ func fieldsToServeProto(f map[string]any) *servev1.NodeFields {
 		switch k {
 		case "name":
 			s, _ := v.(string)
+			s = wireText(s)
 			out.Name = &s
 		case "value":
 			out.Value = serveValueToProto(v)

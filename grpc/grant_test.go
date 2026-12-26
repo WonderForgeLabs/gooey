@@ -351,6 +351,32 @@ func TestGrantRefusesRegisteringOutsideItsNamespace(t *testing.T) {
 	})
 }
 
+// Unregister is Register's inverse, and it is scoped the same way: a guest
+// that takes the host's names out of the context breaks the host's next
+// page, and its peer's next patch.
+func TestGrantRefusesUnregisteringOutsideItsNamespace(t *testing.T) {
+	r := newIslandRig(t)
+	unreg := func(names ...string) error {
+		_, err := r.left.ctl.UnregisterNames(context.Background(), &controlv1.UnregisterNamesRequest{Names: names})
+		return err
+	}
+	const denied = "outside this session's granted values"
+	wantCode(t, unreg("Host.Secret"), codes.PermissionDenied, denied)
+	wantCode(t, unreg("Right"), codes.PermissionDenied, denied)
+	// All or nothing: its own name stays when another in the batch is refused.
+	wantCode(t, unreg("Left.Body", "Host.Danger"), codes.PermissionDenied, denied)
+	// A name that is not there is not found, whoever asks.
+	wantCode(t, unreg("Host.Sekret"), codes.NotFound, "no such name")
+
+	if err := r.host.patch("HostBar", fragment("HostBar", "{{.Host.Secret}} {{.Right.Body}} {{.Left.Body}}")); err != nil {
+		t.Fatalf("the host's markup lost a name to a refused call: %v", err)
+	}
+	if err := unreg("Left.Body"); err != nil {
+		t.Fatalf("unregistering its own: %v", err)
+	}
+	wantCode(t, unreg("Left.Body"), codes.NotFound, "no such name")
+}
+
 // ---- the escalation that makes value scoping worth anything ----
 //
 // Refusing SetProperty on .Host.Secret while leaving the BINDING surface
@@ -510,6 +536,37 @@ func TestGrantSendsKeysOnlyWhileFocusIsInsideTheIsland(t *testing.T) {
 	r.onUI(func() {
 		if !strings.Contains(r.vm.left.Get(), "ab") {
 			t.Errorf("allowed keys did not reach its own TextBox: %q", r.vm.left.Get())
+		}
+	})
+}
+
+// One call holds many keys, and a key can move focus. Tab walks out of the
+// island, and what follows it in the same call must not reach the host.
+func TestGrantStopsKeysThatFollowFocusOutOfTheIsland(t *testing.T) {
+	r := newIslandRig(t)
+	if _, err := r.left.ctl.SetFocus(context.Background(), &controlv1.SetFocusRequest{Name: "LeftBox"}); err != nil {
+		t.Fatalf("own focus: %v", err)
+	}
+	_, err := r.left.ctl.SendKeys(context.Background(), &controlv1.SendKeysRequest{Gestures: []string{"a", "tab", "x", "y"}})
+	wantCode(t, err, codes.PermissionDenied, "the first 2 of 4 keys were sent")
+	r.onUI(func() {
+		if got := r.vm.right.Get(); got != "R0" {
+			t.Errorf("keys after the tab reached the peer's TextBox: %q", got)
+		}
+		if got := r.vm.left.Get(); !strings.Contains(got, "a") {
+			t.Errorf("the key before the tab did not reach its own TextBox: %q", got)
+		}
+	})
+	// The host's own endpoint types through a tab as before.
+	if _, err := r.host.ctl.SetFocus(context.Background(), &controlv1.SetFocusRequest{Name: "LeftBox"}); err != nil {
+		t.Fatalf("host focus: %v", err)
+	}
+	if _, err := r.host.ctl.SendKeys(context.Background(), &controlv1.SendKeysRequest{Gestures: []string{"tab", "x"}}); err != nil {
+		t.Fatalf("host keys: %v", err)
+	}
+	r.onUI(func() {
+		if got := r.vm.right.Get(); !strings.Contains(got, "x") {
+			t.Errorf("the host's key did not follow focus: %q", got)
 		}
 	})
 }

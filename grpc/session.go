@@ -213,7 +213,7 @@ func (s *sessionServer) apply(act *controlv1.Act) *controlv1.ActResult {
 	fail := func(err error) *controlv1.ActResult {
 		st := status.Convert(statusOf(err))
 		res.Code = uint32(st.Code())
-		res.Message = st.Message()
+		res.Message = wireText(st.Message())
 		return res
 	}
 	svc, ui := s.s.svc, s.s.ui

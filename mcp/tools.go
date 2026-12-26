@@ -390,7 +390,10 @@ func renderEntry(ent control.ValueEntry) map[string]any {
 		case control.KindInt:
 			e["kind"], e["type"], e["value"] = "property", "integer", ent.Value.Int
 		case control.KindFloat:
-			e["kind"], e["type"], e["value"] = "property", "number", ent.Value.Float
+			e["kind"], e["type"] = "property", "number"
+			if v := valueAny(*ent.Value); v != nil {
+				e["value"] = v
+			}
 		case control.KindColor:
 			e["kind"], e["type"], e["value"] = "property", "color", hexColor(ent.Value.Color)
 		case control.KindDuration, control.KindAny, control.KindRecords:

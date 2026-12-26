@@ -727,6 +727,10 @@ func (s *Service) register(regs []Registration) (rollback func(), err error) {
 // property handle directly and keeps rendering and updating. Removal
 // only takes the name out of scope for markup built AFTERWARDS, which
 // is exactly what "unbind it from future pages" means.
+//
+// A scoped session may only take out names of its grant, for the reason it
+// may only register there. A name that does not exist is still not found,
+// as resolveValue says.
 func (s *Service) Unregister(names []string) error {
 	if s.bind == nil {
 		return errNoContext
@@ -784,6 +788,9 @@ func (s *Service) Unregister(names []string) error {
 			// Nothing has been deleted yet, so there is nothing to roll
 			// back — the all-or-nothing guarantee holds trivially here.
 			return notFoundf("cannot unregister %q: no such name", name)
+		}
+		if err := s.mayTouchValue(name); err != nil {
+			return err
 		}
 		targets = append(targets, removed{parent: m, key: leaf, val: val})
 	}
