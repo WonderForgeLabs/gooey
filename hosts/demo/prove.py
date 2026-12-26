@@ -114,7 +114,7 @@ class Terminal:
 
 def row(screen, label):
     """The value the page shows after a label."""
-    m = re.search(rf"^│?{re.escape(label)}\s+(.*?)\s*│?$", screen, re.M)
+    m = re.search(rf"^ *│?{re.escape(label)}\s+(.*?)\s*│?$", screen, re.M)
     return m.group(1) if m else None
 
 
@@ -199,7 +199,7 @@ if have("wasmtime", "a stock wasmtime gives the packs' results"):
 
 d = folder()
 with Terminal(d) as t:
-    first = t.until(r"^│Upper\s+WONDERFORGE")
+    first = t.until(r"^ *│Upper\s+WONDERFORGE")
     save("screen-1-opened.txt", first)
     maps = pathlib.Path(f"/proc/{t.pid()}/maps")
     made = "the process runs machine code made at run time, from no file on disk"
@@ -213,7 +213,7 @@ with Terminal(d) as t:
     before = len(t.trace.read_text().splitlines())
     t.keys("End")
     t.type(" yo")
-    typed = t.until(r"^│Upper\s+WONDERFORGE YO")
+    typed = t.until(r"^ *│Upper\s+WONDERFORGE YO")
     save("screen-2-typed.txt", typed)
     time.sleep(0.3)
     lines = t.trace.read_text().splitlines()
@@ -262,7 +262,7 @@ patched = built["str.wasm"].replace("…".encode(), b"###")
 n = built["str.wasm"].count("…".encode())
 d = folder(PAGE.replace(sha256(built["str.wasm"]), sha256(patched)), str=patched)
 with Terminal(d) as t:
-    screen = t.until(r"^│Truncate\s+\S+")
+    screen = t.until(r"^ *│Truncate\s+\S+")
 save("control-patched-pack.txt", screen)
 diff = [(a, b) for a, b in zip(first.splitlines(), screen.splitlines()) if a != b]
 check("the ellipsis overwritten inside str.wasm: only Truncate changes",
