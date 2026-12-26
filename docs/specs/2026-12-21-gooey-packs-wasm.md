@@ -698,8 +698,8 @@ wraps each as §5 says):
 | A gooey:// source and policy.remote is false | `refused("<source>: this host does not fetch packs from a server")` |
 | A gooey:// source that SourceUrl::parse refuses | `refused("<source>: a pack's gooey:// Source must be gooey://<host>[:<port>]/<name>")` |
 | A gooey:// source whose reference.resolve_registry() differs from SourceUrl::registry() | `invalid("<source>: <registry> is not a Gooey server's address; gooey://<registry> is sent to <resolved>")` |
-| No cache root (cache_dir is None and dirs::cache_dir has none) | `invalid("<source>: there is no user cache directory to keep packs in")` |
-| policy.offline and no good cache entry | `not-found("<source>: <digest> is not in the pack cache, and gooey is offline")`; with `policy.stores`, `is not in a pack store or the pack cache`, and at the end `; <entry> does not hold it` for each store entry that was passed over |
+| No cache root (cache_dir is None and dirs::cache_dir has none), unless policy.offline with `policy.stores` | `invalid("<source>: there is no user cache directory to keep packs in")` |
+| policy.offline and no good cache entry | `not-found("<source>: <digest> is not in the pack cache, and gooey is offline")`; with `policy.stores`, `is not in a pack store or the pack cache` (`is not in a pack store` with no cache root), and at the end `; in <store>, <reason>` for each store whose entry was passed over: `sha256/<hex> has digest <actual>`, or why it could not be read |
 | Connect or TLS; `<registry>` is `host[:port]`, an IPv6 host in brackets | `invalid("<source>: cannot reach <registry>: <error>. Check that its server is running, or put the package's file beside the page and name that file in Source")`; `gooey pull` leaves out the last sentence |
 | A redirect to another origin | `refused("<source>: the server redirected to <url>; gooey follows a redirect only to <origin>, the Source's own origin")` |
 | A redirect whose `Location` carries a user name or a password | `refused("<source>: the server redirected to a URL with credentials; gooey sends none")` |
