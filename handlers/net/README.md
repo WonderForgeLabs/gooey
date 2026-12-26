@@ -57,7 +57,8 @@ host, in Go:
 - Schemes are limited to `http`/`https`.
 
 Results marshal back to the UI goroutine through the document's
-`Dispatcher` (required at load time). See the
+`Dispatcher` (required at load time). After several clicks the target
+keeps the answer to the last one, whichever call ends last. See the
 [handler-namespaces reference](../../docs/markup-reference.md#handler-namespaces)
 and the design record `docs/specs/2026-08-10-remote-handlers-design.md`.
 

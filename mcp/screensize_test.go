@@ -12,7 +12,7 @@ import (
 	"github.com/WonderForgeLabs/gooey/term"
 )
 
-// screenSizeRootMarkup declares every shape that is supposed to detach a
+// screenSizeRootMarkup declares every shape that could detach a
 // root from the screen: a margin, a fixed size, and a non-stretch
 // alignment on both axes.
 //
@@ -26,43 +26,26 @@ const screenSizeRootMarkup = `<Gooey>
   </Border>
 </Gooey>`
 
-// TestTheRootAlwaysFillsTheScreen corrects this feature's own stated
-// rationale, and is the reason the correction cannot rot.
+// TestTheRootFillsTheScreenButForItsMargin holds what a client that infers
+// the screen from the root's bounds gets, and is the reason screen_size
+// is not only a cheaper way to the same numbers.
 //
-// ScreenSize's doc comment and issue #204 both said the root-bounds
-// inference "equals the terminal only while the root happens to fill it —
-// give the root a margin, a fixed Width or a non-stretch alignment and
-// the client silently computes coordinates against a screen that is not
-// there." That is FALSE, and measurably so: Composer.Frame arranges the
-// root with `c.root.Arrange(Rect{0, 0, c.cols, c.rows})` and Base.Arrange
-// is `e.bounds = b`, so the root stores the screen whatever it declares.
-// Margin, Width and Height are applied by MeasureChild/ArrangeChild — the
-// sandwich the root, being nobody's child, never passes through.
+// layoutTree arranges the root to the screen less the root's own margin
+// (#808), and Base.Arrange stores that. Width, Height and alignment are
+// applied by MeasureChild/ArrangeChild, the sandwich the root, being
+// nobody's child, never passes through, so they still change nothing. Until
+// #808 the margin did not either, and this test pinned that;
+// docs/specs/2026-08-10-mcp-server.md has the history.
 //
-// So the inference was RELIABLE for an unscoped session, and screen_size
-// earns its place for the other reasons instead: screen_text's lines are
-// trailing-trimmed so the width it implies is the longest PAINTED line,
-// learning two integers should not cost a whole tree, and neither
-// workaround carries the cell metrics at all.
+// FOR A SCOPED SESSION THE INFERENCE IS EXACT. Service.Tree roots a scoped
+// snapshot at the island and walk emits bounds from the same Bounds() call
+// islandBounds makes, so the root bound IS screen_size's cols/rows/x/y:
+// TestATreeSnapshotBoundIsAlreadyAbsolute below fatals if any of the four
+// ever diverges. What it does not supply is that the root it read was the
+// island rather than the screen.
 //
-// AND IT IS RELIABLE FOR A SCOPED ONE TOO. This said the scoped case is
-// "the case with a wrong answer, not merely an unproven one". It is not:
-// Service.Tree roots a scoped snapshot at the island and walk emits
-// bounds from the same Bounds() call islandBounds makes, so the root
-// bound IS screen_size's cols/rows/x/y —
-// TestATreeSnapshotBoundIsAlreadyAbsolute below fatals if any of the
-// four ever diverges, which makes this file's header a claim its own
-// test contradicts. Four, because it compared y alone until review of
-// #504: x was pinned indirectly by the corner round-trip and the extent
-// was not pinned at all. What the inference does not supply is that the root it
-// read was the island rather than the screen. Raised in review of #504,
-// and it is the same shape as the claim this test retires: a rationale
-// written from reasoning instead of measurement.
-//
-// If someone ever makes the root honour its own size, this test fails and
-// the old justification becomes true again — which is the point of
-// pinning it rather than deleting the sentence.
-func TestTheRootAlwaysFillsTheScreen(t *testing.T) {
+// If someone ever makes the root honour its own size, this test fails.
+func TestTheRootFillsTheScreenButForItsMargin(t *testing.T) {
 	app := newTestApp(t, screenSizeRootMarkup, nil)
 	s, err := New(app, Options{Context: app.ctx, Timeout: 5 * time.Second})
 	if err != nil {
@@ -72,12 +55,10 @@ func TestTheRootAlwaysFillsTheScreen(t *testing.T) {
 
 	wantCols, wantRows := screenOf(t, app)
 	b := rootBounds(t, c.json("tree_snapshot", nil))
-	if b.W != wantCols || b.H != wantRows {
+	if want := (gooey.Rect{X: 2, Y: 2, W: wantCols - 4, H: wantRows - 4}); b != want {
 		t.Errorf("a root declaring Width=20 Height=5 Margin=2 HAlign=Start VAlign=Start "+
-			"reports bounds %dx%d; "+
-			"want the full %dx%d, because Composer.Frame arranges the root to the "+
-			"screen and Base.Arrange stores what it is given",
-			b.W, b.H, wantCols, wantRows)
+			"reports bounds %+v; want %+v, the %dx%d screen less its margin and "+
+			"nothing else", b, want, wantCols, wantRows)
 	}
 
 	sz := c.json("screen_size", nil)

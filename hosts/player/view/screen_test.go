@@ -238,7 +238,15 @@ func TestCtrlCQuitsWhenNothingTakesIt(t *testing.T) {
 		t.Fatal("ctrl+c with a selection ended the app")
 	case <-time.After(300 * time.Millisecond):
 	}
-	r.send(`{"keys":{"gestures":["end"]}}`, `{"keys":{"gestures":["ctrl+c"]}}`)
+	// The page says a ctrl+letter's shift. To the App it is ctrl+c, but it is
+	// not the quit key.
+	r.send(`{"keys":{"gestures":["end"]}}`, `{"keys":{"gestures":["ctrl+shift+c"]}}`)
+	select {
+	case <-r.app.Done():
+		t.Fatal("ctrl+shift+c ended the app")
+	case <-time.After(300 * time.Millisecond):
+	}
+	r.send(`{"keys":{"gestures":["ctrl+c"]}}`)
 	select {
 	case <-r.app.Done():
 	case <-time.After(10 * time.Second):
@@ -251,7 +259,8 @@ func TestAResizeResizesTheApp(t *testing.T) {
 	r.next(t)
 	r.send(`{"resize":{"cols":0,"rows":9}}`, `{"resize":{"cols":64,"rows":20}}`)
 	m := r.until(t, "the app is 64 by 20", func(m Message) bool { return m.Cols == 64 && len(m.Screen.Rows) == 20 })
-	if m.Rows != 20 || m.Root.Bounds.W != 64 {
+	// hello.gooey's root has a margin of one column at each side.
+	if m.Rows != 20 || m.Root.Bounds.W != 62 {
 		t.Errorf("rows %d, root %+v", m.Rows, m.Root.Bounds)
 	}
 }

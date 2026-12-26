@@ -42,6 +42,7 @@ fn gooey(cache: &Path, env: &[(&str, &str)], args: &[&str]) -> Output {
         .current_dir(env!("CARGO_MANIFEST_DIR"))
         .env_remove("GOOEY_OFFLINE")
         .env_remove("GOOEY_INSECURE_REGISTRIES")
+        .env_remove("GOOEY_PACK_STORES")
         .env("XDG_CACHE_HOME", cache)
         .stdin(Stdio::null());
     for (k, v) in env {
@@ -98,6 +99,29 @@ fn gooey_pull_of_a_missing_tag_exits_one() {
     assert_eq!(
         stderr(&out),
         format!("gooey: {arg}: the server answered 404 Not Found for nope\n")
+    );
+}
+
+/// The registry's own words reach the terminal with their controls escaped:
+/// the error names the layer types it was sent.
+#[test]
+fn gooey_pull_escapes_what_the_server_says() {
+    let digest = digest_of(b"a pack");
+    let m = manifest(&[("text/\x1b[2J\u{9b}31mhi\nthere", &digest, 6)]);
+    let server = TestRegistry::start(vec![(
+        manifest_path(NAME, "v1"),
+        Reply::ok(m.clone())
+            .header("Content-Type", "application/vnd.oci.image.manifest.v1+json")
+            .header("Docker-Content-Digest", &digest_of(&m)),
+    )]);
+    let cache = TempDir::new();
+    let arg = format!("gooey://127.0.0.1:{}/{NAME}:v1", server.port());
+    let out = gooey(&cache.0, &[], &["pull", &arg]);
+    assert_eq!(out.status.code(), Some(1));
+    let err = stderr(&out);
+    assert!(
+        err.ends_with("its layers are: text/\\x1b[2J\\u009b31mhi\\x0athere\n"),
+        "{err:?}"
     );
 }
 
@@ -220,6 +244,25 @@ fn gooey_check_fetches_a_remote_pack() {
         server.seen().iter().any(|s| s.path.contains("/blobs/")),
         "the pack was not fetched"
     );
+}
+
+#[test]
+fn an_offline_check_takes_a_pack_from_a_store() {
+    let Some(bytes) = fixture() else { return };
+    let digest = digest_of(&bytes);
+    let store = TempDir::new();
+    let entries = store.0.join("sha256");
+    std::fs::create_dir(&entries).unwrap();
+    std::fs::write(entries.join(&digest["sha256:".len()..]), &bytes).unwrap();
+    let dir = page("gooey://packs.example/acme/fx", &digest);
+    let cache = TempDir::new();
+    let file = dir.0.join("page.gooey");
+    let out = gooey(
+        &cache.0,
+        &[("GOOEY_PACK_STORES", store.0.to_str().unwrap())],
+        &["--check", "--offline", file.to_str().unwrap()],
+    );
+    assert_eq!(out.status.code(), Some(0), "{}", stderr(&out));
 }
 
 #[test]

@@ -192,8 +192,9 @@ it was (or may have been) painted over, and it is above, so it goes down
 again on top. Exemptions keep the damage counts tight: a chrome-only
 container never forces its own descendants (its chrome never covers
 their cells — the same contract that lets containers skip pre-clearing),
-and a `Decorator` is never forced from below (it owns no cells to
-restore). The pass and those two exemptions landed in
+and a `Decorator` owns no cells to restore, so it is forced from below
+only when it is a `LiveDecorator` that re-styles cells at the moment, such
+as the highlight of the selected row. The pass and those two exemptions landed in
 [PR #88](https://github.com/WonderForgeLabs/gooey/pull/88)
 ([#26](https://github.com/WonderForgeLabs/gooey/issues/26)). Two more
 apply today: a `CellPassthrough` host with no declared `Background` —

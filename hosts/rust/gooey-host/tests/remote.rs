@@ -74,7 +74,16 @@ fn the_test_registry_listens_on_loopback_only() {
     let server = TestRegistry::start_on("[::1]:0", Vec::new());
     if let Err(e) = &server {
         // A host with IPv6 off cannot bind ::1; that says nothing of the check.
-        assert_eq!(e.kind(), std::io::ErrorKind::AddrNotAvailable, "{e}");
+        // A kernel without IPv6, as in some containers, does not know the
+        // address family at all.
+        #[cfg(unix)]
+        let no_ipv6 = e.raw_os_error() == Some(libc::EAFNOSUPPORT);
+        #[cfg(not(unix))]
+        let no_ipv6 = false;
+        assert!(
+            no_ipv6 || e.kind() == std::io::ErrorKind::AddrNotAvailable,
+            "{e}"
+        );
     }
 }
 
@@ -293,6 +302,143 @@ fn an_offline_miss_names_the_source() {
         ))),
     );
     assert!(server.seen().is_empty(), "no request");
+}
+
+/// A store directory: a pack store holding `entries` under their digests.
+fn store(entries: &[(&str, &[u8])]) -> TempDir {
+    let dir = TempDir::new();
+    for (digest, bytes) in entries {
+        let entry = cache_entry(dir.path(), digest);
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        std::fs::write(&entry, bytes).unwrap();
+    }
+    dir
+}
+
+/// [`policy`] with the stores at `stores`.
+fn with_stores(cache: &Path, stores: &[&TempDir]) -> PackPolicy {
+    PackPolicy {
+        stores: stores.iter().map(|s| s.path().to_path_buf()).collect(),
+        ..policy(cache)
+    }
+}
+
+#[test]
+fn a_store_is_read_before_the_cache_and_the_server() {
+    let Some(bytes) = fixture() else { return };
+    let digest = digest_of(&bytes);
+    let server = TestRegistry::start(vec![(blob_path(NAME, &digest), Reply::ok(bytes.clone()))]);
+    let (empty, full) = (TempDir::new(), store(&[(&digest, &bytes)]));
+    let cache = TempDir::new();
+
+    let functions = load(
+        &with_stores(cache.path(), &[&empty, &full]),
+        &source(server.port()),
+        &digest,
+    )
+    .unwrap_or_else(|e| panic!("loading from a store: {e:?}"));
+    assert_eq!(functions, local_functions(&bytes));
+    assert!(server.seen().is_empty(), "no request");
+    assert_eq!(cached(cache.path()), Vec::<String>::new());
+}
+
+#[test]
+fn offline_with_no_cache_a_store_is_enough() {
+    let Some(bytes) = fixture() else { return };
+    let digest = digest_of(&bytes);
+    let full = store(&[(&digest, &bytes)]);
+    let offline = PackPolicy {
+        offline: true,
+        ..with_stores(Path::new("/nonexistent/gooey"), &[&full])
+    };
+    load(&offline, "gooey://packs.example/acme/fx", &digest)
+        .unwrap_or_else(|e| panic!("loading from a store offline: {e:?}"));
+}
+
+#[test]
+fn a_pack_no_store_holds_is_fetched_into_the_cache_only() {
+    let Some(bytes) = fixture() else { return };
+    let digest = digest_of(&bytes);
+    let server = TestRegistry::start(vec![(blob_path(NAME, &digest), Reply::ok(bytes.clone()))]);
+    let other = store(&[(&digest_of(b"another pack"), b"another pack")]);
+    let cache = TempDir::new();
+    let policy = with_stores(cache.path(), &[&other]);
+    let hex = digest.strip_prefix("sha256:").unwrap().to_string();
+
+    for _ in 0..2 {
+        load(&policy, &source(server.port()), &digest).unwrap_or_else(|e| panic!("loading: {e:?}"));
+    }
+    assert_eq!(server.seen().len(), 1, "one request for two loads");
+    assert_eq!(cached(cache.path()), vec![hex]);
+    assert_eq!(cached(other.path()).len(), 1, "a store is only read");
+}
+
+#[test]
+fn a_damaged_store_entry_is_passed_over_and_kept() {
+    let Some(bytes) = fixture() else { return };
+    let digest = digest_of(&bytes);
+    let server = TestRegistry::start(vec![(blob_path(NAME, &digest), Reply::ok(bytes.clone()))]);
+    let damaged = store(&[(&digest, b"garbage")]);
+    let cache = TempDir::new();
+    let policy = with_stores(cache.path(), &[&damaged]);
+    let entry = cache_entry(damaged.path(), &digest);
+    let source = source(server.port());
+
+    let offline = PackPolicy {
+        offline: true,
+        ..policy.clone()
+    };
+    same(
+        load(&offline, &source, &digest),
+        Err(LoadError::NotFound(format!(
+            "{source}: {digest} is not in a pack store or the pack cache, and gooey is offline; \
+             in {}, sha256/{} has digest {}",
+            damaged.path().display(),
+            digest.strip_prefix("sha256:").unwrap(),
+            digest_of(b"garbage"),
+        ))),
+    );
+    load(&policy, &source, &digest).unwrap_or_else(|e| panic!("loading: {e:?}"));
+    assert_eq!(server.seen().len(), 1, "one request");
+    assert_eq!(std::fs::read(&entry).unwrap(), b"garbage");
+}
+
+/// Each entry that cannot be read is passed over for a reason of its own,
+/// which the offline row gives.
+#[test]
+fn a_store_entry_that_cannot_be_read_says_why() {
+    let digest = digest_of(b"the pack");
+    let entry = format!("sha256/{}", digest.strip_prefix("sha256:").unwrap());
+    let large = store(&[(&digest, b"more than 8 bytes")]);
+    let directory = store(&[]);
+    std::fs::create_dir_all(cache_entry(directory.path(), &digest)).unwrap();
+    let cache = TempDir::new();
+    #[allow(unused_mut)]
+    let mut cases = vec![
+        (&large, "is 17 bytes; a pack may be at most 8"),
+        (&directory, "is not a regular file"),
+    ];
+    #[cfg(unix)]
+    let (outside, link) = (store(&[(&digest, b"the pack")]), store(&[]));
+    #[cfg(unix)]
+    {
+        let at = cache_entry(link.path(), &digest);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(cache_entry(outside.path(), &digest), at).unwrap();
+        cases.push((&link, "it leads outside the pack store"));
+    }
+    for (store, why) in cases {
+        let policy = PackPolicy {
+            offline: true,
+            stores: vec![store.path().to_path_buf()],
+            ..small(cache.path())
+        };
+        let said = message(load(&policy, "gooey://packs.example/acme/fx", &digest));
+        let (_, passed_over) = said.split_once("gooey is offline; ").expect(&said);
+        let start = format!("in {}, {entry}", store.path().display());
+        assert!(passed_over.starts_with(&start), "{said}");
+        assert!(passed_over.ends_with(why), "{said}");
+    }
 }
 
 #[test]

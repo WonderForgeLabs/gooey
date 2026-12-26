@@ -257,7 +257,7 @@ func TestTheCompanionSectionStatesTheInheritanceCondition(t *testing.T) {
 // The failing shape was not "a guard is silent"; it was "a guard fires
 // and its remedy is wrong". A row-seam paragraph judged against
 // boundaryPartition is reported for leaving out `Declared`, which a row
-// does NOT inherit (#512) — so the author who follows the message makes
+// does NOT inherit — so the author who follows the message makes
 // the page false. That is the assertion below: the two tables disagree
 // on the probe paragraph, one way round.
 //
@@ -307,7 +307,7 @@ func TestTheBoundaryGuardsPickTheirTable(t *testing.T) {
 	// either table, which is the ordinary finding this guard exists to
 	// report. What separates a noisy finding from a WRONG one is a single
 	// field: `Declared`. The control seam says it crosses and the row
-	// seam says it does not (#512), so under the wrong table the author
+	// seam says it does not, so under the wrong table the author
 	// is told to add the one name that would make the page false.
 	if wrong := miss(boundaryPartition); !has(wrong, "Declared") {
 		t.Errorf("judged against the control seam the probe is told to add %v, "+
@@ -475,7 +475,7 @@ type partition = map[string]struct {
 //	 from the page; the reasons live in `markup.rowPartition`."
 //
 // TestNoPageEnumeratesTheBoundaryPartition reported it as leaving out
-// `Declared` — which a row does NOT inherit (#512) — so an author
+// `Declared` — which a row does NOT inherit — so an author
 // following the failure message makes the page WRONG. The sibling guard
 // then demanded a citation of the other seam's table.
 //
@@ -728,7 +728,7 @@ func TestNoPageEnumeratesTheBoundaryPartition(t *testing.T) {
 			// counts fields ON THE INHERITING SIDE, and which side a
 			// field is on is exactly what the two tables disagree
 			// about — `Declared` crosses a control boundary and does
-			// NOT cross into a row (#512). Picking the table after
+			// NOT cross into a row. Picking the table after
 			// counting meant a row-seam paragraph's bar and its
 			// missing-list came from different tables: the one field
 			// they disagree on is the one this whole dispatch exists

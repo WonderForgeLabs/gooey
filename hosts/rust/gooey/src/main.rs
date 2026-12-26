@@ -8,6 +8,9 @@ mod access;
 mod args;
 mod engine;
 mod launch;
+// build.rs's; here for its tests.
+#[cfg(test)]
+mod page_scripts;
 mod register;
 
 use std::io::{IsTerminal, Write};
@@ -20,15 +23,19 @@ use gooey_host::escape;
 use gooey_host::packs::PackTrace;
 use gooey_host::remote;
 use gooey_host::terminal::{self, RawTerminal};
-use gooey_host::{Grant, MemoryOutputPipe, PackPolicy, PlayerOptions, run_precompiled_player};
+use gooey_host::{Grant, PackPolicy, PlayerOptions, run_precompiled_player};
 
 /// The player component, built by `hosts/player/build.sh` and compiled for
 /// this system by build.rs.
 static PLAYER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/player.cwasm"));
 
-/// The Web engine's page, built by `hosts/web/build.sh`.
+/// The Web engine's page, built by `hosts/web/build.sh`, and the hashes of
+/// its scripts, from build.rs.
 #[cfg(feature = "gui")]
-static PAGE: &str = include_str!(env!("GOOEY_WEB_PAGE"));
+static PAGE: gooey_web::Page = gooey_web::Page {
+    html: include_str!(env!("GOOEY_WEB_PAGE")),
+    script_src: env!("GOOEY_WEB_SCRIPT_SRC"),
+};
 
 const USAGE_EXIT: u8 = 2;
 
@@ -36,6 +43,10 @@ const USAGE_EXIT: u8 = 2;
 /// WASM pack ([`gooey_host::packs::PackEvent`]). The lines hold what is
 /// typed into the page, so it is off unless set.
 const TRACE_PACKS: &str = "GOOEY_TRACE_PACKS";
+
+/// How much of the player's stderr a run in the terminal keeps to print
+/// at its end.
+const PLAYER_STDERR: usize = 1 << 20;
 
 fn main() -> ExitCode {
     // An unknown executable path reads as outside an app bundle; the path
@@ -138,7 +149,7 @@ fn console(file: &Path, allow_process: bool, packs: Packs) -> Result<u8, Usage> 
         }
     }
     let (cols, rows) = terminal::size().map_err(|e| Usage(format!("{e:#}")))?;
-    let err = MemoryOutputPipe::new(1 << 20);
+    let (stderr, player) = terminal::held_stderr(PLAYER_STDERR);
     let mut env = vec![
         ("COLUMNS".into(), cols.to_string()),
         ("LINES".into(), rows.to_string()),
@@ -158,15 +169,20 @@ fn console(file: &Path, allow_process: bool, packs: Packs) -> Result<u8, Usage> 
         view: None,
         stdin: None,
         stdout: None,
-        stderr: Some(Box::new(err.clone())),
+        stderr: Some(stderr),
     };
+    #[cfg(debug_assertions)]
+    panic_for_tests(&mut opts);
     #[cfg(unix)]
     if let Err(e) = terminal::restore_on_signal() {
         eprintln!("gooey: {e:#}");
         return Ok(1);
     }
+    // The player's errors go out only when this drops: raw mode includes
+    // the alternate screen, which would hide them, and a newline does not
+    // return the cursor there. A panic of the host drops it too.
     let raw = match RawTerminal::enter() {
-        Ok(raw) => raw,
+        Ok(raw) => raw.then_show(player),
         Err(e) => {
             eprintln!("gooey: {e:#}");
             return Ok(1);
@@ -180,13 +196,29 @@ fn console(file: &Path, allow_process: bool, packs: Packs) -> Result<u8, Usage> 
         opts.stdin = Some(grant.stdin);
     }
     let result = run_player(opts);
-    // The player's errors go out only now: raw mode includes the
-    // alternate screen, which would hide them, and a newline does not
-    // return the cursor there. They are line-oriented text that is not
-    // gooey's, so the line feed stays and every other control is escaped.
     drop(raw);
-    let _ = std::io::stderr().write_all(escape::lines(err.contents()).as_bytes());
     Ok(report(result))
+}
+
+/// Debug builds only, for `tests/cli.rs`: a host panic while a document
+/// is on the screen, which nothing outside gooey can cause. With
+/// `GOOEY_TEST_PANIC_AT_COLS=N` the player's question for the terminal's
+/// size panics once the terminal is N columns wide, and the player's Go
+/// runtime logs its start to stderr, so there is guest text to show.
+#[cfg(debug_assertions)]
+fn panic_for_tests(opts: &mut PlayerOptions) {
+    let Some(at) = std::env::var("GOOEY_TEST_PANIC_AT_COLS")
+        .ok()
+        .and_then(|n| n.parse::<u16>().ok())
+    else {
+        return;
+    };
+    opts.env.push(("GODEBUG".into(), "inittrace=1".into()));
+    opts.console_size = Some(Box::new(move || {
+        let size = terminal::size().ok()?;
+        assert_ne!(size.0, at, "a test's panic \x1b[2J");
+        Some(size)
+    }));
 }
 
 /// What the packs of `file` may do, asked in this terminal unless the page
@@ -572,10 +604,11 @@ fn check_options(dir: std::path::PathBuf, guest: String, packs: PackPolicy) -> P
     }
 }
 
-/// The pack policy of a run or a check: packs from a Gooey server are
-/// fetched, and only read from the cache when `offline` or `GOOEY_OFFLINE`
-/// says so. This is where `GOOEY_OFFLINE` and `GOOEY_INSECURE_REGISTRIES`
-/// are read.
+/// The pack policy of a run or a check: a pack of a Gooey server is looked
+/// for in the directories of `GOOEY_PACK_STORES`, then in the cache, and
+/// then fetched, which `offline` or `GOOEY_OFFLINE` leaves out. This is
+/// where `GOOEY_OFFLINE`, `GOOEY_PACK_STORES` and
+/// `GOOEY_INSECURE_REGISTRIES` are read.
 fn pack_policy(offline: bool, get: impl Fn(&str) -> Option<String>) -> PackPolicy {
     let on = |name: &str| get(name).is_some_and(|v| !v.is_empty() && v != "0");
     PackPolicy {
@@ -583,8 +616,18 @@ fn pack_policy(offline: bool, get: impl Fn(&str) -> Option<String>) -> PackPolic
         strict: on("GOOEY_STRICT"),
         offline: offline || on("GOOEY_OFFLINE"),
         insecure_registries: remote::insecure_from_env(get("GOOEY_INSECURE_REGISTRIES").as_deref()),
+        stores: stores_from_env(get("GOOEY_PACK_STORES").as_deref()),
         ..PackPolicy::default()
     }
+}
+
+/// The directories of a `GOOEY_PACK_STORES` value, separated as `PATH` is.
+/// A relative one is left out, as an unset one is: it would name another
+/// directory for each place that gooey is started from.
+fn stores_from_env(value: Option<&str>) -> Vec<PathBuf> {
+    std::env::split_paths(value.unwrap_or(""))
+        .filter(|dir| dir.is_absolute())
+        .collect()
 }
 
 /// The packs' compiled code in `dir`. Without it every run compiles its
@@ -770,6 +813,15 @@ mod tests {
         assert_eq!(play_error(3, b" \n"), "the document exited with code 3");
     }
 
+    /// The policy the embedded page is served with lets it run its script,
+    /// and is the page's own copy.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn the_page_is_served_with_its_script_s_hash() {
+        assert_eq!(page_scripts::sources(PAGE.html), Ok(PAGE.script_src.into()));
+        assert!(PAGE.script_src.starts_with("'sha256-"));
+    }
+
     #[cfg(feature = "gui")]
     #[test]
     fn only_a_gooey_web_usage_is_exit_2() {
@@ -875,5 +927,16 @@ mod tests {
         let p = pack_policy(false, env(&[("GOOEY_INSECURE_REGISTRIES", "a.lan")]));
         assert_eq!(p.insecure_registries, vec!["a.lan".to_string()]);
         assert!(p.remote);
+        assert!(p.stores.is_empty());
+    }
+
+    #[test]
+    fn pack_stores_are_absolute_directories_in_order() {
+        assert!(stores_from_env(None).is_empty());
+        assert!(stores_from_env(Some("")).is_empty());
+        let dir = std::env::temp_dir();
+        let (a, b) = (dir.join("a"), dir.join("b"));
+        let value = std::env::join_paths([&a, Path::new("relative"), &b]).unwrap();
+        assert_eq!(stores_from_env(value.to_str()), vec![a, b]);
     }
 }

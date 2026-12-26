@@ -1012,7 +1012,7 @@ The marker is persistent: it lives in the layer for as long as it is attached, s
 
 One field has no markup attribute yet: `Scroll` (Go only) turns a list with **no** `Selected` binding into a tail-anchored scroll view — the log-pane shape, where 0 pins the window to the end and scrolling up moves into history that stays put while new items arrive. A Go-composed view sets the field directly; `apps/kanban` registers such a view as a custom element for exactly this reason.
 
-**The template is a factory, not a tree.** Its element subtree is captured at load and instantiated once per item, against a context whose values are *that item's* — dot is the ITEM. Page values are deliberately out of reach inside a template, the same isolation a UserControl gets; anything a row needs must come through the projection. What else crosses the seam is `markup.rowPartition` (`markup/boundaryfields_test.go`), which is this seam's own table and sits directly below `markup.boundaryPartition` — the UserControl boundary's — in the same file. The two are not the same answer, and the number of fields they differ on is deliberately not written here: it was, as "one exception", and it was six. Read the table. The one worth knowing before you hit it is `Declared`, which a row does **not** inherit, so a control declaring `<x:Property>` inside a template has no declared surface in the MCP snapshot ([#512](https://github.com/WonderForgeLabs/gooey/issues/512)).
+**The template is a factory, not a tree.** Its element subtree is captured at load and instantiated once per item, against a context whose values are *that item's* — dot is the ITEM. Page values are deliberately out of reach inside a template, the same isolation a UserControl gets; anything a row needs must come through the projection. What else crosses the seam is `markup.rowPartition` (`markup/boundaryfields_test.go`), which is this seam's own table and sits directly below `markup.boundaryPartition` — the UserControl boundary's — in the same file. The two are not the same answer, and the number of fields they differ on is deliberately not written here: it was, as "one exception", and it was six. Read the table. A control declaring `<x:Property>` inside a template is in the page's `Declared`, and so in the MCP snapshot, for as long as its row is realized.
 
 The exception that is worth stating in prose is the load-time cycle ancestry, because it is what makes a legitimate shape legal: it is RESET, so a template may instantiate its own control. That terminates for any source that is not self-supplying; the bound on the one that is not is `markup.MaxTemplateDepth` (64), and exceeding it is a load error naming this element. This sentence used to answer the crossing question with four names, which is [#314](https://github.com/WonderForgeLabs/gooey/issues/314) restated as prose — and then with a count, which is the same defect wearing a smaller hat.
 
@@ -1041,7 +1041,7 @@ rows := prop.NewComputed(func() components.ItemSource {
 })
 ```
 
-**Selection visual.** The selected row's cells are re-styled `Reverse` by the view. A template that mentions the reserved value `_selected` takes that over and gets no house highlight. Two reserved row values are always in the context: `_selected` and `_hovered`, both `*prop.Property[bool]`.
+**Selection visual.** The selected row's cells are re-styled `Reverse` by the view. A template that mentions the reserved value `_selected` takes that over and gets no house highlight. Two reserved row values are always in the context: `_selected` and `_hovered`, both `*prop.Property[bool]`. The highlight takes no clicks: one on a `Button` of the row runs the button, and one that nothing in the row takes selects the row.
 
 **Rows are windowed and reused.** Only the rows that fit are built, keyed by item index; a change re-projects the window and Sets only the values that differ, so changing one item repaints that row and nothing else. Row height is discovered by measuring the template against the view's full height — a template rooted in something that stretches (a `Grid` with default star rows) will ask for the whole view and give you a one-row list. Say what the row wants: `<Grid Rows="1">`, or `Height="1"`.
 
@@ -1439,6 +1439,19 @@ case ev := <-events:
 
 Nothing in the provider knows which components display the result. The `Set` dirties whatever read the property, and the next frame repaints exactly those.
 
+**A target keeps the answer to the call that was started last.** Every click starts a call, and calls end in any order. An older call runs to its end, but once a later one has answered into the same property, the older one's answer is passed over, an `"ERROR: …"` too. An older answer that comes first shows until the newer one comes. This holds for every event site with that property as its target: two buttons, the rows of a list, another page. Give each call that must be seen a target of its own.
+
+A provider written in Go gets this by taking `Target.ForCall` in its `Command`, once for each run, and delivering to that:
+
+```go
+return func() {
+    u, target := src.String(), target.ForCall()
+    go func() { target.Deliver(get(u)) }()
+}
+```
+
+One that delivers to `Call.Target` itself does not say which call it answers, so what it delivers shows when it comes.
+
 ### Providers
 
 | Namespace URI | Package | Functions |
@@ -1769,7 +1782,7 @@ Everything a page registers inherits from the parent context when the child leav
 
 `Elements` inheriting has a cost, and it is a document that used to load and now does not. A control whose setup registers `Components["Meter"]` privately, on a page that declares `Elements["Meter"]`, is a name present in both maps — one of the two is unreachable, and which one won would depend on the order of the arms that read them, so the loader refuses it rather than picking. The refusal names the control, because at this seam the two registrations have two authors and neither wrote a duplicate. Two ways out: stop registering the private builder and let the declared element through, or declare the control's own under a different name.
 
-A child context is built in one other place — the per-row context an `<ItemsView.ItemTemplate>` is realized in — and it is a separate partition with the opposite default. A row is not a boundary: it inherits unless something about being per-row makes it impossible, so the split above is the control seam's answer and not the row's, and a field can sit on opposite sides of the two. The reasons live in `markup.rowPartition`, beside it in `markup/boundaryfields_test.go`, a row per field, and the same guard fails if `Context` grows one it does not account for — which is why they are not repeated here. The row copied ten fields and dropped six until [#490](https://github.com/WonderForgeLabs/gooey/pull/490). One of those opposite answers is worth knowing about before you hit it: `Declared` is page-wide at the control seam and row-local at this one, because the row factory runs per realization and never unregisters, so sharing the page's registry would retain one entry and one dead row subtree per row ever scrolled past. The price is that a control declaring `<x:Property>` **inside** an `<ItemsView.ItemTemplate>` does not appear in the page registry, so an inspection surface built on it — the MCP tree snapshot — reports no declared surface for that instance.
+A child context is built in one other place — the per-row context an `<ItemsView.ItemTemplate>` is realized in — and it is a separate partition with the opposite default. A row is not a boundary: it inherits unless something about being per-row makes it impossible, so the split above is the control seam's answer and not the row's, and a field can sit on opposite sides of the two. The reasons live in `markup.rowPartition`, beside it in `markup/boundaryfields_test.go`, a row per field, and the same guard fails if `Context` grows one it does not account for — which is why they are not repeated here. The row copied ten fields and dropped six until [#490](https://github.com/WonderForgeLabs/gooey/pull/490). One of those opposite answers is `Declared`: a control shares the page's registry, and a row has a map of its own. A control declaring `<x:Property>` **inside** an `<ItemsView.ItemTemplate>` still appears in the page's registry, so the MCP tree snapshot reports its surface, but only while its row is realized. `ItemsView.Retired` is what takes the entry out when the row leaves the window, so a scrolling list keeps no entry and no dead subtree for the rows it has passed. A control in a `<ToastHost.ToastTemplate>` is not in the page's registry.
 
 A control that also [declares properties](#declared-properties-xproperty) gets them resolved *before* setup runs and installed into the context setup returns; setup reads them through `parent.DeclaredProperties()` and extends the context with private members.
 

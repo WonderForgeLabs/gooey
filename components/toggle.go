@@ -375,7 +375,13 @@ func (s *Segmented) Render(f *gooey.Frame) {
 	}
 	b := s.Bounds()
 	opts := s.options()
-	if b.W <= 0 || b.H <= 0 || len(opts) == 0 {
+	if b.W <= 0 || b.H <= 0 {
+		return
+	}
+	// ChildComponents makes every Segmented a container to the Composer, this
+	// one without a Child too, so nothing cleared the old options.
+	blank(f, b)
+	if len(opts) == 0 {
 		return
 	}
 	if s.Vertical {

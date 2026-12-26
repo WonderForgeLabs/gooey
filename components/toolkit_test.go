@@ -8,6 +8,7 @@ import (
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/prop"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // The damage-count assertions in this file are contract tests, not
@@ -556,5 +557,110 @@ func TestButtonBarOverflowPreservesAuthorVisibility(t *testing.T) {
 	c.Frame()
 	if v := gooey.LayoutOf(btns[3]).Visibility; v != gooey.Hidden {
 		t.Fatalf("widening restored the member as %v, want Hidden — the author's setting", v)
+	}
+}
+
+// TestAStripThatGetsShorterErasesItsOldEnd: Tabs, Segmented and ButtonBar are
+// containers to the Composer, which pre-clears only leaves, so each erases the
+// row it draws on. Their bounds do not change here: the slot is wider than the
+// strip, as in a page.
+func TestAStripThatGetsShorterErasesItsOldEnd(t *testing.T) {
+	header := Str("Inbox (10)")
+	tabs := &Tabs{Items: []TabItem{
+		{Header: header, Content: text("page")},
+		{Header: Str("Sent"), Content: text("sent")},
+	}}
+	opts := Strs([]string{"one", "two", "three"})
+	seg := &Segmented{Options: opts, Selected: prop.NewSource(0)}
+	column := &Segmented{Options: opts, Selected: prop.NewSource(0), Vertical: true}
+	last, vis := btn("c", nil), prop.NewSource(gooey.Visible)
+	gooey.LayoutOf(last).BindVisibility(vis)
+	bar := &ButtonBar{Separator: "|", Children: []gooey.Component{btn("a", nil), btn("b", nil), last}}
+
+	for _, tc := range []struct {
+		name   string
+		w      gooey.Component
+		change func()
+		want   []string
+	}{
+		{"Tabs", tabs, func() { header.Set("Inbox") }, []string{" Inbox │ Sent", "page", ""}},
+		{"Segmented", seg, func() { opts.Set([]string{"one", "2"}) }, []string{" one │ 2", "", ""}},
+		{"vertical Segmented", column, func() { opts.Set([]string{"one"}) }, []string{" one", "", ""}},
+		{"Segmented with no options", seg, func() { opts.Set(nil) }, []string{"", "", ""}},
+		{"ButtonBar", bar, func() { vis.Set(gooey.Collapsed) }, []string{"[ a ] | [ b ]", "", ""}},
+	} {
+		opts.Set([]string{"one", "two", "three"})
+		c := gooey.NewComposer(tc.w, 40, 3)
+		c.Focus().ClearFocus() // the focus marks are not what this is about
+		c.Frame()
+		tc.change()
+		f, _ := c.Frame()
+		if got := rowsOf(f.Cells, 3); strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
+			t.Errorf("%s: rows = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+}
+
+// TestAClearedStripKeepsThePanelsBackground: what a strip erases is the
+// panel's again, and not a hole down to the terminal's own color.
+func TestAClearedStripKeepsThePanelsBackground(t *testing.T) {
+	panel := render.RGB(10, 20, 30)
+	header, opts := Str("Inbox (10)"), Strs([]string{"one", "two", "three"})
+	last, vis := btn("c", nil), prop.NewSource(gooey.Visible)
+	gooey.LayoutOf(last).BindVisibility(vis)
+	for name, tc := range map[string]struct {
+		w      gooey.Component
+		change func()
+	}{
+		"Tabs":               {&Tabs{Items: []TabItem{{Header: header, Content: text("page")}, {Header: Str("Sent"), Content: text("sent")}}}, func() { header.Set("Inbox") }},
+		"Segmented":          {&Segmented{Options: opts, Selected: prop.NewSource(0)}, func() { opts.Set([]string{"one", "2"}) }},
+		"vertical Segmented": {&Segmented{Options: opts, Selected: prop.NewSource(0), Vertical: true}, func() { opts.Set([]string{"one"}) }},
+		"ButtonBar":          {&ButtonBar{Separator: "|", Children: []gooey.Component{btn("a", nil), btn("b", nil), last}}, func() { vis.Set(gooey.Collapsed) }},
+	} {
+		c := gooey.NewComposer(&Border{Child: tc.w, Background: Col(panel)}, 40, 5)
+		c.Focus().ClearFocus()
+		// holes are the cells inside the border with no background. The selected
+		// header is reversed, and what that swaps is its own business.
+		holes := func() (at []int) {
+			f, _ := c.Frame()
+			for y := 1; y < 4; y++ {
+				for x := 1; x < 39; x++ {
+					if st := f.Cells.At(x, y).Style; !st.Bg.Set && !st.Reverse {
+						at = append(at, y*100+x)
+					}
+				}
+			}
+			return at
+		}
+		if got := holes(); got != nil {
+			t.Errorf("%s: cells (row*100+column) with no background at first: %v", name, got)
+		}
+		tc.change()
+		if got := holes(); got != nil {
+			t.Errorf("%s: cells (row*100+column) with no background after the change: %v", name, got)
+		}
+		opts.Set([]string{"one", "two", "three"})
+	}
+}
+
+// TestTheOverflowMarkFollowsAMemberThatDoesNotFit: a member that turns visible
+// and does not fit changes no bounds, so only the bar itself can know that it
+// has to repaint.
+func TestTheOverflowMarkFollowsAMemberThatDoesNotFit(t *testing.T) {
+	vis := prop.NewSource(gooey.Collapsed)
+	late := btn("does not fit", nil)
+	gooey.LayoutOf(late).BindVisibility(vis)
+	c := gooey.NewComposer(&ButtonBar{Children: []gooey.Component{btn("a", nil), late}}, 10, 1)
+	c.Frame()
+
+	for _, tc := range []struct {
+		vis  gooey.Visibility
+		want string
+	}{{gooey.Visible, "[ a ]    ›"}, {gooey.Collapsed, "[ a ]"}} {
+		vis.Set(tc.vis)
+		f, _ := c.Frame()
+		if got := row(f.Cells, 0); got != tc.want {
+			t.Errorf("member %v: bar = %q, want %q", tc.vis, got, tc.want)
+		}
 	}
 }

@@ -62,15 +62,31 @@ func buildItemsView(e Element, ctx *Context) (gooey.Component, error) {
 	}
 
 	factory := templateFactory(row, ctx)
+	surfaces := map[gooey.Component]*rowSurfaces{}
 
 	key, err := litString(e, "Key")
 	if err != nil {
 		return nil, err
 	}
 	v := &components.ItemsView{
-		Items:    items,
-		Key:      key,
-		Template: func(values map[string]any) (gooey.Component, error) { return factory(values, nil) },
+		Items: items,
+		Key:   key,
+		Template: func(values map[string]any) (gooey.Component, error) {
+			s := newRowSurfaces(ctx)
+			w, err := factory(values, nil, s)
+			if err != nil {
+				s.retire()
+				return nil, err
+			}
+			surfaces[w] = s
+			return w, nil
+		},
+		Retired: func(w gooey.Component) {
+			if s, ok := surfaces[w]; ok {
+				delete(surfaces, w)
+				s.retire()
+			}
+		},
 		// The house highlight steps aside for a template that names the
 		// reserved value: mentioning _selected is how a template says it
 		// is drawing selection itself.
@@ -128,6 +144,76 @@ func buildItemsView(e Element, ctx *Context) (gooey.Component, error) {
 	return v, nil
 }
 
+// rowSurfaces is what one template row put in the page's Declared map, so
+// that the end of the row takes it out again.
+type rowSurfaces struct {
+	home *Context // whose Declared map; see Context.declHome
+	keys []gooey.Component
+	// outer is the row this one's list is in, and inner the rows of the
+	// lists in this one. A row takes its inner rows with it, because a
+	// list that leaves the tree does not retire its own.
+	outer *rowSurfaces
+	inner map[*rowSurfaces]bool
+	gone  bool
+}
+
+// newRowSurfaces is for a row of a list built in ctx.
+func newRowSurfaces(ctx *Context) *rowSurfaces {
+	s := &rowSurfaces{home: ctx.declaredHome(), outer: ctx.declRow}
+	if s.outer == nil {
+		return s
+	}
+	if s.outer.gone {
+		// The list is in an instance that is no row, or no longer one.
+		s.gone = true
+		return s
+	}
+	if s.outer.inner == nil {
+		s.outer.inner = map[*rowSurfaces]bool{}
+	}
+	s.outer.inner[s] = true
+	return s
+}
+
+func (s *rowSurfaces) register(built map[gooey.Component]DeclaredSurface) {
+	if s.gone || len(built) == 0 {
+		return
+	}
+	if s.home.Declared == nil {
+		s.home.Declared = map[gooey.Component]DeclaredSurface{}
+	}
+	for w, ds := range built {
+		s.home.Declared[w] = ds
+		s.keys = append(s.keys, w)
+	}
+}
+
+func (s *rowSurfaces) retire() {
+	if s.gone {
+		return
+	}
+	s.gone = true
+	for _, w := range s.keys {
+		delete(s.home.Declared, w)
+	}
+	s.keys = nil
+	for in := range s.inner {
+		in.retire()
+	}
+	if s.outer != nil {
+		delete(s.outer.inner, s)
+	}
+}
+
+// declaredHome is the Context whose Declared map a row built under ctx
+// registers in.
+func (ctx *Context) declaredHome() *Context {
+	if ctx.declHome != nil {
+		return ctx.declHome
+	}
+	return ctx
+}
+
 // mentions reports whether name appears anywhere in an element subtree —
 // in an attribute value, in text content, or in a property element. It is
 // a textual test on purpose: the question is whether the template AUTHOR
@@ -177,7 +263,11 @@ func boundItems(e Element, ctx *Context) (*prop.Property[components.ItemSource],
 // wrap is the command wrapper the instance's Context carries
 // (Context.wrapCommand); nil inherits the one ctx had when the template
 // was captured.
-func templateFactory(row Element, ctx *Context) func(values map[string]any, wrap func(gooey.Action) gooey.Action) (gooey.Component, error) {
+//
+// s is where a row's declared surfaces go, for whoever builds the instance
+// to retire. A toast passes nil: nothing says when a toast is gone, so its
+// surfaces stay in its own Context.
+func templateFactory(row Element, ctx *Context) func(values map[string]any, wrap func(gooey.Action) gooey.Action, s *rowSurfaces) (gooey.Component, error) {
 	// The namespace table is captured HERE, at build time, for the same
 	// reason Build saves and restores it: a row is instantiated long
 	// after this document finished loading, and a handler expression
@@ -275,7 +365,7 @@ func templateFactory(row Element, ctx *Context) func(values map[string]any, wrap
 	// toast, so its commands dismiss the toast too; see
 	// Context.wrapCommand.
 	outerWrap := ctx.wrapCommand
-	return func(values map[string]any, wrap func(gooey.Action) gooey.Action) (gooey.Component, error) {
+	return func(values map[string]any, wrap func(gooey.Action) gooey.Action, s *rowSurfaces) (gooey.Component, error) {
 		if wrap == nil {
 			wrap = outerWrap
 		}
@@ -341,18 +431,11 @@ func templateFactory(row Element, ctx *Context) func(values map[string]any, wrap
 			//     runSetup call. A row is not that call, and runSetup's
 			//     save/restore exists precisely so a nested instantiation
 			//     cannot see the wrong declarations.
-			//   - Declared. This one was propagated in the previous round
-			//     and is TAKEN BACK: a row realization is not a control
-			//     instantiation, and nothing retires a row, so sharing
-			//     the page registry retained one entry and one dead row
-			//     subtree per row ever shown. The full statement is on
-			//     Context.Declared in markup.go, and the gap it leaves —
-			//     a control in a template has no declared surface in the
-			//     MCP snapshot — is issue #512. It is the exact retention
-			//     the arms.sinks comment below reasons through and
-			//     rejects, and it was added above it without the same
-			//     pass. With the field absent, control() lazily gives
-			//     each row its own map, as it did before either round.
+			//   - Declared. The row builds into a map of its own, and
+			//     rowSurfaces copies it to the page's when the row is
+			//     built and takes it out when the row retires. Sharing the
+			//     page's map here would leave nothing to say which entries
+			//     are the row's, or that a failed row has none.
 			//
 			// Raised in review of #490, twice — the second time against
 			// the first time's answer.
@@ -487,6 +570,10 @@ func templateFactory(row Element, ctx *Context) func(values map[string]any, wrap
 			// the enclosing toast's when it is a list inside one, nil
 			// otherwise. See Context.wrapCommand.
 			wrapCommand: wrap,
+			declRow:     s,
+		}
+		if s != nil {
+			item.declHome = s.home
 		}
 		w, err := build(row, item)
 		if err != nil {
@@ -510,6 +597,9 @@ func templateFactory(row Element, ctx *Context) func(values map[string]any, wrap
 		if !pagePending.inFlight() {
 			rowPending.open = false
 			rowPending.run()
+		}
+		if s != nil {
+			s.register(item.Declared)
 		}
 		return w, nil
 	}

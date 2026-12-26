@@ -54,6 +54,11 @@ func statusOf(err error) error {
 	case *control.PanicError:
 		return status.Error(codes.Internal, e.Error())
 	}
+	if _, ok := status.FromError(err); ok {
+		// It has a code already: a converter's own refusal on its way into an
+		// ActResult, or a stream's error, such as a client that canceled.
+		return err
+	}
 	return status.Error(codes.Unknown, err.Error())
 }
 
@@ -105,11 +110,18 @@ func kindFromProto(k controlv1.ValueKind) control.Kind {
 
 // ---- typed values ----
 
+// wireText is s as a proto string may carry it. A Go string can hold bytes
+// that are not UTF-8, such as a file name or a child process's output, and
+// one of them makes the whole message fail to encode: every read of the
+// app, and the end of an attached session. They become U+FFFD, which is
+// what the screen shows for them.
+func wireText(s string) string { return strings.ToValidUTF8(s, "\uFFFD") }
+
 func valueToProto(v control.Value) *controlv1.TypedValue {
 	tv := &controlv1.TypedValue{}
 	switch v.Kind {
 	case control.KindString:
-		tv.Kind = &controlv1.TypedValue_StringValue{StringValue: v.Str}
+		tv.Kind = &controlv1.TypedValue_StringValue{StringValue: wireText(v.Str)}
 	case control.KindInt:
 		tv.Kind = &controlv1.TypedValue_IntValue{IntValue: v.Int}
 	case control.KindBool:
@@ -135,7 +147,7 @@ func valueToProto(v control.Value) *controlv1.TypedValue {
 			fields := make(map[string]*controlv1.TypedValue, len(row))
 			for k, f := range row {
 				if ftv := valueToProto(f); ftv != nil {
-					fields[k] = ftv
+					fields[wireText(k)] = ftv
 				}
 			}
 			rows[i] = &controlv1.Record{Fields: fields}
@@ -163,7 +175,11 @@ func valueFromProto(tv *controlv1.TypedValue) (control.Value, error) {
 	case *controlv1.TypedValue_DurationValue:
 		return control.DurationValue(k.DurationValue.AsDuration()), nil
 	case *controlv1.TypedValue_ColorValue:
-		return control.ColorValue(colorFromProto(k.ColorValue)), nil
+		c, err := colorFromProto(k.ColorValue)
+		if err != nil {
+			return control.Value{}, err
+		}
+		return control.ColorValue(c), nil
 	case *controlv1.TypedValue_AnyJson:
 		return control.JSONValue(k.AnyJson), nil
 	case *controlv1.TypedValue_ImageBytes:
@@ -207,14 +223,24 @@ func valueFromProto(tv *controlv1.TypedValue) (control.Value, error) {
 }
 
 func colorToProto(c render.Color) *controlv1.Color {
-	return &controlv1.Color{Set: c.Set, Red: uint32(c.R), Green: uint32(c.G), Blue: uint32(c.B)}
+	return &controlv1.Color{Set: c.Set, Red: uint32(c.R), Green: uint32(c.G), Blue: uint32(c.B), Transparency: uint32(c.T)}
 }
 
-func colorFromProto(c *controlv1.Color) render.Color {
+// colorFromProto refuses a channel over 255. The wire has no 8-bit field,
+// and the conversion alone would keep the low byte: 300 would become 44.
+func colorFromProto(c *controlv1.Color) (render.Color, error) {
 	if c == nil {
-		return render.Color{}
+		return render.Color{}, nil
 	}
-	return render.Color{Set: c.Set, R: uint8(c.Red), G: uint8(c.Green), B: uint8(c.Blue)}
+	for _, ch := range []struct {
+		name string
+		v    uint32
+	}{{"red", c.Red}, {"green", c.Green}, {"blue", c.Blue}, {"transparency", c.Transparency}} {
+		if ch.v > 255 {
+			return render.Color{}, status.Errorf(codes.InvalidArgument, "the color's %s is %d; it goes from 0 to 255", ch.name, ch.v)
+		}
+	}
+	return render.Color{Set: c.Set, R: uint8(c.Red), G: uint8(c.Green), B: uint8(c.Blue), T: uint8(c.Transparency)}, nil
 }
 
 // ---- binding-context entries ----
@@ -256,7 +282,7 @@ func nodeToProto(n *control.Node) *controlv1.TreeNode {
 		ChildrenElided: int32(n.ChildrenElided),
 		Control:        n.Control,
 		Role:           n.Role,
-		AccessibleName: n.AccessibleName,
+		AccessibleName: wireText(n.AccessibleName),
 	}
 	if n.States != (gooey.States{}) {
 		tn.States = &controlv1.SemanticStates{
@@ -264,7 +290,7 @@ func nodeToProto(n *control.Node) *controlv1.TreeNode {
 			Checked:  n.States.Checked,
 			Selected: n.States.Selected,
 			Busy:     n.States.Busy,
-			Invalid:  n.States.Invalid,
+			Invalid:  wireText(n.States.Invalid),
 		}
 	}
 	if n.SemanticValue.Kind != control.KindUnspecified {

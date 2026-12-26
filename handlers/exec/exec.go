@@ -318,6 +318,7 @@ func (p *Provider) runCommand(c *markup.Call) (gooey.Command, error) {
 		for j, a := range args {
 			extra[j] = a.String()
 		}
+		target := target.ForCall()
 		go func() { target.Deliver(p.run(inv, extra)) }()
 	}, nil
 }

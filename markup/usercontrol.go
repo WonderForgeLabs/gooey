@@ -327,7 +327,10 @@ func control(fsys fs.FS, name string, setup func(e Element, parent *Context) (*C
 
 		if child.Declared == nil {
 			child.Declared = parent.Declared
+			child.declHome = parent.declaredHome()
 		}
+		// A list in this control ends with the row this control is in.
+		child.declRow = parent.declRow
 		if child.Components == nil {
 			child.Components = parent.Components
 		}

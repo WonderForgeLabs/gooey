@@ -38,6 +38,7 @@ func TestTheRunnerGateAcceptsASkipOnlyWhenDiscoverDecidedIt(t *testing.T) {
 	from := map[string]string{
 		"DISCOVER_RESULT": "${{ needs.discover.result }}",
 		"RUST_RUNS":       "${{ needs.discover.outputs.rust }}",
+		"INPUTS_RESULT":   "${{ needs.rust-inputs.result }}",
 		"RUST_RESULT":     "${{ needs.rust.result }}",
 		"LINUX_RESULT":    "${{ needs.gooey-linux.result }}",
 		"BINARIES_RESULT": "${{ needs.gooey-binaries.result }}",
@@ -53,39 +54,42 @@ func TestTheRunnerGateAcceptsASkipOnlyWhenDiscoverDecidedIt(t *testing.T) {
 	if err := job.Needs.Decode(&needs); err != nil {
 		t.Fatalf("%s: the gate's needs: %v", ciWorkflow, err)
 	}
-	for _, name := range []string{"discover", "rust", "gooey-linux", "gooey-binaries", "gooey-windows", "gooey-macos"} {
+	for _, name := range []string{"discover", "rust-inputs", "rust", "gooey-linux", "gooey-binaries", "gooey-windows", "gooey-macos"} {
 		if !slices.Contains(needs, name) {
 			t.Errorf("%s: gooey-runner does not need %s", ciWorkflow, name)
 		}
 	}
 
-	const ok5, skip5 = "success success success success success", "skipped skipped skipped skipped skipped"
+	const ok6, skip6 = "success success success success success success", "skipped skipped skipped skipped skipped skipped"
 	for _, c := range []struct {
 		name, discover, runs, builds string
 		pass                         bool
 	}{
-		{"everything ran and passed", "success", "true", ok5, true},
-		{"no file the builds read changed", "success", "false", skip5, true},
-		{"rust failed, so the builds after it were skipped", "success", "true", "failure skipped skipped skipped skipped", false},
-		{"rust was cancelled", "success", "true", "cancelled skipped skipped skipped skipped", false},
-		{"the Linux build failed", "success", "true", "success failure success success success", false},
-		{"the static binaries failed", "success", "true", "success success failure skipped success", false},
-		{"the Windows binary does not run", "success", "true", "success success success failure success", false},
-		{"the macOS build was cancelled", "success", "true", "success success success success cancelled", false},
-		{"the builds were skipped though discover wanted them", "success", "true", skip5, false},
-		{"rust failed though discover did not want it", "success", "false", "failure skipped skipped skipped skipped", false},
-		{"discover failed, so everything was skipped", "failure", "", skip5, false},
-		{"discover failed after it decided", "failure", "false", skip5, false},
-		{"discover said nothing", "success", "", skip5, false},
+		{"everything ran and passed", "success", "true", ok6, true},
+		{"no file the builds read changed", "success", "false", skip6, true},
+		{"the inputs failed, so the builds after them were skipped", "success", "true", "failure skipped skipped skipped skipped skipped", false},
+		{"the inputs were cancelled", "success", "true", "cancelled skipped skipped skipped skipped skipped", false},
+		{"the inputs failed on their own", "success", "true", "failure success success success success success", false},
+		{"the Rust tests failed beside the builds", "success", "true", "success failure success success success success", false},
+		{"the Rust tests were cancelled", "success", "true", "success cancelled success success success success", false},
+		{"the Linux build failed", "success", "true", "success success failure success success success", false},
+		{"the static binaries failed", "success", "true", "success success success failure skipped success", false},
+		{"the Windows binary does not run", "success", "true", "success success success success failure success", false},
+		{"the macOS build was cancelled", "success", "true", "success success success success success cancelled", false},
+		{"the builds were skipped though discover wanted them", "success", "true", skip6, false},
+		{"the inputs failed though discover did not want them", "success", "false", "failure skipped skipped skipped skipped skipped", false},
+		{"discover failed, so everything was skipped", "failure", "", skip6, false},
+		{"discover failed after it decided", "failure", "false", skip6, false},
+		{"discover said nothing", "success", "", skip6, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			b := strings.Fields(c.builds)
 			cmd := exec.Command("bash", "-e", "-c", step.Run)
 			cmd.Env = []string{
 				"DISCOVER_RESULT=" + c.discover, "RUST_RUNS=" + c.runs,
-				"RUST_RESULT=" + b[0], "LINUX_RESULT=" + b[1],
-				"BINARIES_RESULT=" + b[2], "WINDOWS_RESULT=" + b[3],
-				"MACOS_RESULT=" + b[4],
+				"INPUTS_RESULT=" + b[0], "RUST_RESULT=" + b[1],
+				"LINUX_RESULT=" + b[2], "BINARIES_RESULT=" + b[3],
+				"WINDOWS_RESULT=" + b[4], "MACOS_RESULT=" + b[5],
 			}
 			out, err := cmd.CombinedOutput()
 			if got := err == nil; got != c.pass {

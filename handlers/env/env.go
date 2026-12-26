@@ -287,6 +287,7 @@ func (p *Provider) NewCommand(c *markup.Call) (gooey.Command, error) {
 		}
 		src, target := p.source(name), c.Target
 		return func() {
+			target := target.ForCall()
 			if err := p.remove(name); err != nil {
 				target.Deliver("ERROR: " + err.Error())
 				return
@@ -308,7 +309,7 @@ func (p *Provider) NewCommand(c *markup.Call) (gooey.Command, error) {
 		// The Command runs on the UI goroutine, so reading the argument
 		// handle and Setting the source are both legal here, and the
 		// repaint lands in this frame rather than the next.
-		v := val.String()
+		v, target := val.String(), target.ForCall()
 		if err := p.store(name, v); err != nil {
 			target.Deliver("ERROR: " + err.Error())
 			return

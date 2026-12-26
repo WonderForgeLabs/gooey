@@ -291,12 +291,14 @@ func main() {
 	// edit-rebuild-relaunch.
 	//
 	// Port 0 by default, on loopback, and read back from Addr(): a fixed
-	// port is a collision the day two of these run at once (#188).
+	// port is a collision the day two of these run at once (#188). MCP
+	// asks for the port it had last time first (PortFile, below), because
+	// a client is registered against a URL; a second editor gets another.
 	// Neither endpoint is authenticated and neither restricts its bind
 	// address, so a non-loopback one exposes this editor's control
 	// plane; that is the operator's choice.
 	serveAddr := flag.String("serve", "127.0.0.1:0", "bind address for this editor's OWN gRPC control plane; empty disables it. UNAUTHENTICATED — a non-loopback address exposes it")
-	mcpAddr := flag.String("mcp", "127.0.0.1:0", "bind address for this editor's OWN MCP endpoint; empty disables it. UNAUTHENTICATED — a non-loopback address exposes it")
+	mcpAddr := flag.String("mcp", "127.0.0.1:0", "bind address for this editor's OWN MCP endpoint; port 0 takes the port of the last run if it is free, else another; empty disables it. UNAUTHENTICATED — a non-loopback address exposes it")
 	// Chrome is drawn in PIXELS where the terminal has them, and an app
 	// gets a pixel protocol only when capabilities say so — the
 	// environment ladder reports colour depth but can never report
@@ -430,6 +432,7 @@ func main() {
 		mcpWatch := newLinkWatch(ed.link("mcp"))
 		msrv, err := mcp.Serve(app, mcp.Options{
 			Addr:       *mcpAddr,
+			PortFile:   mcp.UserPortFile("wysiwyg"),
 			Context:    ed.ctx,
 			Name:       "gooey-wysiwyg",
 			Version:    "1",
@@ -446,7 +449,7 @@ func main() {
 		// Joined with SPACES, not a newline. This lands in a one-row status
 		// bar, so "grpc …\nmcp …" showed the gRPC address and silently ate
 		// the MCP URL — the one string a client needs and cannot guess,
-		// since the port is 0 by default and therefore different every run.
+		// since the port is 0 by default.
 		ed.serveInfo.Set(strings.Join(ed.serving, "   "))
 	}
 
@@ -2129,15 +2132,10 @@ func nodeOf(src string) (*node, error) {
 				// node.markup already writes every entry in Attrs back
 				// out verbatim, so a declaration that survives the read
 				// survives the write, the save, and an edit made
-				// through the properties pane. What the pane cannot do
-				// is ADD one: valueEditor.Write (properties.go) only
-				// ever writes p.name, and p.name comes from the
-				// element's DECLARED attributes, so there is nowhere to
-				// type a free-form attribute name — that is #500. This
-				// comment claimed the opposite until review of #501,
-				// contradicting both the PR body and
-				// doccontext_test.go's own note, in a repo that treats
-				// a comment as a claim under test.
+				// through the properties pane. The pane's own way to
+				// add one is a row of its own on the document root,
+				// because no element DECLARES an xmlns attribute: see
+				// namespaceRow (declare.go).
 				//
 				// Dropping it here was the only end that leaked: a
 				// document opened through the file browser lost its
@@ -3612,6 +3610,9 @@ type attrRow struct {
 	// and a string comparison repeated three times is three chances to
 	// spell it differently.
 	body bool
+	// ns marks the one row that edits the document root's namespace
+	// declarations, for the same reason. See declare.go.
+	ns bool
 }
 
 // BodyRowName is how the body row is labelled in the properties grid.
@@ -3721,6 +3722,9 @@ func (ed *editor) attrRows() []attrRow {
 			values:   ed.valueSet(a),
 			modified: isModified(a, v),
 		})
+	}
+	if target == ed.doc() {
+		rows = append(rows, ed.namespaceRow(target))
 	}
 	// Grouped by category, then by name inside a group — the Visual
 	// Studio categorised view. AttrsFor returns name order, so this is a
@@ -4743,6 +4747,12 @@ func (ed *editor) describe(r attrRow) {
 	head := r.cat + " · " + r.name
 	if d := r.doc; d != "" {
 		ed.editDoc.Set(head + " — " + d)
+		return
+	}
+	if r.kind == string(markup.KindCommand) {
+		// The dropdown holds the live commands only, and a handler
+		// expression is not in it, so the pane says how one is typed.
+		ed.editDoc.Set(head + ": pick a command,\nor esc, then e to type {{prefix:Func}}")
 		return
 	}
 	tail := r.legal

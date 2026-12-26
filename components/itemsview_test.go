@@ -1,6 +1,7 @@
 package components
 
 import (
+	"errors"
 	"fmt"
 	"image"
 	"image/color"
@@ -162,6 +163,42 @@ func reversedRow(b *render.Buffer, y, w int) bool {
 	return true
 }
 
+// TestHighlightSurvivesARepaintThatIsNotTheRowsOwn: the cells under the
+// highlight are also written again when the panel behind the list repaints, and
+// when a component of the template does for a reason that is not in the item.
+// A row that is not selected pays nothing for it.
+func TestHighlightSurvivesARepaintThatIsNotTheRowsOwn(t *testing.T) {
+	src, sel := prop.NewSource(stories("a", "b", "c")), prop.NewSource(1)
+	title, clock := Str("Items (3)"), Str("10:00")
+	list := &ItemsView{Items: Items(src, projectStory), Selected: sel, Highlight: true,
+		Template: func(map[string]any) (gooey.Component, error) { return &Text{Content: clock}, nil }}
+	panel := &Border{Child: list, Title: title, Background: Col(render.RGB(10, 20, 30))}
+	c := gooey.NewComposer(panel, 20, 5)
+	c.Frame()
+
+	for _, tc := range []struct {
+		name    string
+		change  func()
+		painted int
+	}{
+		// The panel fills its bounds, so all in it repaints: the list, three
+		// rows with a Text each, and one highlight out of three.
+		{"the panel's title", func() { title.Set("Items (4)") }, 1 + 1 + 3*2 + 1},
+		{"a value from outside the item", func() { clock.Set("10:01") }, 3 + 1},
+	} {
+		tc.change()
+		f, painted := c.Frame()
+		for y := 1; y <= 3; y++ {
+			if got, want := f.Cells.At(1, y).Style.Reverse, y == 2; got != want {
+				t.Errorf("%s changed: row %d highlighted = %v, want %v", tc.name, y, got, want)
+			}
+		}
+		if painted != tc.painted {
+			t.Errorf("%s changed: painted %d components, want %d", tc.name, painted, tc.painted)
+		}
+	}
+}
+
 func TestWindowFollowsSelectionAndReusesRows(t *testing.T) {
 	_, sel, v, c := newList(t, numbered(20), 20, 4)
 	c.Frame()
@@ -212,6 +249,80 @@ func TestShrinkingTheListDropsRowsAndClearsTheirCells(t *testing.T) {
 		if got := row(f.Cells, y); got != "" {
 			t.Fatalf("row %d = %q — a dropped row left its cells behind", y, got)
 		}
+	}
+}
+
+// TestEnterOnAShrunkListActivatesTheHighlightedRow: the view clamps a stale
+// Selected to paint it, and the Activate command indexes the collection with
+// the property. The two must name one row, or enter is an index out of range.
+func TestEnterOnAShrunkListActivatesTheHighlightedRow(t *testing.T) {
+	src, sel, v, c := newList(t, numbered(10), 20, 6)
+	opened := ""
+	v.Activate = gooey.Command(func() {
+		if items := src.Get(); sel.Get() < len(items) {
+			opened = items[sel.Get()].Title
+		}
+	})
+	sel.Set(9)
+	c.Frame()
+	src.Set(numbered(3))
+	f, _ := c.Frame()
+	if !reversedRow(f.Cells, 2, 20) {
+		t.Fatal("the last of the three rows is not highlighted, so this test checks nothing")
+	}
+
+	c.HandleKey(input.Named(input.KeyEnter))
+	if opened != "item2" {
+		t.Errorf("enter opened %q with Selected = %d, want the highlighted item2", opened, sel.Get())
+	}
+}
+
+// TestAButtonInAHighlightedRowIsClicked: the highlight lies over the whole
+// row, and the pointer goes through it. A press beside the button is still
+// the row's.
+func TestAButtonInAHighlightedRowIsClicked(t *testing.T) {
+	src, sel := prop.NewSource(stories("a", "b", "c")), prop.NewSource(0)
+	pressed := 0
+	list := &ItemsView{Items: Items(src, projectStory), Selected: sel, Highlight: true,
+		Template: func(map[string]any) (gooey.Component, error) {
+			return &HStack{Children: []gooey.Component{&Button{Content: Str("go"), Click: gooey.Command(func() { pressed++ })}}}, nil
+		}}
+	c := gooey.NewComposer(list, 20, 3)
+	c.Frame()
+	click := func(x, y int) {
+		c.HandleMouse(input.MouseEvent{Kind: input.MousePress, X: x, Y: y, Button: input.ButtonLeft})
+		c.HandleMouse(input.MouseEvent{Kind: input.MouseRelease, X: x, Y: y, Button: input.ButtonLeft})
+		c.Frame()
+	}
+	for y := range 2 { // the highlighted row, and one that is not
+		if click(1, y); pressed != y+1 {
+			t.Errorf("a click on the button of row %d: %d presses, want %d", y, pressed, y+1)
+		}
+	}
+	if click(15, 2); sel.Get() != 2 {
+		t.Errorf("a click beside the button of row 2 selects %d", sel.Get())
+	}
+}
+
+// TestATemplateErrorGoesWithTheRowThatHadIt: the view shows why a row could
+// not be built for as long as it cannot.
+func TestATemplateErrorGoesWithTheRowThatHadIt(t *testing.T) {
+	src, _, v, c := newList(t, stories("bad"), 30, 3)
+	build := v.Template
+	v.Template = func(vals map[string]any) (gooey.Component, error) {
+		if src.Get()[0].Title == "bad" {
+			return nil, errors.New("no such style")
+		}
+		return build(vals)
+	}
+	c.Frame()
+	if v.Err() == nil {
+		t.Fatal("the row was built, so this test checks nothing")
+	}
+	src.Set(stories("good"))
+	f, _ := c.Frame()
+	if got := row(f.Cells, 0); v.Err() != nil || !strings.HasPrefix(got, "good") {
+		t.Errorf("the list shows %q and its error is %v, after the item was replaced", got, v.Err())
 	}
 }
 
@@ -1044,4 +1155,68 @@ func TestItemsViewRowKeyOKWritesFloatsAsJavaScriptDoes(t *testing.T) {
 			t.Errorf("RowKeyOK of %v = %q, %v; want %q, true", c.x, k, ok, c.want)
 		}
 	}
+}
+
+// TestEveryTemplateInstanceIsRetiredOnce is the contract of Retired: each
+// component Template returned is handed back exactly once, when the view
+// is done with it, and never while it is a row.
+func TestEveryTemplateInstanceIsRetiredOnce(t *testing.T) {
+	built, retired := 0, map[gooey.Component]int{}
+	recs := prop.NewSource([]map[string]any{{"Title": "a"}, {"Title": "b"}, {"Title": "c"}, {"Title": "d"}})
+	v := &ItemsView{
+		Items:    RecordsSource(recs),
+		Selected: prop.NewSource(0),
+		Template: func(vals map[string]any) (gooey.Component, error) {
+			w, err := titleTemplate(vals)
+			if err == nil {
+				built++
+			}
+			return w, err
+		},
+		Retired: func(w gooey.Component) { retired[w]++ },
+	}
+	check := func(when string, wantBuilt int) {
+		t.Helper()
+		if built != wantBuilt {
+			t.Errorf("%s: %d instances built, want %d", when, built, wantBuilt)
+		}
+		if got, want := len(retired), built-len(v.rows); got != want {
+			t.Errorf("%s: %d instances retired, want %d of the %d built", when, got, want, built)
+		}
+		for w, n := range retired {
+			if n != 1 {
+				t.Errorf("%s: %v retired %d times", when, w, n)
+			}
+		}
+		for _, r := range v.rows {
+			if retired[r.child] != 0 {
+				t.Errorf("%s: row %d is on screen and was retired", when, r.index)
+			}
+		}
+	}
+	if err := v.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	check("validated", 1)
+	c := gooey.NewComposer(v, 20, 2)
+	c.Frame()
+	check("two rows realized", 3)
+	v.Selected.Set(2)
+	c.Frame()
+	check("scrolled by one", 4)
+	if _, err := v.BuildItem(0); err != nil {
+		t.Fatal(err)
+	}
+	check("built an item", 5)
+	// Row 2's item gains a field, so its template is built again.
+	recs.Set([]map[string]any{{"Title": "a"}, {"Title": "b"}, {"Title": "c", "New": 1}, {"Title": "d"}})
+	c.Frame()
+	check("an item changed shape", 6)
+	// Now the template refuses it, and the row that was there is gone.
+	recs.Set([]map[string]any{{"Title": "a"}, {"Title": "b"}, {"Other": 1}, {"Title": "d"}})
+	c.Frame()
+	check("the template failed", 6)
+	recs.Set(nil)
+	c.Frame()
+	check("emptied", 6)
 }

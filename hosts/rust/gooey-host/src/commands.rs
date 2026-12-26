@@ -7,7 +7,7 @@ use std::io::{PipeReader, Read};
 use std::path::PathBuf;
 use std::process::{Child, Command as Process, ExitStatus, Stdio};
 use std::sync::mpsc::{self, Receiver};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::time::{Duration, Instant};
 
 /// A program and the arguments it always gets.
@@ -84,8 +84,22 @@ pub(crate) struct Output {
 }
 
 /// The programs a host's packs have running, which end with it.
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(crate) struct Children(Arc<Mutex<Running>>);
+
+/// Those of every host of this process, for an end that drops none of them
+/// ([`close_all`]).
+static HOSTS: Mutex<Vec<Weak<Mutex<Running>>>> = Mutex::new(Vec::new());
+
+/// [`Children::close`] for every host, before this process exits with a
+/// host still there, as a signal has it do.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub(crate) fn close_all() {
+    let hosts = HOSTS.lock().unwrap_or_else(|e| e.into_inner());
+    for running in hosts.iter().filter_map(Weak::upgrade) {
+        Children(running).close();
+    }
+}
 
 #[derive(Default)]
 struct Running {
@@ -96,6 +110,14 @@ struct Running {
 }
 
 impl Children {
+    pub fn new() -> Children {
+        let running = Arc::default();
+        let mut hosts = HOSTS.lock().unwrap_or_else(|e| e.into_inner());
+        hosts.retain(|host| host.strong_count() > 0);
+        hosts.push(Arc::downgrade(&running));
+        Children(running)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Running> {
         self.0
             .lock()
@@ -347,7 +369,7 @@ mod tests {
             dir: None,
         };
         let more = ["sh".into(), "a b;c".into()];
-        Children::default().run(&command, &more, combined, 10, Instant::now() + time)
+        Children::new().run(&command, &more, combined, 10, Instant::now() + time)
     }
 
     #[cfg(unix)]
@@ -389,7 +411,7 @@ mod tests {
         assert!(std::env::var_os("CARGO_MANIFEST_DIR").is_some());
         let command = Command::parse("env").unwrap();
         let due = Instant::now() + Duration::from_secs(60);
-        let out = Children::default().run(&command, &[], false, 1 << 20, due);
+        let out = Children::new().run(&command, &[], false, 1 << 20, due);
         let out = String::from_utf8(out.unwrap().stdout).unwrap();
         assert!(out.contains("PATH="), "{out}");
         for line in out.lines() {
@@ -425,7 +447,7 @@ mod tests {
             dir: Some("/".into()),
         };
         let due = Instant::now() + Duration::from_secs(20);
-        let out = Children::default().run(&command, &[], false, 10, due);
+        let out = Children::new().run(&command, &[], false, 10, due);
         assert_eq!(out.unwrap().stdout, b"/\n");
     }
 
@@ -433,7 +455,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn closing_kills_what_is_running() {
-        let children = Children::default();
+        let children = Children::new();
         let command = |script: &str| Command {
             program: "sh".into(),
             args: vec!["-c".into(), script.into()],

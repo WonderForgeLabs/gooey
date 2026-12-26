@@ -792,6 +792,43 @@ func (m *FocusManager) move(d int) {
 	}
 }
 
+// leaveCollapsed moves the focus when what holds it is Collapsed or inside
+// something that is: tab skips such a component, and what the user types must
+// not go into a field that is not on the screen. Frame calls it once
+// Visibility is settled, so it does not matter who collapsed it.
+//
+// It goes to the nearest ancestor that is a focus stop, which for a page of a
+// <Tabs> is the strip, and otherwise to the stop that tab would reach next.
+// Stops in an overlay are passed over, because a toast does not take the focus
+// by itself. With no stop to go to, the focus stays.
+func (m *FocusManager) leaveCollapsed() {
+	w := m.Focused()
+	if w == nil || m.reachable(w) {
+		return
+	}
+	for n := m.parent[w]; n != nil; n = m.parent[n] {
+		if m.reachable(n) && m.SetFocus(n) {
+			return
+		}
+	}
+	for i := 1; i < len(m.order); i++ {
+		next := (m.cur + i) % len(m.order)
+		if m.reachable(m.order[next]) && !m.inOverlay(m.order[next]) {
+			m.focusIndex(next)
+			return
+		}
+	}
+}
+
+func (m *FocusManager) inOverlay(w Component) bool {
+	for n := w; n != nil; n = m.parent[n] {
+		if _, ok := n.(Overlay); ok {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *FocusManager) reachable(w Component) bool {
 	for n := w; n != nil; n = m.parent[n] {
 		if l := LayoutOf(n); l != nil && l.Visibility == Collapsed {

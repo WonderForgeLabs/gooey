@@ -72,6 +72,16 @@ type ItemsView struct {
 	Key string
 	// Template builds one row's subtree from that row's value handles.
 	Template ItemFactory
+	// Retired runs once for each component Template returned, when the
+	// view is done with it: a row that left the window or was rebuilt, and
+	// at once for an instance that Validate or BuildItem built, because
+	// neither becomes a row. It is where whoever built the instance lets
+	// go of what it kept about it, so code that wraps Template must hand
+	// the component it was given to the Retired beneath.
+	//
+	// It does not run for the rows of a view that itself leaves the tree:
+	// the view is not told.
+	Retired func(gooey.Component)
 	// Highlight adds the house selection visual: the selected row's cells
 	// re-styled Reverse, applied over whatever the template painted.
 	// Markup turns it ON unless the template mentions the reserved
@@ -324,8 +334,12 @@ func (v *ItemsView) Validate() error {
 	if src == nil || src.Len() == 0 || v.Template == nil {
 		return nil
 	}
-	_, err := v.newRow(0, src.At(0))
-	return err
+	r, err := v.newRow(0, src.At(0))
+	if err != nil {
+		return err
+	}
+	v.retire(r)
+	return nil
 }
 
 func (v *ItemsView) Measure(avail gooey.Size) gooey.Size { return avail }
@@ -405,6 +419,7 @@ func (v *ItemsView) window(b gooey.Rect, n, sel int) (top, count int) {
 // line repaints the rows whose content moved and leaves the composition
 // otherwise untouched.
 func (v *ItemsView) sync(src ItemSource, top, count, sel int) {
+	v.err = nil // a row that still fails is built again below, and sets it
 	byIndex := make(map[int]*itemRow, len(v.rows))
 	for _, r := range v.rows {
 		byIndex[r.index] = r
@@ -424,6 +439,7 @@ func (v *ItemsView) sync(src ItemSource, top, count, sel int) {
 			}
 			r = nr
 		} else {
+			delete(byIndex, i) // kept; what stays in byIndex retires
 			r.update(vals)
 		}
 		r.setSelected(i == sel)
@@ -432,6 +448,7 @@ func (v *ItemsView) sync(src ItemSource, top, count, sel int) {
 	if sameRows(v.rows, next) {
 		return
 	}
+	prev := v.rows
 	v.rows = next
 	// THE WINDOWED LIST, which is the case clearToCap's own doc argues
 	// from: scrolling to a shorter row set left every previous row's
@@ -450,8 +467,19 @@ func (v *ItemsView) sync(src ItemSource, top, count, sel int) {
 	// after-form is free, so this takes it anyway, which is the same
 	// argument statusbar.go makes. Corrected in review of #456.
 	clear(v.kids[len(v.kids):cap(v.kids)])
+	for _, r := range prev {
+		if byIndex[r.index] == r {
+			v.retire(r)
+		}
+	}
 	if v.structure != nil {
 		v.structure()
+	}
+}
+
+func (v *ItemsView) retire(r *itemRow) {
+	if v.Retired != nil {
+		v.Retired(r.child)
 	}
 }
 
@@ -517,8 +545,9 @@ func (v *ItemsView) place(b gooey.Rect) {
 // needs every item, not only the realized window. Each call builds a new
 // instance from the item's current values; the view's own rows are not
 // touched. The instance's SelectedKey value is true when i is the view's
-// Selected index. It returns nil and no error when i is out of range or
-// the view has no template.
+// Selected index. The instance is the caller's: the view has already
+// passed it to Retired. It returns nil and no error when i is out of range
+// or the view has no template.
 func (v *ItemsView) BuildItem(i int) (gooey.Component, error) {
 	src := v.source()
 	if src == nil || i < 0 || i >= src.Len() || v.Template == nil {
@@ -529,6 +558,7 @@ func (v *ItemsView) BuildItem(i int) (gooey.Component, error) {
 		return nil, err
 	}
 	r.setSelected(v.Selected != nil && v.Selected.Get() == i)
+	v.retire(r)
 	return r.child, nil
 }
 
@@ -699,6 +729,9 @@ func (v *ItemsView) HandleKey(ev input.KeyEvent) bool {
 		if !gooey.CanExecute(v.Activate) {
 			return false
 		}
+		// The bound index can still be past the end of a list that shrank.
+		// The command reads it, and must get the row that is highlighted.
+		v.selectIndex(sel, n)
 		v.Activate.Run()
 		return true
 	}
@@ -1027,9 +1060,19 @@ func (h *rowHighlight) ChildComponents() []gooey.Component { return nil }
 // DecoratesCells marks the highlight for the Composer's z-ordered
 // repaint: it owns no cells, so a repaint below it has nothing of its to
 // restore, and forcing it would charge every content change in an
-// unselected row an extra paint. A live (selected) overlay re-applies
-// through the dependencies Render records — that is the contract.
+// unselected row an extra paint.
 func (h *rowHighlight) DecoratesCells() {}
+
+// DecoratesNow is true for the selected row. The values that Render reads
+// cover a new projection and nothing else: a panel behind the list that
+// repaints, or a component of the template that repaints for a reason of its
+// own, also writes the row's cells again.
+func (h *rowHighlight) DecoratesNow() bool { return h.row.selected.Get() }
+
+// HitTestTransparent lets the pointer through to the row. The highlight lies
+// over all of it, so a button of the template would get no clicks. What no
+// component of the row takes still bubbles to the view, which selects.
+func (h *rowHighlight) HitTestTransparent() bool { return true }
 
 func (h *rowHighlight) Measure(avail gooey.Size) gooey.Size { return avail }
 

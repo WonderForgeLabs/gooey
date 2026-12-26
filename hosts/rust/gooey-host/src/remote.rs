@@ -1354,7 +1354,18 @@ impl Session {
         let dir = CacheDir::open(&cache.join("sha256")).map_err(cannot_write)?;
         hook(cache, Stage::Opened);
         let mut part = Part::new(&dir, digest);
-        let mut file = dir.create_new(&part.name).map_err(cannot_write)?;
+        // A gooey with this process's id that was killed during a fetch, or
+        // one in another container on the same cache, can have the name.
+        let mut file = loop {
+            match dir.create_new(&part.name) {
+                Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                    // It is another's, so it is not removed.
+                    part.kept = true;
+                    part = Part::new(&dir, digest);
+                }
+                made => break made.map_err(cannot_write)?,
+            }
+        };
         hook(cache, Stage::Created);
 
         let mut hasher = Sha256::new();
@@ -1548,14 +1559,16 @@ fn hex_digest(hasher: Sha256) -> String {
 struct Part<'a> {
     dir: &'a CacheDir,
     name: String,
-    /// Set once the file was renamed to the entry.
+    /// Set once the file was renamed to the entry, or when it is another's.
     kept: bool,
 }
 
+/// The number that this process gives its next part file.
+static NEXT_PART: AtomicU64 = AtomicU64::new(0);
+
 impl<'a> Part<'a> {
     fn new(dir: &'a CacheDir, digest: &str) -> Part<'a> {
-        static N: AtomicU64 = AtomicU64::new(0);
-        let n = N.fetch_add(1, Ordering::Relaxed);
+        let n = NEXT_PART.fetch_add(1, Ordering::Relaxed);
         let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
         Part {
             dir,
@@ -1865,6 +1878,32 @@ mod tests {
             drop(part);
             assert!(!path.exists(), "the part file is removed");
         }
+    }
+
+    /// A gooey that was killed during a fetch leaves its part file, and one
+    /// that starts later can have the same process id: in a container it is
+    /// most often the same. The file does not stop its fetch.
+    #[cfg(unix)]
+    #[test]
+    fn a_part_file_of_a_dead_gooey_is_no_obstacle() {
+        let cache = Scratch::new("part-left");
+        let digest = sha256(b"a pack");
+        let hex = digest.trim_start_matches("sha256:");
+        // The numbers that this process gives its part files next, with room
+        // for the tests that run beside this one.
+        let next = NEXT_PART.load(Ordering::Relaxed);
+        for n in next..next + 64 {
+            let left = format!(".{hex}.{}.{n}.part", std::process::id());
+            std::fs::write(cache.0.join("sha256").join(left), b"a p").unwrap();
+        }
+        let port = serve_once(b"a pack".to_vec());
+        let source = format!("gooey://127.0.0.1:{port}/a");
+        let url = SourceUrl::parse(&source).unwrap();
+        let policy = PackPolicy::default();
+        let got = Remote::new()
+            .unwrap()
+            .fetch(&policy, &url, &source, &digest, &cache.0);
+        assert_eq!(std::fs::read(got.expect("the fetch")).unwrap(), b"a pack");
     }
 
     /// The names in `dir`, sorted.

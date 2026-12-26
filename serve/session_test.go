@@ -479,8 +479,8 @@ func TestOpenRefusesUngrantedNamespaces(t *testing.T) {
 	}
 
 	// The session's context is sealed whatever the document declares.
-	ss := &Session{}
-	ctx, err := ss.context(nil, hello())
+	ss := &Session{hello: hello()}
+	ctx, _, err := ss.context(nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -830,6 +830,32 @@ func TestPendingListsUnansweredRequestsInOrder(t *testing.T) {
 	}
 	if got := s.Pending(); len(got) != 2 || got[0].RequestID != made[0].RequestID || got[1].RequestID != made[2].RequestID {
 		t.Errorf("after answering %s, Pending = %+v", made[1].RequestID, got)
+	}
+}
+
+// A client may answer its requests in any order. The target keeps the
+// answer to the last one made, and an older one is still answered: it is
+// no longer pending.
+func TestAnOlderCapabilityResultDoesNotReplaceANewerOne(t *testing.T) {
+	s := open(t, scanSurface(), hello("nfc"), Config{})
+	var made []CapabilityRequest
+	for range 2 {
+		res, err := s.Apply(Act{SurfaceID: "s1", NodeID: "r/n:scan", Invoke: "Click"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		made = append(made, res.Requests...)
+	}
+	for _, r := range []CapabilityResult{{RequestID: made[1].RequestID, Value: "new"}, {RequestID: made[0].RequestID, Value: "old"}} {
+		if _, err := s.Apply(Act{SurfaceID: "s1", CapabilityResult: &r}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := s.Values()["Tag"]; got != "new" {
+		t.Errorf("Values()[Tag] = %v, want the answer to the last request", got)
+	}
+	if got := s.Pending(); len(got) != 0 {
+		t.Errorf("Pending = %+v, want none", got)
 	}
 }
 

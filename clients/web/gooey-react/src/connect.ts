@@ -97,6 +97,7 @@ class ConnectSession implements Transport {
 
   act(act: Act): void {
     if (!this.#connected) {
+      this.#resync = true; // as in #failed
       this.#onNotice({ kind: "refused", message: NOT_CONNECTED });
       return;
     }
@@ -225,16 +226,16 @@ class ConnectSession implements Transport {
 
   /** Says what a failed call means. It returns whether to go on at once. */
   #failed(err: ConnectError, acting: boolean): boolean {
-    const refuse = (message: string): void => {
-      if (acting) this.#onNotice({ kind: "refused", message });
-    };
+    // An act that waited behind a question is given up with it.
+    const waiting = this.#acts.length > 0;
+    const refuse = (message: string): void => this.#onNotice({ kind: "refused", message });
     switch (err.code) {
       case Code.FailedPrecondition:
         // The session is gone: too long unused, or the server restarted.
         this.#session = undefined;
         this.#connected = false;
         this.#acts = [];
-        refuse("The page had to open again, so nothing was done. Try once more.");
+        if (acting || waiting) refuse("The page had to open again, so nothing was done. Try once more.");
         return true;
       case Code.Unauthenticated:
       case Code.PermissionDenied:
@@ -260,8 +261,12 @@ class ConnectSession implements Transport {
     }
     this.#connected = false;
     this.#acts = [];
+    // A field still shows text that the server may not have, and would not
+    // send it again before a command. The whole tree puts the server's there.
+    if (acting || waiting) this.#resync = true;
     this.#onNotice({ kind: "lost" });
-    refuse(BROKEN_ACT);
+    if (acting) refuse(BROKEN_ACT);
+    else if (waiting) refuse(NOT_CONNECTED);
     return false;
   }
 

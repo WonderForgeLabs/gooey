@@ -38,10 +38,11 @@ reading the log (added in
 
 Two flags matter here. `-mcp` is the listen address; it defaults to
 `127.0.0.1:0`, which asks the kernel for a free port so several
-instances (and several agents) never collide on a well-known one — the
-panel then shows whatever port got picked. Pin it to a fixed port
-(`-mcp 127.0.0.1:7778`, as above) so the endpoint in this tutorial's
-curl commands matches, or `-mcp=""` to disable it. `-with-worker`
+instances (and several agents) never collide on a well-known one. The
+board remembers that port and takes it again on the next start if it is
+free, and the panel shows the one in use. The fixed port here
+(`-mcp 127.0.0.1:7778`) only makes the endpoint match this tutorial's
+curl commands; `-mcp=""` disables it. `-with-worker`
 defaults to **true**, and it launches the demo's
 optional Python Temporal companion — which needs a venv and a Temporal
 server, and this tutorial needs neither, so turn it off.
@@ -50,7 +51,10 @@ server, and this tutorial needs neither, so turn it off.
 Serving MCP from your own app is one call:
 
 ```go
-srv, err := mcp.Serve(app, mcp.Options{Addr: "127.0.0.1:7777", Context: ctx})
+srv, err := mcp.Serve(app, mcp.Options{
+	Context:  ctx,
+	PortFile: mcp.UserPortFile("myapp"),
+})
 defer srv.Close()
 ```
 
@@ -59,7 +63,16 @@ element table, the bindable values, the commands, and the environment
 `swap_markup` builds against. Without one, the name-addressed tools
 report that the app has no markup context and the tree and screen tools
 still work. `Options.Addr` is used exactly as given; it defaults to
-`127.0.0.1:0`.
+`127.0.0.1:0`, a free port on loopback.
+
+An MCP client is registered against a URL, so that port has to be the
+same after a restart. `Options.PortFile` names a file that remembers it:
+`mcp.UserPortFile("myapp")` is `gooey/mcp/myapp.port` in the user's
+config directory (`~/.config` on Linux). The next start tries that port
+first. If something else has it, such as a second instance of the app,
+this run gets another free port and the file does not change, so the
+first instance keeps its address. An `Addr` with a port of its own wins,
+and the file is not used. Delete the file to be given a new port.
 
 Two things to notice before touching the wire:
 
@@ -120,6 +133,11 @@ Code:
 claude mcp add --transport http kanban http://127.0.0.1:7778/mcp
 ```
 
+Without `-mcp`, register the URL the board's panel shows. It stays the
+same across restarts, except for a second board that runs at the same
+time: give that one an `-mcp` address of its own if you want to register
+it too.
+
 The tool inventory: `tree_snapshot`, `screen_size`, `screen_text`,
 `list_values`, `list_styles`, `invoke_command`, `set_value`, `send_keys`,
 `send_mouse`, `focus`, `swap_markup`, `patch_markup`, `validate_markup`,
@@ -166,8 +184,9 @@ a round trip only graphics apps need.
 Before this tool the screen had to be read off `screen_text`, whose lines
 are trailing-trimmed (so the width it implies is the longest *painted*
 line), or inferred from the root's arranged bounds in `tree_snapshot`.
-That inference is reliable for an unscoped session — the composer arranges
-the root to the whole screen whatever it declares — and for a scoped one it
+For an unscoped session that inference holds only while the root has no
+margin: the composer arranges the root to the screen less its own margin,
+whatever else it declares. For a scoped one it
 returns the same rect this tool does, because a scoped `tree_snapshot` is
 rooted at the island and reports its bounds from the same call. It costs a
 whole tree to learn two integers, and it cannot report the cell metrics at

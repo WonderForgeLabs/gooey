@@ -1,5 +1,7 @@
 use std::path::{Path, PathBuf};
 
+#[path = "src/page_scripts.rs"]
+mod page_scripts;
 #[path = "../gooey-host/src/player_config.rs"]
 mod player_config;
 
@@ -12,12 +14,32 @@ fn main() {
     precompile(&player);
     // Cargo sets CARGO_FEATURE_GUI for a build with the `gui` feature.
     if std::env::var_os("CARGO_FEATURE_GUI").is_some() {
-        embedded(
+        let page = embedded(
             "GOOEY_WEB_PAGE",
             "Build the page with hosts/web/build.sh, then set GOOEY_WEB_PAGE \
              to the absolute path of its dist/page.html, or build gooey with \
              --no-default-features for a console-only gooey.",
         );
+        pin_scripts(&page);
+    }
+}
+
+/// Gives main.rs the hashes of the page's scripts, `GOOEY_WEB_SCRIPT_SRC`,
+/// for the policy the page is served with.
+fn pin_scripts(page: &Path) {
+    println!("cargo:rerun-if-changed=src/page_scripts.rs");
+    let sources = std::fs::read_to_string(page)
+        .map_err(|e| e.to_string())
+        .and_then(|html| page_scripts::sources(&html));
+    match sources {
+        Ok(sources) => println!("cargo:rustc-env=GOOEY_WEB_SCRIPT_SRC={sources}"),
+        Err(e) => {
+            eprintln!(
+                "{} is not a page of hosts/web/build.sh's: {e}",
+                page.display()
+            );
+            std::process::exit(1);
+        }
     }
 }
 

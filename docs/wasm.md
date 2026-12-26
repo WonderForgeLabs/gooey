@@ -192,7 +192,7 @@ when a page is better served from a host.
 | Why WASM, why a Rust host, why OPA | [ADR-001](ADR/001-wasm-core-and-rust-host.md) |
 | The pack contract, `<Gooey.Packages>`, loading, limits, errors | [packs spec](specs/2026-12-21-gooey-packs-wasm.md) |
 | What a pack may reach | [grants spec](specs/2026-12-24-gooey-pack-grants.md) |
-| Fetching packs from a server, the cache, offline | [registry spec](specs/2026-12-22-gooey-pack-registry.md) |
+| Fetching packs from a server, packs that ship with a machine, the cache, offline | [registry spec](specs/2026-12-22-gooey-pack-registry.md) |
 | How big a pack is, and what makes it smaller | [pack sizes](specs/2026-12-24-pack-sizes.md) |
 | A served page that runs in the browser itself | [serve in the page](specs/2026-12-25-serve-in-the-page.md) |
 | The runner and its engines | [runner design](specs/2026-12-21-gooey-runner-design.md), [Web engine](specs/2026-12-21-gooey-web-engine.md) |

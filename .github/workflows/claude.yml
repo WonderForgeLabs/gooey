@@ -30,10 +30,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           lfs: true
+          # The instructions below have the bot run the root suite, which
+          # reads history (CLAUDE.md, Verify) and fails without it.
+          fetch-depth: 0
       - uses: actions/setup-go@v6
         with:
           go-version-file: go.mod
-      - uses: WonderForgeLabs/ci-kit/claude-bot@d8b2e4a66f64e51b6826bacb81ead377ca29292a # v2.6.0
+      - uses: WonderForgeLabs/ci-kit/claude-bot@eca552726f0ac984c2afdb64b1bd3a8ea40b1600 # v2.7.1
         with:
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           app-id: ${{ secrets.WF_RUNNERS_APP_ID }}

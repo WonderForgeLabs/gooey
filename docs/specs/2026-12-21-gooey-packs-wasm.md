@@ -698,8 +698,8 @@ wraps each as §5 says):
 | A gooey:// source and policy.remote is false | `refused("<source>: this host does not fetch packs from a server")` |
 | A gooey:// source that SourceUrl::parse refuses | `refused("<source>: a pack's gooey:// Source must be gooey://<host>[:<port>]/<name>")` |
 | A gooey:// source whose reference.resolve_registry() differs from SourceUrl::registry() | `invalid("<source>: <registry> is not a Gooey server's address; gooey://<registry> is sent to <resolved>")` |
-| No cache root (cache_dir is None and dirs::cache_dir has none) | `invalid("<source>: there is no user cache directory to keep packs in")` |
-| policy.offline and no good cache entry | `not-found("<source>: <digest> is not in the pack cache, and gooey is offline")` |
+| No cache root (cache_dir is None and dirs::cache_dir has none), unless policy.offline with `policy.stores` | `invalid("<source>: there is no user cache directory to keep packs in")` |
+| policy.offline and no good cache entry | `not-found("<source>: <digest> is not in the pack cache, and gooey is offline")`; with `policy.stores`, `is not in a pack store or the pack cache` (`is not in a pack store` with no cache root), and at the end `; in <store>, <reason>` for each store whose entry was passed over: `sha256/<hex> has digest <actual>`, or why it could not be read |
 | Connect or TLS; `<registry>` is `host[:port]`, an IPv6 host in brackets | `invalid("<source>: cannot reach <registry>: <error>. Check that its server is running, or put the package's file beside the page and name that file in Source")`; `gooey pull` leaves out the last sentence |
 | A redirect to another origin | `refused("<source>: the server redirected to <url>; gooey follows a redirect only to <origin>, the Source's own origin")` |
 | A redirect whose `Location` carries a user name or a password | `refused("<source>: the server redirected to a URL with credentials; gooey sends none")` |
@@ -838,11 +838,13 @@ pub struct PackPolicy {
     /// `false` refuses every `gooey://` source with `load-error::refused`
     /// (docs/specs/2026-12-22-gooey-pack-registry.md).
     pub remote: bool,          // default false
-    /// Read the pack cache only: a miss is `load-error::not-found`.
+    /// Read `stores` and the pack cache only: a miss is `load-error::not-found`.
     pub offline: bool,         // default false
     /// The registries fetched over http: `host` or `host:port`, as
     /// `SourceUrl::registry` writes them; one without a port matches any.
     pub insecure_registries: Vec<String>, // default empty
+    /// Read-only directories laid out as the cache is, looked in before it.
+    pub stores: Vec<PathBuf>,  // default empty
     /// The pack cache's root; `None` asks `remote::default_cache_dir()`.
     pub cache_dir: Option<PathBuf>, // default None
     /// The packs' compiled code, kept between runs; `None` compiles them in
@@ -886,7 +888,7 @@ them and records what each needed.
 `PackHost` from `opts.dir` and it, keeps it in the player's store data,
 and links `gooey:host/packs` and `gooey:host/process` with their
 per-interface `add_to_linker`. `gooey` passes `remote: true` and its
-`--offline`, `GOOEY_OFFLINE` and `GOOEY_INSECURE_REGISTRIES` settings for
+`--offline`, `GOOEY_OFFLINE`, `GOOEY_PACK_STORES` and `GOOEY_INSECURE_REGISTRIES` settings for
 a run, `--check` and `gooey pull`
 (docs/specs/2026-12-22-gooey-pack-registry.md). The pack bindings come from
 `bindgen!({ path: "../../wit", world: "gooey:pack/pack@0.1.0", with: {
@@ -918,7 +920,10 @@ In order, each step's failure being the §6.2 host row:
    `policy.remote`; (b) `SourceUrl::parse`, then the rewrite check: a
    `Reference::with_digest(url.registry(), url.name, digest)` whose
    `resolve_registry()` differs from `url.registry()` is the rewrite
-   row, before any cache read or request; (c) the cache root, refused with the cache-escape row when its
+   row, before any read or request; then, for each of `policy.stores` in
+   order, read `<store>/sha256/<hex>` through steps 5–7 against the store,
+   and a match goes on to step 8 with those bytes, while any other outcome
+   goes on to the next store and changes nothing; (c) the cache root, refused with the cache-escape row when its
    `sha256` directory resolves outside it; (d) read
    `<root>/sha256/<hex>` through steps 5–7 against the cache root, and a
    match goes on to step 8 with those bytes; a missing entry stays
@@ -1099,7 +1104,9 @@ returns the calls that ended since it was last asked.
 
 - **Each runs on an instance and a thread of its own.** Nothing a pack
   keeps in memory passes from one event call to the next, or between them
-  and the value calls. Calls end in their own order.
+  and the value calls. Calls end in their own order. When two of them have
+  one target, it keeps the answer to the one that was started last, one
+  that was `busy` included (`markup.Target.ForCall`).
 - **It has limits of its own:** `event_fuel`, `event_time` with waiting
   included, and at most `events` running for one pack; one more is `busy`.
   Memory is each instance's. The time does not count toward `call_time`,
@@ -1284,9 +1291,11 @@ func Forget()
   load does (Ruling 16): a reload may add or drop packages within a run,
   an entry it drops loses its providers, an entry it adds loads through
   the host, and a changed `Source` or `Digest` of an `Id` this run
-  already loaded stays refused (Ruling 6). When a build fails, in
+  already loaded stays refused (Ruling 6). The page's `<x:Property>`
+  declarations are read again with it: one declared with the same `Type`
+  keeps its value. When a build fails, in
   `packs.Register` or after it, the content registers the packages of the
-  last page that built again: the App keeps that page on screen, and a
+  last page that built again, and keeps its properties: the App keeps that page on screen, and a
   row an `ItemsView` realizes later resolves its providers then. Each of
   those packages is one the host loaded this run, as declared, so this
   loads nothing and is refused nothing.

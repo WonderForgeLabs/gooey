@@ -220,6 +220,18 @@ the rule binds the first one that does.
   modified key as a gesture, in `input.ParseGesture`'s syntax: the
   modifiers `ctrl+`, `alt+` and `shift+`, and the key names of
   `input/key.go` `keyNames`.
+  A letter with ctrl and shift is `ctrl+shift+a`: `input.ParseGesture`
+  reads it as `ctrl+a`, since a terminal sends one byte for both, but it is
+  not the quit key as `ctrl+c` is. On a layout of another script, ctrl with a
+  letter is the Latin letter of that key (`ctrl+c` for `ctrl+с`), which is
+  all `input.ParseGesture` takes.
+- What an input method commits is `text` too, sent once, at the end of its
+  composition (added 2026-12-26,
+  [#677](https://github.com/WonderForgeLabs/gooey/issues/677)). The keys it
+  takes meanwhile are not sent: an event with `isComposing`, or with
+  `keyCode` 229, the only sign of it on the keydown WebKit sends after
+  `compositionend`. The App does not know of text that is still being
+  composed; the page shows it at the caret.
 - `paste` carries the clipboard's plain text. The player hands it to the
   App as one `input.PasteOf(input.PasteEvent{Text: …})`, exactly what a
   terminal's bracketed paste delivers: it reaches only the focused
@@ -245,6 +257,31 @@ the rule binds the first one that does.
 - `close` ends the App as its own quit does. It comes only from the host
   (Surface 4, closing the window); the host drops a `close` the page posts.
 - An event the player cannot parse is dropped and written to its stderr.
+
+**Where an input method composes.** Browsers let one compose only in an
+element that can be edited, and show its candidates at that element's caret.
+The page has one such element, over the cell of the field's caret as the App
+drew it. It has the browser's focus while the App's focus is a `field`,
+except a password's, and gives it up while the mouse is down and while text
+in the page is selected. On any other element the page's letter keys are
+shortcuts, so nothing is composed there.
+
+**Known gaps** ([#677](https://github.com/WonderForgeLabs/gooey/issues/677)):
+
+- On macOS, Option with a key is text, the character it makes there, so an
+  `alt+` gesture of a letter or digit cannot be pressed on a layout that
+  makes one (Option+X is `≈`). Terminals differ here: the usual default is
+  text, with a setting that makes one or both Option keys alt, and gooey has
+  no such setting yet.
+- A component that takes text but whose role is not `field` gets the keys
+  and no input method.
+- Measured on no system's input method yet; the tests send the events
+  Chromium and WebKit are known to send. On macOS a letter held in a field
+  can open the accent menu, whose choice would come after the letter and not
+  replace it (unmeasured).
+- An Enter that ends a composition only ends it. A Korean input method
+  composes every syllable, so a line that ends in one takes a second Enter
+  (unmeasured).
 
 **Fixtures:** `hosts/web/fixtures/*.tree.json` are tree messages, and
 `*.input.json` arrays of input events. The player's tests produce the
@@ -273,17 +310,22 @@ code is not trusted to (a double-clicked document is untrusted, runner
 design §5, and its values reach the page):
 
 - every response from the protocol handler carries the header
-  `Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`.
-  That header is the guarantee.
+  `Content-Security-Policy: default-src 'none'; script-src 'sha256-<base64>'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`,
+  the hash that of the page's inlined script. That header is the guarantee.
+  `gooey`'s `build.rs` computes the hash from the page it embeds
+  (`gooey/src/page_scripts.rs`; a page with several scripts gets a hash for
+  each) and stops the build when the page's own copy, below, does not name
+  the same. (Until 2026-12-26 the header said `'unsafe-inline'`;
+  [#676](https://github.com/WonderForgeLabs/gooey/issues/676).)
 - The page carries a second copy, a `<meta http-equiv="Content-Security-Policy">`
-  that is the first element in `<head>` (`hosts/web/build.sh` writes it):
-  the same policy, except that its `script-src` is
-  `'sha256-<base64>'` of the inlined script, which `build.sh` computes. So
-  no inline event handler and no inserted script runs, and the policy holds
+  that is the first element in `<head>` (`hosts/web/build.sh` writes it, with
+  its own computation of the hash): the same policy. So the policy holds
   even where a WebKit does not enforce a header on a custom-scheme document
-  (unmeasured). Scripts the host runs with `evaluate_script` are not
-  blocked by its `script-src`; what they fetch is still bound by the
-  policy.
+  (unmeasured but on WebKitGTK, which does: the desktop tests' own pages
+  have no copy).
+- By either, no inline event handler and no inserted script runs. Scripts
+  the host runs with `evaluate_script` are not blocked by `script-src`; what
+  they fetch is still bound by the policy.
 - A navigation is allowed only when its URL's scheme and authority are
   exactly the page's (`gooey` and `localhost`; on Windows `http` and
   `gooey.localhost`); every other is refused. A new-window request is
@@ -385,9 +427,16 @@ window run in one loop, entered once:
 ```rust
 pub enum Engine { Console, Web }
 pub struct Pick { pub engine: Engine, pub always: bool }
+/// The page, and what of it may run.
+pub struct Page {
+    /// Its HTML.
+    pub html: &'static str,
+    /// The `script-src` sources of the policy it is served with (Surface 3).
+    pub script_src: &'static str,
+}
 pub struct Gui {
-    /// The page HTML (GOOEY_WEB_PAGE).
-    pub page: &'static str,
+    /// The page (GOOEY_WEB_PAGE).
+    pub page: Page,
     /// The document, an absolute path. None waits for the OS to hand one
     /// over (macOS only).
     pub file: Option<PathBuf>,
@@ -535,7 +584,8 @@ gooey --version
 - `gooey` exits 2 for a `gooey_web::Usage` and for a mistake on its own
   command line, and 1 for any other error.
 - The page HTML is embedded with `include_str!(env!("GOOEY_WEB_PAGE"))`,
-  as the player is with `GOOEY_PLAYER_WASM`.
+  as the player is with `GOOEY_PLAYER_WASM`; the hash of its script is
+  `env!("GOOEY_WEB_SCRIPT_SRC")`, which `build.rs` sets.
 
 ## Surface 5: registration and the remembered engine
 

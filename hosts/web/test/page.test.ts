@@ -17,8 +17,9 @@ function setup() {
   const { window } = parseHTML("<!doctype html><html><head></head><body></body></html>");
   const posted: unknown[] = [];
   (window as unknown as { ipc: object }).ipc = { postMessage: (s: string) => posted.push(JSON.parse(s)) };
-  // No size of its own: a test that wants the resize sets one.
-  Object.assign(window, { innerWidth: 0, innerHeight: 0 });
+  // No size of its own: a test that wants the resize sets one. linkedom's
+  // windows share what a test sets, so another's selection goes too.
+  Object.assign(window, { innerWidth: 0, innerHeight: 0, getSelection: undefined });
   mount(window as unknown as Win);
   const g = (window as unknown as { gooey: { tree(m: TreeMessage): void; picker(r: object): void } }).gooey;
   const doc = window.document;
@@ -311,6 +312,26 @@ test("in the desktop look a word stays whole where its ground changes", () => {
   assert.deepEqual(over(doc, "t").map((e) => [e.textContent, e.style.left]), [["a line", "0px"], ["of", `${7 * CW}px`], ["tabs", `${10 * CW}px`]]);
 });
 
+// Taken out of the page and put back, a caret starts its blink again.
+test("in the desktop look a field that did not change stays where it is", () => {
+  const { window, g, doc } = setup();
+  const draw = (clock: string) => g.tree(desk(page(
+    { role: "text", label: clock, bounds: b(0, 0, 5, 1) },
+    { role: "field", value: "Ann", focused: true, caret: 3, hints: { kind: "text" }, bounds: b(0, 1, 9, 1) },
+    { role: "text", label: clock, bounds: b(0, 2, 5, 1) },
+  ), [[at(0, clock)], [at(0, "Ann"), at(3, "\u2588")], [at(0, clock)]]));
+  draw("10:01");
+  const [field] = over(doc, "field");
+  assert.ok(field!.querySelector(".caret"));
+  const seen = new window.MutationObserver(() => {});
+  seen.observe(doc.querySelector("#desk")!, { childList: true });
+  draw("10:02");
+  const moved = seen.takeRecords().flatMap((r) => [...r.addedNodes, ...r.removedNodes]);
+  assert.ok(moved.length > 0, "the clock was drawn again");
+  assert.ok(!moved.includes(field as never));
+  assert.deepEqual([...doc.querySelectorAll("#desk > *")].map((e) => e.className + ":" + e.textContent!.trimEnd()), ["field focus:Ann", "t:10:02", "t:10:02"]);
+});
+
 test("the desktop look keeps what did not change, and can be left", () => {
   const { window, g, doc, posted, mouse } = setup();
   const root = (label: string) => page({ role: "button", label: "Go", bounds: b(0, 0, 6, 1) }, { role: "text", label, bounds: b(0, 1, 5, 1) });
@@ -422,6 +443,42 @@ test("the mouse is reported at its cell", () => {
   ]);
   mouse("mousemove", 11, 4);
   assert.equal((doc.querySelector("#screen") as HTMLElement).style.cursor, "pointer");
+});
+
+test("a mouse's back and forward buttons press nothing", () => {
+  const { g, doc, posted, mouse } = setup();
+  g.tree(msg(page({ role: "button", label: "Erase", bounds: b(0, 0, 9, 1) })));
+  posted.length = 0;
+  for (const button of [3, 4]) {
+    assert.ok(mouse("mousedown", 2, 0, { button }).defaultPrevented);
+    mouse("mouseup", 2, 0, { button });
+  }
+  assert.deepEqual(posted, []);
+  // One let go of during a drag does not end the drag.
+  mouse("mousedown", 2, 0);
+  const up = mouse("mouseup", 2, 0, { button: 3, buttons: 1 });
+  assert.ok(up.defaultPrevented, "nor do they go back in the window's history");
+  assert.ok(doc.querySelector("#screen")!.classList.contains("pressing"));
+  assert.equal(posted.length, 1);
+});
+
+// A browser that drags text sends no mouse event until it is dropped, and
+// then no mouseup: the app would get a press with no move and no release.
+test("a drag that starts on selected text is the app's, not the browser's", () => {
+  const { window, g, doc, mouse, posted } = setup();
+  const drag = () => {
+    const e = new window.Event("dragstart", { bubbles: true, cancelable: true });
+    doc.querySelector("#view")!.firstElementChild!.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  g.tree(msg(empty, { rows: [[at(0, "selected")]] }));
+  mouse("mousedown", 2, 0);
+  assert.ok(drag());
+  posted.length = 0;
+  mouse("mouseup", 5, 0);
+  assert.equal((posted[0] as { mouse: { kind: string } }).mouse.kind, "release");
+  gooeyOf(window).error({ message: "boom" });
+  assert.ok(!drag(), "an error's text can be dragged out");
 });
 
 test("the wheel is one event for each step", () => {
@@ -595,7 +652,16 @@ test("alt with an ASCII letter or digit stays a gesture; shift keeps the case", 
   assert.deepEqual(k("x", { altKey: true }), gest("alt+x"));
   assert.deepEqual(k("3", { altKey: true }), gest("alt+3"));
   assert.deepEqual(k("A", { altKey: true, shiftKey: true }), gest("alt+A"));
-  assert.deepEqual(k("A", { ctrlKey: true, shiftKey: true }), gest("ctrl+a"));
+});
+
+// ctrl leaves a letter no case, so the shift is said; a character that is
+// the shifted one already says it.
+test("ctrl+shift with a letter keeps the shift", () => {
+  assert.deepEqual(k("A", { ctrlKey: true, shiftKey: true }), gest("ctrl+shift+a"));
+  assert.deepEqual(k("a", { ctrlKey: true, shiftKey: true }), gest("ctrl+shift+a"), "with caps lock");
+  assert.deepEqual(k("T", { ctrlKey: true, altKey: true, shiftKey: true }), gest("ctrl+alt+shift+t"));
+  assert.deepEqual(k("_", { ctrlKey: true, shiftKey: true }), gest("ctrl+_"));
+  assert.deepEqual(k("A", { ctrlKey: true }), gest("ctrl+a"), "caps lock alone is no shift");
 });
 
 test("insert and function keys are left to the browser", () => {
@@ -623,6 +689,202 @@ test("ctrl+alt with an ASCII letter is a gesture; AltGraph state makes text", ()
   assert.deepEqual(k("t", { ctrlKey: true, altKey: true }), gest("ctrl+alt+t"));
   assert.deepEqual(k("@", { ctrlKey: true, altKey: true, getModifierState: (m: string) => m === "AltGraph" }), text("@"));
   assert.deepEqual(k("e", { ctrlKey: true, altKey: true, getModifierState: (m: string) => m === "AltGraph" }), text("e"));
+});
+
+// An input method's text. linkedom has no focus of its own: here it is where
+// focus() was last called.
+function composer() {
+  const s = setup();
+  let active: unknown = null;
+  Object.defineProperty(s.doc, "activeElement", { get: () => active });
+  const field = (extra: object = {}): TreeNode => page({ role: "field", name: "Who", value: "ab", caret: 2, focused: true, bounds: b(4, 2, 20, 1), ...extra });
+  const show = (root: TreeNode = field()) => s.g.tree(msg(root, { styles: [{ reverse: true }], rows: [[], [], [at(0, "Who "), at(4, "ab"), at(6, "\u2588")]] }));
+  show();
+  const app = s.doc.querySelector("#app") as HTMLElement, ime = s.doc.querySelector("#ime") as HTMLInputElement;
+  for (const e of [app, ime]) e.focus = () => { active = e; };
+  show();
+  s.posted.length = 0;
+  const fire = (type: string, value?: string) => {
+    if (value !== undefined) ime.value = value;
+    ime.dispatchEvent(new s.window.Event(type, { bubbles: true }));
+  };
+  return { ...s, app, ime, field, show, fire, active: () => active };
+}
+
+test("composed text is sent once, when it is committed", () => {
+  const { posted, key, fire, ime } = composer();
+  // Chromium: the input event of the last text comes before compositionend.
+  key({ key: "Process", keyCode: 229 });
+  fire("compositionstart");
+  assert.equal(ime.className, "composing");
+  fire("input", "\u306b\u307b");
+  key({ key: "Enter", keyCode: 229, isComposing: true });
+  key({ key: "ArrowDown", isComposing: true });
+  assert.deepEqual(posted, []);
+  fire("input", "\u65e5\u672c");
+  fire("compositionend");
+  assert.deepEqual(posted, [text("\u65e5\u672c")]);
+  assert.equal(ime.value, "");
+  assert.equal(ime.className, "");
+  // The next syllable starts from nothing.
+  fire("compositionstart");
+  fire("input", "\ud55c");
+  fire("compositionend");
+  assert.deepEqual(posted.slice(1), [text("\ud55c")]);
+});
+
+test("in WebKit the key that ends a composition comes after it, and is no key", () => {
+  const { posted, key, fire } = composer();
+  fire("compositionstart");
+  fire("input", "\u4f60");
+  fire("compositionend");
+  const e = key({ key: "Enter", keyCode: 229, isComposing: false });
+  assert.deepEqual(posted, [text("\u4f60")]);
+  assert.ok(!e.defaultPrevented);
+  key({ key: "Enter", keyCode: 13 });
+  assert.deepEqual(posted.slice(1), [gest("enter")]);
+});
+
+test("text with no composition is sent at its input, and once", () => {
+  const { posted, fire } = composer();
+  fire("input", "\u{1f600}");
+  assert.deepEqual(posted, [text("\u{1f600}")]);
+  fire("compositionend"); // WebKit's, for a commit with nothing composed
+  assert.deepEqual(posted, [text("\u{1f600}")]);
+});
+
+test("a composition taken back sends nothing", () => {
+  const { posted, fire } = composer();
+  fire("compositionstart");
+  fire("input", "n");
+  fire("input", "");
+  fire("compositionend");
+  assert.deepEqual(posted, []);
+});
+
+test("the input method's element is at the caret the app draws", () => {
+  const { ime, show, field, g } = composer();
+  assert.deepEqual([ime.style.left, ime.style.top], [`${6 * CW}px`, `${2 * CH}px`]);
+  assert.equal(ime.getAttribute("aria-label"), "Who");
+  // On a glyph the caret is that glyph reversed; a style outside the field is not it.
+  g.tree(msg(field(), { styles: [{ reverse: true }], rows: [[], [], [at(0, "Who ", 1), at(4, "a"), at(5, "b", 1)]] }));
+  assert.equal(ime.style.left, `${5 * CW}px`);
+  g.tree(msg(field(), { rows: [] }));
+  assert.equal(ime.style.left, `${4 * CW}px`, "no caret to be seen: the field's own start");
+  show();
+});
+
+test("the keyboard is on the input method's element only for a field", () => {
+  const { window, app, ime, show, field, active, mouse } = composer();
+  assert.ok(active() === ime);
+  show(page({ role: "button", label: "Go", focused: true, bounds: b(0, 0, 6, 1) }));
+  assert.ok(active() === app, "a page's letter keys are not composed");
+  show(field({ hints: { kind: "password" } }));
+  assert.ok(active() === app);
+  show();
+  assert.ok(active() === ime);
+  // Focus in it would end the selecting of text in the page, or drop it.
+  mouse("mousedown", 40, 9);
+  show();
+  assert.ok(active() === app);
+  mouse("mouseup", 40, 9);
+  assert.ok(active() === ime);
+  let picked = "picked";
+  (window as unknown as { getSelection(): object }).getSelection = () => ({ toString: () => picked, removeAllRanges: () => { picked = ""; } });
+  mouse("mousedown", 40, 9);
+  mouse("mouseup", 44, 9);
+  show();
+  assert.ok(active() === app);
+  // A press on a field drops the selection, so that one can compose in it.
+  mouse("mousedown", 5, 2);
+  mouse("mouseup", 5, 2);
+  show();
+  assert.equal(picked, "");
+  assert.ok(active() === ime);
+});
+
+// The app's focus moves while a word is half composed. ends says when the
+// browser reports the end of the composition: at the change of the element's
+// value, at its blur with the text put back, later, or never.
+for (const ends of ["value", "blur", "later", "never"]) test(`text half composed is dropped with the field it is in (${ends})`, () => {
+  const { window, posted, app, ime, show, fire, active } = composer();
+  const word = "\u306b\u307b";
+  let value = "", focus = app.focus;
+  Object.defineProperty(ime, "value", {
+    get: () => value,
+    set: (v: string) => { if (ends === "value" && value && !v && ime.className) fire("compositionend"); value = v; },
+  });
+  app.focus = () => { focus(); if (ends === "blur" && ime.className) { value = word; fire("compositionend"); } };
+  const half = () => { fire("compositionstart"); fire("input", word); };
+  const composing = () => ime.className === "composing";
+  const button = { id: "r/0", role: "button", label: "Go", bounds: b(0, 0, 6, 1) };
+  const first: TreeNode = { id: "r/0", role: "field", name: "First", focused: true, bounds: b(0, 0, 9, 1) };
+  const second: TreeNode = { ...first, id: "r/1", name: "Second", bounds: b(0, 1, 9, 1) };
+
+  show(page(first));
+  half();
+  show(page({ ...first, value: "abc" }));
+  assert.ok(composing(), "the same field, drawn again");
+  show(page({ id: "r/0", role: "text", label: "connecting", bounds: b(0, 0, 9, 1) }, { ...first, id: "r/1" }));
+  assert.ok(composing(), "the same field, with a line before it now");
+
+  show(page({ ...button, focused: true }));
+  assert.ok(!composing() && active() === app, "a button has the focus");
+  if (ends === "later") { value = word; fire("compositionend"); }
+
+  show(page(first, { ...second, focused: false }));
+  half();
+  show(page({ ...first, focused: false }, second));
+  assert.ok(!composing(), "the next field has the focus");
+  assert.ok(active() === ime, "and can compose");
+
+  half();
+  show(page(button, { ...second, name: "Third" }));
+  assert.ok(!composing(), "another field is in its place");
+
+  const plain = { ...second, name: undefined };
+  show(page({ ...plain, id: "r/0" }, { ...plain, focused: false }));
+  half();
+  show(page({ ...plain, id: "r/0", focused: false }, plain));
+  assert.ok(!composing(), "two fields with no names");
+  if (ends === "later") {
+    // Its last text comes first: Chromium's event, then WebKit's.
+    for (const e of [{ inputType: "insertCompositionText", isComposing: true }, { inputType: "insertFromComposition" }]) {
+      value = word;
+      ime.dispatchEvent(Object.assign(new window.Event("input", { bubbles: true }), e));
+      assert.equal(value, "");
+    }
+  }
+  if (ends === "later") {
+    // Or its last text comes after its end.
+    fire("compositionend");
+    value = word;
+    ime.dispatchEvent(Object.assign(new window.Event("input", { bubbles: true }), { inputType: "insertFromComposition" }));
+  }
+  assert.deepEqual(posted, []);
+  fire("input", "\u{1f600}");
+  assert.deepEqual(posted, [text("\u{1f600}")], "an emoji panel's text is the field's");
+});
+
+test("undo in the input method's element does not send its text again", () => {
+  const { window, ime } = composer();
+  const undone = (inputType: string) => {
+    const e = new window.Event("beforeinput", { bubbles: true, cancelable: true });
+    Object.defineProperty(e, "inputType", { value: inputType });
+    ime.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  assert.deepEqual(["historyUndo", "historyRedo", "insertText", "insertCompositionText"].map(undone), [true, true, false, false]);
+});
+
+test("a press ends a composition before it is sent", () => {
+  const { posted, app, fire, mouse } = composer();
+  const focus = app.focus;
+  app.focus = () => { focus(); fire("compositionend"); }; // as the browser does
+  fire("compositionstart");
+  fire("input", "\u3042");
+  mouse("mousedown", 40, 9);
+  assert.deepEqual(posted, [text("\u3042"), { mouse: { kind: "press", x: 40, y: 9, button: "left" } }]);
 });
 
 const gooeyOf = (w: unknown) => (w as { gooey: { error(m: object): void; tree(m: TreeMessage): void; picker(r: object): void } }).gooey;
@@ -692,8 +954,8 @@ test("a paste posts one paste event and no keys", () => {
 });
 
 // WebKit enables its Paste command (a key binding, or macOS's Edit menu)
-// on a page with no editable element only when a beforepaste listener
-// cancels the event (WebCore Editor::canDHTMLPaste).
+// with no editable element focused only when a beforepaste listener cancels
+// the event (WebCore Editor::canDHTMLPaste).
 function beforepaste(doc: Document) {
   const e = new (doc.defaultView as unknown as { Event: typeof Event }).Event("beforepaste", { bubbles: true, cancelable: true });
   doc.dispatchEvent(e);
@@ -730,6 +992,21 @@ test("ctrl+v is left to the browser so the paste event fires", () => {
   assert.ok(!e.defaultPrevented);
 });
 
+// On a layout of another script a key's character is no Latin letter, and
+// its place on the keyboard says which one it stands for.
+test("ctrl with a letter of another script is the Latin letter of that key", () => {
+  assert.deepEqual(k("\u0441", { ctrlKey: true, code: "KeyC" }), gest("ctrl+c"));
+  assert.deepEqual(k("\u0424", { ctrlKey: true, shiftKey: true, code: "KeyA" }), gest("ctrl+shift+a"));
+  assert.deepEqual(k("\u03c3", { ctrlKey: true, code: "KeyS" }), gest("ctrl+s"));
+  // A Latin letter is the layout's own, wherever its key is.
+  assert.deepEqual(k("a", { ctrlKey: true, code: "KeyQ" }), gest("ctrl+a"));
+  assert.deepEqual(k("\u0441", { code: "KeyC" }), text("\u0441"), "typed, it is itself");
+  const { key, posted } = setup();
+  assert.ok(!key({ key: "\u043c", ctrlKey: true, code: "KeyV" }).defaultPrevented, "the browser pastes");
+  assert.ok(!key({ key: "\u0441", ctrlKey: true, code: "KeyC" }).defaultPrevented, "the browser copies");
+  assert.deepEqual(posted, [gest("ctrl+c")]);
+});
+
 test("the page never posts close", () => {
   const { key, posted, doc, g } = setup();
   g.tree(msg({ role: "text", label: "x", bounds: b(0, 0, 1, 1) }));
@@ -749,6 +1026,8 @@ test("the meta policy pins the inlined script", () => {
   const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`;
   assert.ok(head.trimStart().startsWith(`<meta http-equiv="Content-Security-Policy" content="${policy}">`), "meta policy");
   assert.equal(html.match(/<script/g)!.length, 1);
+  // The hash lets no inline event handler run, so the page has none.
+  assert.doesNotMatch(html.replace(m[0], ""), /\son\w+\s*=|javascript:/i);
 });
 
 // The host calls the page after the load finishes, and WebKitGTK can say so

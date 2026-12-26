@@ -132,7 +132,14 @@ func (s *Server) bindTool(t *Tool) {
 			if err != nil {
 				return textResult(err.Error(), true), nil
 			}
-			res := textResult(renderResult(out), false)
+			text, err := renderResult(out)
+			if err != nil {
+				// An answer, and not only a clearer one: the SDK sends
+				// nothing for structured content that does not encode, and
+				// the client waits for ever.
+				return textResult(err.Error(), true), nil
+			}
+			res := textResult(text, false)
 			// A tool with a published output schema returns its result
 			// twice, per the spec's guidance: structuredContent for
 			// schema-checked consumption, and the same JSON as text for
@@ -207,15 +214,15 @@ func textResult(text string, isError bool) *mcpsdk.CallToolResult {
 // renderResult turns a tool's return value into the text an agent reads.
 // Strings go through unchanged (screen_text is a screenshot, not JSON);
 // everything else is indented JSON.
-func renderResult(v any) string {
+func renderResult(v any) (string, error) {
 	if s, ok := v.(string); ok {
-		return s
+		return s, nil
 	}
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
-		return fmt.Sprintf("could not encode result: %v", err)
+		return "", fmt.Errorf("could not encode result: %w", err)
 	}
-	return string(b)
+	return string(b), nil
 }
 
 // ---- the origin guard ----

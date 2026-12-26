@@ -189,7 +189,8 @@ That starts, in one process tree:
 
 Port 0 means the kernel picks; the app reads the address back from the **listener**, never
 from the flag, so several instances coexist and the companion always gets the port that
-was actually bound. The companion shares the app's lifetime: it starts before the first
+was actually bound. The MCP port is remembered and taken again on the next start if it is
+free, so a client registered against it survives a restart. The companion shares the app's lifetime: it starts before the first
 frame and its whole process group is killed when the app quits. Its stdout/stderr go to
 `worker.log` beside this README.
 
@@ -275,8 +276,8 @@ large, and its own header comment explains why `HAlign`/`VAlign="Start"` is what
   component already bound to it keeps its handle and keeps rendering — so the delete flow
   patches the button away *first*, then takes the name out of scope for future markup.
 - **Activities retry by default**, so a single click may run an activity more than once.
-  Bind idempotent work. Delivery is naturally last-write-wins: each completion `Set`s the
-  target property.
+  Bind idempotent work. After several clicks the target property keeps the answer to the
+  last one, whichever activity completes last.
 - **Never `await` a subscriber callback on the reader task.** This one cost real debugging
   time. If the coroutine handling a `Swapped` event sends an act — which is exactly what
   you want it to do — it waits for the `ActResult` that settles it, and only the reader

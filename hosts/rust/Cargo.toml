@@ -7,6 +7,9 @@ edition = "2024"
 publish = false
 
 [workspace.dependencies]
+# base64 writes the hash that pins the Web engine page's script
+# (gooey/src/page_scripts.rs).
+base64 = "0.23"
 # bytes, dirs, futures-util, http*, oci-client, reqwest, rustls,
 # rustls-platform-verifier and tower are the pack registry's fetch
 # (docs/specs/2026-12-22-gooey-pack-registry.md). TLS is rustls on ring, so

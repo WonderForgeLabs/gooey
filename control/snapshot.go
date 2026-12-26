@@ -538,8 +538,9 @@ type ScreenSize struct {
 //
 // The reason that survives measurement is a CONTRACT rather than a
 // number: the result IS this session's visible surface, whatever its
-// scope, so a client never has to work out which surface it has. The
-// root-bounds inference does not disagree about the numbers — Service.Tree
+// scope, so a client never has to work out which surface it has. An
+// unscoped session's root is the screen less the root's margin. For a
+// scoped one the inference does not disagree about the numbers: Service.Tree
 // roots a scoped snapshot at the island and walk emits bounds from the
 // same gooey.Bounded.Bounds() call islandBounds makes, which
 // TestATreeSnapshotBoundIsAlreadyAbsolute asserts.

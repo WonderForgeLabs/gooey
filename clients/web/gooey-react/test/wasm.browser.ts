@@ -11,6 +11,7 @@ import { dirname, extname, join } from "node:path";
 import { after, before, test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { chromium, type Browser } from "playwright-core";
+import type { PageControl } from "../src/index.ts";
 
 const { GOOEY_CHROME: chrome, GOOEY_SHOTS: shots } = process.env;
 if (!chrome) throw new Error("set GOOEY_CHROME (see the top of test/wasm.browser.ts)");
@@ -68,10 +69,19 @@ for (const [at, options] of [
     if (shots) await page.screenshot({ path: join(shots, `in-page-${at}.png`), fullPage: true });
     assert.deepEqual(said, []);
 
+    // Its markup changes while it is open: the console's `gooey`.
+    await page.evaluate(() => (globalThis as unknown as { gooey: PageControl }).gooey.patchMarkup("Title",
+      '<Gooey xmlns="wonderforge.io/gooey/2026"><Text Name="Title">Changed while it is open</Text></Gooey>'));
+    await page.getByText("Changed while it is open").waitFor();
+    assert.equal(await page.getByRole("textbox", { name: "Your name" }).inputValue(), "Ada");
+    if (shots) await page.screenshot({ path: join(shots, `in-page-changed-${at}.png`), fullPage: true });
+    assert.deepEqual(said, []);
+
     await page.getByRole("button", { name: "Crash the program" }).click();
     await page.getByText("This page stopped working.").waitFor();
     await page.getByRole("button", { name: "Reload" }).click();
     await page.getByText("Nothing yet").waitFor();
+    await page.getByText("Runs in this page").waitFor(); // as the program made it
     await page.context().close();
   });
 }

@@ -93,6 +93,13 @@ depends on is wasmtime-wasi's, in `hosts/wit/deps`.
   2026-12-21 with componentize-go v0.5.4: the names in the built
   `player.wasm`, and a player that called `os.Exit(3)`, and one that
   panicked, both made `gooey --check` exit 1).
+- What the player writes to stderr in a console run prints after the
+  terminal is restored, its controls escaped. `gooey` keeps the last
+  1 MiB of it; when there was more, a line before it says how many bytes
+  were dropped (`gooey-host` `terminal::held_stderr`). A panic of `gooey`
+  itself prints last, and when it ends the run the exit code is 101
+  (`terminal::RawTerminal`). With stderr sent somewhere other than a
+  terminal, the panic is written there at once.
 
 `hosts/player/build.sh` needs componentize-go on `PATH` and Go 1.27.1 or
 later, which every build in this Go workspace needs
@@ -403,9 +410,30 @@ the pin:
   `gooey://ghcr.io/OWNER/NAME`. It gives any guest a token and sends the
   bytes from `pkg-containers.githubusercontent.com`; `gooey` allows both
   for `ghcr.io` only (`gooey-host` `PackPolicy::public_registries`).
+- **Pack stores** are directories of packs that came with the machine, for
+  an image or an appliance that ships `gooey`. `GOOEY_PACK_STORES` lists
+  them, separated as `PATH` is (a relative one is left out). `gooey` looks
+  for a `gooey://` source in each store, then in the cache, and only then
+  asks the server. A store is laid out as the cache is, one file
+  `sha256/<hex>` for each pack:
+
+  ```sh
+  mkdir -p /srv/gooey-packs/sha256
+  while read -r digest file; do
+    cp "hosts/packs/target/$file" "/srv/gooey-packs/sha256/${digest#sha256:}"
+  done < hosts/packs/target/digests.txt
+  GOOEY_PACK_STORES=/srv/gooey-packs gooey --offline page.gooey
+  ```
+
+  `gooey` only reads a store. An entry whose bytes are not its digest's is
+  passed over and stays there.
 - **`--offline`**, or `GOOEY_OFFLINE` set to a value that is not empty
-  and not `0`, reads the cache only. A miss is a load error:
-  `<source>: <digest> is not in the pack cache, and gooey is offline`.
+  and not `0`, reads the stores and the cache only. A miss is a load error:
+  `<source>: <digest> is not in the pack cache, and gooey is offline`. With
+  stores it says `is not in a pack store or the pack cache`, and names each
+  store whose entry it passed over, with the reason. A machine with no user
+  cache directory has the stores alone: there it says
+  `is not in a pack store`.
   `gooey pull` ignores `GOOEY_OFFLINE` and takes no `--offline`: given
   one, it exits 2 with its usage error.
 - **The cache** is `gooey/packs/sha256/<hex>` under the user cache
@@ -435,7 +463,7 @@ the pin:
   error: `<source>: the server asks for credentials; gooey sends none`.
 - **An embedder** opts in: `gooey-host` `PackPolicy::remote` is `false`
   by default, and the `gooey` binary sets it. `gooey-host` reads no
-  `GOOEY_*` variable; the `gooey` binary fills `offline` and
+  `GOOEY_*` variable; the `gooey` binary fills `offline`, `stores` and
   `insecure_registries` from them.
 - **Tests.** `gooey-host/tests/remote.rs` and `gooey/tests/pull.rs` run
   the fetch, the cache and `gooey pull` against an in-test server, and
@@ -474,7 +502,9 @@ the program that launches the module does that part:
   cleanup. On unix, `gooey` and `gooey-host` also do this when SIGTERM,
   SIGHUP, SIGINT or SIGQUIT ends them, then exit with 128 plus the signal's
   number (`terminal::restore_on_signal`). SIGKILL leaves the terminal as
-  the app left it.
+  the app left it. What the host prints while the app is on the
+  alternate screen is erased with it, so `gooey` and `gooey-host` print
+  the report of a panic of their own only once the terminal is restored.
 - **Files.** The app's own files (for `cmd/state`, `state.gooey`) come
   from a preopened directory mapped to the module's `/`.
 
@@ -496,8 +526,8 @@ every goroutine until a key arrived.
     process import. `host.Run` on `wasip1` calls the runner registered
     with `host.SetRunner`, and the player component registers one that
     uses the `gooey:host` `process` import (see `gooey` above).
-  - The commands CI's `rust` job runs are in the root `CLAUDE.md`,
-    Verify.
+  - The commands CI's `rust-inputs` and `rust` jobs run are in the root
+    `CLAUDE.md`, Verify.
 - `wasmtime/run.sh`: the Wasmtime CLI with the steps above.
 - `dotnet/WasmHost`: a demo host in .NET on the Wasmtime NuGet package.
   It does the same steps from C#. .NET's console writes its own

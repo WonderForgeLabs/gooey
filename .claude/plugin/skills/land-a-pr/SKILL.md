@@ -102,9 +102,9 @@ gh workflow run claude-review.yml -f pr_number=<N>
 After you filed the open findings as issues, add `-f gate_only=true`: that grades the
 review that is there, with no new one.
 
-A PR that edits `claude-review.yml` has no automatic review, because claude-code-action
-refuses to run an edited copy of the workflow. The same command reviews it, with the
-copy on `main`.
+A PR that edits `claude-review.yml` gets a red `claude-review` check, because
+claude-code-action refuses to run an edited copy of the workflow, and the gate's comment
+says so. The same command reviews it, with the copy on `main`.
 
 Related, and the exception is the actionable half: **which pool a job runs on
 decides what a long pending means, and it is not one answer for all the bots.**

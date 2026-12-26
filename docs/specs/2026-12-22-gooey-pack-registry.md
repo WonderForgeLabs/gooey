@@ -116,8 +116,18 @@ first form (2026-12-22): "gooey server first. no auth.", "with oras".
   cache through milestone 1's steps 5–7 against the cache root (inside it,
   a regular file, the size cap, the digest) every time,
   so a corrupted cache entry is refetched, not run.
-- `GOOEY_OFFLINE=1` (and `gooey --offline`) uses the cache only; a miss
-  is a load error naming the `Source`.
+- Pack stores (#832, 2026-12-26): local first, then remote.
+  `PackPolicy::stores` is a list of read-only directories laid out as the
+  cache is (`sha256/<hex>`), for packs that ship with a machine. The host
+  looks for a `gooey://` source in each store in order, then in the cache,
+  then on the server. The digest decides in a store too: an entry with
+  other bytes is not run, not removed and not fatal, and the load goes on.
+  Nothing is written to a store. `gooey` fills the list from
+  `GOOEY_PACK_STORES`, separated as `PATH` is; a relative directory is left
+  out. A store does not need `Source`'s server to exist, and a page is the
+  same whether its packs came with the machine or not.
+- `GOOEY_OFFLINE=1` (and `gooey --offline`) uses the stores and the cache
+  only; a miss is a load error naming the `Source`.
 - Policy: `PackPolicy` gains `remote` (default `false`); the `gooey`
   binary sets it `true`. An embedder opts in. It also gains `offline`,
   `insecure_registries` and `cache_dir`, and `PackLimits` gains the two

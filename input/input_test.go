@@ -105,6 +105,37 @@ func TestDecode(t *testing.T) {
 	}
 }
 
+// TestAFunctionKeyWithNoMappingIsNotTyped: every encoding of F1 to F12 is one
+// key press, so it is swallowed whole. A part of it that comes out as a key is
+// text in the focused field, or an Esc that closes the page.
+func TestAFunctionKeyWithNoMappingIsNotTyped(t *testing.T) {
+	for _, seq := range []string{
+		"\x1bOP", "\x1bOQ", "\x1bOR", "\x1bOS", // F1 to F4, xterm
+		"\x1b[[A", "\x1b[[E", // F1 and F5, Linux console
+		"\x1b[11~", "\x1b[15~", "\x1b[24~", "\x1b[1;2P", // F1, F5, F12, shift+F1
+	} {
+		in := []byte(seq + "x")
+		for cut := range len(seq) { // the read may end anywhere in it
+			if _, n, ok := Decode(in[:cut], false); ok || n != 0 {
+				t.Errorf("Decode(%q) = %d bytes, ok %v, want it to wait for the rest", in[:cut], n, ok)
+			}
+		}
+		if ev, n, ok := Decode(in, false); ok || n != len(seq) {
+			t.Errorf("Decode(%q) = %v, %d, %v, want %d bytes and no event", in, ev, n, ok, len(seq))
+		}
+	}
+}
+
+// TestOnlyAFunctionKeysLetterIsSwallowed: what follows ESC [ [ and is no
+// letter of F1 to F5 was typed.
+func TestOnlyAFunctionKeysLetterIsSwallowed(t *testing.T) {
+	in := []byte("\x1b[[x")
+	_, n, ok := Decode(in, false)
+	if ok || n != 3 {
+		t.Fatalf("Decode(%q) = %d bytes, ok %v, want the 3 before the x and no event", in, n, ok)
+	}
+}
+
 // A bare ESC is also the first byte of every escape sequence: it must
 // stay pending until the caller reports the input went idle.
 func TestDecodeEscAmbiguity(t *testing.T) {

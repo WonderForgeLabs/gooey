@@ -9,6 +9,7 @@ import (
 
 	"github.com/WonderForgeLabs/gooey/control"
 	controlv1 "github.com/WonderForgeLabs/gooey/grpc/gen/gooey/control/v1"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // TestAnImageWithNoBytesRoundTripsToNoImage — encode and decode must be
@@ -42,6 +43,67 @@ func TestAnImageWithNoBytesRoundTripsToNoImage(t *testing.T) {
 	}
 	if got.Image != nil {
 		t.Errorf("image = %v, want nil — there were no bytes to build one from", got.Image)
+	}
+}
+
+// TestAColorKeepsItsAlphaOnTheWire is #776: a color with an alpha, read over
+// the wire and written back, came back opaque.
+//
+// The fully clear one is the end the field could be read backwards at, and
+// the opaque one is what a peer without the field sends.
+func TestAColorKeepsItsAlphaOnTheWire(t *testing.T) {
+	for _, tc := range []struct {
+		c    render.Color
+		wire uint32
+	}{
+		{render.ARGB(64, 1, 2, 3), 191},
+		{render.ARGB(0, 1, 2, 3), 255},
+		{render.RGB(1, 2, 3), 0},
+		{render.Color{}, 0},
+	} {
+		tv := valueToProto(control.ColorValue(tc.c))
+		if got := tv.GetColorValue().GetTransparency(); got != tc.wire {
+			t.Errorf("%+v is sent with transparency %d, want %d", tc.c, got, tc.wire)
+		}
+		got, err := valueFromProto(tv)
+		if err != nil || got.Color != tc.c {
+			t.Errorf("%+v came back as %+v (%v)", tc.c, got.Color, err)
+		}
+	}
+	old := &controlv1.Color{Set: true, Red: 1}
+	if got, err := colorFromProto(old); err != nil || got.Alpha() != 255 {
+		t.Errorf("a color from a peer without the field has alpha %d (%v), want 255", got.Alpha(), err)
+	}
+}
+
+// A channel is 8 bits in the app and 32 on the wire. One that does not fit
+// is refused, as other input that names no value is, and does not wrap
+// round to another color.
+func TestAColorChannelOver255IsRefused(t *testing.T) {
+	for name, c := range map[string]*controlv1.Color{
+		"red":          {Set: true, Red: 300},
+		"green":        {Set: true, Green: 256},
+		"blue":         {Set: true, Blue: 1 << 31},
+		"transparency": {Set: true, Transparency: 256},
+	} {
+		v, err := valueFromProto(&controlv1.TypedValue{Kind: &controlv1.TypedValue_ColorValue{ColorValue: c}})
+		if err == nil {
+			t.Errorf("%v was taken as %+v", c, v.Color)
+			continue
+		}
+		wantCode(t, err, codes.InvalidArgument, name)
+	}
+
+	// An act of an attached session is refused with the same code.
+	at := attach(t, newHarness(t), &controlv1.Subscription{})
+	at.welcome()
+	at.act(1, &controlv1.Act{Act: &controlv1.Act_SetProperty{SetProperty: &controlv1.SetPropertyRequest{
+		Name:  "Note",
+		Value: &controlv1.TypedValue{Kind: &controlv1.TypedValue_ColorValue{ColorValue: &controlv1.Color{Set: true, Red: 300}}},
+	}}})
+	r := awaitResult(t, at, 1)
+	if want := "the color's red is 300; it goes from 0 to 255"; codes.Code(r.GetCode()) != codes.InvalidArgument || r.GetMessage() != want {
+		t.Errorf("the act answered %v %q, want InvalidArgument %q", codes.Code(r.GetCode()), r.GetMessage(), want)
 	}
 }
 

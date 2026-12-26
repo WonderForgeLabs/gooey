@@ -51,6 +51,14 @@ func main() {
 	case "sleep": // sleep the given number of milliseconds
 		ms, _ := strconv.Atoi(os.Args[2])
 		time.Sleep(time.Duration(ms) * time.Millisecond)
+	case "held": // print the last arg, and first wait for the named file when it is "slow"
+		for os.Args[3] == "slow" {
+			if _, err := os.Stat(os.Args[2]); err == nil {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		fmt.Println(os.Args[3])
 	case "stubborn": // ignore SIGTERM, then sleep — the escalation test
 		signal.Ignore(syscall.SIGTERM)
 		time.Sleep(30 * time.Second)

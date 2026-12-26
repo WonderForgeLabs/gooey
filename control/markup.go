@@ -1,10 +1,9 @@
 package control
 
 import (
-	"bytes"
-	"encoding/xml"
 	"errors"
 	"fmt"
+	"maps"
 	"sort"
 	"strings"
 
@@ -119,8 +118,15 @@ func (s *Service) SwapMarkup(source string, regs []Registration) ([]string, erro
 		return nil, deniedf("this session is scoped to island %q; SwapMarkup replaces the whole page and reassigns every Name=, which no island grant can authorize — use PatchMarkup on your island", s.grant.Island)
 	}
 	unregister, err := s.register(regs)
+	// Deferred, for a build that panics: the transport recovers that, and
+	// the page it was for is not there.
+	built := false
+	defer func() {
+		if !built {
+			unregister()
+		}
+	}()
 	if err != nil {
-		unregister()
 		return nil, err
 	}
 	// The name table and the declared-surface registry are rebuilt by the
@@ -131,9 +137,9 @@ func (s *Service) SwapMarkup(source string, regs []Registration) ([]string, erro
 	root, restore, err := s.scratchBuild(source)
 	if err != nil {
 		restore()
-		unregister()
 		return nil, buildErr(err)
 	}
+	built = true
 	s.host.Swap(root)
 	return namesOf(s.bind.Named), nil
 }
@@ -196,24 +202,48 @@ func buildErr(err error) error {
 // Declared, a pruned Values left committed would silently narrow the
 // host's own context.
 //
+// # What a build writes into Values
+//
+// A <Validate> publishes its message there under a name of its own, over
+// whatever had it. restore takes that back too, or a document that was only
+// checked would leave its names in the app and replace one of the app's.
+// The map is the host's, so it is refilled and not replaced. A scoped build
+// writes into its pruned copy, which goes.
+//
+// A build that panics restores before the panic goes on: the transport
+// recovers it, and the app has to keep its names.
+//
 // What is deliberately NOT pruned: Components, Handlers, Rules, Styles
 // and Includes. Those are already host registrations — the grant model
 // this extends — and narrowing them per-guest is the capability
 // handshake, which is a later question by explicit direction.
 func (s *Service) scratchBuild(src string) (root gooey.Component, restore func(), err error) {
 	prevNamed, prevDecl := s.bind.Named, s.bind.Declared
+	full, before := s.bind.Values, maps.Clone(s.bind.Values)
 	fresh := func() { s.bind.Named, s.bind.Declared = map[string]gooey.Component{}, nil }
 	fresh()
-	restore = func() { s.bind.Named, s.bind.Declared = prevNamed, prevDecl }
+	restore = func() {
+		s.bind.Named, s.bind.Declared = prevNamed, prevDecl
+		s.bind.Values = full
+		clear(full)
+		maps.Copy(full, before)
+	}
+	returned := false
+	defer func() {
+		if !returned {
+			restore()
+		}
+	}()
 
 	if !s.scoped() {
 		root, err = markup.Build([]byte(src), s.bind)
+		returned = true
 		return root, restore, err
 	}
 
-	full := s.bind.Values
 	s.bind.Values = s.grantedValues()
 	root, err = markup.Build([]byte(src), s.bind)
+	returned = true
 	s.bind.Values = full
 	if err == nil {
 		return root, restore, nil
@@ -329,7 +359,7 @@ func (s *Service) PatchMarkup(name, source string) ([]string, error) {
 		restore()
 		return nil, buildErr(err)
 	}
-	newNamed, newDecl := s.bind.Named, s.bind.Declared
+	newNamed, newDecl, newValues := s.bind.Named, s.bind.Declared, maps.Clone(s.bind.Values)
 
 	frag, err := fragmentRoot([]byte(source))
 	if err != nil {
@@ -368,6 +398,11 @@ func (s *Service) PatchMarkup(name, source string) ([]string, error) {
 
 	// Commit. No failure paths below this line.
 	s.bind.Named = prevNamed
+	if s.bind.Values == nil {
+		s.bind.Values = newValues
+	} else {
+		maps.Copy(s.bind.Values, newValues) // what a <Validate> published
+	}
 	if len(newDecl) > 0 && s.bind.Declared == nil {
 		s.bind.Declared = map[gooey.Component]markup.DeclaredSurface{}
 	}
@@ -544,41 +579,26 @@ type fragInfo struct {
 	attrs map[string]bool
 }
 
-// fragmentRoot scans the source for the single child element of <Gooey>
-// and reports its attributes. It runs after markup.Build has accepted
-// the same bytes, so the document shape is already established; this is
-// presence extraction, not a second validator.
+// fragmentRoot finds the element the patch puts in the tree and reports its
+// attributes. That is not the first child of <Gooey>: a fragment is a
+// document, so <x:Property> declarations and the root's own slots, such as
+// <Gooey.Resources>, may come before it. It runs after markup.Build has
+// accepted the same bytes, so exactly one element is left; this is presence
+// extraction, not a second validator.
 func fragmentRoot(src []byte) (fragInfo, error) {
-	dec := xml.NewDecoder(bytes.NewReader(src))
-	depth := 0
-	for {
-		tok, err := dec.Token()
-		if err != nil {
-			return fragInfo{}, fmt.Errorf("markup: %v", err)
-		}
-		switch t := tok.(type) {
-		case xml.StartElement:
-			depth++
-			if depth < 2 {
-				continue // the <Gooey> envelope
-			}
-			info := fragInfo{attrs: map[string]bool{}}
-			for _, at := range t.Attr {
-				if at.Name.Space == "xmlns" || (at.Name.Space == "" && at.Name.Local == "xmlns") {
-					continue
-				}
-				key := at.Name.Local
-				if at.Name.Space != "" && !strings.Contains(key, ".") {
-					// encoding/xml resolves a dotted attribute prefix
-					// (Grid.Row) as a namespace; put the spelling back.
-					key = at.Name.Space + "." + at.Name.Local
-				}
-				info.attrs[key] = true
-				if key == "Name" {
-					info.name = at.Value
-				}
-			}
-			return info, nil
-		}
+	doc, err := markup.Parse(src) // files the slots under Props, not Children
+	if err != nil {
+		return fragInfo{}, err
 	}
+	for _, e := range doc.Children {
+		if e.Space == markup.XNamespace {
+			continue // a declaration
+		}
+		info := fragInfo{name: e.Attrs["Name"], attrs: map[string]bool{}}
+		for key := range e.Attrs {
+			info.attrs[key] = true
+		}
+		return info, nil
+	}
+	return fragInfo{}, fmt.Errorf("markup: <Gooey> must have exactly one child")
 }

@@ -182,7 +182,8 @@ pub struct PackPolicy {
     /// `false` refuses every `gooey://` source with `load-error::refused`
     /// (`docs/specs/2026-12-22-gooey-pack-registry.md`).
     pub remote: bool,
-    /// Read the pack cache only: a miss is `load-error::not-found`.
+    /// Read [`PackPolicy::stores`] and the pack cache only: a miss is
+    /// `load-error::not-found`.
     pub offline: bool,
     /// The registries fetched over http: `host` or `host:port`, as
     /// [`crate::remote::SourceUrl::registry`] writes them; one without a
@@ -191,6 +192,12 @@ pub struct PackPolicy {
     /// The registries that give any guest a token and send a pack's bytes
     /// from another host. By default GitHub's; empty for none.
     pub public_registries: Vec<PublicRegistry>,
+    /// Directories of packs that came with the machine, each laid out as the
+    /// pack cache is (`sha256/<hex>`). A `gooey://` source is looked for in
+    /// each, in order, before the cache and before any request. They are
+    /// only read: an entry with other bytes than its digest is passed over
+    /// and stays where it is.
+    pub stores: Vec<PathBuf>,
     /// The pack cache's root; `None` asks
     /// [`crate::remote::default_cache_dir`].
     pub cache_dir: Option<PathBuf>,
@@ -272,6 +279,7 @@ impl Default for PackPolicy {
             offline: false,
             insecure_registries: Vec::new(),
             public_registries: vec![PublicRegistry::github()],
+            stores: Vec::new(),
             cache_dir: None,
             compiled: None,
             trace: None,
@@ -471,15 +479,25 @@ impl PackHost {
             packs: HashMap::new(),
             declared: Vec::new(),
             events: Events::new(),
-            children: Children::default(),
+            children: Children::new(),
             remote: None,
         })
     }
 
     /// Spec §7.2 step 4's remote branch, (a) to (g): the bytes of a
-    /// `gooey://` source, from the cache or fetched into it, checked
-    /// against `digest`.
+    /// `gooey://` source, from a store, or from the cache or fetched into
+    /// it, checked against `digest`.
     fn remote_pack(&mut self, source: &str, digest: &str) -> Result<Vec<u8>, LoadError> {
+        self.remote_pack_in(cache_root(&self.policy), source, digest)
+    }
+
+    /// [`remote_pack`](Self::remote_pack) with the cache at `root`, or none.
+    fn remote_pack_in(
+        &mut self,
+        root: Option<PathBuf>,
+        source: &str,
+        digest: &str,
+    ) -> Result<Vec<u8>, LoadError> {
         let policy = &self.policy;
         let limit = policy.limits.component_bytes;
         if !policy.remote {
@@ -496,16 +514,47 @@ impl PackHost {
         if let Some(m) = rewrite_error(source, &url, &reference) {
             return Err(LoadError::Invalid(m));
         }
-        let root = cache_root(policy).ok_or_else(|| {
-            LoadError::Invalid(format!(
-                "{source}: there is no user cache directory to keep packs in"
+        let entry_name = cache_entry_name(digest);
+        let mut passed_over = Vec::new();
+        for store in &policy.stores {
+            let entry = cache_entry(store, digest);
+            match read_pack(store, &entry, Place::Store(&entry_name), limit) {
+                Ok(bytes) => {
+                    let actual = sha256(&bytes);
+                    if actual == digest {
+                        return Ok(bytes);
+                    }
+                    // Not run, and not removed: a store is somebody else's.
+                    passed_over.push((store, format!("{entry_name} has digest {actual}")));
+                }
+                Err(LoadError::NotFound(_)) => {}
+                Err(e) => passed_over.push((store, load_text(e))),
+            }
+        }
+        let miss = |cache| {
+            LoadError::NotFound(offline_miss(
+                source,
+                digest,
+                !policy.stores.is_empty(),
+                cache,
+                &passed_over,
             ))
-        })?;
+        };
+        let Some(root) = root else {
+            // Offline nothing would be kept, so the lack of a place to keep
+            // it is not what is wrong.
+            return Err(if policy.offline && !policy.stores.is_empty() {
+                miss(false)
+            } else {
+                LoadError::Invalid(format!(
+                    "{source}: there is no user cache directory to keep packs in"
+                ))
+            });
+        };
         if let Some(m) = cache_escape(&root, source) {
             return Err(LoadError::Invalid(m));
         }
         let entry = cache_entry(&root, digest);
-        let entry_name = cache_entry_name(digest);
         let place = Place::Cache(&entry_name);
         match read_pack(&root, &entry, place, limit) {
             Ok(bytes) if sha256(&bytes) == digest => return Ok(bytes),
@@ -516,9 +565,7 @@ impl PackHost {
             _ => remove_entry(&root, digest),
         }
         if policy.offline {
-            return Err(LoadError::NotFound(format!(
-                "{source}: {digest} is not in the pack cache, and gooey is offline"
-            )));
+            return Err(miss(true));
         }
         let remote =
             match &mut self.remote {
@@ -573,6 +620,28 @@ impl PackHost {
     fn deadline_ticks(&self) -> u64 {
         ticks(self.policy.limits.call_deadline)
     }
+}
+
+/// The offline row. It names the places that were looked in, and with them
+/// each store whose entry was passed over and why: with no request to make,
+/// that entry is why the page does not load.
+fn offline_miss(
+    source: &str,
+    digest: &str,
+    stores: bool,
+    cache: bool,
+    passed_over: &[(&PathBuf, String)],
+) -> String {
+    let places = match (stores, cache) {
+        (true, true) => "a pack store or the pack cache",
+        (true, false) => "a pack store",
+        (false, _) => "the pack cache",
+    };
+    let mut m = format!("{source}: {digest} is not in {places}, and gooey is offline");
+    for (store, why) in passed_over {
+        m.push_str(&format!("; in {}, {why}", store.display()));
+    }
+    m
 }
 
 /// The epoch ticks in `time`, at least one.
@@ -1055,12 +1124,14 @@ pub(crate) enum Place<'a> {
     Document(&'a str),
     /// A cache entry, `sha256/<hex>`, under the cache root.
     Cache(&'a str),
+    /// An entry of a store, `sha256/<hex>`, under the store's directory.
+    Store(&'a str),
 }
 
 impl Place<'_> {
     fn file(&self) -> &str {
         match self {
-            Place::Document(name) | Place::Cache(name) => name,
+            Place::Document(name) | Place::Cache(name) | Place::Store(name) => name,
         }
     }
 
@@ -1068,6 +1139,7 @@ impl Place<'_> {
         match self {
             Place::Document(_) => "the document's root",
             Place::Cache(_) => "the cache root",
+            Place::Store(_) => "the pack store",
         }
     }
 
@@ -1077,6 +1149,7 @@ impl Place<'_> {
                 format!("{source}: a pack's Source must name a file inside the document's root")
             }
             Place::Cache(entry) => format!("{entry}: it leads outside the cache root"),
+            Place::Store(entry) => format!("{entry}: it leads outside the pack store"),
         }
     }
 }
@@ -1126,7 +1199,7 @@ fn read_pack_between(
     // it is an error at once.
     let looks = match place {
         Place::Document(_) => 1,
-        Place::Cache(_) => CACHE_LOOKS,
+        Place::Cache(_) | Place::Store(_) => CACHE_LOOKS,
     };
     let mut look = 0;
     let (file, meta) = loop {
@@ -1557,6 +1630,7 @@ impl PackState {
             limiter: Limiter {
                 memory_bytes: limits.memory_bytes,
                 memory: 0,
+                growing: 0,
                 together: Arc::default(),
                 table_elements: limits.table_elements,
                 instances: limits.instances,
@@ -1677,6 +1751,9 @@ struct Limiter {
     memory_bytes: usize,
     /// The store's linear memory so far.
     memory: usize,
+    /// How much of that the growth allowed last asked for, until it is known
+    /// to have happened: one past a memory's own maximum does not.
+    growing: usize,
     /// That of every store of one chain of calls: `memory_bytes` is for all
     /// of them.
     together: Arc<AtomicUsize>,
@@ -1709,6 +1786,7 @@ impl ResourceLimiter for Limiter {
         desired: usize,
         _maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
+        self.growing = 0;
         // One thread runs a chain, so nothing changes `together` between.
         let others = self.together.load(Relaxed) - self.memory;
         let total = self.memory.saturating_sub(current).saturating_add(desired);
@@ -1716,9 +1794,17 @@ impl ResourceLimiter for Limiter {
             self.refused_memory = true;
             return Ok(false);
         }
+        self.growing = total.saturating_sub(self.memory);
         self.memory = total;
         self.together.store(others + total, Relaxed);
         Ok(true)
+    }
+
+    fn memory_grow_failed(&mut self, _error: wasmtime::Error) -> wasmtime::Result<()> {
+        let growth = std::mem::take(&mut self.growing);
+        self.memory -= growth;
+        self.together.fetch_sub(growth, Relaxed);
+        Ok(())
     }
 
     fn table_growing(
@@ -2350,6 +2436,85 @@ mod tests {
     impl Drop for Scratch {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A growth past the memory's own maximum is allowed by the limiter and
+    /// does not happen, so it is not counted.
+    #[test]
+    fn a_growth_that_fails_is_not_counted() {
+        let engine = Engine::default();
+        let wat = r#"(module (memory (export "m") 1 2)
+            (func (export "grow") (param i32) (result i32) local.get 0 memory.grow))"#;
+        let module = wasmtime::Module::new(&engine, wat).unwrap();
+        let page = 64 << 10;
+        let together = Arc::new(AtomicUsize::new(0));
+        let limiter = Limiter {
+            memory_bytes: 10 * page,
+            memory: 0,
+            growing: 0,
+            together: together.clone(),
+            table_elements: 0,
+            instances: 1,
+            memories: 1,
+            tables: 0,
+            refused_memory: false,
+            refused_table: false,
+        };
+        let mut store = Store::new(&engine, limiter);
+        store.limiter(|limiter| limiter);
+        let instance = wasmtime::Instance::new(&mut store, &module, &[]).unwrap();
+        let grow = instance
+            .get_typed_func::<i32, i32>(&mut store, "grow")
+            .unwrap();
+        for _ in 0..3 {
+            assert_eq!(grow.call(&mut store, 5).unwrap(), -1);
+        }
+        assert_eq!(store.data().memory, page);
+        assert_eq!(grow.call(&mut store, 1).unwrap(), 1);
+        assert_eq!(grow.call(&mut store, 20).unwrap(), -1);
+        assert_eq!(store.data().memory, 2 * page);
+        assert_eq!(together.load(Relaxed), 2 * page);
+        assert!(store.data().refused_memory);
+    }
+
+    /// An appliance's user can have no home, and so no cache directory. A
+    /// store is enough there, and offline a miss is the offline row: that
+    /// nothing could be kept is not what is wrong.
+    #[test]
+    fn with_no_cache_directory_the_stores_are_what_there_is() {
+        let scratch = Scratch::new("no-cache");
+        let digest = sha256(b"the pack");
+        let entry = cache_entry(&scratch.0, &digest);
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        let source = "gooey://packs.example/acme/fx";
+        let load = |offline, stores: &[&Path]| {
+            let policy = PackPolicy {
+                remote: true,
+                offline,
+                stores: stores.iter().map(|s| s.to_path_buf()).collect(),
+                ..PackPolicy::default()
+            };
+            PackHost::new(scratch.0.clone(), policy)
+                .unwrap()
+                .remote_pack_in(None, source, &digest)
+                .map_err(|e| format!("{e:?}"))
+        };
+
+        std::fs::write(&entry, b"the pack").unwrap();
+        assert_eq!(load(true, &[&scratch.0]), Ok(b"the pack".to_vec()));
+
+        std::fs::write(&entry, b"garbage").unwrap();
+        let miss = load(true, &[&scratch.0]).unwrap_err();
+        let row = format!("{source}: {digest} is not in a pack store, and gooey is offline; in ");
+        assert!(miss.starts_with("LoadError::NotFound"), "{miss}");
+        assert!(miss.contains(&row), "{miss}");
+        assert!(miss.contains(&sha256(b"garbage")), "{miss}");
+
+        // To fetch it, or with nowhere at all to look, a directory is needed.
+        for (offline, stores) in [(false, &[&*scratch.0][..]), (true, &[])] {
+            let no_place = load(offline, stores).unwrap_err();
+            assert!(no_place.contains("no user cache directory"), "{no_place}");
         }
     }
 

@@ -1,8 +1,11 @@
 package markup
 
 import (
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"testing/fstest"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
@@ -363,5 +366,185 @@ func TestItemsViewKeyAttribute(t *testing.T) {
 	}
 	if _, err := Build([]byte(page("{{.K}}")), ctx); err == nil || !strings.Contains(err.Error(), "Key") {
 		t.Fatalf("a bound Key loaded: %v", err)
+	}
+}
+
+// rowCards is a page whose rows each place a control with a declared
+// surface. The list holds n items in a window of four rows.
+func rowCards(t *testing.T, n int, page string) (*prop.Property[[]post], *Context, *components.ItemsView, *gooey.Composer) {
+	t.Helper()
+	posts := make([]post, n)
+	for i := range posts {
+		posts[i] = post{Title: "t" + strconv.Itoa(i)}
+	}
+	p := postSource(posts...)
+	ctx := listCtx(p, nil)
+	ctx.Includes = fstest.MapFS{
+		"card.gooey": {Data: []byte(`<Gooey xmlns:x="wonderforge.io/gooey/x">
+  <x:Property Name="Title" Type="string"/>
+  <Text>{{.Title}}</Text>
+</Gooey>`)},
+		"list.gooey": {Data: []byte(`<Gooey xmlns:x="wonderforge.io/gooey/x">
+  <x:Property Name="Posts" Type="any"/>
+  <x:Property Name="Sel" Type="int"/>
+  <ItemsView Name="L" Items="{{.Posts}}" Selected="{{.Sel}}">
+    <ItemsView.ItemTemplate><Card Title="{{.Title}}"/></ItemsView.ItemTemplate>
+  </ItemsView>
+</Gooey>`)},
+	}
+	w, err := Build([]byte(page), ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v, ok := w.(*components.ItemsView)
+	if !ok {
+		t.Fatalf("root is %T, want *components.ItemsView", w)
+	}
+	return p, ctx, v, gooey.NewComposer(w, 20, 4)
+}
+
+const cardRows = `<Gooey>
+  <ItemsView Items="{{.Posts}}" Selected="{{.Sel}}">
+    <ItemsView.ItemTemplate><Card Title="{{.Title}}"/></ItemsView.ItemTemplate>
+  </ItemsView>
+</Gooey>`
+
+// declaredTitles is the Title of every card.gooey entry in ctx.Declared,
+// sorted, after checking that each entry's component is in the tree at
+// root: an entry for one that is not is a row the registry kept alive.
+func declaredTitles(t *testing.T, ctx *Context, root gooey.Component) []string {
+	t.Helper()
+	live := map[gooey.Component]bool{}
+	var walk func(gooey.Component)
+	walk = func(w gooey.Component) {
+		live[w] = true
+		if c, ok := w.(gooey.Container); ok {
+			for _, ch := range c.ChildComponents() {
+				walk(ch)
+			}
+		}
+	}
+	walk(root)
+	var out []string
+	for w, ds := range ctx.Declared {
+		if ds.Control != "card.gooey" {
+			continue
+		}
+		title := ds.Props[0].Handle.(*prop.Property[string]).Get()
+		if !live[w] {
+			t.Errorf("Declared holds the control of row %q, which is not in the tree", title)
+		}
+		out = append(out, title)
+	}
+	slices.Sort(out)
+	return out
+}
+
+// TestARowsDeclaredSurfaceIsPageWideWhileTheRowIs is #512: a control in an
+// item template is in the page's Declared for exactly as long as its row is
+// realized, however the row goes.
+func TestARowsDeclaredSurfaceIsPageWideWhileTheRowIs(t *testing.T) {
+	for name, page := range map[string]string{
+		"a list on the page": cardRows,
+		"a list in a control": `<Gooey xmlns:x="wonderforge.io/gooey/x">
+  <List Posts="{{.Posts}}" Sel="{{.Sel}}"/>
+</Gooey>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, ctx, v, c := rowCards(t, 40, page)
+			check := func(when string, want ...string) {
+				t.Helper()
+				if got := declaredTitles(t, ctx, v); !slices.Equal(got, want) {
+					t.Errorf("%s: Declared has the rows %v, want %v", when, got, want)
+				}
+			}
+			// The row that Validate builds at load is thrown away.
+			check("after the load")
+			c.Frame()
+			check("first frame", "t0", "t1", "t2", "t3")
+
+			for i := range 40 {
+				v.Selected.Set(i)
+				c.Frame()
+			}
+			check("scrolled to the end", "t36", "t37", "t38", "t39")
+
+			// The first two rows of the new window are at indexes that the
+			// old one did not hold, and the list is shorter than it.
+			p.Set([]post{{Title: "a"}, {Title: "b"}})
+			c.Frame()
+			check("a shorter list", "a", "b")
+			p.Set(nil)
+			c.Frame()
+			check("an empty list")
+		})
+	}
+}
+
+// BuildItem's instance never becomes a row, so it leaves nothing behind.
+func TestABuiltItemLeavesNoDeclaredSurface(t *testing.T) {
+	_, ctx, v, c := rowCards(t, 10, cardRows)
+	c.Frame()
+	for i := range 10 {
+		if _, err := v.BuildItem(i); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := declaredTitles(t, ctx, v), []string{"t0", "t1", "t2", "t3"}; !slices.Equal(got, want) {
+		t.Errorf("Declared has the rows %v, want the realized ones %v", got, want)
+	}
+}
+
+// TestARowTakesItsInnerRowsSurfacesWithIt: the list inside a row is not
+// told that the row is gone, so the row has to answer for its rows.
+func TestARowTakesItsInnerRowsSurfacesWithIt(t *testing.T) {
+	type group struct {
+		posts *prop.Property[components.ItemSource]
+	}
+	groups := make([]group, 6)
+	for i := range groups {
+		id := strconv.Itoa(i)
+		groups[i] = group{postItems(postSource(post{Title: id + "a"}, post{Title: id + "b"}))}
+	}
+	src := prop.NewSource(groups)
+	_, ctx, _, _ := rowCards(t, 0, cardRows)
+	ctx.Values["Groups"] = components.Items(src, func(g group) map[string]any {
+		return map[string]any{"Posts": g.posts}
+	})
+	w, err := Build([]byte(`<Gooey>
+  <ItemsView Items="{{.Groups}}" Selected="{{.Sel}}">
+    <ItemsView.ItemTemplate>
+      <ItemsView Items="{{.Posts}}" Height="2">
+        <ItemsView.ItemTemplate><Card Title="{{.Title}}"/></ItemsView.ItemTemplate>
+      </ItemsView>
+    </ItemsView.ItemTemplate>
+  </ItemsView>
+</Gooey>`), ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	v := w.(*components.ItemsView)
+	c := gooey.NewComposer(v, 20, 4)
+	c.Frame()
+	if got, want := declaredTitles(t, ctx, v), []string{"0a", "0b", "1a", "1b"}; !slices.Equal(got, want) {
+		t.Fatalf("first frame: Declared has the rows %v, want %v", got, want)
+	}
+	for i := range groups {
+		v.Selected.Set(i)
+		c.Frame()
+	}
+	if got, want := declaredTitles(t, ctx, v), []string{"4a", "4b", "5a", "5b"}; !slices.Equal(got, want) {
+		t.Errorf("scrolled to the end: Declared has the rows %v, want %v", got, want)
+	}
+
+	// A list in an instance that is no row registers nothing, however
+	// late it builds its own.
+	row, err := v.BuildItem(0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	gooey.NewComposer(row, 20, 2).Frame()
+	if got, want := declaredTitles(t, ctx, v), []string{"4a", "4b", "5a", "5b"}; !slices.Equal(got, want) {
+		t.Errorf("after BuildItem: Declared has the rows %v, want %v", got, want)
 	}
 }

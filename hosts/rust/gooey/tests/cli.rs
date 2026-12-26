@@ -175,6 +175,11 @@ impl OnPty {
 
     /// Starts gooey with `args`.
     fn spawn_with(args: &[&str], envs: &[(&str, &str)]) -> Self {
+        Self::spawn_logging(args, envs, None)
+    }
+
+    /// Starts gooey with `args`, and its stderr in `log` if there is one.
+    fn spawn_logging(args: &[&str], envs: &[(&str, &str)], log: Option<std::fs::File>) -> Self {
         use std::io::Read;
         use std::os::fd::{FromRawFd, OwnedFd};
         use std::sync::{Arc, Mutex};
@@ -225,7 +230,7 @@ impl OnPty {
             .envs(envs.iter().copied())
             .stdin(tty())
             .stdout(tty())
-            .stderr(tty())
+            .stderr(log.map_or_else(tty, Stdio::from))
             .spawn()
             .unwrap();
         OnPty {
@@ -257,6 +262,61 @@ impl OnPty {
 
     fn dump(&self) -> String {
         String::from_utf8_lossy(&self.screen.lock().unwrap()).into_owned()
+    }
+
+    /// Makes the terminal `cols` wide.
+    fn resize(&self, cols: u16) {
+        use std::os::fd::AsRawFd;
+        let size = libc::winsize {
+            ws_row: 30,
+            ws_col: cols,
+            ws_xpixel: 0,
+            ws_ypixel: 0,
+        };
+        // SAFETY: slave is an open terminal and size a valid winsize.
+        let set = unsafe { libc::ioctl(self.slave.as_raw_fd(), libc::TIOCSWINSZ, &raw const size) };
+        assert_eq!(set, 0, "TIOCSWINSZ: {}", std::io::Error::last_os_error());
+    }
+
+    /// Waits up to a minute for gooey to end by itself.
+    fn ended(&mut self) -> std::process::ExitStatus {
+        use std::time::{Duration, Instant};
+        let end = Instant::now() + Duration::from_secs(60);
+        loop {
+            if let Some(s) = self.child.try_wait().unwrap() {
+                return s;
+            }
+            if Instant::now() > end {
+                let _ = self.child.kill();
+                panic!("gooey did not exit:\n{}", self.dump());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// The terminal is out of raw mode.
+    fn assert_cooked(&self) {
+        use std::os::fd::AsRawFd;
+        // SAFETY: a zeroed termios is a valid out-value for tcgetattr.
+        let mut mode: libc::termios = unsafe { std::mem::zeroed() };
+        // SAFETY: slave is an open terminal and mode a valid out-pointer.
+        let got = unsafe { libc::tcgetattr(self.slave.as_raw_fd(), &mut mode) };
+        assert_eq!(got, 0);
+        assert_ne!(mode.c_lflag & libc::ICANON, 0, "the terminal is still raw");
+        assert_ne!(
+            mode.c_lflag & libc::ECHO,
+            0,
+            "the terminal still does not echo"
+        );
+    }
+
+    /// What was written after the alternate screen was left for the last
+    /// time: what a user can read once gooey has ended.
+    fn after_the_app(&self) -> String {
+        const LEAVE: &str = "\x1b[?1049l";
+        let all = self.dump();
+        let at = all.rfind(LEAVE).expect("the alternate screen was not left");
+        all[at + LEAVE.len()..].to_owned()
     }
 }
 
@@ -320,6 +380,26 @@ fn a_page_asks_once_for_what_it_wants() {
     opens(Some(b"yes\n"));
 }
 
+/// A page that wants what a pattern would name is not opened: it says so,
+/// where a question would promise what no answer could give.
+#[cfg(unix)]
+#[test]
+fn a_page_that_wants_a_pattern_is_an_error() {
+    let Some((_dir, page, home)) = asking_page("ask-star", "net:https://*.example.com") else {
+        return;
+    };
+    let envs = [("HOME", &home[..]), ("XDG_CONFIG_HOME", &home[..])];
+    let mut run = OnPty::spawn_with(&[&page], &envs);
+    let code = run.child.wait().unwrap().code();
+    assert!(
+        run.wait_for(0, b"a * stands for nothing in net"),
+        "{:?}",
+        run.dump()
+    );
+    assert_eq!(code, Some(1));
+    assert!(!run.shown(0, b"[y/N]"), "{:?}", run.dump());
+}
+
 /// Anything but a yes opens nothing, and is not remembered as one.
 #[cfg(unix)]
 #[test]
@@ -372,25 +452,12 @@ fn check_reads_what_a_page_wants_and_asks_nobody() {
 #[cfg(unix)]
 #[test]
 fn sigterm_puts_the_terminal_back() {
-    use std::os::fd::AsRawFd;
-    use std::time::{Duration, Instant};
-
     let mut run = OnPty::spawn(HELLO, &[]);
     let started = run.wait_for(0, b"WORLD");
     let mark = run.len();
     // SAFETY: a plain kill of the child this test started.
     unsafe { libc::kill(run.child.id() as libc::pid_t, libc::SIGTERM) };
-    let end = Instant::now() + Duration::from_secs(60);
-    let status = loop {
-        if let Some(s) = run.child.try_wait().unwrap() {
-            break s;
-        }
-        if Instant::now() > end {
-            let _ = run.child.kill();
-            panic!("gooey did not exit on SIGTERM");
-        }
-        std::thread::sleep(Duration::from_millis(20));
-    };
+    let status = run.ended();
     assert!(started, "the document never drew:\n{}", run.dump());
     assert_eq!(status.code(), Some(128 + 15), "{status}");
     for reset in [&b"\x1b[?1049l"[..], b"\x1b[?1000l", b"\x1b[?25h"] {
@@ -401,19 +468,93 @@ fn sigterm_puts_the_terminal_back() {
             run.dump()
         );
     }
-    // SAFETY: a zeroed termios is a valid out-value for tcgetattr.
-    let mut mode: libc::termios = unsafe { std::mem::zeroed() };
-    // SAFETY: slave is an open terminal and mode a valid out-pointer.
-    assert_eq!(
-        unsafe { libc::tcgetattr(run.slave.as_raw_fd(), &mut mode) },
-        0
-    );
-    assert_ne!(mode.c_lflag & libc::ICANON, 0, "the terminal is still raw");
-    assert_ne!(
-        mode.c_lflag & libc::ECHO,
-        0,
-        "the terminal still does not echo"
-    );
+    run.assert_cooked();
+}
+
+/// A panic of the host while the document is on the screen: once the
+/// terminal is restored it shows the panic's report, its controls
+/// escaped, after what the player had written to stderr. The player's
+/// thread panics in its question for the size (`panic_for_tests` in
+/// main.rs, which release builds lack).
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn a_host_panic_shows_after_the_terminal_is_restored() {
+    const PANIC: &str = "thread 'gooey-player' panicked at";
+    let envs = [("GOOEY_TEST_PANIC_AT_COLS", "100"), ("RUST_BACKTRACE", "0")];
+    let mut run = OnPty::spawn(HELLO, &envs);
+    let started = run.wait_for(0, b"WORLD");
+    run.resize(100);
+    let status = run.ended();
+    assert!(started, "the document never drew:\n{}", run.dump());
+    assert_eq!(status.code(), Some(101), "{status}");
+    // The last line of the report.
+    assert!(run.wait_for(0, b"RUST_BACKTRACE"), "{:?}", run.dump());
+    run.assert_cooked();
+    let shown = run.after_the_app();
+    let panic = shown
+        .find(PANIC)
+        .unwrap_or_else(|| panic!("no panic to read: {shown:?}\nof {:?}", run.dump()));
+    assert_eq!(run.dump().matches(PANIC).count(), 1, "{:?}", run.dump());
+    assert!(shown.contains(r"a test's panic \x1b[2J"), "{shown:?}");
+    // One line per Go package with an init (GODEBUG=inittrace=1), in the
+    // words of the Go runtime that built the player (go.work's version). A
+    // Go that words it otherwise fails here with nothing wrong in gooey.
+    let guest = shown.find("init internal/");
+    assert!(guest.is_some_and(|g| g < panic), "{shown:?}");
+}
+
+/// With stderr in a file, nothing there waits for the terminal: the panic is
+/// written as it happens, before the player's text, which still comes at the
+/// end.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn a_host_panic_goes_to_a_log_at_once() {
+    let dir = Scratch::new("panic-log");
+    let log = dir.0.join("log");
+    let envs = [("GOOEY_TEST_PANIC_AT_COLS", "100"), ("RUST_BACKTRACE", "0")];
+    let to = std::fs::File::create(&log).unwrap();
+    let mut run = OnPty::spawn_logging(&[HELLO], &envs, Some(to));
+    let started = run.wait_for(0, b"WORLD");
+    run.resize(100);
+    let status = run.ended();
+    assert!(started, "the document never drew:\n{}", run.dump());
+    assert_eq!(status.code(), Some(101), "{status}");
+    let log = std::fs::read_to_string(&log).unwrap();
+    let panic = log.find("thread 'gooey-player'");
+    let guest = log.find("init internal/");
+    assert!(panic.is_some() && panic < guest, "{log:?}");
+}
+
+/// A load error longer than what gooey keeps of the player's stderr shows
+/// its end, which says what is wrong, and how much of it is missing.
+#[cfg(unix)]
+#[test]
+fn a_long_load_error_shows_its_end() {
+    let dir = Scratch::new("long-error");
+    let doc = dir.0.join("long.gooey");
+    let long = "é".repeat(600 << 10);
+    std::fs::write(
+        &doc,
+        format!(
+            r#"<Gooey xmlns="wonderforge.io/gooey/2026"><Text>{{{{.X {long}}}}}</Text></Gooey>"#
+        ),
+    )
+    .unwrap();
+    let mut run = OnPty::spawn(doc.to_str().unwrap(), &[]);
+    let status = run.ended();
+    assert_eq!(status.code(), Some(1), "{status}");
+    // Two bytes each, 1.2 MB: the start is dropped, in the middle of the
+    // quoted path, and the end is the part to read.
+    let whole = run.wait_for(0, "é}} is not a valid binding path".as_bytes());
+    let shown = run.after_the_app();
+    let start: String = shown.chars().take(200).collect();
+    assert!(whole, "the end of the error is missing after {start:?}");
+    let dropped = start
+        .split_once("gooey: the first ")
+        .and_then(|(_, rest)| rest.split_once(" bytes of the player's stderr were dropped\r\né"))
+        .and_then(|(n, _)| n.parse::<usize>().ok());
+    assert!(dropped.is_some_and(|n| n > 100_000), "{start:?}");
+    assert!(!shown.contains(r"\x"), "a character was cut: {start:?}");
 }
 
 /// The terminal's own word on its colour depth reaches the player: with
@@ -464,29 +605,19 @@ fn a_terminal_that_draws_sixel_gets_the_picture() {
 #[cfg(unix)]
 #[test]
 fn a_resize_lays_the_page_out_again() {
-    use std::os::fd::AsRawFd;
-
     let mut run = OnPty::spawn("tests/color.gooey", &[]);
     // The page's border fills the window, so its last row is as wide as
     // the window, and is its last row.
     let last = |cols: usize| format!("╰{}╯", "─".repeat(cols - 2)).into_bytes();
     let started = run.wait_for(0, &last(80));
     let mark = run.len();
-    let size = libc::winsize {
-        ws_row: 30,
-        ws_col: 100,
-        ws_xpixel: 0,
-        ws_ypixel: 0,
-    };
-    // SAFETY: slave is an open terminal and size a valid winsize.
-    let set = unsafe { libc::ioctl(run.slave.as_raw_fd(), libc::TIOCSWINSZ, &raw const size) };
+    run.resize(100);
     let grown = run.wait_for(mark, &last(100));
     let screen = run.screen.lock().unwrap()[mark..].to_vec();
     let rows = 1 + screen.windows(2).filter(|w| w == b"\r\n").count();
     let _ = run.child.kill();
     let _ = run.child.wait();
     assert!(started, "the document never drew:\n{:?}", run.dump());
-    assert_eq!(set, 0, "TIOCSWINSZ: {}", std::io::Error::last_os_error());
     assert!(grown, "100 columns were never drawn:\n{:?}", run.dump());
     assert_eq!(rows, 30, "rows drawn after the resize:\n{:?}", run.dump());
 }
@@ -665,6 +796,47 @@ fn an_allowed_command_runs_on_a_click() {
         return;
     };
     clicked(&page, "acme/p=exec:count=expr 40 + 2", "42");
+}
+
+/// A program a page runs does not outlive the page when a signal ends
+/// gooey, such as the SIGHUP of a terminal window that is closed.
+#[cfg(unix)]
+#[test]
+fn a_signal_ends_the_program_a_page_runs() {
+    let Some((dir, page)) = pack_page(
+        "exec-signal",
+        "exec",
+        "<Button Content=\"run\" Click=\"{{p:Run `tick` | into .Note}}\"/><Text>it says {{.Note}}.</Text>",
+    ) else {
+        return;
+    };
+    // It grows a file for as long as it runs, and no longer than a minute.
+    let (script, ticks) = (dir.0.join("tick.sh"), dir.0.join("ticks"));
+    let line = "i=0; while [ $i -lt 600 ]; do i=$((i+1)); echo t >> \"$1\"; sleep 0.1; done";
+    std::fs::write(&script, line).unwrap();
+    let allow = format!(
+        "acme/p=exec:tick=sh {} {}",
+        script.display(),
+        ticks.display()
+    );
+    let ticked = || std::fs::metadata(&ticks).map_or(0, |m| m.len());
+    for signo in [libc::SIGHUP, libc::SIGTERM] {
+        let _ = std::fs::remove_file(&ticks);
+        let mut run = OnPty::spawn_with(&["--allow", &allow, &page], &[]);
+        assert!(run.wait_for(0, b"it says nothing yet."), "{:?}", run.dump());
+        std::io::Write::write_all(&mut run.keys, b" ").unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while ticked() == 0 {
+            assert!(std::time::Instant::now() < end, "{:?}", run.dump());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // SAFETY: a plain kill of the child this test started.
+        unsafe { libc::kill(run.child.id() as libc::pid_t, signo) };
+        assert_eq!(run.ended().code(), Some(128 + signo));
+        let left = ticked();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert_eq!(ticked(), left, "signal {signo}: the program still runs");
+    }
 }
 
 #[cfg(unix)]

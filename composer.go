@@ -55,7 +55,7 @@ import (
 // container never forces its own descendants (its chrome never covers
 // their cells — that contract is why containers may skip pre-clearing),
 // a hidden node writes no cells and so forces nothing (#508, #591),
-// and cell-less overlays are never forced from below. A Decorator is
+// and cell-less overlays are never forced from below. A LiveDecorator is
 // re-applied after an underlying repaint; a CellPassthrough is not — and
 // "cell-less" is asked of the instance, since a container carrying a
 // declared Background is filled by the framework and owns its bounds.
@@ -1294,6 +1294,7 @@ func (c *Composer) Frame() (*Frame, int) {
 			}
 		}
 	}
+	c.focus.leaveCollapsed()
 	// Paint in z-order — c.paint, which is depth-first pre-order followed
 	// by the lifted overlay layer, rank-bucketed within it — forcing the
 	// repaint of anything that sits ABOVE a rect somebody below just
@@ -1352,7 +1353,7 @@ func (c *Composer) paintPass() {
 		// on screen to restore (a Hidden overlay keeps its bounds but
 		// owns no pixels).
 		if n.pass != c.passSeq && n.bounds.W > 0 && n.bounds.H > 0 && paintable(n.w) {
-			if !cellPassthrough(n.w) && !decoratesCells(n.w) {
+			if !cellPassthrough(n.w) && !idleDecorator(n.w) {
 				for _, p := range c.over {
 					if !intersects(p.bounds, n.bounds) {
 						continue
@@ -1615,7 +1616,12 @@ func (c *Composer) restoreUnder(r Rect) {
 	}
 }
 
-func decoratesCells(w Component) bool {
+// idleDecorator reports a Decorator that has nothing to put back over a
+// repaint beneath it. See LiveDecorator.
+func idleDecorator(w Component) bool {
+	if d, ok := w.(LiveDecorator); ok {
+		return !d.DecoratesNow()
+	}
 	_, ok := w.(Decorator)
 	return ok
 }

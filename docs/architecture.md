@@ -490,6 +490,11 @@ own methods in the FrameworkElement behavior — the "sandwich":
   `Start`/`Center`/`End` use the cached desired size and position it
   inside the slot. Only then does `w.Arrange` run with the final rect.
 
+The root is nobody's child, so it gets one part of this: the frame's
+layout measures and arranges it in the screen less its own `Margin`
+(`rootSlot`). An explicit size, an alignment and a `Visibility` on a root
+do nothing.
+
 `MeasureChild` and `ArrangeChild` refuse a component that is already on
 their path, and stop at `MaxLayoutDepth` (512). Both record a
 `LayoutFault` instead of recursing further, so a constructible markup
@@ -729,8 +734,9 @@ evaluation-only-reads discipline holds. The same pass makes overlapping
 `Canvas` children correct, and three exemptions keep the counts tight:
 a chrome-only container never forces its own descendants, a `Hidden`
 node writes no cells and so forces nothing, and a `Decorator` (a
-component that owns no cells, like the ItemsView row highlight) is never
-forced from below. All of it
+component that owns no cells, like the ItemsView row highlight) is
+forced from below only while it re-styles something (`LiveDecorator`).
+All of it
 landed as [PR #88](https://github.com/WonderForgeLabs/gooey/pull/88) (epic
 [#26](https://github.com/WonderForgeLabs/gooey/issues/26)), whose three
 children are the three cases:
@@ -1570,7 +1576,9 @@ keep lvalue semantics (`.Url` is a handle read at invoke time, not at
 load); and results return through the optional `| into` stage,
 delivered onto the UI goroutine via the context's `Dispatcher`
 (`markup.Target.Deliver` — delivering to an absent target is a no-op)
-because properties are goroutine-confined. `| into` is the only stage
+because properties are goroutine-confined. Calls end in any order, and a
+target keeps the answer to the one that was started last
+(`markup.Target.ForCall` numbers them). `| into` is the only stage
 that ships; `| err`, `| progress`, multiple targets and bounded
 retry/timeout are designed in the v2 grammar and tracked as epic
 [#38](https://github.com/WonderForgeLabs/gooey/issues/38). Grammar and

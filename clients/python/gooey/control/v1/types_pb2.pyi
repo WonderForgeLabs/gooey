@@ -138,16 +138,18 @@ class Record(_message.Message):
     def __init__(self, fields: _Optional[_Mapping[str, TypedValue]] = ...) -> None: ...
 
 class Color(_message.Message):
-    __slots__ = ("set", "red", "green", "blue")
+    __slots__ = ("set", "red", "green", "blue", "transparency")
     SET_FIELD_NUMBER: _ClassVar[int]
     RED_FIELD_NUMBER: _ClassVar[int]
     GREEN_FIELD_NUMBER: _ClassVar[int]
     BLUE_FIELD_NUMBER: _ClassVar[int]
+    TRANSPARENCY_FIELD_NUMBER: _ClassVar[int]
     set: bool
     red: int
     green: int
     blue: int
-    def __init__(self, set: _Optional[bool] = ..., red: _Optional[int] = ..., green: _Optional[int] = ..., blue: _Optional[int] = ...) -> None: ...
+    transparency: int
+    def __init__(self, set: _Optional[bool] = ..., red: _Optional[int] = ..., green: _Optional[int] = ..., blue: _Optional[int] = ..., transparency: _Optional[int] = ...) -> None: ...
 
 class PropertyDeclaration(_message.Message):
     __slots__ = ("name", "type", "default_literal", "required")
