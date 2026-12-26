@@ -26,9 +26,16 @@ sha2.workspace = true
 # wasmtime::Result.
 wasmtime = { workspace = true, optional = true }
 
-# build.rs compiles the player.
+# build.rs compiles the player, and hashes the page's scripts
+# (src/page_scripts.rs).
 [build-dependencies]
+base64.workspace = true
+sha2.workspace = true
 wasmtime.workspace = true
+
+# src/page_scripts.rs's own tests.
+[dev-dependencies]
+base64.workspace = true
 
 # Registration (the HKEY_CURRENT_USER keys, SHChangeNotify) and the console
 # launcher (CREATE_NEW_CONSOLE).

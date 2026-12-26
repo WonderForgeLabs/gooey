@@ -1,6 +1,11 @@
 //! `run`'s refusals before anything shows: these need no display.
 
-use gooey_web::{Gui, run};
+use gooey_web::{Gui, Page, run};
+
+const NO_PAGE: Page = Page {
+    html: "",
+    script_src: "'none'",
+};
 
 fn never_picks(_: &std::path::Path, _: &gooey_web::Pick) -> wasmtime::Result<bool> {
     panic!("on_pick ran")
@@ -21,7 +26,7 @@ fn never_plays(
 #[test]
 fn no_file_off_macos_is_an_error_at_once() {
     let gui = Gui {
-        page: "",
+        page: NO_PAGE,
         file: None,
         picker: Some(vec![gooey_web::Engine::Console, gooey_web::Engine::Web]),
         preset: None,
@@ -33,7 +38,7 @@ fn no_file_off_macos_is_an_error_at_once() {
 #[test]
 fn an_empty_picker_is_an_error_at_once() {
     let gui = Gui {
-        page: "",
+        page: NO_PAGE,
         file: Some("/docs/hello.gooey".into()),
         picker: Some(Vec::new()),
         preset: None,
