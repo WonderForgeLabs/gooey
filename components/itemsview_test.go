@@ -1045,3 +1045,67 @@ func TestItemsViewRowKeyOKWritesFloatsAsJavaScriptDoes(t *testing.T) {
 		}
 	}
 }
+
+// TestEveryTemplateInstanceIsRetiredOnce is the contract of Retired: each
+// component Template returned is handed back exactly once, when the view
+// is done with it, and never while it is a row.
+func TestEveryTemplateInstanceIsRetiredOnce(t *testing.T) {
+	built, retired := 0, map[gooey.Component]int{}
+	recs := prop.NewSource([]map[string]any{{"Title": "a"}, {"Title": "b"}, {"Title": "c"}, {"Title": "d"}})
+	v := &ItemsView{
+		Items:    RecordsSource(recs),
+		Selected: prop.NewSource(0),
+		Template: func(vals map[string]any) (gooey.Component, error) {
+			w, err := titleTemplate(vals)
+			if err == nil {
+				built++
+			}
+			return w, err
+		},
+		Retired: func(w gooey.Component) { retired[w]++ },
+	}
+	check := func(when string, wantBuilt int) {
+		t.Helper()
+		if built != wantBuilt {
+			t.Errorf("%s: %d instances built, want %d", when, built, wantBuilt)
+		}
+		if got, want := len(retired), built-len(v.rows); got != want {
+			t.Errorf("%s: %d instances retired, want %d of the %d built", when, got, want, built)
+		}
+		for w, n := range retired {
+			if n != 1 {
+				t.Errorf("%s: %v retired %d times", when, w, n)
+			}
+		}
+		for _, r := range v.rows {
+			if retired[r.child] != 0 {
+				t.Errorf("%s: row %d is on screen and was retired", when, r.index)
+			}
+		}
+	}
+	if err := v.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	check("validated", 1)
+	c := gooey.NewComposer(v, 20, 2)
+	c.Frame()
+	check("two rows realized", 3)
+	v.Selected.Set(2)
+	c.Frame()
+	check("scrolled by one", 4)
+	if _, err := v.BuildItem(0); err != nil {
+		t.Fatal(err)
+	}
+	check("built an item", 5)
+	// Row 2's item gains a field, so its template is built again.
+	recs.Set([]map[string]any{{"Title": "a"}, {"Title": "b"}, {"Title": "c", "New": 1}, {"Title": "d"}})
+	c.Frame()
+	check("an item changed shape", 6)
+	// Now the template refuses it, and the row that was there is gone.
+	recs.Set([]map[string]any{{"Title": "a"}, {"Title": "b"}, {"Other": 1}, {"Title": "d"}})
+	c.Frame()
+	check("the template failed", 6)
+	recs.Set(nil)
+	c.Frame()
+	check("emptied", 6)
+}
