@@ -86,7 +86,8 @@ the workflow's jobs:
 
 - **pending**: the review runs, or it has not started.
 - **success**: a review of exactly this commit exists, and each Blocking finding is
-  fixed or tracked in an open `pr-feedback` issue.
+  fixed or tracked in an open `pr-feedback` issue. Dependabot's updates, and a gate that
+  a person passed with `force_pass`, have no review: the status's description says so.
 - **failure**: Blocking findings are open, a hold label is on the PR, or the review did
   not finish. The gate's comment on the PR says which one, and quotes the error.
 
@@ -107,20 +108,19 @@ copy on `main`.
 
 Related, and the exception is the actionable half: **which pool a job runs on
 decides what a long pending means, and it is not one answer for all the bots.**
-The @claude bot comes from forge's reusable workflow and runs on
-`forge-runners-default-vsphere` (ADR-048), so when the homelab ARC listener is down it
-queues forever rather than failing. A job pending a long time with no log is that, not
-your PR.
+The jobs of `issue-intake`, `issue-reopen-audit` and `rust-toolchain-pin` run on the
+homelab's `forge-runners-*` pools, so when the homelab ARC listener is down they queue
+forever rather than failing. A job of theirs that is pending a long time with no log is
+that, not your PR.
 
 The jobs of `ci.yml`, `vendor-freshness.yml` and `vendor-autofix.yml` are
 GitHub-hosted (`ubuntu-latest`), so a pending `race (N modules)` is never the ARC listener.
 Look at GitHub's status page or the account's limit on concurrent hosted jobs.
 
-The jobs of `claude-review.yml` are `ubuntu-latest`, and so are **both** jobs of the
-`claude-make-follow-up-issues` bot recommended below, `remove-label` included. Those
-are unaffected by the homelab entirely, so the "ARC listener is down" diagnosis is
-simply wrong for them. `issue-intake` and `issue-reopen-audit` use the `-small-` and `-agent-`
-pools.
+The jobs of `claude-review.yml` and of the @claude bot (`claude.yml`) are
+`ubuntu-latest`, and so is the job of the `claude-make-follow-up-issues` bot recommended
+below. Those are unaffected by the homelab entirely, so the "ARC listener is down"
+diagnosis is simply wrong for them.
 Derive it rather than remembering it:
 
 ```sh
@@ -228,8 +228,8 @@ never needed it. Split workflow commits out rather than merging that in.
 gh run watch <run-id>     # not a polling loop
 ```
 
-Back off rather than hammering; the `@claude` bot runs on a self-hosted pool shared
-with the whole org.
+Back off rather than hammering; GitHub-hosted jobs share the account's limit on
+concurrent jobs.
 
 ## Before you say it is ready
 

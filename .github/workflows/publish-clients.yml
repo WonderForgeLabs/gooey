@@ -1,4 +1,4 @@
-# Publishes the generated gooey.control.v1 clients on v* tag pushes
+# Publishes the generated gooey.control.v1 clients on version tag pushes
 # (issue #110). A separate workflow from ci.yml on purpose: publishing
 # is a release act, not a gate; tags are cut from green main.
 #
@@ -21,7 +21,8 @@ name: Publish clients
 
 on:
   push:
-    tags: ['v*']
+    # Not v*: with a tag that is no version, npm-publish takes the placeholder version.
+    tags: ['v[0-9]*']
 
 permissions:
   contents: read
@@ -35,31 +36,24 @@ jobs:
         with:
           lfs: true
 
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          registry-url: 'https://npm.pkg.github.com'
-          scope: '@wonderforgelabs'
-
+      # Each takes its version from the tag, and leaves one alone that is published.
       - name: Publish @wonderforgelabs/gooey-control-connect
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cd clients/ts/connect
-          npm ci
-          npm version --no-git-tag-version "${GITHUB_REF_NAME#v}"
-          npm run build
-          npm publish
+        uses: WonderForgeLabs/ci-kit/npm-publish@6e24f91d7f575ec1c0d5631b68bc82a377cd58fe # v2.7.0
+        with:
+          directory: clients/ts/connect
+          config: |
+            node:
+              node-version: 22
+              scope: '@wonderforgelabs'
 
       - name: Publish @wonderforgelabs/gooey-control-grpc
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          cd clients/ts/grpc-js
-          npm ci
-          npm version --no-git-tag-version "${GITHUB_REF_NAME#v}"
-          npm run build
-          npm publish
+        uses: WonderForgeLabs/ci-kit/npm-publish@6e24f91d7f575ec1c0d5631b68bc82a377cd58fe # v2.7.0
+        with:
+          directory: clients/ts/grpc-js
+          config: |
+            node:
+              node-version: 22
+              scope: '@wonderforgelabs'
 
   python:
     runs-on: ubuntu-latest
@@ -90,4 +84,4 @@ jobs:
           cd clients/python/dist
           oras push "ghcr.io/wonderforgelabs/gooey-control-python:${GITHUB_REF_NAME}" \
             --artifact-type application/vnd.wonderforge.gooey-control.python \
-            *.whl *.tar.gz
+            -- *.whl *.tar.gz

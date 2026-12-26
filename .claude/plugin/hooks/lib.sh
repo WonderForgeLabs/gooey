@@ -1,3 +1,4 @@
+# shellcheck shell=sh
 # Shared helpers for gooey's hooks. Sourced, never executed.
 #
 # Contract with Claude Code (verified against code.claude.com/docs/en/hooks.md):
@@ -46,6 +47,7 @@ hook_in_gooey() {
     if [ -f "$d/go.mod" ] &&
        head -n 1 "$d/go.mod" 2>/dev/null |
          grep -q '^module github\.com/WonderForgeLabs/gooey$'; then
+      # shellcheck disable=SC2034 # the hooks that source this read it
       HOOK_REPO=$d
       return 0
     fi
