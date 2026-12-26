@@ -252,3 +252,52 @@ func TestMissingDispatcherIsALoadError(t *testing.T) {
 		t.Fatalf("err=%v, want a complaint about the missing Dispatcher", err)
 	}
 }
+
+// press presses the focused button and returns at once.
+func (h *harness) press() {
+	h.t.Helper()
+	if !h.comp.HandleKey(input.Named(input.KeyEnter)) {
+		h.t.Fatal("enter did not reach the focused button")
+	}
+}
+
+// settle runs what the next answer posts.
+func (h *harness) settle() {
+	h.t.Helper()
+	select {
+	case <-h.disp.Wake():
+		h.disp.Drain()
+	case <-time.After(15 * time.Second):
+		h.t.Fatal("no answer came")
+	}
+}
+
+// Two clicks, the first one's server slow: the page keeps the answer to
+// the second.
+func TestASlowAnswerDoesNotReplaceANewerOne(t *testing.T) {
+	asked, release := make(chan struct{}), make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/slow" {
+			close(asked)
+			<-release
+		}
+		w.Write([]byte("at " + r.URL.Path))
+	}))
+	defer srv.Close()
+
+	h := build(t, page)
+	h.url.Set(srv.URL + "/slow")
+	h.press()
+	<-asked
+	h.url.Set(srv.URL + "/quick")
+	h.press()
+	h.settle()
+	if got := h.body.Get(); got != "at /quick" {
+		t.Fatalf("body=%q, want the second click's answer", got)
+	}
+	close(release)
+	h.settle() // the first answer, which is passed over
+	if got := h.body.Get(); got != "at /quick" {
+		t.Fatalf("body=%q, the answer to the first click; want the last one's", got)
+	}
+}

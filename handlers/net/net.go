@@ -104,7 +104,7 @@ func (p *Provider) get(c *markup.Call) (gooey.Command, error) {
 		// Read the argument handle HERE: the command runs on the UI
 		// goroutine, where touching properties is legal. The value, not
 		// the handle, is what crosses to the request goroutine.
-		u := src.String()
+		u, target := src.String(), target.ForCall()
 		go func() { target.Deliver(client.Get(u)) }()
 	}, nil
 }

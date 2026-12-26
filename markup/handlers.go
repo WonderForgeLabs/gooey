@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/prop"
@@ -35,7 +36,8 @@ import (
 // NewCommand runs at BUILD time, once per expression, so everything
 // resolvable is resolved before the UI is live: bad arity, bad argument
 // types, and unknown functions are load errors, not surprises on click.
-// The returned Command is what runs on each event.
+// The returned Command is what runs on each event. One that answers later,
+// from another goroutine, takes Target.ForCall before it starts it.
 type HandlerProvider interface {
 	NewCommand(c *Call) (gooey.Command, error)
 }
@@ -135,6 +137,39 @@ type Target struct {
 	p    *prop.Property[string] // raw, when it is one
 	errs *prop.Property[string] // for a raw that is not
 	d    *gooey.Dispatcher
+	call uint64 // which call it is for; 0 when it is for no one call
+}
+
+// calls numbers the calls that start, in the whole process: two pages can
+// hold one property.
+var calls atomic.Uint64
+
+// ForCall is the target for one call. Take it in the Command, each time it
+// runs, and deliver that call's results to it:
+//
+//	return func() {
+//		u, target := src.String(), target.ForCall()
+//		go func() { target.Deliver(get(u)) }()
+//	}
+//
+// Calls end in any order. When a call that started later has answered, what
+// Deliver and Post are given for this one is passed over, a failure's text
+// too, so the property keeps the answer to the last thing asked. That holds
+// for every event site and page that has the same property as its target.
+// The call itself runs on, and it may deliver more than once ("loading",
+// then the result).
+//
+// Without ForCall nothing says which call a result belongs to, so the
+// target shows it when it comes.
+func (t Target) ForCall() Target {
+	t.call = calls.Add(1)
+	return t
+}
+
+// current reports whether no later call has answered. UI goroutine only.
+func (t Target) current() bool {
+	p, ok := t.raw.(interface{ Supersede(uint64) bool })
+	return t.call == 0 || !ok || p.Supersede(t.call)
 }
 
 // Valid reports whether an `into` target was declared.
@@ -154,11 +189,17 @@ func (t Target) Raw() any { return t.raw }
 func (t Target) Errors() *prop.Property[string] { return t.errs }
 
 // Post runs set on the UI goroutine, where a TypedProvider sets the
-// target. It is safe to call from any goroutine.
+// target. It is safe to call from any goroutine. For a target from ForCall
+// it does not run set once a later call has answered.
 func (t Target) Post(set func()) {
-	if t.d != nil {
-		t.d.Post(set)
+	if t.d == nil || set == nil {
+		return
 	}
+	t.d.Post(func() {
+		if t.current() {
+			set()
+		}
+	})
 }
 
 // Deliver Sets the target property with the handler's result. It is
@@ -166,12 +207,13 @@ func (t Target) Post(set func()) {
 // and runs on the UI loop, which is what keeps async handlers inside
 // the UI-goroutine confinement rule. Delivering to an absent target is
 // a no-op, so providers need not branch on Valid. It is for a text
-// target; a TypedProvider sets any other with Post.
+// target; a TypedProvider sets any other with Post. An async handler
+// delivers to its call's own target (ForCall).
 func (t Target) Deliver(s string) {
-	if t.p == nil || t.d == nil {
+	if t.p == nil {
 		return
 	}
-	t.d.Post(func() { t.p.Set(s) })
+	t.Post(func() { t.p.Set(s) })
 }
 
 var (

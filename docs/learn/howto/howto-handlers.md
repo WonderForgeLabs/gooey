@@ -84,6 +84,11 @@ which components display the result: the `Set` dirties whatever read
 the target property, and the next frame repaints exactly those — the
 same rule as all of [how to work off the UI goroutine](howto-async.md).
 
+Press a button twice and two calls run, and they can end in either
+order. The target keeps the answer to the press that came last: an older
+answer that arrives after it is passed over, a failure too. The older
+call itself is not cancelled.
+
 ### Failures are strings, in-band
 
 Every v1 pack delivers failures into the same target as an

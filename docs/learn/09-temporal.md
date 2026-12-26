@@ -65,8 +65,8 @@ orchestration layer with nothing to orchestrate. Two consequences you
 must design for:
 
 - **At-least-once.** A retried activity may run twice for one click.
-  Bind idempotent activities; delivery is last-write-wins because each
-  completion `Set`s the target property.
+  Bind idempotent activities. The click delivers once, when the activity
+  completes; after several clicks the target keeps the answer to the last.
 - **Scalars cross the boundary, in both directions.** Each markup
   argument crosses as one string, and results are decoded into `any` —
   which the SDK's protojson converter refuses — so proto-taking or
