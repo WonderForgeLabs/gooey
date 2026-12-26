@@ -165,7 +165,8 @@ platform's certificate verifier).
 - **A resource is an origin**, `scheme://host[:port]`, http or https, with
   the host in lower case and a default port left out. A grant that is more
   than an origin (a path, a query, a user name) is a usage error, not a
-  wider or narrower grant than it reads.
+  wider or narrower grant than it reads. So is one with a `*`, here and in the
+  name of a variable (§4.1): nothing is matched by a pattern.
 - **Every request is decided**, by the origin the host is about to connect
   to. The address connected to is taken from that same origin, so no second
   parser can read the pack's text another way. The host follows no
@@ -223,7 +224,8 @@ is the player's.
   killed 2 seconds later. The first `result_bytes` of each stream are kept
   and the rest is read and dropped.
 - **It ends with the page:** when the host closes, every group is killed.
-  A `gooey` that is itself killed cannot do that. On Windows only the
+  A `gooey` in a terminal does so too on SIGHUP (the terminal's window was
+  closed), SIGTERM, SIGINT and SIGQUIT. One that is killed outright cannot. On Windows only the
   program is killed, and not what it started.
 - **Only an event call runs one** (packs spec §7.5).
 
