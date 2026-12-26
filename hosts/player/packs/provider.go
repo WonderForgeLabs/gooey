@@ -153,7 +153,7 @@ func (p *provider) NewCommand(c *markup.Call) (gooey.Command, error) {
 			done(Value{}, err)
 			return
 		}
-		p.ev.start(p.id, c.Fn, vals, done)
+		p.ev.start(p.id, c.Fn, vals, c.Target.Raw(), done)
 	}), nil
 }
 

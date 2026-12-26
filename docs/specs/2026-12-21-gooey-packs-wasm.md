@@ -1104,7 +1104,8 @@ returns the calls that ended since it was last asked.
 
 - **Each runs on an instance and a thread of its own.** Nothing a pack
   keeps in memory passes from one event call to the next, or between them
-  and the value calls. Calls end in their own order.
+  and the value calls. Calls end in their own order. When two of them have
+  one target, it keeps the answer to the one that was started last.
 - **It has limits of its own:** `event_fuel`, `event_time` with waiting
   included, and at most `events` running for one pack; one more is `busy`.
   Memory is each instance's. The time does not count toward `call_time`,
