@@ -216,7 +216,7 @@ func (c *controlServer) ValidateMarkup(_ context.Context, req *controlv1.Validat
 		if err != nil {
 			return err
 		}
-		res.Valid, res.Error, res.Named = valid, loadErr, named
+		res.Valid, res.Error, res.Named = valid, wireText(loadErr), named
 		return nil
 	}); err != nil {
 		return nil, err
