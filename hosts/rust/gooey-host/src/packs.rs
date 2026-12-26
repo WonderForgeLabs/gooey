@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use opentelemetry::Context;
 use sha2::{Digest, Sha256};
 use wasmtime::component::{
     Component, ComponentExportIndex, HasData, HasSelf, Instance, InstancePre, Linker, Resource,
@@ -53,6 +54,7 @@ use crate::remote::{
     PublicRegistry, Remote, SourceUrl, cache_entry, cache_entry_name, cache_escape, cache_root,
     remove_entry, rewrite_error,
 };
+use crate::telemetry::Telemetry;
 use oci_client::Reference;
 
 /// The pack world's bindings. `with` maps `gooey:pack/types` to the
@@ -207,6 +209,9 @@ pub struct PackPolicy {
     pub compiled: Option<CompiledPacks>,
     /// Told of every crossing into a pack; `None` tells no one.
     pub trace: Option<PackTrace>,
+    /// Where a node ([`node::Node`]) sends its traces and metrics. A page has
+    /// none.
+    pub telemetry: Telemetry,
 }
 
 /// Where [`PackEvent`]s go. It runs inside the host call, most often on
@@ -286,6 +291,7 @@ impl Default for PackPolicy {
             cache_dir: None,
             compiled: None,
             trace: None,
+            telemetry: Telemetry::default(),
         }
     }
 }
@@ -1558,6 +1564,8 @@ struct PackState {
     until: Instant,
     /// The packs this instance called, by `Id`.
     callees: HashMap<String, calls::Callable>,
+    /// The span of the call that runs, which those it makes are below.
+    span: Context,
     /// `files.root`'s answer.
     files: Result<String, String>,
     http: WasiHttpCtx,
@@ -1655,6 +1663,7 @@ impl PackState {
             due,
             until: Instant::now(),
             callees: HashMap::new(),
+            span: Context::new(),
             files,
         }
     }
@@ -2058,7 +2067,7 @@ impl Live {
 
     /// Before each call of an instance that is used for more than one event
     /// call: what [`event_call`] gives a new one, until `due`.
-    fn renew(&mut self, limits: &PackLimits, due: Instant) -> wasmtime::Result<()> {
+    fn renew(&mut self, limits: &PackLimits, due: Instant, span: Context) -> wasmtime::Result<()> {
         self.store.set_fuel(limits.event_fuel)?;
         let left = due.saturating_duration_since(Instant::now());
         set_time(&mut self.store, ticks(left));
@@ -2066,6 +2075,7 @@ impl Live {
         state.stderr.clear();
         state.limiter.forget_refusals();
         state.wait_until(due);
+        state.span = span;
         Ok(())
     }
 

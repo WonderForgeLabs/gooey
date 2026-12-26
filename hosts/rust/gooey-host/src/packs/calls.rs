@@ -12,19 +12,21 @@
 use std::sync::Arc;
 use std::time::Instant;
 
+use opentelemetry::KeyValue;
 use wasmtime::component::types::{
     Component as Type, ComponentFunc, ComponentInstance, ComponentItem,
 };
 use wasmtime::component::{
     Component, ComponentExportIndex, Instance, InstancePre, Linker, LinkerInstance, Val,
 };
-use wasmtime::{Engine, Store, StoreContextMut, Trap};
+use wasmtime::{AsContextMut as _, Engine, Store, StoreContextMut, Trap};
 
 use super::{
     Aftermath, Asker, Failure, LoadError, Loaded, PackEvent, PackHost, PackLimits, PackState,
     PackTrace, classify, hostcall_fuel, set_time, ticks, trapped,
 };
 use crate::grants::Package;
+use crate::telemetry::Telemetry;
 
 /// A pack another one calls.
 struct Callee {
@@ -33,6 +35,7 @@ struct Callee {
     asker: Asker,
     limits: PackLimits,
     trace: Option<PackTrace>,
+    telemetry: Telemetry,
 }
 
 /// An instance of a [`Callee`], kept by the instance that calls it.
@@ -143,6 +146,7 @@ impl PackHost {
                 asker: pack.asker.clone(),
                 limits: self.policy.limits.clone(),
                 trace: self.policy.trace.clone(),
+                telemetry: self.policy.telemetry.clone(),
             });
             let mut into = (linked.linker.instance(interface))
                 .map_err(|e| LoadError::Invalid(format!("{source}: {interface}: {e:#}")))?;
@@ -210,7 +214,7 @@ fn link(
             .ok_or_else(|| format!("\"{id}\" has no {name}"))?;
         let (callee, full) = (callee.clone(), format!("{interface}#{name}"));
         into.func_new(name, move |caller, _, args, out| {
-            callee.told(&full, &export, caller, args, out)
+            callee.traced(&full, &export, caller, args, out)
         })
         .map_err(|e| format!("{e:#}"))?;
     }
@@ -222,6 +226,35 @@ fn same_type(a: &ComponentFunc, b: &ComponentFunc) -> bool {
 }
 
 impl Callee {
+    /// [`Callee::told`], in a span of its own below the call that makes it.
+    fn traced(
+        &self,
+        name: &str,
+        export: &ComponentExportIndex,
+        mut caller: StoreContextMut<'_, PackState>,
+        args: &[Val],
+        out: &mut [Val],
+    ) -> wasmtime::Result<()> {
+        let within = caller.data().span.clone();
+        let attributes = || {
+            vec![
+                KeyValue::new("gooey.package", self.package.id.clone()),
+                KeyValue::new("gooey.package.digest", self.package.digest.clone()),
+                KeyValue::new("gooey.function", name.to_owned()),
+            ]
+        };
+        let Some(span) = self.telemetry.part(&within, "call package", attributes) else {
+            return self.told(name, export, caller, args, out);
+        };
+        caller.data_mut().span = span.context().clone();
+        let answer = self.told(name, export, caller.as_context_mut(), args, out);
+        caller.data_mut().span = within;
+        if answer.is_err() {
+            span.failed("failed");
+        }
+        answer
+    }
+
     /// [`Callee::call`], and the trace told of it.
     fn told(
         &self,
@@ -270,6 +303,7 @@ impl Callee {
                 if let Some(due) = caller.data().due {
                     kept.store.data_mut().wait_until(due);
                 }
+                kept.store.data_mut().span = caller.data().span.clone();
                 kept
             }
             None => {
@@ -277,6 +311,7 @@ impl Callee {
                 let mut state = PackState::new(&self.limits, self.asker.clone(), data.due);
                 state.limiter.together = data.limiter.together.clone();
                 state.limiter.node = data.limiter.node.clone();
+                state.span = data.span.clone();
                 let mut store = Store::new(self.pre.engine(), state);
                 store.limiter(|s| &mut s.limiter);
                 store.set_hostcall_fuel(hostcall_fuel(&self.limits));

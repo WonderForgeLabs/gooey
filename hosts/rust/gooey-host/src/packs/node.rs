@@ -16,6 +16,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use opentelemetry::Context;
 use wasmtime::component::InstancePre;
 
 use super::{
@@ -23,6 +24,7 @@ use super::{
     PackHost, PackLimits, PackState, Signature, Value, call_error, call_failure, cut, ticks,
 };
 use crate::grants::{Gate, Package};
+use crate::telemetry::Telemetry;
 
 /// What a thread that runs [`Node::call`] needs: as an event call's
 /// (`events.rs`).
@@ -109,6 +111,9 @@ pub struct Call {
     /// The time for all of it: waiting, starting and running. It is never
     /// more than [`PackLimits::event_time`].
     pub time: Duration,
+    /// The span it is a part of, whose trace its own parts join
+    /// ([`crate::telemetry`]). `Context::new()` for one in no trace.
+    pub within: Context,
 }
 
 /// Why a call has no answer.
@@ -191,6 +196,7 @@ struct Inner {
     limits: PackLimits,
     node: NodeLimits,
     trace: Option<super::PackTrace>,
+    telemetry: Telemetry,
     /// The memory of every instance, those that run included.
     memory: Arc<AtomicUsize>,
     pools: Mutex<Pools>,
@@ -322,11 +328,14 @@ impl Node {
             limits: host.policy.limits.clone(),
             node,
             trace: host.policy.trace.clone(),
+            telemetry: host.policy.telemetry.clone(),
             memory: Arc::default(),
             sweep: Condvar::new(),
         });
         // The first call waits for no compiler, the policy's included.
         inner.gate.ready();
+        let weak = Arc::downgrade(&inner);
+        (inner.telemetry).watch(weak, Inner::doing, |n| n.memory.load(Relaxed));
         // Those that are wanted warm are, before the first call.
         inner.fill();
         let sweeper = {
@@ -356,17 +365,12 @@ impl Node {
 
     /// What each package is doing now.
     pub fn doing(&self) -> Vec<Doing> {
-        let pools = self.inner.lock();
-        let now = Instant::now();
-        (self.inner.packages.iter().zip(&pools.of))
-            .map(|(p, pool)| Doing {
-                id: p.offered.id.clone(),
-                warm: pool.idle.len(),
-                busy: pool.busy,
-                waiting: pool.waiting,
-                paused: pool.paused.is_some_and(|until| until > now),
-            })
-            .collect()
+        self.inner.doing()
+    }
+
+    /// What [`super::PackPolicy::telemetry`] was.
+    pub fn telemetry(&self) -> &Telemetry {
+        &self.inner.telemetry
     }
 
     /// The linear memory of all its instances, in bytes.
@@ -382,7 +386,16 @@ impl Node {
             .as_ref()
             .map(|_| format!("{:?} {:?} from {:?}", call.function, call.args, call.caller));
         let id = self.inner.trace.as_ref().map(|_| call.package.clone());
+        // Only a function that is there gives its name to a metric.
+        let counted = (self.inner.telemetry.is_on()).then(|| {
+            let offer = self.offer(&call.package)?;
+            let known = offer.functions.iter().any(|f| f.name == call.function);
+            known.then(|| format!("{}/{}", call.package, call.function))
+        });
         let done = self.inner.call(call);
+        if let Some(function) = counted {
+            (self.inner.telemetry).count(function.as_deref(), &done);
+        }
         if let (Some(trace), Some(request), Some(id)) = (&self.inner.trace, request, id) {
             trace.tell(&PackEvent {
                 op: "function",
@@ -426,6 +439,20 @@ impl Inner {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn doing(&self) -> Vec<Doing> {
+        let pools = self.lock();
+        let now = Instant::now();
+        (self.packages.iter().zip(&pools.of))
+            .map(|(p, pool)| Doing {
+                id: p.offered.id.clone(),
+                warm: pool.idle.len(),
+                busy: pool.busy,
+                waiting: pool.waiting,
+                paused: pool.paused.is_some_and(|until| until > now),
+            })
+            .collect()
+    }
+
     fn call(&self, call: Call) -> Done {
         let came = Instant::now();
         let due = came + call.time.min(self.limits.event_time);
@@ -433,7 +460,7 @@ impl Inner {
             Ok(at) => at,
             Err(failed) => return Done::not_run(failed, Duration::ZERO),
         };
-        let turn = match self.turn(at, due) {
+        let turn = match self.turn(at, due, &call.within) {
             Ok(turn) => turn,
             Err(failed) => return Done::not_run(failed, came.elapsed()),
         };
@@ -457,8 +484,12 @@ impl Inner {
             Some(idle) => Ok(idle.live),
             None => {
                 let began = Instant::now();
+                let span = self.telemetry.part(&call.within, "start", Vec::new);
                 let live = self.start(served, due);
                 done.started = began.elapsed();
+                if let (Some(span), Err(_)) = (&span, &live) {
+                    span.failed("not_started");
+                }
                 live
             }
         };
@@ -473,7 +504,7 @@ impl Inner {
 
         let began = Instant::now();
         let limits = &self.limits;
-        let out = live.renew(limits, due).and_then(|()| {
+        let out = live.renew(limits, due, call.within).and_then(|()| {
             // A request is written once, like a call in a page, so it gets
             // the check that one gets when the page loads.
             let shapes = call.args.iter().enumerate().map(shape).collect();
@@ -538,7 +569,7 @@ impl Inner {
     }
 
     /// Waits until a call of package `at` may run.
-    fn turn(&self, at: usize, due: Instant) -> Result<Turn<'_>, Failed> {
+    fn turn(&self, at: usize, due: Instant, within: &Context) -> Result<Turn<'_>, Failed> {
         let (number, turn) = {
             let mut pools = self.lock();
             let now = Instant::now();
@@ -568,6 +599,7 @@ impl Inner {
             pools.queue.push_back(Waiter { number, at, go });
             (number, turn)
         };
+        let _waits = self.telemetry.part(within, "wait", Vec::new);
         let left = due.saturating_duration_since(Instant::now());
         match turn.recv_timeout(left) {
             Ok(Ok(())) => return Ok(Turn { inner: self, at }),
@@ -700,7 +732,9 @@ impl Inner {
                 let due = Instant::now() + limits.call_deadline;
                 let warmed = self.start(served, due).and_then(|mut live| {
                     // Some runtimes do half of their start in the first call.
-                    match live.renew(limits, due).and_then(|()| live.describe(limits)) {
+                    match (live.renew(limits, due, Context::new()))
+                        .and_then(|()| live.describe(limits))
+                    {
                         Ok(_) => Ok(live),
                         Err(e) => Err(call_failure(&e, &live.aftermath(), limits)),
                     }

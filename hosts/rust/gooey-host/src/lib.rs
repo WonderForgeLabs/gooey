@@ -19,6 +19,7 @@ pub mod player_config;
 pub mod process;
 pub mod remote;
 pub mod serve;
+pub mod telemetry;
 pub mod terminal;
 #[cfg(unix)]
 pub mod tty;
