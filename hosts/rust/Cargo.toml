@@ -13,6 +13,7 @@ publish = false
 # aws-lc-rs stays out of the graph: reqwest and oci-client take their
 # no-provider features, and remote.rs gives each client its ring provider
 # and the platform verifier (the one reqwest itself uses).
+base64 = "0.23"
 bytes = "1"
 crossterm = "0.29"
 dirs = "7"

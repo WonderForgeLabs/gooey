@@ -8,6 +8,8 @@ use std::borrow::Cow;
 use wry::http::header::{CONTENT_SECURITY_POLICY, CONTENT_TYPE};
 use wry::http::{Request, Response, StatusCode};
 
+use crate::Page;
+
 /// The custom protocol's name.
 pub(crate) const SCHEME: &str = "gooey";
 
@@ -28,10 +30,15 @@ pub(crate) const ORIGIN: (&str, &str) = ("gooey", "localhost");
 /// `gooey://localhost/` on every platform.
 const AUTHORITY: &str = "localhost";
 
-/// The policy on every response.
-pub(crate) const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; \
-     style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; \
-     form-action 'none'; base-uri 'none'";
+/// The policy on every response: the page runs `script_src` and reaches
+/// nothing. `hosts/web/build.sh` writes the same one into the page.
+fn policy(script_src: &str) -> String {
+    format!(
+        "default-src 'none'; script-src {script_src}; style-src 'unsafe-inline'; \
+         img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; \
+         base-uri 'none'"
+    )
+}
 
 /// Whether `url`'s scheme and authority are exactly `origin`'s.
 pub(crate) fn is_on(url: &str, origin: (&str, &str)) -> bool {
@@ -44,24 +51,21 @@ pub(crate) fn is_on(url: &str, origin: (&str, &str)) -> bool {
 
 /// The protocol handler: the page at `/` of `localhost`, 404 for any
 /// other path or authority. No file is read.
-pub(crate) fn serve(
-    page: &'static str,
-    request: &Request<Vec<u8>>,
-) -> Response<Cow<'static, [u8]>> {
+pub(crate) fn serve(page: Page, request: &Request<Vec<u8>>) -> Response<Cow<'static, [u8]>> {
     let uri = request.uri();
     let ours =
         uri.authority().map(|a| a.as_str()) == Some(AUTHORITY) && matches!(uri.path(), "" | "/");
-    let response = Response::builder().header(CONTENT_SECURITY_POLICY, POLICY);
+    let response = Response::builder().header(CONTENT_SECURITY_POLICY, policy(page.script_src));
     let response = if ours {
         response
             .header(CONTENT_TYPE, "text/html; charset=utf-8")
-            .body(Cow::Borrowed(page.as_bytes()))
+            .body(Cow::Borrowed(page.html.as_bytes()))
     } else {
         response
             .status(StatusCode::NOT_FOUND)
             .body(Cow::Borrowed(&[][..]))
     };
-    response.expect("a status and static headers always build")
+    response.expect("a status and headers of plain ASCII always build")
 }
 
 #[cfg(test)]
@@ -70,7 +74,11 @@ mod tests {
 
     fn get(uri: &str) -> Response<Cow<'static, [u8]>> {
         let request = Request::builder().uri(uri).body(Vec::new()).unwrap();
-        serve("<!DOCTYPE html><p>page", &request)
+        let page = Page {
+            html: "<!DOCTYPE html><p>page",
+            script_src: "'sha256-a+/=' 'sha256-b'",
+        };
+        serve(page, &request)
     }
 
     #[test]
@@ -98,14 +106,14 @@ mod tests {
     #[test]
     fn every_response_carries_the_policy() {
         for uri in ["gooey://localhost/", "gooey://localhost/missing"] {
-            assert_eq!(get(uri).headers()[CONTENT_SECURITY_POLICY], POLICY, "{uri}");
+            assert_eq!(
+                get(uri).headers()[CONTENT_SECURITY_POLICY],
+                "default-src 'none'; script-src 'sha256-a+/=' 'sha256-b'; \
+                 style-src 'unsafe-inline'; img-src data:; connect-src 'none'; \
+                 frame-src 'none'; form-action 'none'; base-uri 'none'",
+                "{uri}"
+            );
         }
-        assert_eq!(
-            POLICY,
-            "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
-             img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; \
-             base-uri 'none'"
-        );
     }
 
     #[test]

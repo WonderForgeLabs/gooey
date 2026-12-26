@@ -8,6 +8,9 @@ mod access;
 mod args;
 mod engine;
 mod launch;
+// build.rs's; here for its tests.
+#[cfg(test)]
+mod page_scripts;
 mod register;
 
 use std::io::{IsTerminal, Write};
@@ -26,9 +29,13 @@ use gooey_host::{Grant, PackPolicy, PlayerOptions, run_precompiled_player};
 /// this system by build.rs.
 static PLAYER: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/player.cwasm"));
 
-/// The Web engine's page, built by `hosts/web/build.sh`.
+/// The Web engine's page, built by `hosts/web/build.sh`, and the hashes of
+/// its scripts, from build.rs.
 #[cfg(feature = "gui")]
-static PAGE: &str = include_str!(env!("GOOEY_WEB_PAGE"));
+static PAGE: gooey_web::Page = gooey_web::Page {
+    html: include_str!(env!("GOOEY_WEB_PAGE")),
+    script_src: env!("GOOEY_WEB_SCRIPT_SRC"),
+};
 
 const USAGE_EXIT: u8 = 2;
 
@@ -804,6 +811,17 @@ mod tests {
         assert_eq!(play_error(1, b"bad \xff byte"), "bad \u{fffd} byte");
         assert_eq!(play_error(3, b""), "the document exited with code 3");
         assert_eq!(play_error(3, b" \n"), "the document exited with code 3");
+    }
+
+    /// The policy the embedded page is served with lets it run its script,
+    /// and is the page's own copy.
+    #[cfg(feature = "gui")]
+    #[test]
+    fn the_page_is_served_with_its_script_s_hash() {
+        assert_eq!(page_scripts::sources(PAGE.html), Ok(PAGE.script_src.into()));
+        let (head, _) = PAGE.html.split_once("</head>").unwrap();
+        assert!(head.contains(&format!("script-src {};", PAGE.script_src)));
+        assert!(PAGE.script_src.starts_with("'sha256-"));
     }
 
     #[cfg(feature = "gui")]
