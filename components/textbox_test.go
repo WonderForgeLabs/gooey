@@ -2097,6 +2097,7 @@ func TestWordMotionAndDoubleClickLandOnClusterBoundaries(t *testing.T) {
 		{"an accent on the second letter", "ab́"},
 		{"an accent on the first", "áb"},
 		{"two accented letters", "áb́"},
+		{"a sign that joins the digit after it", "\u060012"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runes := []rune(tc.value)

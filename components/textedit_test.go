@@ -312,3 +312,32 @@ func TestCaretMovementRepaintsOneComponent(t *testing.T) {
 		t.Errorf("right at the end painted %d components, want 0", painted)
 	}
 }
+
+// TestAWordKeepsItsMarks: a combining mark is no letter of its own, and a
+// joiner none either, but a word does not end at one.
+func TestAWordKeepsItsMarks(t *testing.T) {
+	for name, word := range map[string]string{
+		"a decomposed accent": "cafe\u0301s",
+		"vowel signs":         "\u0939\u093f\u0928\u094d\u0926\u0940",
+		"a joiner":            "\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645",
+	} {
+		t.Run(name, func(t *testing.T) {
+			n := len([]rune(word))
+			runes := []rune("a " + word + " b")
+			if got := wordRight(runes, 2); got != 2+n {
+				t.Errorf("wordRight from its start = %d, want its end, %d", got, 2+n)
+			}
+			if got := wordLeft(runes, 2+n); got != 2 {
+				t.Errorf("wordLeft from its end = %d, want its start, 2", got)
+			}
+			for i := 2; i < 2+n; i++ {
+				tb, _ := textBox(t, string(runes))
+				tb.setCaret(i)
+				tb.selectWord()
+				if lo, hi := tb.anchor.Get(), tb.Caret(); lo != 2 || hi != 2+n {
+					t.Errorf("a double click at %d selects [%d,%d), want [2,%d)", i, lo, hi, 2+n)
+				}
+			}
+		})
+	}
+}

@@ -419,6 +419,7 @@ func (v *ItemsView) window(b gooey.Rect, n, sel int) (top, count int) {
 // line repaints the rows whose content moved and leaves the composition
 // otherwise untouched.
 func (v *ItemsView) sync(src ItemSource, top, count, sel int) {
+	v.err = nil // a row that still fails is built again below, and sets it
 	byIndex := make(map[int]*itemRow, len(v.rows))
 	for _, r := range v.rows {
 		byIndex[r.index] = r
@@ -1067,6 +1068,11 @@ func (h *rowHighlight) DecoratesCells() {}
 // repaints, or a component of the template that repaints for a reason of its
 // own, also writes the row's cells again.
 func (h *rowHighlight) DecoratesNow() bool { return h.row.selected.Get() }
+
+// HitTestTransparent lets the pointer through to the row. The highlight lies
+// over all of it, so a button of the template would get no clicks. What no
+// component of the row takes still bubbles to the view, which selects.
+func (h *rowHighlight) HitTestTransparent() bool { return true }
 
 func (h *rowHighlight) Measure(avail gooey.Size) gooey.Size { return avail }
 
