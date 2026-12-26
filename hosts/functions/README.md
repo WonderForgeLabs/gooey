@@ -19,7 +19,7 @@ curl --json '["you"]' http://127.0.0.1:7373/functions/hello/python/Greet
 | Rust | [rust/src/lib.rs](rust/src/lib.rs) | the Rust of [rust-toolchain.toml](../rust/rust-toolchain.toml), with the target `wasm32-wasip2` |
 | TypeScript | [typescript/pack.ts](typescript/pack.ts) | Node; `npm ci` brings the compiler and `componentize-qjs`, which adds the QuickJS engine |
 | Python | [python/pack.py](python/pack.py) | `pip install -r python/requirements.txt`, which is `componentize-py`; it adds CPython |
-| C# | [csharp/Hello.cs](csharp/Hello.cs) | .NET 10 with `dotnet workload install wasi-experimental`, [wasi-sdk](https://github.com/WebAssembly/wasi-sdk/releases) 25 at `WASI_SDK_PATH`, and [wit-bindgen](https://github.com/bytecodealliance/wit-bindgen/releases) 0.64 |
+| C# | [csharp/Hello.cs](csharp/Hello.cs) | .NET SDK 10.0.1xx with `dotnet workload install wasi-experimental`, run in `csharp`, [wasi-sdk](https://github.com/WebAssembly/wasi-sdk/releases) 25 at `WASI_SDK_PATH`, and [wit-bindgen](https://github.com/bytecodealliance/wit-bindgen/releases) 0.64 |
 | Go | [../packs/hello/main.go](../packs/hello/main.go), in the module that has the bindings | Go and `componentize-go` 0.5.4 |
 
 The contract they all keep is

@@ -66,7 +66,8 @@ build_go() {
     build -o "$out/go.wasm"
 }
 
-for language in ${*:-$all}; do
+wanted=$*
+for language in ${wanted:-$all}; do
   case " $all " in
     *" $language "*) ;;
     *) echo "build.sh: no language $language; there are: $all" >&2; exit 2 ;;
@@ -74,7 +75,7 @@ for language in ${*:-$all}; do
   echo "== $language"
   (build_"$language")
 done
-[ $# -eq 0 ] || exit 0
+[ -z "$wanted" ] || exit 0
 
 # sha256sum on Linux; macOS has only shasum.
 if command -v sha256sum >/dev/null; then
