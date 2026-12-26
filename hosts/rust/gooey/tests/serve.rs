@@ -4,7 +4,7 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// A scratch directory with a page of packs, removed when it drops.
 struct Page {
@@ -105,15 +105,19 @@ impl Served {
 
     /// The status, the headers and the body.
     fn call(&self, function: &str, args: &str) -> (u16, String, String) {
+        let to = format!("POST /functions/acme/{function}");
+        self.send(&to, &self.address, args)
+    }
+
+    fn send(&self, to: &str, host: &str, args: &str) -> (u16, String, String) {
         let mut stream = TcpStream::connect(&self.address).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(60)))
             .unwrap();
         write!(
             stream,
-            "POST /functions/acme/{function} HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\
+            "{to} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\
              Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{args}",
-            self.address,
             args.len()
         )
         .unwrap();
@@ -160,6 +164,13 @@ fn the_functions_of_a_page_answer_over_http() {
     let (status, head, body) = s.call("str/Upper", "[\"hello\"]");
     assert_eq!((status, &body[..]), (200, "\"HELLO\""));
     assert!(head.contains("gooey-instance: warm"), "{head}");
+    // As `gooey serve` writes a name in the line to try.
+    assert_eq!(s.call("str/%55pper", "[\"a\"]").2, "\"A\"");
+    let (status, _, list) = s.send("GET /functions", &s.address, "");
+    assert_eq!(status, 200);
+    assert!(list.contains(r#""package":"acme/str""#), "{list}");
+    let (status, _, _) = s.send("GET /functions", "evil.example", "");
+    assert_eq!(status, 403);
     // The other one was not wanted warm.
     let (status, head, _) = s.call("fixture/Number", "[]");
     assert_eq!(status, 200);
@@ -251,10 +262,36 @@ fn a_signal_stops_it_with_its_programs() {
         return;
     };
     for signal in [libc::SIGINT, libc::SIGTERM] {
-        let mut s = Served::start(&page, &["--allow", "acme/exec=exec:wait=sleep 60"]);
+        // It writes for as long as it runs.
+        let beat = page.dir.join(format!("beat-{signal}"));
+        let script = page.dir.join(format!("beat-{signal}.sh"));
+        let shown = beat.display();
+        let code = format!("while :; do echo >> '{shown}'; sleep 0.05; done");
+        std::fs::write(&script, code).unwrap();
+        let allow = format!("acme/exec=exec:beat=sh {}", script.display());
+        let mut s = Served::start(&page, &["--allow", &allow]);
+        let mut call = TcpStream::connect(&s.address).unwrap();
+        let args = r#"["beat"]"#;
+        write!(
+            call,
+            "POST /functions/acme/exec/Run HTTP/1.1\r\nHost: {}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\n\r\n{args}",
+            s.address,
+            args.len()
+        )
+        .unwrap();
+        let beats = || std::fs::metadata(&beat).map_or(0, |m| m.len());
+        let end = Instant::now() + Duration::from_secs(60);
+        while beats() == 0 {
+            assert!(Instant::now() < end, "the program did not start");
+            std::thread::sleep(Duration::from_millis(10));
+        }
         // SAFETY: the child is ours and has not been waited for.
         unsafe { libc::kill(s.child.id() as libc::pid_t, signal) };
         let ended = s.child.wait().unwrap();
         assert_eq!(ended.code(), Some(0), "signal {signal}");
+        let after = beats();
+        std::thread::sleep(Duration::from_millis(500));
+        assert_eq!(beats(), after, "signal {signal}: the program still runs");
     }
 }

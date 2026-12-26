@@ -1307,8 +1307,9 @@ func Forget()
   `[player, "--check", "/<file>"]` or `[player, "--snapshot",
   "<COLS>x<ROWS>", "/<file>"]`; anything else is the error `usage: player
   [--check | --view [--render=cells|desktop] | --snapshot COLSxROWS |
-  --wants] /<file>` (`--wants` prints what the page's packages ask for,
-  docs/specs/2026-12-24-gooey-pack-grants.md §5), and a file argument that is
+  --wants | --packages] /<file>` (`--wants` prints what the page's packages
+  ask for, docs/specs/2026-12-24-gooey-pack-grants.md §5, and `--packages`
+  which WASM packages it declares, `load.Packages`, docs/functions.md), and a file argument that is
   not a path under `/` is the error `"<arg>" is not a file path under /;
   usage: player [--check | --snapshot COLSxROWS] /<file>` (run.go's `%q
   is not a file path under /; %s`, with the new usage). `--snapshot` prints the

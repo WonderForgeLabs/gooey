@@ -63,6 +63,8 @@ Two headers of an answer say how the call went: `Gooey-Instance` is `warm` or
 
 A call has 30 seconds, or what its `Gooey-Timeout-Ms` header says, up to 60
 seconds, waiting included. A client that goes away does not stop its call.
+When gooey is stopped, the calls that run have five seconds to end, and the
+programs they started end with it.
 
 ### When there is no result
 

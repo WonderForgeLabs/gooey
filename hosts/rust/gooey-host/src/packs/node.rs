@@ -8,7 +8,7 @@
 //! A page's packs and a node's are the same: the same files, digests, grants
 //! and limits, loaded by the same [`PackHost`]. What differs is who calls and
 //! how many at once. [`Node::call`] runs on its caller's thread, which needs
-//! room for [`STACK`].
+//! room for [`STACK`], and so does [`Node::new`]'s.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -186,7 +186,7 @@ pub struct Node {
     sweeper: Option<JoinHandle<()>>,
     /// It ticks the engine's clock, and its drop ends the programs that
     /// packs run.
-    _host: Mutex<PackHost>,
+    host: Mutex<PackHost>,
 }
 
 struct Inner {
@@ -345,7 +345,7 @@ impl Node {
         Ok(Node {
             inner,
             sweeper: Some(sweeper),
-            _host: Mutex::new(host),
+            host: Mutex::new(host),
         })
     }
 
@@ -379,6 +379,15 @@ impl Node {
                 paused: pool.paused.is_some_and(|until| until > now),
             })
             .collect()
+    }
+
+    /// Ends the programs that packs run, and starts no more: for an end that
+    /// does not wait for the calls that run, and so drops no node.
+    pub(crate) fn end_programs(&self) {
+        let host = self.host.lock();
+        host.unwrap_or_else(|poisoned| poisoned.into_inner())
+            .children
+            .close();
     }
 
     /// The linear memory of all its instances, in bytes.
@@ -652,7 +661,9 @@ impl Inner {
         while self.memory.load(Relaxed) > self.node.memory_bytes {
             let mut pools = self.lock();
             let oldest = (pools.of.iter().zip(&self.packages).enumerate())
-                .filter(|(_, (pool, served))| pool.idle.len() > served.keep.least)
+                .filter(|(_, (pool, served))| {
+                    !pool.idle.is_empty() && pool.kept(&served.keep) > served.keep.least
+                })
                 .min_by_key(|(_, (pool, _))| pool.idle[0].since)
                 .map(|(at, _)| at);
             let Some(at) = oldest else { return };

@@ -90,10 +90,11 @@ pub fn serve(
     listener.set_nonblocking(true)?;
     let served = runtime.block_on(async {
         let listener = tokio::net::TcpListener::from_std(listener)?;
-        accept(node, listener, stop).await;
+        accept(node.clone(), listener, stop).await;
         Ok(())
     });
-    // One that is stuck past its time does not keep the program here.
+    // A call that still runs holds the node, and this process ends without it.
+    node.end_programs();
     runtime.shutdown_timeout(Duration::from_millis(100));
     served
 }
@@ -257,7 +258,8 @@ impl Door {
         // An Id has slashes in it, as they are or as %2F; a function's name
         // has none.
         let names = path.strip_prefix('/').and_then(|p| p.rsplit_once('/'));
-        let names = names.and_then(|(package, function)| Some((decoded(package)?, function)));
+        let names =
+            names.and_then(|(package, function)| Some((decoded(package)?, decoded(function)?)));
         let Some((package, function)) = names.filter(|(p, f)| !p.is_empty() && !f.is_empty())
         else {
             return Err(problem(
@@ -305,7 +307,7 @@ impl Door {
         }
         let args = match self.node.offer(&package) {
             Some(offer) if offer.functions.iter().any(|f| f.name == function) => {
-                arguments(offer, function, &body).map_err(|e| {
+                arguments(offer, &function, &body).map_err(|e| {
                     // Who may not call it is told that, and not what it takes.
                     match self.node.refuses(CALLER, &package) {
                         Some(refused) => failed(&refused),
@@ -319,7 +321,7 @@ impl Door {
         let call = Call {
             caller: CALLER.into(),
             package,
-            function: function.into(),
+            function,
             args,
             time,
         };
