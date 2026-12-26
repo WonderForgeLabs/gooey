@@ -21,7 +21,7 @@ use wry::{NewWindowResponse, PageLoadEvent, WebContext, WebView, WebViewBuilder}
 
 use crate::machine::{Deadline, Effect, Machine};
 use crate::view::PageView;
-use crate::{Ask, Gui, Pick, page};
+use crate::{Ask, Gui, Page, Pick, page};
 
 /// What reaches the loop from the webview and the other threads.
 enum Msg {
@@ -177,14 +177,14 @@ fn web_context() -> Result<WebContext> {
 
 fn webview(
     window: &Window,
-    html: &'static str,
+    page: Page,
     proxy: EventLoopProxy<Msg>,
     context: &mut WebContext,
 ) -> Result<WebView> {
     let ipc = proxy.clone();
     let builder = WebViewBuilder::new_with_web_context(context)
         .with_custom_protocol(page::SCHEME.into(), move |_, request| {
-            page::serve(html, &request)
+            page::serve(page, &request)
         })
         .with_url(page::URL)
         .with_navigation_handler(|url| page::is_on(&url, page::ORIGIN))
@@ -232,7 +232,7 @@ fn webview(
 /// built on the first `Show` or `Play`, so a run that shows nothing (a
 /// preset that started a console) starts no web engine.
 struct Loop<A, P> {
-    page: &'static str,
+    page: Page,
     proxy: EventLoopProxy<Msg>,
     view: Arc<PageView>,
     /// Taken when the document is known: a run has one.

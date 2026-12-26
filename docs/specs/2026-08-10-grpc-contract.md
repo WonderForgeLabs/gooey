@@ -74,7 +74,7 @@ Evolution rules:
 | `bool` | `bool_value` | `bool` | |
 | `float` | `float_value` | `double` | Go `float64` exactly. |
 | `duration` | `duration_value` | `google.protobuf.Duration` | well-known type; no dependency cost, buf ships it. |
-| `color` | `color_value` | `Color{set, red, green, blue}` | mirrors `render.Color` **including `Set`**: unset-use-terminal-default must stay distinguishable from black. |
+| `color` | `color_value` | `Color{set, red, green, blue, transparency}` | mirrors `render.Color` **including `Set`**: unset-use-terminal-default must stay distinguishable from black. `transparency` is 255 minus the alpha, so a peer without the field means an opaque color ([#776](https://github.com/WonderForgeLabs/gooey/issues/776)). |
 | `any` | `any_json` | `bytes` (UTF-8 JSON) | the escape hatch, exactly as in propKinds. JSON, not `google.protobuf.Any`: `Any` carries a type URL into a registry that reflection-free gooey neither has nor wants; JSON matches how `any` values already cross every other boundary (MCP results, served values). |
 | `image` | `image_bytes` | `bytes` (encoded image) | the one kind with NO propKinds row, so the lockstep rule above does not apply to it: a propKinds row parses a markup LITERAL and there is no way to write a picture inline. It is still bindable — `<Image Src="{{.Logo}}">` type-checks against `*prop.Property[image.Image]` — which makes bindability and literal-spellability the same axis for every other kind and different for this one. Carried encoded and decoded through the imaging registry at the adapter, so a bad picture is one clear error at the boundary rather than a blank image later. Empty bytes mean NO picture and round-trip as one; only non-empty bytes that fail to decode are an error. |
 

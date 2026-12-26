@@ -207,14 +207,14 @@ func valueFromProto(tv *controlv1.TypedValue) (control.Value, error) {
 }
 
 func colorToProto(c render.Color) *controlv1.Color {
-	return &controlv1.Color{Set: c.Set, Red: uint32(c.R), Green: uint32(c.G), Blue: uint32(c.B)}
+	return &controlv1.Color{Set: c.Set, Red: uint32(c.R), Green: uint32(c.G), Blue: uint32(c.B), Transparency: uint32(c.T)}
 }
 
 func colorFromProto(c *controlv1.Color) render.Color {
 	if c == nil {
 		return render.Color{}
 	}
-	return render.Color{Set: c.Set, R: uint8(c.Red), G: uint8(c.Green), B: uint8(c.Blue)}
+	return render.Color{Set: c.Set, R: uint8(c.Red), G: uint8(c.Green), B: uint8(c.Blue), T: uint8(c.Transparency)}
 }
 
 // ---- binding-context entries ----
