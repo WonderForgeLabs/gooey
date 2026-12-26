@@ -1091,6 +1091,8 @@ jobs:
   rust:
     # GitHub-hosted for the reason given at the first job.
     runs-on: ubuntu-latest
+    # The tests alone took up to 18 minutes (December 2026), and a run with no
+    # Cargo cache compiles wasmtime first.
     timeout-minutes: 45
     defaults:
       run:

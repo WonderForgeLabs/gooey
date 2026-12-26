@@ -10,7 +10,8 @@ name: Demo binaries
 on:
   pull_request:
     # What the file is made of, besides the Go core the player embeds:
-    # ci.yml's rust-inputs job draws the demo's pages with a player built from it.
+    # ci.yml's rust job draws the demo's pages with a player that its
+    # rust-inputs job builds from it.
     paths:
       - hosts/demo/**
       - hosts/packs/**
