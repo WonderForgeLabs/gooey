@@ -6,14 +6,16 @@
 //
 // It is opt-in, and it has no authentication:
 //
-//	srv, err := mcp.Serve(app, mcp.Options{Addr: "127.0.0.1:7777", Context: ctx})
+//	srv, err := mcp.Serve(app, mcp.Options{Context: ctx, PortFile: mcp.UserPortFile("myapp")})
 //	defer srv.Close()
 //
-// The default bind is loopback, and the address is whatever the caller
-// passes — the server does not restrict it. Because there is no
-// authentication, binding a non-loopback address publishes an
-// unauthenticated remote-control handle on the user's terminal to
-// everything that can reach it. That is the operator's call to make.
+// The default is a free port on loopback, and PortFile asks for the same
+// one after a restart, so a client registered against srv.URL() still
+// finds the app. The address is whatever the caller passes — the server
+// does not restrict it. Because there is no authentication, binding a
+// non-loopback address publishes an unauthenticated remote-control handle
+// on the user's terminal to everything that can reach it. That is the
+// operator's call to make.
 //
 // # One path, one model
 //
@@ -90,12 +92,27 @@ type Host = control.Host
 type Options struct {
 	// Addr is the listen address, passed through to net.Listen as given.
 	// Default "127.0.0.1:0" (an ephemeral port; read it back from Addr).
+	// PortFile makes that the same port after a restart.
 	//
 	// An MCP client can do anything the keyboard can, and this server has
 	// no authentication, so a non-loopback address exposes an
 	// unauthenticated control handle to every host that can reach it.
 	// Nothing here prevents that; it is the operator's choice.
 	Addr string
+	// PortFile is where Serve remembers the port it got, so that a client
+	// registered against URL still finds the app after a restart.
+	// UserPortFile names the usual place. "" remembers nothing, and an
+	// Addr with a port of its own neither reads nor writes the file.
+	//
+	// Serve tries the remembered port first. When that is taken, by a
+	// second instance of the app or by anything else, it takes an
+	// ephemeral one for this run and leaves the file alone. So of several
+	// instances one has the lasting address; to register more, give each
+	// its own Addr. Delete the file to be given a new port.
+	//
+	// It is a convenience and never an error: a file that cannot be read,
+	// holds no port or cannot be written costs only the memory.
+	PortFile string
 	// Context is the markup binding context the app was built against.
 	// It supplies the Named element table, the bindable values, the
 	// commands, and the environment swap_markup builds against. Without
@@ -180,20 +197,16 @@ func New(host Host, opts Options) (*Server, error) {
 // Serve starts a server on opts.Addr and returns once it is listening.
 // Close shuts it down.
 func Serve(host Host, opts Options) (*Server, error) {
-	addr := opts.Addr
-	if addr == "" {
-		addr = "127.0.0.1:0"
-	}
-	// addr is used as given. This server has no authentication, so a
+	// opts.Addr is used as given. This server has no authentication, so a
 	// non-loopback address exposes an unauthenticated control handle;
 	// that is the operator's choice, not something this package prevents.
 	s, err := New(host, opts)
 	if err != nil {
 		return nil, err
 	}
-	ln, err := net.Listen("tcp", addr)
+	ln, err := Listen(opts.Addr, opts.PortFile)
 	if err != nil {
-		return nil, fmt.Errorf("gooey/mcp: listen %s: %w", addr, err)
+		return nil, fmt.Errorf("gooey/mcp: %w", err)
 	}
 	s.ln = ln
 	s.http = &http.Server{Handler: s.Handler()}
@@ -234,12 +247,16 @@ func (s *Server) URL() string {
 	return "http://" + s.Addr() + endpointPath
 }
 
-// Close stops the server. It does not touch the app.
+// Close stops the server and frees its port. It does not touch the app.
 func (s *Server) Close() error {
 	if s.http == nil {
 		return nil
 	}
-	return s.http.Close()
+	err := s.http.Close()
+	// http.Server closes only a listener its accept loop has reached.
+	// Usually this is the second close, and its error says just that.
+	_ = s.ln.Close()
+	return err
 }
 
 // Tools lists the registered tools, sorted by name.

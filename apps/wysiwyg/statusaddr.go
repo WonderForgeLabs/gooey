@@ -18,10 +18,9 @@ import (
 // endpoint, instead of the single joined string it used to be.
 //
 // The addresses are the one thing on this screen a user cannot retype
-// from memory and cannot guess — the ports are ephemeral (-serve
-// 127.0.0.1:0), so they are different every run and the only way to get
-// one into an MCP client's config was to read it off the terminal and
-// type it back. Making each one its own component is what lets a click
+// from memory and cannot guess — the kernel picks the ports (-serve
+// 127.0.0.1:0), so the only way to get one into an MCP client's config
+// was to read it off the terminal and type it back. Making each one its own component is what lets a click
 // land on ONE of them.
 //
 // WHY NOT <Button>. Button has exactly two chromes (components/

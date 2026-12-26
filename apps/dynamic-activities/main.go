@@ -144,7 +144,7 @@ func activityNames(joined string) []string {
 }
 
 func main() {
-	mcpAddr := flag.String("mcp", "127.0.0.1:0", "bind address for this app's MCP server; port 0 picks a free port; empty disables it. UNAUTHENTICATED — a non-loopback address exposes it")
+	mcpAddr := flag.String("mcp", "127.0.0.1:0", "bind address for this app's MCP server; port 0 takes the port of the last run if it is free, else another; empty disables it. UNAUTHENTICATED — a non-loopback address exposes it")
 	grpcAddr := flag.String("grpc", "127.0.0.1:0", "bind address for the control-plane gRPC server; port 0 picks a free port; empty disables it. UNAUTHENTICATED — a non-loopback address exposes it")
 	temporalAddr := flag.String("temporal", "127.0.0.1:7233", "Temporal frontend address")
 	taskQueue := flag.String("task-queue", "gooey-dynamic-activities", "Temporal task queue the worker polls and the star button schedules on")
@@ -335,9 +335,10 @@ func main() {
 		// non-loopback address exposes an unauthenticated handle that can
 		// drive the UI; that is the operator's choice.
 		srv, err := mcp.Serve(app, mcp.Options{
-			Addr:    *mcpAddr,
-			Context: ctx,
-			Name:    "gooey-dynamic-activities",
+			Addr:     *mcpAddr,
+			PortFile: mcp.UserPortFile("dynamic-activities"),
+			Context:  ctx,
+			Name:     "gooey-dynamic-activities",
 		})
 		if err != nil {
 			gooey.Exit(err)

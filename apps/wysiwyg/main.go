@@ -291,12 +291,14 @@ func main() {
 	// edit-rebuild-relaunch.
 	//
 	// Port 0 by default, on loopback, and read back from Addr(): a fixed
-	// port is a collision the day two of these run at once (#188).
+	// port is a collision the day two of these run at once (#188). MCP
+	// asks for the port it had last time first (PortFile, below), because
+	// a client is registered against a URL; a second editor gets another.
 	// Neither endpoint is authenticated and neither restricts its bind
 	// address, so a non-loopback one exposes this editor's control
 	// plane; that is the operator's choice.
 	serveAddr := flag.String("serve", "127.0.0.1:0", "bind address for this editor's OWN gRPC control plane; empty disables it. UNAUTHENTICATED — a non-loopback address exposes it")
-	mcpAddr := flag.String("mcp", "127.0.0.1:0", "bind address for this editor's OWN MCP endpoint; empty disables it. UNAUTHENTICATED — a non-loopback address exposes it")
+	mcpAddr := flag.String("mcp", "127.0.0.1:0", "bind address for this editor's OWN MCP endpoint; port 0 takes the port of the last run if it is free, else another; empty disables it. UNAUTHENTICATED — a non-loopback address exposes it")
 	// Chrome is drawn in PIXELS where the terminal has them, and an app
 	// gets a pixel protocol only when capabilities say so — the
 	// environment ladder reports colour depth but can never report
@@ -430,6 +432,7 @@ func main() {
 		mcpWatch := newLinkWatch(ed.link("mcp"))
 		msrv, err := mcp.Serve(app, mcp.Options{
 			Addr:       *mcpAddr,
+			PortFile:   mcp.UserPortFile("wysiwyg"),
 			Context:    ed.ctx,
 			Name:       "gooey-wysiwyg",
 			Version:    "1",
@@ -446,7 +449,7 @@ func main() {
 		// Joined with SPACES, not a newline. This lands in a one-row status
 		// bar, so "grpc …\nmcp …" showed the gRPC address and silently ate
 		// the MCP URL — the one string a client needs and cannot guess,
-		// since the port is 0 by default and therefore different every run.
+		// since the port is 0 by default.
 		ed.serveInfo.Set(strings.Join(ed.serving, "   "))
 	}
 

@@ -511,3 +511,34 @@ in prose rots silently and nothing can see it go: the three other surfaces
 carrying this rule (`mcp.cellProbeRule`, `control.ScreenSize`'s doc,
 `docs/learn/08-remote-control.md`) all cite by name, and `App.caps` now does
 too.
+
+## Extended 2026-12-26: a port that survives a restart ([#344](https://github.com/WonderForgeLabs/gooey/issues/344))
+
+A client registration is a static URL and the default port was a new one
+every run, so every registration died with the app. A fixed default port
+is not the answer: two instances at once must both work
+([#188](https://github.com/WonderForgeLabs/gooey/issues/188)).
+
+`Options.PortFile` names a file that remembers the port. The rules:
+
+- The remembered port is tried first, on the host `Addr` gives. The file
+  never supplies a host.
+- Taken means an ephemeral port for this run, and the file is left
+  alone. Whoever has the port may be the first instance, and a client is
+  registered against it. Which of the two it is does not matter: a
+  program that holds the port for a moment must not cost it either.
+- The port is written when it is bound, not on `Close`, so a crash keeps
+  it. The write is a hard link of a finished temporary file, which
+  refuses an existing one: of two first runs that race, one is remembered.
+- A file that holds no usable port (1024 to 65535) is replaced, and one
+  that cannot be read or written is ignored. Neither stops the server.
+- An `Addr` with a port of its own neither reads nor writes the file.
+
+It is off by default, so a library user's app writes nothing to disk it
+did not ask for. `UserPortFile(name)` is the usual path, and `Listen` is
+the same listener for a host that mounts `Handler` itself
+(`apps/kanban`).
+
+A discovery file that a client looks up was the other candidate. It needs
+a launcher or a shim between the client and the app, because no MCP
+client reads one.
