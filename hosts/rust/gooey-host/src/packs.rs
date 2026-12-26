@@ -479,7 +479,7 @@ impl PackHost {
             packs: HashMap::new(),
             declared: Vec::new(),
             events: Events::new(),
-            children: Children::default(),
+            children: Children::new(),
             remote: None,
         })
     }
@@ -1630,6 +1630,7 @@ impl PackState {
             limiter: Limiter {
                 memory_bytes: limits.memory_bytes,
                 memory: 0,
+                growing: 0,
                 together: Arc::default(),
                 table_elements: limits.table_elements,
                 instances: limits.instances,
@@ -1750,6 +1751,9 @@ struct Limiter {
     memory_bytes: usize,
     /// The store's linear memory so far.
     memory: usize,
+    /// How much of that the growth allowed last asked for, until it is known
+    /// to have happened: one past a memory's own maximum does not.
+    growing: usize,
     /// That of every store of one chain of calls: `memory_bytes` is for all
     /// of them.
     together: Arc<AtomicUsize>,
@@ -1782,6 +1786,7 @@ impl ResourceLimiter for Limiter {
         desired: usize,
         _maximum: Option<usize>,
     ) -> wasmtime::Result<bool> {
+        self.growing = 0;
         // One thread runs a chain, so nothing changes `together` between.
         let others = self.together.load(Relaxed) - self.memory;
         let total = self.memory.saturating_sub(current).saturating_add(desired);
@@ -1789,9 +1794,17 @@ impl ResourceLimiter for Limiter {
             self.refused_memory = true;
             return Ok(false);
         }
+        self.growing = total.saturating_sub(self.memory);
         self.memory = total;
         self.together.store(others + total, Relaxed);
         Ok(true)
+    }
+
+    fn memory_grow_failed(&mut self, _error: wasmtime::Error) -> wasmtime::Result<()> {
+        let growth = std::mem::take(&mut self.growing);
+        self.memory -= growth;
+        self.together.fetch_sub(growth, Relaxed);
+        Ok(())
     }
 
     fn table_growing(
@@ -2424,6 +2437,45 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    /// A growth past the memory's own maximum is allowed by the limiter and
+    /// does not happen, so it is not counted.
+    #[test]
+    fn a_growth_that_fails_is_not_counted() {
+        let engine = Engine::default();
+        let wat = r#"(module (memory (export "m") 1 2)
+            (func (export "grow") (param i32) (result i32) local.get 0 memory.grow))"#;
+        let module = wasmtime::Module::new(&engine, wat).unwrap();
+        let page = 64 << 10;
+        let together = Arc::new(AtomicUsize::new(0));
+        let limiter = Limiter {
+            memory_bytes: 10 * page,
+            memory: 0,
+            growing: 0,
+            together: together.clone(),
+            table_elements: 0,
+            instances: 1,
+            memories: 1,
+            tables: 0,
+            refused_memory: false,
+            refused_table: false,
+        };
+        let mut store = Store::new(&engine, limiter);
+        store.limiter(|limiter| limiter);
+        let instance = wasmtime::Instance::new(&mut store, &module, &[]).unwrap();
+        let grow = instance
+            .get_typed_func::<i32, i32>(&mut store, "grow")
+            .unwrap();
+        for _ in 0..3 {
+            assert_eq!(grow.call(&mut store, 5).unwrap(), -1);
+        }
+        assert_eq!(store.data().memory, page);
+        assert_eq!(grow.call(&mut store, 1).unwrap(), 1);
+        assert_eq!(grow.call(&mut store, 20).unwrap(), -1);
+        assert_eq!(store.data().memory, 2 * page);
+        assert_eq!(together.load(Relaxed), 2 * page);
+        assert!(store.data().refused_memory);
     }
 
     /// An appliance's user can have no home, and so no cache directory. A

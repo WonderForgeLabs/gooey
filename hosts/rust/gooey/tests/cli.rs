@@ -380,6 +380,26 @@ fn a_page_asks_once_for_what_it_wants() {
     opens(Some(b"yes\n"));
 }
 
+/// A page that wants what a pattern would name is not opened: it says so,
+/// where a question would promise what no answer could give.
+#[cfg(unix)]
+#[test]
+fn a_page_that_wants_a_pattern_is_an_error() {
+    let Some((_dir, page, home)) = asking_page("ask-star", "net:https://*.example.com") else {
+        return;
+    };
+    let envs = [("HOME", &home[..]), ("XDG_CONFIG_HOME", &home[..])];
+    let mut run = OnPty::spawn_with(&[&page], &envs);
+    let code = run.child.wait().unwrap().code();
+    assert!(
+        run.wait_for(0, b"a * stands for nothing in net"),
+        "{:?}",
+        run.dump()
+    );
+    assert_eq!(code, Some(1));
+    assert!(!run.shown(0, b"[y/N]"), "{:?}", run.dump());
+}
+
 /// Anything but a yes opens nothing, and is not remembered as one.
 #[cfg(unix)]
 #[test]
@@ -776,6 +796,47 @@ fn an_allowed_command_runs_on_a_click() {
         return;
     };
     clicked(&page, "acme/p=exec:count=expr 40 + 2", "42");
+}
+
+/// A program a page runs does not outlive the page when a signal ends
+/// gooey, such as the SIGHUP of a terminal window that is closed.
+#[cfg(unix)]
+#[test]
+fn a_signal_ends_the_program_a_page_runs() {
+    let Some((dir, page)) = pack_page(
+        "exec-signal",
+        "exec",
+        "<Button Content=\"run\" Click=\"{{p:Run `tick` | into .Note}}\"/><Text>it says {{.Note}}.</Text>",
+    ) else {
+        return;
+    };
+    // It grows a file for as long as it runs, and no longer than a minute.
+    let (script, ticks) = (dir.0.join("tick.sh"), dir.0.join("ticks"));
+    let line = "i=0; while [ $i -lt 600 ]; do i=$((i+1)); echo t >> \"$1\"; sleep 0.1; done";
+    std::fs::write(&script, line).unwrap();
+    let allow = format!(
+        "acme/p=exec:tick=sh {} {}",
+        script.display(),
+        ticks.display()
+    );
+    let ticked = || std::fs::metadata(&ticks).map_or(0, |m| m.len());
+    for signo in [libc::SIGHUP, libc::SIGTERM] {
+        let _ = std::fs::remove_file(&ticks);
+        let mut run = OnPty::spawn_with(&["--allow", &allow, &page], &[]);
+        assert!(run.wait_for(0, b"it says nothing yet."), "{:?}", run.dump());
+        std::io::Write::write_all(&mut run.keys, b" ").unwrap();
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while ticked() == 0 {
+            assert!(std::time::Instant::now() < end, "{:?}", run.dump());
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        // SAFETY: a plain kill of the child this test started.
+        unsafe { libc::kill(run.child.id() as libc::pid_t, signo) };
+        assert_eq!(run.ended().code(), Some(128 + signo));
+        let left = ticked();
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        assert_eq!(ticked(), left, "signal {signo}: the program still runs");
+    }
 }
 
 #[cfg(unix)]

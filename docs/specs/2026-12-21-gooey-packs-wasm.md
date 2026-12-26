@@ -1104,7 +1104,8 @@ returns the calls that ended since it was last asked.
 
 - **Each runs on an instance and a thread of its own.** Nothing a pack
   keeps in memory passes from one event call to the next, or between them
-  and the value calls. Calls end in their own order.
+  and the value calls. Calls end in their own order. When two of them have
+  one target, it keeps the answer to the one that was started last.
 - **It has limits of its own:** `event_fuel`, `event_time` with waiting
   included, and at most `events` running for one pack; one more is `busy`.
   Memory is each instance's. The time does not count toward `call_time`,
@@ -1289,9 +1290,11 @@ func Forget()
   load does (Ruling 16): a reload may add or drop packages within a run,
   an entry it drops loses its providers, an entry it adds loads through
   the host, and a changed `Source` or `Digest` of an `Id` this run
-  already loaded stays refused (Ruling 6). When a build fails, in
+  already loaded stays refused (Ruling 6). The page's `<x:Property>`
+  declarations are read again with it: one declared with the same `Type`
+  keeps its value. When a build fails, in
   `packs.Register` or after it, the content registers the packages of the
-  last page that built again: the App keeps that page on screen, and a
+  last page that built again, and keeps its properties: the App keeps that page on screen, and a
   row an `ItemsView` realizes later resolves its providers then. Each of
   those packages is one the host loaded this run, as declared, so this
   loads nothing and is refused nothing.
