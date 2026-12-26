@@ -93,6 +93,13 @@ depends on is wasmtime-wasi's, in `hosts/wit/deps`.
   2026-12-21 with componentize-go v0.5.4: the names in the built
   `player.wasm`, and a player that called `os.Exit(3)`, and one that
   panicked, both made `gooey --check` exit 1).
+- What the player writes to stderr in a console run prints after the
+  terminal is restored, its controls escaped. `gooey` keeps the last
+  1 MiB of it; when there was more, a line before it says how many bytes
+  were dropped (`gooey-host` `terminal::held_stderr`). A panic of `gooey`
+  itself prints last, and when it ends the run the exit code is 101
+  (`terminal::RawTerminal`). With stderr sent somewhere other than a
+  terminal, the panic is written there at once.
 
 `hosts/player/build.sh` needs componentize-go on `PATH` and Go 1.27.1 or
 later, which every build in this Go workspace needs
@@ -493,7 +500,9 @@ the program that launches the module does that part:
   cleanup. On unix, `gooey` and `gooey-host` also do this when SIGTERM,
   SIGHUP, SIGINT or SIGQUIT ends them, then exit with 128 plus the signal's
   number (`terminal::restore_on_signal`). SIGKILL leaves the terminal as
-  the app left it.
+  the app left it. What the host prints while the app is on the
+  alternate screen is erased with it, so `gooey` and `gooey-host` print
+  the report of a panic of their own only once the terminal is restored.
 - **Files.** The app's own files (for `cmd/state`, `state.gooey`) come
   from a preopened directory mapped to the module's `/`.
 

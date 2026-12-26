@@ -2,9 +2,9 @@
 //! way out, and the handoff to a child process.
 
 use std::io::Write;
-use std::sync::Arc;
 #[cfg(unix)]
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 use crossterm::terminal;
 use wasmtime::Result;
@@ -23,7 +23,19 @@ const RESET: &[u8] = b"\x1b[?1000l\x1b[?1003l\x1b[?1006l\x1b[?2004l\x1b[?1049l\x
 /// drops, on every way out of its scope, a panic included. On Windows it
 /// also turns on virtual-terminal input and output, and the drop puts
 /// both console modes back as they were before `enter`.
+///
+/// What this process prints while the app has the alternate screen is
+/// erased with it. So after the reset the drop writes to stderr what
+/// waited for it: the player's stderr
+/// ([`then_show`](RawTerminal::then_show)), then the report of each panic
+/// of this process, which the panic hook holds instead of printing. The
+/// hook does not put the terminal back itself, because a panic does not
+/// always end the run: tokio catches one in a task of its own, and the
+/// app draws on. Where no drop runs, no report is shown: when the panic
+/// aborts the process, and when a signal ends it
+/// ([`restore_on_signal`]).
 pub struct RawTerminal {
+    player: Option<Tail>,
     #[cfg(windows)]
     modes: windows_vt::Modes,
 }
@@ -35,10 +47,19 @@ impl RawTerminal {
         terminal::enable_raw_mode().context("raw mode")?;
         #[cfg(windows)]
         modes.enable_vt();
+        hold_panics();
         Ok(RawTerminal {
+            player: None,
             #[cfg(windows)]
             modes,
         })
+    }
+
+    /// Has the drop write what `player` kept ([`Tail::report`]) to this
+    /// process's stderr, on a panic's way out too.
+    pub fn then_show(mut self, player: Tail) -> Self {
+        self.player = Some(player);
+        self
     }
 }
 
@@ -48,11 +69,69 @@ impl Drop for RawTerminal {
         // crossterm's disable_raw_mode sets back only the raw-mode bits.
         #[cfg(windows)]
         self.modes.restore();
+        // A stderr that cannot be written loses the text; a panic here
+        // would abort one that is already on its way out.
+        let mut err = std::io::stderr();
+        if let Some(player) = &self.player {
+            let _ = err.write_all(player.report().as_bytes());
+        }
+        let panics = held_panics().take().unwrap_or_default();
+        let _ = err.write_all(panics.as_bytes());
     }
 }
 
-/// The reset and cooked mode: all that dropping a [`RawTerminal`] does on
-/// unix.
+/// The reports of the panics since a [`RawTerminal`] began, or `None`
+/// while there is none: a panic then goes to the hook that was there
+/// before.
+static HELD_PANICS: Mutex<Option<String>> = Mutex::new(None);
+
+fn held_panics() -> std::sync::MutexGuard<'static, Option<String>> {
+    HELD_PANICS.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Holds the report of every panic from here to the [`RawTerminal`]'s
+/// drop. The hook stays installed after that, since a panicking thread
+/// may not change it. A stderr that is no terminal (`2>log`) has nothing
+/// to wait for, and is written at once: a report held there would be lost
+/// with a signal.
+fn hold_panics() {
+    use std::io::IsTerminal;
+    if !std::io::stderr().is_terminal() {
+        return;
+    }
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let before = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            let mut held = held_panics();
+            match held.as_mut() {
+                Some(text) => text.push_str(&panic_report(info)),
+                None => {
+                    drop(held);
+                    before(info);
+                }
+            }
+        }));
+    });
+    *held_panics() = Some(String::new());
+}
+
+/// What the standard library's own hook prints of a panic. A panic's
+/// message can quote a document or a guest, so its controls are escaped.
+fn panic_report(info: &std::panic::PanicHookInfo<'_>) -> String {
+    use std::backtrace::{Backtrace, BacktraceStatus};
+    let thread = std::thread::current();
+    let name = thread.name().unwrap_or("<unnamed>");
+    let trace = Backtrace::capture();
+    let trace = match trace.status() {
+        BacktraceStatus::Captured => format!("stack backtrace:\n{trace}"),
+        _ => "note: run with `RUST_BACKTRACE=1` to see a backtrace".into(),
+    };
+    crate::escape::lines(format!("\nthread '{name}' {info}\n{trace}\n"))
+}
+
+/// The reset and cooked mode: all that dropping a [`RawTerminal`] does to
+/// the terminal on unix.
 fn restore() {
     restore_to(&mut std::io::stdout());
 }
@@ -219,6 +298,15 @@ pub fn escaped_stderr() -> Box<dyn wasmtime_wasi::cli::StdoutStream + Sync> {
     stderr_with_tail(0).0
 }
 
+/// A stderr for a player that draws in this process's terminal, where
+/// nothing it writes can be shown until the terminal is restored
+/// ([`RawTerminal::then_show`]): every write is taken, and the last
+/// `limit` bytes are kept in the [`Tail`]. What comes last (a load error,
+/// a Go panic and its stack) is what the user needs.
+pub fn held_stderr(limit: usize) -> (Box<dyn wasmtime_wasi::cli::StdoutStream + Sync>, Tail) {
+    tee_with_tail(limit, |_| {})
+}
+
 /// `forward` behind [`escape::Lines`](crate::escape::Lines): a guest's
 /// stderr is line-oriented, so the line feed stays the line break and
 /// every other control is escaped. A UTF-8 sequence split between two
@@ -270,7 +358,7 @@ fn tee_with_tail(
 ) -> (Box<dyn wasmtime_wasi::cli::StdoutStream + Sync>, Tail) {
     let tail = Tail {
         limit,
-        bytes: Arc::new(std::sync::Mutex::new(std::collections::VecDeque::new())),
+        kept: Arc::default(),
     };
     let out = TeeTail {
         forward: Arc::new(forward),
@@ -279,28 +367,84 @@ fn tee_with_tail(
     (Box::new(out), tail)
 }
 
-/// The last bytes a [`stderr_with_tail`] stream was given; a clone reads
-/// the same bytes.
+/// The last bytes a [`stderr_with_tail`] or [`held_stderr`] stream was
+/// given; a clone reads the same bytes.
 #[derive(Clone)]
 pub struct Tail {
     limit: usize,
-    bytes: Arc<std::sync::Mutex<std::collections::VecDeque<u8>>>,
+    kept: Arc<Mutex<Kept>>,
 }
+
+#[derive(Default)]
+struct Kept {
+    bytes: std::collections::VecDeque<u8>,
+    /// How many bytes came before `bytes` and are gone.
+    dropped: u64,
+}
+
+/// How far into the kept bytes [`Tail::report`] looks for the end of the
+/// line that the drop cut. A longer line is shown from the cut on, rather
+/// than lost.
+const CUT_LINE: usize = 4 << 10;
 
 impl Tail {
     /// The kept bytes, at most the limit, oldest first. They are the
     /// player's raw output; a caller that shows them decodes them lossily.
     pub fn contents(&self) -> Vec<u8> {
-        let bytes = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
-        bytes.iter().copied().collect()
+        self.kept().bytes.iter().copied().collect()
+    }
+
+    /// The kept bytes as text for a terminal, every control but the line
+    /// feed escaped ([`escape::lines`](crate::escape::lines)). When
+    /// earlier bytes were dropped, a line that says how many comes first,
+    /// and the text starts at a whole line, or at a whole character when
+    /// the cut line is longer than [`CUT_LINE`]. The escapes are written
+    /// after the cut, so it splits none.
+    pub fn report(&self) -> String {
+        let (bytes, dropped) = {
+            let mut kept = self.kept();
+            let dropped = kept.dropped;
+            (kept.bytes.make_contiguous().to_vec(), dropped)
+        };
+        if dropped == 0 {
+            return crate::escape::lines(bytes);
+        }
+        let start = whole_from(&bytes);
+        format!(
+            "gooey: the first {} bytes of the player's stderr were dropped\n{}",
+            dropped + start as u64,
+            crate::escape::lines(&bytes[start..])
+        )
+    }
+
+    fn kept(&self) -> std::sync::MutexGuard<'_, Kept> {
+        self.kept.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn push(&self, new: &[u8]) {
-        let new = &new[new.len().saturating_sub(self.limit)..];
-        let mut bytes = self.bytes.lock().unwrap_or_else(|e| e.into_inner());
-        let over = (bytes.len() + new.len()).saturating_sub(self.limit);
-        bytes.drain(..over);
-        bytes.extend(new);
+        let skip = new.len().saturating_sub(self.limit);
+        let new = &new[skip..];
+        let mut kept = self.kept();
+        let over = (kept.bytes.len() + new.len()).saturating_sub(self.limit);
+        kept.bytes.drain(..over);
+        kept.bytes.extend(new);
+        kept.dropped += (skip + over) as u64;
+    }
+}
+
+/// Where the first whole line of `bytes` starts, when text was cut off
+/// before them; with no line end in reach, or nothing after it, where the
+/// first whole character does.
+fn whole_from(bytes: &[u8]) -> usize {
+    let reach = &bytes[..bytes.len().min(CUT_LINE)];
+    match reach.iter().position(|&b| b == b'\n') {
+        Some(lf) if lf + 1 < bytes.len() => lf + 1,
+        // A character has at most three continuation bytes.
+        _ => bytes
+            .iter()
+            .take(3)
+            .take_while(|&&b| b & 0xc0 == 0x80)
+            .count(),
     }
 }
 
@@ -840,6 +984,55 @@ mod tests {
         // One write larger than the limit keeps its own end.
         write_through(&*out, b"................the end");
         assert_eq!(tail.contents(), b"...the end");
+    }
+
+    /// A guest that writes more than is kept is never refused, and what
+    /// it wrote last is what is shown, after a line that says how much is
+    /// missing.
+    #[test]
+    fn held_stderr_reports_the_end_and_what_was_dropped() {
+        let (out, tail) = held_stderr(40);
+        write_through(&*out, b"loading\x1b[2J\n");
+        assert_eq!(tail.report(), "loading\\x1b[2J\n", "nothing was dropped");
+        for i in 0..100 {
+            write_through(&*out, format!("line {i}\n").as_bytes());
+        }
+        write_through(&*out, b"panic: \x1b[31mboom\n");
+        // 12 + 10 * 7 + 90 * 8 + 17 bytes, of which 40 are kept: the end
+        // of line 97, lines 98 and 99, and the panic.
+        assert_eq!(
+            tail.report(),
+            "gooey: the first 786 bytes of the player's stderr were dropped\n\
+             line 98\nline 99\npanic: \\x1b[31mboom\n"
+        );
+    }
+
+    /// The cut never shows part of a character: 日 is three bytes, and
+    /// wherever the limit falls in it, its rest goes too, and is counted.
+    #[test]
+    fn a_report_starts_at_a_whole_character() {
+        for (limit, kept) in [(5, 1), (6, 2), (7, 2), (8, 2), (9, 3)] {
+            let (out, tail) = held_stderr(limit);
+            write_through(&*out, "日".repeat(10).as_bytes());
+            let dropped = 30 - 3 * kept;
+            let text = "日".repeat(kept);
+            assert_eq!(
+                tail.report(),
+                format!(
+                    "gooey: the first {dropped} bytes of the player's stderr were dropped\n{text}"
+                ),
+                "{limit}"
+            );
+        }
+        // A line end with nothing after it is no place to start.
+        let (out, tail) = held_stderr(4);
+        write_through(&*out, b"0123456\n");
+        assert!(tail.report().ends_with("dropped\n456\n"));
+        // Nor is one far into the text.
+        let (out, tail) = held_stderr(2 * CUT_LINE);
+        write_through(&*out, "x".repeat(2 * CUT_LINE).as_bytes());
+        write_through(&*out, b"yz\nend");
+        assert!(tail.report().ends_with("xxyz\nend"));
     }
 
     #[test]

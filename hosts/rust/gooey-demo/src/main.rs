@@ -3,16 +3,14 @@
 
 mod prove;
 
-use std::io::{ErrorKind, IsTerminal, Write};
+use std::io::{ErrorKind, IsTerminal};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use gooey_host::escape;
 use gooey_host::terminal::{self, RawTerminal};
-use gooey_host::{
-    Capability, Command, Grant, MemoryOutputPipe, PackPolicy, PlayerOptions, exit_code, run_player,
-};
+use gooey_host::{Capability, Command, Grant, PackPolicy, PlayerOptions, exit_code, run_player};
 use sha2::{Digest, Sha256};
 
 static PLAYER: &[u8] = include_bytes!(env!("GOOEY_PLAYER_WASM"));
@@ -200,7 +198,7 @@ fn open(name: &str, allow: impl FnOnce(&Path) -> Result<Vec<Grant>, String>) -> 
         ),
     ];
     env.extend(terminal::color_env(|k| std::env::var(k).ok()));
-    let err = MemoryOutputPipe::new(1 << 20);
+    let (stderr, player) = terminal::held_stderr(1 << 20);
     let options = PlayerOptions {
         args: vec!["gooey".into(), format!("/{name}")],
         env,
@@ -214,16 +212,16 @@ fn open(name: &str, allow: impl FnOnce(&Path) -> Result<Vec<Grant>, String>) -> 
         view: None,
         stdin: None,
         stdout: None,
-        stderr: Some(Box::new(err.clone())),
+        stderr: Some(stderr),
     };
     println!("compiling the WASM modules, a few seconds...");
     #[cfg(unix)]
     terminal::restore_on_signal().map_err(|e| format!("{e:#}"))?;
-    let raw = RawTerminal::enter().map_err(|e| format!("{e:#}"))?;
+    let raw = RawTerminal::enter()
+        .map_err(|e| format!("{e:#}"))?
+        .then_show(player);
     let ended = run_player(PLAYER, options);
     drop(raw);
-    // The player's text, not the demo's: escaped, as gooey does.
-    let _ = std::io::stderr().write_all(escape::lines(err.contents()).as_bytes());
     match ended.map_err(|e| format!("{e:#}"))? {
         0 => Ok(0),
         code => Err(format!("the page ended with exit code {}", exit_code(code))),
