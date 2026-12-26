@@ -122,11 +122,11 @@ func partTables(parts []Part) string {
 				uses = "everything"
 			}
 			outside := list(p.ThirdParty, "`")
-			if len(p.TestThirdParty) > 0 {
+			if len(p.ForTests) > 0 {
 				if outside != "" {
 					outside += "; "
 				}
-				outside += "only in tests: " + list(p.TestThirdParty, "`")
+				outside += "only in tests: " + list(p.ForTests, "`")
 			}
 			fmt.Fprintf(&b, "| **%s** | %s | %s | %s | %s | %s |\n", p.Name, upperFirst(p.What),
 				list(p.Dirs, "`"), uses, outside, list(p.Powers, "`"))

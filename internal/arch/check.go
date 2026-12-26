@@ -220,7 +220,7 @@ func (c *checker) testImp(p *Part, dir, imp, file string) {
 		slices.ContainsFunc(p.Only, func(e Exception) bool { return e.Dir == dir && under(imp, e.Import) }) {
 		return
 	}
-	for _, a := range p.TestThirdParty {
+	for _, a := range p.ForTests {
 		if under(imp, a) {
 			c.used[key(p.Name, "test", a)] = true
 			return
@@ -292,7 +292,7 @@ func (c *checker) unused() {
 		known := slices.DeleteFunc(slices.Clone(p.Uses), func(u string) bool { return c.part(u) == nil })
 		check("part", known, "part %q may use %q and does not. Remove it from the map")
 		check("third party", p.ThirdParty, "part %q may import %s and does not. Remove it from the map")
-		check("test", p.TestThirdParty, "the tests of %q may import %s and do not. Remove it from the map")
+		check("test", p.ForTests, "the tests of %q may import %s and do not. Remove it from the map")
 		check("power", p.Powers, "part %q may import %s and does not. Remove it from the map")
 		for _, e := range p.Only {
 			if !c.used[key(p.Name, "only", e.Dir+" "+e.Import)] {

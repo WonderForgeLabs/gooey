@@ -232,7 +232,7 @@ These packages may import something that the rest of their part may not.
 
 The page and the test read one table, `Parts` in `internal/arch/map.go`. To
 add a package, give it to a part there. To allow an import, add it to that
-part's `Uses`, `ThirdParty`, `TestThirdParty` or `Powers`, or as an `Only`
+part's `Uses`, `ThirdParty`, `ForTests` or `Powers`, or as an `Only`
 with its reason when a single package needs it. Then write this page again:
 
 ```sh

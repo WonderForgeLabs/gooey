@@ -88,7 +88,7 @@ func small() []Part {
 		{Name: "base", Layer: Foundations, What: "w", Page: "p", Dirs: []string{"base"},
 			ThirdParty: []string{"example.com/light"}},
 		{Name: "core", Layer: Core, What: "w", Page: "p", Dirs: []string{"."}, Uses: []string{"base"},
-			TestThirdParty: []string{"example.com/testing"}},
+			ForTests: []string{"example.com/testing"}},
 		{Name: "tools", Layer: Services, What: "w", Page: "p", Dirs: []string{"tools/..."},
 			Uses: []string{"core"}, Powers: []string{"net"},
 			Only: []Exception{{Dir: "tools/run", Import: "os/exec", Why: "it runs things"}}},
