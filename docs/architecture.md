@@ -1575,7 +1575,9 @@ keep lvalue semantics (`.Url` is a handle read at invoke time, not at
 load); and results return through the optional `| into` stage,
 delivered onto the UI goroutine via the context's `Dispatcher`
 (`markup.Target.Deliver` — delivering to an absent target is a no-op)
-because properties are goroutine-confined. `| into` is the only stage
+because properties are goroutine-confined. Calls end in any order, and a
+target keeps the answer to the one that was started last
+(`markup.Target.ForCall` numbers them). `| into` is the only stage
 that ships; `| err`, `| progress`, multiple targets and bounded
 retry/timeout are designed in the v2 grammar and tracked as epic
 [#38](https://github.com/WonderForgeLabs/gooey/issues/38). Grammar and

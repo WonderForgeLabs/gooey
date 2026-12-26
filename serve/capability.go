@@ -48,7 +48,9 @@ func (n serveNamespace) NewCommand(c *markup.Call) (gooey.Command, error) {
 
 // capabilityNamespace is the proxy namespace of one capability the
 // client listed. Invoking one of its commands makes a CapabilityRequest
-// that holds the call's `into` target until the client answers.
+// that holds the call's `into` target until the client answers. Answers
+// come in any order, and the target keeps the one to the last request
+// (markup.Target.ForCall).
 type capabilityNamespace struct {
 	s    *Session
 	name string
@@ -70,7 +72,7 @@ func (n capabilityNamespace) NewCommand(c *markup.Call) (gooey.Command, error) {
 		s.nextReq++
 		id := strconv.FormatInt(s.nextReq, 10)
 		r := CapabilityRequest{RequestID: id, Capability: name, Fn: fn, NodeID: s.actNode, Args: vals}
-		s.pending[id] = pendingRequest{req: r, target: target, seq: s.nextReq}
+		s.pending[id] = pendingRequest{req: r, target: target.ForCall(), seq: s.nextReq}
 		s.requests = append(s.requests, r)
 	}, nil
 }

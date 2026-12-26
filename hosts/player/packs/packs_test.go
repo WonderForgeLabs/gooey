@@ -543,16 +543,21 @@ func TestASlowAnswerDoesNotReplaceANewerOne(t *testing.T) {
 		t.Fatalf("the target holds %q, the answer to a click before the last one; want %q", got, "AB")
 	}
 
-	// Answers that come in order all show, and a call that did not start
-	// is no newer than those that run.
+	// Answers that come in order all show, and a call that did not start is
+	// the last thing asked too: its failure stays.
 	clicker(t, b, "go")()
 	h.start = func(string, string, []packs.Value) (uint64, error) {
 		return 0, &packs.Failure{Kind: packs.FailBusy, Message: "too many"}
 	}
 	clicker(t, b, "go")()
 	b.eventually(t, out, "ERROR: fx:Shout: too many")
-	h.finish(packs.Finished{Call: 4, Value: said("C")})
-	b.eventually(t, out, "C")
+	h.start = nil
+	clicker(t, b, "other")()
+	h.finish(packs.Finished{Call: 4, Value: said("C")}, packs.Finished{Call: 6, Value: said("P")})
+	b.eventually(t, other, "P")
+	if got := out.Get(); got != "ERROR: fx:Shout: too many" {
+		t.Fatalf("the target holds %q, the answer to a click before the one that did not start", got)
+	}
 }
 
 func TestAnEventCallThatDoesNotStartIsAnError(t *testing.T) {

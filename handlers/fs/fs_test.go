@@ -2,6 +2,7 @@ package fshandlers_test
 
 import (
 	"encoding/json"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -497,6 +498,85 @@ func TestAllNamesPinsTheInventory(t *testing.T) {
 	for i, lit := range []string{"Read", "List", "Stat", "Glob", "Write", "Append"} {
 		if want[i] != lit {
 			t.Fatalf("constant %d is %q, want %q", i, want[i], lit)
+		}
+	}
+}
+
+// press presses the focused button and returns at once.
+func (h *harness) press() {
+	h.t.Helper()
+	if !h.comp.HandleKey(input.Named(input.KeyEnter)) {
+		h.t.Fatal("enter did not reach the focused button")
+	}
+}
+
+// settle runs what the next answer posts.
+func (h *harness) settle() {
+	h.t.Helper()
+	select {
+	case <-h.disp.Wake():
+		h.disp.Drain()
+	case <-time.After(15 * time.Second):
+		h.t.Fatal("no answer came")
+	}
+}
+
+// heldFS is a file system whose file "slow" opens when gate closes.
+type heldFS struct {
+	fs.FS
+	gate chan struct{}
+}
+
+func (f heldFS) Open(name string) (fs.File, error) {
+	if name == "slow" {
+		<-f.gate
+	}
+	return f.FS.Open(name)
+}
+
+func TestASlowReadDoesNotReplaceANewerOne(t *testing.T) {
+	files := heldFS{fstest.MapFS{"slow": {Data: []byte("old")}, "quick": {Data: []byte("new")}}, make(chan struct{})}
+	h := build(t, fshandlers.New(files), pageRead)
+	h.path.Set("slow")
+	h.press()
+	h.path.Set("quick")
+	h.press()
+	h.settle()
+	close(files.gate)
+	h.settle() // the first answer, which is passed over
+	if got := h.out.Get(); got != "new" {
+		t.Fatalf("out=%q, want the last click's file", got)
+	}
+}
+
+// A write's status is an answer like any other. The older call here is a
+// read into the same target, since a real write cannot be held back.
+func TestAWritesStatusIsNotReplacedByAnOlderAnswer(t *testing.T) {
+	for _, fn := range []string{"Write", "Append"} {
+		writable, err := fshandlers.NewWritable(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { writable.Close() })
+		files := heldFS{fstest.MapFS{"slow": {Data: []byte("old")}}, make(chan struct{})}
+		h := &harness{t: t, out: prop.NewSource("-"), disp: gooey.NewDispatcher()}
+		ctx := &markup.Context{Values: map[string]any{"Out": h.out}, Dispatcher: h.disp,
+			Providers: map[string]markup.HandlerProvider{"urn:r": fshandlers.New(files), "urn:w": writable}}
+		w, err := markup.Build([]byte(`<Gooey xmlns:r="urn:r" xmlns:w="urn:w"><VStack>`+
+			"<Button Content=\"r\" Click=\"{{r:Read `slow` | into .Out}}\"/>"+
+			"<Button Content=\"w\" Click=\"{{w:"+fn+" `f` `text` | into .Out}}\"/></VStack></Gooey>"), ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h.comp = gooey.NewComposer(w, 20, 4)
+		h.press()
+		h.comp.Focus().SetFocus(h.comp.Focus().Order()[1])
+		h.press()
+		h.settle()
+		close(files.gate)
+		h.settle()
+		if got := h.out.Get(); got != "" {
+			t.Errorf("fs:%s: out=%q, want its empty status, which came last", fn, got)
 		}
 	}
 }

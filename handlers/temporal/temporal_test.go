@@ -281,3 +281,65 @@ func TestMisconfiguredProviderFailsAtLoad(t *testing.T) {
 		})
 	}
 }
+
+// heldTemporal is a Temporal client whose calls with the argument "slow"
+// end when gate closes.
+type heldTemporal struct{ gate chan struct{} }
+
+func (f heldTemporal) wait(arg any) {
+	if arg == "slow" {
+		<-f.gate
+	}
+}
+
+func (f heldTemporal) ExecuteActivity(_ context.Context, opts client.StartActivityOptions, _ any, args ...any) (client.ActivityHandle, error) {
+	f.wait(args[0])
+	return &fakeHandle{id: opts.ID, result: args[0]}, nil
+}
+
+func (f heldTemporal) SignalWorkflow(_ context.Context, _, _, _ string, arg any) error {
+	f.wait(arg.([]string)[0])
+	return nil
+}
+
+// Two clicks, the first one's call slow: the page keeps the answer to the
+// second, from an activity and from a signal.
+func TestASlowAnswerDoesNotReplaceANewerOne(t *testing.T) {
+	for _, tc := range []struct {
+		expr, want string
+		provider   func(heldTemporal) markup.HandlerProvider
+	}{
+		{"{{t:Activity `Echo` .In | into .Out}}", "quick",
+			func(f heldTemporal) markup.HandlerProvider { return newProvider(f, "q") }},
+		{"{{t:Signal `pick` .In | into .Out}}", "sent pick quick",
+			func(f heldTemporal) markup.HandlerProvider { return newWorkflowUI(f, "wf") }},
+	} {
+		f := heldTemporal{make(chan struct{})}
+		in, out := prop.NewSource("slow"), prop.NewSource("-")
+		ctx := &markup.Context{Values: map[string]any{"In": in, "Out": out}, Dispatcher: gooey.NewDispatcher(),
+			Providers: map[string]markup.HandlerProvider{"urn:t": tc.provider(f)}}
+		w, err := markup.Build([]byte(`<Gooey xmlns:t="urn:t"><Button Content="go" Click="`+tc.expr+`"/></Gooey>`), ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		comp := gooey.NewComposer(w, 20, 3)
+		settle := func() {
+			t.Helper()
+			select {
+			case <-ctx.Dispatcher.Wake():
+				ctx.Dispatcher.Drain()
+			case <-time.After(5 * time.Second):
+				t.Fatal("no answer came")
+			}
+		}
+		comp.HandleKey(input.Named(input.KeyEnter))
+		in.Set("quick")
+		comp.HandleKey(input.Named(input.KeyEnter))
+		settle()
+		close(f.gate)
+		settle() // the first answer, which is passed over
+		if got := out.Get(); got != tc.want {
+			t.Errorf("%s: out=%q, want %q", tc.expr, got, tc.want)
+		}
+	}
+}

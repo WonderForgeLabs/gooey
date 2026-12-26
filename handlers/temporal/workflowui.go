@@ -119,6 +119,7 @@ func (w *WorkflowUI) signal(c *markup.Call) (gooey.Command, error) {
 		for i, a := range rest {
 			payload[i] = a.String()
 		}
+		target := target.ForCall()
 		go func() { target.Deliver(w.send(signalName, payload)) }()
 	}, nil
 }

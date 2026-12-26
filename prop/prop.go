@@ -63,6 +63,8 @@ type Property[T any] struct {
 	value   T
 	compute func() T
 	evals   int
+	// answer is the last-started call that answered into the property.
+	answer uint64
 }
 
 // NewSource creates a settable value property.
@@ -147,6 +149,20 @@ func (p *Property[T]) Set(v T) {
 	for d := range p.n.dependents {
 		d.invalidate()
 	}
+}
+
+// Supersede reports whether call n may write its answer to the property:
+// not when a call with a higher number already did. Calls are numbered in
+// the order they start, from 1, and a call may write more than once. The
+// record is on the property because everything that writes to one holds the
+// same handle, and it goes away with it. For markup.Target; UI goroutine
+// only.
+func (p *Property[T]) Supersede(n uint64) bool {
+	if n < p.answer {
+		return false
+	}
+	p.answer = n
+	return true
 }
 
 // OnInvalidate registers a hook fired when this property transitions
