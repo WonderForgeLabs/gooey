@@ -456,7 +456,7 @@ in a matrix leg (`grpc` still under `-race`), so `contract` is now purely
 about the wire contract. Keeping a copy here would have made `grpc` the
 one module that file still named by hand.
 
-Publishing is a **separate workflow**, `publish-clients.yml`, on `v*`
+Publishing is a **separate workflow**, `publish-clients.yml`, on `v[0-9]*`
 tag pushes (releasing is not a gate). Version = the git tag. npm: both
 flavors to `npm.pkg.github.com` scope `@wonderforgelabs`
 (`gooey-control-connect`, `gooey-control-grpc`), compiled `dist/` +
