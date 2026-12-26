@@ -183,15 +183,25 @@ const NAMED: Record<string, string> = {
   Home: "home", End: "end", PageUp: "pageup", PageDown: "pagedown",
 };
 
+// The key of a shortcut. On a layout of another script (Cyrillic, Greek,
+// Hebrew) a key's character is no Latin letter, and input.ParseGesture
+// refuses ctrl with one. So with ctrl it is the Latin letter of its place on
+// the keyboard, as it is to a terminal and to the browser's own paste. With
+// alt too it is AltGr's character (keyEvent).
+function shortcutKey(e: { key: string; code?: string; ctrlKey: boolean; altKey: boolean }): string {
+  const at = /^Key([A-Z])$/.exec(e.code ?? "")?.[1];
+  return at && e.ctrlKey && !e.altKey && /^(?!\p{Script=Latin})\p{L}$/u.test(e.key) ? at.toLowerCase() : e.key;
+}
+
 // The input event a key press makes, in Gooey gesture syntax, or null for
 // a key the page leaves alone: a bare modifier, Meta combinations the
 // desktop owns, and every key Gooey has no gesture name for (the browser
 // keeps F1-F12 and Insert; input.ParseGesture knows the named keys above).
 export function keyEvent(e: {
-  key: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean;
+  key: string; code?: string; ctrlKey: boolean; altKey: boolean; shiftKey: boolean; metaKey: boolean;
   getModifierState?: (m: string) => boolean;
 }): object | null {
-  const k = e.key;
+  const k = shortcutKey(e);
   if (["Shift", "Control", "Alt", "Meta", "AltGraph", "CapsLock", "Dead", "Process"].includes(k)) return null;
   if (e.metaKey) return null;
   const named = NAMED[k];
@@ -1176,11 +1186,12 @@ export function mount(win: Window & typeof globalThis): void {
       return;
     }
     // ctrl+v is the browser's paste: the paste event below sends the text.
-    if (e.ctrlKey && !e.altKey && e.key.toLowerCase() === "v") return;
+    const letter = shortcutKey(e).toLowerCase();
+    if (e.ctrlKey && !e.altKey && letter === "v") return;
     // ctrl+c and ctrl+x: the browser copies text selected in the page, and
     // the app's own selection goes to the clipboard in the copy event that
     // follows. The app gets the key too, for its own copy, or as its quit key.
-    const c = e.ctrlKey && !e.altKey && !e.shiftKey ? e.key.toLowerCase() : "";
+    const c = e.ctrlKey && !e.altKey && !e.shiftKey ? letter : "";
     if (c === "c" && selectedText()) return;
     const ev = keyEvent(e);
     if (ev === null) return;

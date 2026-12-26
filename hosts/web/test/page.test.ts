@@ -893,6 +893,21 @@ test("ctrl+v is left to the browser so the paste event fires", () => {
   assert.ok(!e.defaultPrevented);
 });
 
+// On a layout of another script a key's character is no Latin letter, and
+// its place on the keyboard says which one it stands for.
+test("ctrl with a letter of another script is the Latin letter of that key", () => {
+  assert.deepEqual(k("\u0441", { ctrlKey: true, code: "KeyC" }), gest("ctrl+c"));
+  assert.deepEqual(k("\u0424", { ctrlKey: true, shiftKey: true, code: "KeyA" }), gest("ctrl+shift+a"));
+  assert.deepEqual(k("\u03c3", { ctrlKey: true, code: "KeyS" }), gest("ctrl+s"));
+  // A Latin letter is the layout's own, wherever its key is.
+  assert.deepEqual(k("a", { ctrlKey: true, code: "KeyQ" }), gest("ctrl+a"));
+  assert.deepEqual(k("\u0441", { code: "KeyC" }), text("\u0441"), "typed, it is itself");
+  const { key, posted } = setup();
+  assert.ok(!key({ key: "\u043c", ctrlKey: true, code: "KeyV" }).defaultPrevented, "the browser pastes");
+  assert.ok(!key({ key: "\u0441", ctrlKey: true, code: "KeyC" }).defaultPrevented, "the browser copies");
+  assert.deepEqual(posted, [gest("ctrl+c")]);
+});
+
 test("the page never posts close", () => {
   const { key, posted, doc, g } = setup();
   g.tree(msg({ role: "text", label: "x", bounds: b(0, 0, 1, 1) }));
