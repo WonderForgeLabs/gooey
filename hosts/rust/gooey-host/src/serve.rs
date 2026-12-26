@@ -44,6 +44,9 @@ const SERVER_TIMING: HeaderName = HeaderName::from_static("server-timing");
 
 /// What a call has when its request does not say.
 const TIME: Duration = Duration::from_secs(30);
+/// What a call has when its request asks for more: the node gives none more
+/// than `PackLimits::event_time`.
+const LONGEST: Duration = Duration::from_secs(60);
 /// How long past its time a call has to end by itself, before the request is
 /// answered without it.
 const GRACE: Duration = Duration::from_secs(2);
@@ -269,10 +272,10 @@ impl Door {
             Some(ms) => (ms.to_str().ok())
                 .and_then(|ms| ms.parse().ok())
                 .filter(|ms| *ms > 0)
-                .map(Duration::from_millis)
+                .map(|ms| Duration::from_millis(ms).min(LONGEST))
                 .ok_or_else(|| bad("Gooey-Timeout-Ms is a number of milliseconds"))?,
         };
-        let is_json = is_json(headers);
+        let kind = headers.get(CONTENT_TYPE).map(is_json);
         let body = tokio::time::timeout(SENDING, Limited::new(request.into_body(), BODY).collect());
         let body = match body.await {
             Ok(Ok(body)) => body.to_bytes(),
@@ -292,7 +295,8 @@ impl Door {
                 ));
             }
         };
-        if !body.is_empty() && !is_json {
+        // One with neither has no arguments. A browser's form has a type.
+        if kind == Some(false) || (kind.is_none() && !body.is_empty()) {
             return Err(problem(
                 StatusCode::UNSUPPORTED_MEDIA_TYPE,
                 "not JSON",
@@ -300,9 +304,17 @@ impl Door {
             ));
         }
         let args = match self.node.offer(&package) {
-            Some(offer) => arguments(offer, function, &body).map_err(|e| bad(&e))?,
+            Some(offer) if offer.functions.iter().any(|f| f.name == function) => {
+                arguments(offer, function, &body).map_err(|e| {
+                    // Who may not call it is told that, and not what it takes.
+                    match self.node.refuses(CALLER, &package) {
+                        Some(refused) => failed(&refused),
+                        None => bad(&e),
+                    }
+                })?
+            }
             // The node says what is not there.
-            None => Vec::new(),
+            _ => Vec::new(),
         };
         let call = Call {
             caller: CALLER.into(),
@@ -360,9 +372,12 @@ fn from_here(headers: &HeaderMap) -> Result<(), String> {
     }
 }
 
-fn is_json(headers: &HeaderMap) -> bool {
-    let kind = headers.get(CONTENT_TYPE).and_then(|t| t.to_str().ok());
-    let essence = kind.and_then(|t| t.split(';').next()).unwrap_or_default();
+fn is_json(kind: &HeaderValue) -> bool {
+    let essence = kind
+        .to_str()
+        .ok()
+        .and_then(|t| t.split(';').next())
+        .unwrap_or_default();
     essence.trim().eq_ignore_ascii_case("application/json")
 }
 

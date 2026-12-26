@@ -65,8 +65,9 @@ pub struct Keeps {
 /// Where `gooey serve` listens when it is not told.
 pub const LISTEN: SocketAddr = SocketAddr::new(std::net::IpAddr::V4(Ipv4Addr::LOCALHOST), 7373);
 
-/// The most that `--warm` and `--most` take.
-const INSTANCES: usize = 1024;
+/// The most that `--warm` and `--most` take: as many calls as `gooey serve`
+/// has connections.
+const INSTANCES: usize = 512;
 
 /// What the command line asks for.
 #[derive(Debug, PartialEq)]
@@ -966,9 +967,9 @@ mod tests {
             (&["serve", "--listen", "7373", "a"], "--listen needs"),
             (&["serve", "--listen"], "--listen needs"),
             (&["serve", "--warm", "x", "a"], "--warm needs"),
-            (&["serve", "--warm", "p=-1", "a"], "from 0 to 1024"),
-            (&["serve", "--most", "0", "a"], "from 1 to 1024"),
-            (&["serve", "--most", "1025", "a"], "from 1 to 1024"),
+            (&["serve", "--warm", "p=-1", "a"], "from 0 to 512"),
+            (&["serve", "--most", "0", "a"], "from 1 to 512"),
+            (&["serve", "--most", "513", "a"], "from 1 to 512"),
             (&["serve", "--clean"], "--clean needs"),
             (
                 &["serve", "--strict", "--allow", "a=pack:b", "a"],

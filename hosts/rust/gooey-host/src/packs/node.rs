@@ -359,6 +359,13 @@ impl Node {
         Some(&self.inner.packages[at].offered)
     }
 
+    /// Why `caller` may not call `package`, when it is here and the policy
+    /// does not let it.
+    pub(crate) fn refuses(&self, caller: &str, package: &str) -> Option<Failed> {
+        let at = *self.inner.by_id.get(package)?;
+        self.inner.allowed(caller, at).err()
+    }
+
     /// What each package is doing now.
     pub fn doing(&self) -> Vec<Doing> {
         let pools = self.inner.lock();
@@ -517,22 +524,12 @@ impl Inner {
     /// The package, when this caller may call it and it has the function.
     fn find(&self, call: &Call) -> Result<usize, Failed> {
         let shown = cut(&call.package, 128);
-        let caller = Package {
-            id: call.caller.clone(),
-            digest: String::new(),
-        };
         let at = self.by_id.get(&call.package).copied();
         let Some(at) = at else {
             return Err(Failed::Unknown(format!("there is no package {shown:?}")));
         };
-        let served = &self.packages[at];
-        if !self.gate.allows_pack(&caller, &served.package) {
-            return Err(Failed::Refused(format!(
-                "{:?} is not allowed to call the package {shown:?}",
-                cut(&call.caller, 128)
-            )));
-        }
-        let mut functions = served.offered.functions.iter();
+        self.allowed(&call.caller, at)?;
+        let mut functions = self.packages[at].offered.functions.iter();
         if !functions.any(|f| f.name == call.function) {
             return Err(Failed::Unknown(format!(
                 "{shown:?} has no function {:?}",
@@ -540,6 +537,23 @@ impl Inner {
             )));
         }
         Ok(at)
+    }
+
+    /// Whether the policy lets `caller` call package `at`.
+    fn allowed(&self, caller: &str, at: usize) -> Result<(), Failed> {
+        let package = &self.packages[at].package;
+        let from = Package {
+            id: caller.into(),
+            digest: String::new(),
+        };
+        if self.gate.allows_pack(&from, package) {
+            return Ok(());
+        }
+        Err(Failed::Refused(format!(
+            "{:?} is not allowed to call the package {:?}",
+            cut(caller, 128),
+            cut(&package.id, 128)
+        )))
     }
 
     /// Waits until a call of package `at` may run.

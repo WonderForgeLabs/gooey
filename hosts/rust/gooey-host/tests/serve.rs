@@ -261,6 +261,10 @@ fn what_is_not_a_call_is_refused_and_says_why() {
     says(shut(), 403, "not allowed to call the package \"acme/shut\"");
     says(shut(), 403, "not allowed to call the package \"acme/shut\"");
 
+    // Whatever is wrong with the call too.
+    let shut = s.send("POST /functions/acme/shut/Shout", JSON, b"[null]");
+    says(shut, 403, "not allowed to call the package \"acme/shut\"");
+
     let to = |path: &str| s.send(&format!("POST {path}"), JSON, b"[]");
     says(to("/functions/acme/none/F"), 404, "acme/none");
     says(to("/functions/acme/fix/None"), 404, "None");
@@ -284,6 +288,10 @@ fn what_is_not_a_call_is_refused_and_says_why() {
     let plain = "Content-Type: text/plain\r\n";
     let form = s.send("POST /functions/acme/fix/Echo", plain, b"[]");
     says(form, 415, "application/json");
+    let form = s.send("POST /functions/acme/fix/Echo", plain, b"");
+    says(form, 415, "application/json");
+    let none = s.send("POST /functions/acme/fix/None", JSON, b"[null]");
+    says(none, 404, "None");
     let long = vec![b' '; (4 << 20) + 1];
     says(
         s.send("POST /functions/acme/fix/Echo", JSON, &long),

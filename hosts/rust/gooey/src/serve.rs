@@ -73,8 +73,12 @@ pub fn serve(file: &Path, listen: SocketAddr, keeps: &Keeps, packs: Packs) -> Re
     // The packs run on it while they are loaded, and need the room.
     let run = move || {
         let host = PackHost::new(dir, policy).map_err(|e| format!("{e:#}"))?;
-        let node = Node::new(host, packages, NodeLimits::default())
-            .map_err(|(id, e)| format!("{id}: {}", why(e)))?;
+        let limits = NodeLimits {
+            running: at_once(&packages),
+            ..NodeLimits::default()
+        };
+        let node =
+            Node::new(host, packages, limits).map_err(|(id, e)| format!("{id}: {}", why(e)))?;
         let address = listener.local_addr().map_err(|e| e.to_string())?;
         let welcome = welcome(&file, address, node.offers());
         let stop = async move {
@@ -223,6 +227,13 @@ fn deployed(packages: &[Package], keeps: &Keeps) -> Result<Vec<Deployed>, String
         .collect()
 }
 
+/// The calls that run at once: what a node lets run by itself, or all that
+/// one package was given.
+fn at_once(packages: &[Deployed]) -> usize {
+    let most = packages.iter().map(|p| p.keep.most).max();
+    most.unwrap_or(0).max(NodeLimits::default().running)
+}
+
 /// What is served, where, and one call to try.
 fn welcome<'a>(
     file: &str,
@@ -320,6 +331,18 @@ mod tests {
             deployed(&packages(&["a"]), &keeps).unwrap()[0].keep.most,
             20
         );
+    }
+
+    #[test]
+    fn a_package_runs_as_many_calls_as_it_was_given() {
+        let with = |most: usize| {
+            let keeps = Keeps {
+                most: vec![(Some("a".into()), most)],
+                ..Keeps::default()
+            };
+            at_once(&deployed(&packages(&["a", "b"]), &keeps).unwrap())
+        };
+        assert_eq!((with(2), with(200)), (64, 200));
     }
 
     #[test]

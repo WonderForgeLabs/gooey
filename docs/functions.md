@@ -87,7 +87,8 @@ one ends after 15 minutes, or before that when all of them together hold more
 than 1 GiB. One that failed is not used again.
 
 - `--most [PACKAGE=]N`: calls of one package that run at once, 8 without it.
-  Up to 64 more wait for their turn, and the next one gets a 503.
+  Up to 64 more wait for their turn, and the next one gets a 503. All packages
+  together run 64, or the largest `--most` when that is more.
 - `--warm [PACKAGE=]N`: instances that are started before a call needs them
   and stay. None without it: a first call starts its own.
 - `--clean PACKAGE`: every call gets an instance that has answered no other.
