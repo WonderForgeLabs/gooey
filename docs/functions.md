@@ -122,7 +122,7 @@ each call a pack makes to another.
 |---|---|
 | `faas.invocations`, `faas.errors`, `faas.timeouts` | calls that were answered, failed, or ran out of time |
 | `faas.coldstarts` | calls that started an instance |
-| `gooey.function.refused` | calls that did not run, by `gooey.reason`: `unknown`, `refused`, `busy`, `paused`, `waited`, `bad_arguments` |
+| `gooey.function.refused` | calls that did not run, by `gooey.reason`: `unknown`, `refused`, `busy`, `paused`, `waited`, `bad_arguments` <!-- symbols: not-go gooey.reason --> |
 | `faas.invoke_duration`, `faas.init_duration`, `gooey.function.wait_duration` | seconds inside the function, to start an instance, and until the call's turn |
 | `gooey.function.instances`, `gooey.function.waiting`, `gooey.node.memory` | instances by `gooey.state` (`idle`, `busy`), calls that wait, and bytes, as they are now |
 
