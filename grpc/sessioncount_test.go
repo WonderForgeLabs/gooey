@@ -7,6 +7,8 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc/codes"
+
 	controlv1 "github.com/WonderForgeLabs/gooey/grpc/gen/gooey/control/v1"
 )
 
@@ -100,6 +102,58 @@ func TestOnSessionsFiresOnAttachAndDetach(t *testing.T) {
 
 	a.cancel()
 	next("detach", 0)
+}
+
+// An Attach that gives up on a blocked UI goroutine must leave nothing
+// behind once the app runs again. The first blocker stands ahead of the
+// registration, which then runs for a client that has gone. The second is
+// posted by the registration, so the session is in and only the settle
+// barrier times out.
+func TestAnAttachThatTimesOutLeavesNoSession(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		after bool // block after the registration instead of before it
+	}{{"before it registers", false}, {"after it registers", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			release := make(chan struct{})
+			block := func() { <-release }
+			vm, values := newVM()
+			app := newTestApp(t, testMarkup, values, nil)
+			var once sync.Once
+			defer once.Do(func() { close(release) })
+			var mu sync.Mutex
+			var seen []int
+			h := attachHarness(t, app, vm, Options{
+				Timeout: 250 * time.Millisecond, // long enough for a loaded machine to register
+				OnSessions: func(n int) {
+					mu.Lock()
+					seen = append(seen, n)
+					mu.Unlock()
+					if tc.after && n == 1 {
+						app.Post(block)
+					}
+				},
+			})
+			if !tc.after {
+				app.Post(block)
+			}
+			_, err := attach(t, h, &controlv1.Subscription{}).stream.Recv()
+			wantCode(t, err, codes.DeadlineExceeded, "run loop")
+
+			once.Do(func() { close(release) })
+			ran := make(chan struct{})
+			app.Post(func() { close(ran) }) // everything queued before it has run
+			<-ran
+			if got := h.srv.Sessions(); got != 0 {
+				t.Errorf("%d sessions are attached, want 0: the client was told the attach failed", got)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if n := len(seen); tc.after != (n > 0) || n > 0 && seen[n-1] != 0 {
+				t.Errorf("the host was told %v", seen)
+			}
+		})
+	}
 }
 
 // Sessions() hands back a NUMBER, and the broadcaster's set stays
@@ -523,7 +577,7 @@ func TestNoCountSurvivesTheAcceptLoop(t *testing.T) {
 	b.closed()   // the accept loop returns with two still attached
 	b.remove(s1) // one handler unwinds after it — a HIGHER seq, not a stale one
 	b.remove(s2)
-	b.add(s1) // and something pathological: an attach after shutdown
+	b.add(&session{}) // and something pathological: an attach after shutdown
 
 	mu.Lock()
 	defer mu.Unlock()
