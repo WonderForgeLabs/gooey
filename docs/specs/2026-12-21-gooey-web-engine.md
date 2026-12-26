@@ -273,17 +273,22 @@ code is not trusted to (a double-clicked document is untrusted, runner
 design §5, and its values reach the page):
 
 - every response from the protocol handler carries the header
-  `Content-Security-Policy: default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`.
-  That header is the guarantee.
+  `Content-Security-Policy: default-src 'none'; script-src 'sha256-<base64>'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`,
+  the hash that of the page's inlined script. That header is the guarantee.
+  `gooey`'s `build.rs` computes the hash from the page it embeds
+  (`gooey/src/page_scripts.rs`; a page with several scripts gets a hash for
+  each) and stops the build when the page's own copy, below, does not name
+  the same. (Until 2026-12-26 the header said `'unsafe-inline'`;
+  [#676](https://github.com/WonderForgeLabs/gooey/issues/676).)
 - The page carries a second copy, a `<meta http-equiv="Content-Security-Policy">`
-  that is the first element in `<head>` (`hosts/web/build.sh` writes it):
-  the same policy, except that its `script-src` is
-  `'sha256-<base64>'` of the inlined script, which `build.sh` computes. So
-  no inline event handler and no inserted script runs, and the policy holds
+  that is the first element in `<head>` (`hosts/web/build.sh` writes it, with
+  its own computation of the hash): the same policy. So the policy holds
   even where a WebKit does not enforce a header on a custom-scheme document
-  (unmeasured). Scripts the host runs with `evaluate_script` are not
-  blocked by its `script-src`; what they fetch is still bound by the
-  policy.
+  (unmeasured but on WebKitGTK, which does: the desktop tests' own pages
+  have no copy).
+- By either, no inline event handler and no inserted script runs. Scripts
+  the host runs with `evaluate_script` are not blocked by `script-src`; what
+  they fetch is still bound by the policy.
 - A navigation is allowed only when its URL's scheme and authority are
   exactly the page's (`gooey` and `localhost`; on Windows `http` and
   `gooey.localhost`); every other is refused. A new-window request is
@@ -385,9 +390,16 @@ window run in one loop, entered once:
 ```rust
 pub enum Engine { Console, Web }
 pub struct Pick { pub engine: Engine, pub always: bool }
+/// The page, and what of it may run.
+pub struct Page {
+    /// Its HTML.
+    pub html: &'static str,
+    /// The `script-src` sources of the policy it is served with (Surface 3).
+    pub script_src: &'static str,
+}
 pub struct Gui {
-    /// The page HTML (GOOEY_WEB_PAGE).
-    pub page: &'static str,
+    /// The page (GOOEY_WEB_PAGE).
+    pub page: Page,
     /// The document, an absolute path. None waits for the OS to hand one
     /// over (macOS only).
     pub file: Option<PathBuf>,
@@ -535,7 +547,8 @@ gooey --version
 - `gooey` exits 2 for a `gooey_web::Usage` and for a mistake on its own
   command line, and 1 for any other error.
 - The page HTML is embedded with `include_str!(env!("GOOEY_WEB_PAGE"))`,
-  as the player is with `GOOEY_PLAYER_WASM`.
+  as the player is with `GOOEY_PLAYER_WASM`; the hash of its script is
+  `env!("GOOEY_WEB_SCRIPT_SRC")`, which `build.rs` sets.
 
 ## Surface 5: registration and the remembered engine
 

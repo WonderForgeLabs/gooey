@@ -57,9 +57,11 @@ check_script "$js"
 
 # The page reaches no network: gooey serves it from gooey://localhost/ (on
 # Windows http://gooey.localhost/) with the same policy as a header, which
-# is the guarantee (spec Surface 3). This meta copy pins the one inline
-# script by its sha256, so no other script runs. The policy is the first
-# element in <head>. Node's crypto hashes the script's exact bytes.
+# is the guarantee (spec Surface 3). Both pin the one inline script by its
+# sha256, so no other script and no inline event handler runs. The policy is
+# the first element in <head>. Node's crypto hashes the script's exact bytes
+# here; gooey's build.rs hashes them again for the header, and refuses a page
+# whose copy differs.
 #
 # The inlined script is a classic script, not a module: the host calls
 # window.gooey after PageLoadEvent::Finished (spec Surface 3), and WebKitGTK
