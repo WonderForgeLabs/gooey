@@ -418,13 +418,13 @@ the Verify section gives about counts in prose.) Examples are **vetted, not test
 (`apps/wysiwyg` has a dozen) run only in the loop above. The root
 module's tests still do not run under `-race` in CI.
 
-A workflow's `runs-on` says where it runs. The tests (`ci.yml`) and the
-Claude review (`claude-review.yml`) run on GitHub-hosted runners, which
-are free for a public repo. Concurrent jobs are capped per account, at a
+A workflow's `runs-on` says where it runs. The tests (`ci.yml`), the
+Claude review (`claude-review.yml`) and the `@claude` bot (`claude.yml`) run on
+GitHub-hosted runners, which are free for a public repo. Concurrent jobs are capped per account, at a
 number that depends on the plan, which is why the packing still matters: a leg
 per module would let one push take the whole allowance, and the review waits
 in the same line. A job whose `runs-on` names a `forge-runners-*` pool, such
-as the `@claude` bot's, runs on the org's own machines, so it can queue while
+as `issue-intake`'s, runs on the org's own machines, so it can queue while
 the tests are green.
 The secondary
 guard is narrower than it reads, too: `TestCLAUDEMDNamesNoDeletedModule`

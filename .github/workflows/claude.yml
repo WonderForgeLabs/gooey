@@ -1,38 +1,7 @@
 name: Claude Code
 
-# ADR-048 VENDORED COPY — DO NOT HAND-EDIT THE `jobs:` SECTION BELOW.
-#
-# gooey became a PUBLIC repository on 2026-08-22. GitHub Actions does not
-# allow a public repo to call a `workflow_call` reusable workflow hosted in a
-# private repo (WonderForgeLabs/forge is private) — a hard platform
-# restriction, not a config bug, and `organization` is already the widest
-# access level forge can grant. So instead of a thin shim, this file is a
-# rendered, self-contained copy of forge's claude-bot.reusable.yml `jobs:`
-# section, with `${{ inputs.X }}` substituted for this repo's literal
-# override values by scripts/ci/render-vendored-claude-workflow.py.
-#
-# forge's sync-public-consumer-workflows.yml re-renders and opens a PR here
-# automatically whenever claude-bot.reusable.yml changes on forge's main. Do
-# not hand-edit the jobs: section below — edit
-# scripts/ci/public-consumers/gooey/bot.config.json (overrides) or
-# bot.header.yml (this header) in forge instead, and let the sync PR land.
-#
-# The @claude trigger gate that used to sit on the shim's calling job is now
-# injected onto the `claude:` job itself (bot.config.json's `job_if`). There
-# is no calling job in a vendored copy to hold it, and without it the bot
-# would answer every issue and comment in the repo.
-#
-# Model and max_turns were deliberately left unset on the shim so gooey would
-# inherit whatever forge's update-claude-models.yml keeps current. A vendored
-# copy cannot inherit, so both are pinned in bot.config.json and a future
-# model bump reaches gooey through the sync PR instead.
-#
-# The rendered jobs run on the org's self-hosted vSphere runner pool (runner
-# group "Default"), which accepts public repositories as of 2026-08-22 —
-# before that, gooey's jobs queued forever against it with no error.
-#
-# See https://github.com/WonderForgeLabs/forge/blob/main/docs/ADR/048-org-wide-claude-bot-workflow-of-record.md
-
+# The bot comes from WonderForgeLabs/ci-kit, which pins the model's action and decides who
+# gets an answer: people with write access. This file holds what is this repo's own.
 on:
   issue_comment:
     types: [created]
@@ -45,83 +14,31 @@ on:
 
 jobs:
   claude:
-    if: |
-      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review_comment' && contains(github.event.comment.body, '@claude')) ||
-      (github.event_name == 'pull_request_review' && contains(github.event.review.body, '@claude')) ||
-      (github.event_name == 'issues' && (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
-    runs-on: forge-runners-default-vsphere
-    # Must be granted by the shim's calling job — a called workflow can only
-    # narrow, never widen, the caller's token permissions.
+    if: >-
+      contains(github.event.comment.body || github.event.review.body, '@claude') ||
+      (github.event_name == 'issues' &&
+      (contains(github.event.issue.body, '@claude') || contains(github.event.issue.title, '@claude')))
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
     permissions:
-      contents: write # Enable creating commits and pushing changes
-      pull-requests: write # Enable creating and modifying PRs
-      issues: write # Enable creating and modifying issues
+      contents: write
+      pull-requests: write
+      issues: write
       id-token: write
-      actions: read # Required for Claude to read CI results on PRs
-    # `secrets` isn't available in step `if:` conditions — bridge it through
-    # job-level `env:` (which does allow `secrets`) so the Generate app token
-    # step below can check it.
-    env:
-      HAS_WF_RUNNERS_APP: ${{ secrets.WF_RUNNERS_APP_ID != '' && secrets.WF_RUNNERS_APP_PRIVATE_KEY != '' }}
+      actions: read
     steps:
-      # Mint a token from the WF Runners GitHub App so the agent runs with
-      # `workflows: write` — claude-code-action's own OIDC token lacks it, which
-      # is why @claude previously had to delegate workflow edits to @copilot.
-      # @claude is already restricted to write-access actors, so this stays
-      # least-privilege. Skipped when the consumer repo has no WF Runners App
-      # secrets configured (create-github-app-token hard-fails on an empty
-      # client-id/private-key, so this must not run unconditionally) — the bot
-      # still runs, just without workflows: write, same as before adoption.
-      - name: Generate app token
-        id: app-token
-        if: env.HAS_WF_RUNNERS_APP == 'true'
-        uses: actions/create-github-app-token@v3
+      - uses: actions/checkout@v7
         with:
-          client-id: ${{ secrets.WF_RUNNERS_APP_ID }}
-          private-key: ${{ secrets.WF_RUNNERS_APP_PRIVATE_KEY }}
-
-      - name: Checkout repository
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 1
           lfs: true
-          token: ${{ steps.app-token.outputs.token || github.token }}
-
-      # Self-gating, not a consumer input: lets Claude run `dotnet` commands
-      # (already in the default allowed_tools) on .NET consumers (forge,
-      # forgery) without adding SDK-install latency to consumers that aren't
-      # .NET repos (project-ops, claude-plugins). Keyed on the presence of
-      # Directory.Packages.props (this org's centralized-NuGet-versions
-      # convention) rather than a workflow_call input, so every consumer runs
-      # the identical step - it just no-ops where the file doesn't exist.
-      # cache-dependency-path is intentionally hardcoded: setup-dotnet's
-      # restoreCache throws if the path matches no file, so this must stay
-      # behind the same hashFiles() gate as the step itself.
-      - name: Setup .NET
-        if: hashFiles('Directory.Packages.props') != ''
-        uses: actions/setup-dotnet@v6
+      - uses: actions/setup-go@v6
         with:
-          dotnet-version: '10.0.x'
-          cache: true
-          cache-dependency-path: Directory.Packages.props
-
-      # Compose claude_args in bash (not inline ${{ }} interpolation) so the
-      # extra_system_prompt is shell-quoted correctly — embedded single quotes
-      # in a repo's standing instructions must not break the action's
-      # shell-quote parsing of claude_args.
-      #
-      # Deliberately inline, not a scripts/ci/ script: this workflow runs in
-      # CONSUMER repos, whose checkout is the consumer's own tree — forge's
-      # scripts/ directory does not exist there, so any logic this workflow
-      # needs must live in this file.
-      - name: Compose claude_args
-        id: args
-        env:
-          MODEL: 'claude-sonnet-5'
-          ALLOWED_TOOLS: 'Edit,MultiEdit,Write,Read,Glob,Grep,LS,mcp__github__issue_write,Bash(git:*),Bash(gh:*),Bash(go:*),Bash(gofmt:*),Bash(jq:*),Bash(yq:*),Bash(curl:*)'
-          MAX_TURNS: '50'
-          EXTRA_SYSTEM_PROMPT: |
+          go-version-file: go.mod
+      - uses: WonderForgeLabs/ci-kit/claude-bot@d8b2e4a66f64e51b6826bacb81ead377ca29292a # v2.6.0
+        with:
+          claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+          app-id: ${{ secrets.WF_RUNNERS_APP_ID }}
+          app-private-key: ${{ secrets.WF_RUNNERS_APP_PRIVATE_KEY }}
+          instructions: |
             **About This Repository**
             gooey is an XAML-like TUI framework for Go: components are persistent
             objects in a retained tree, every visual property is a lazy
@@ -173,36 +90,7 @@ jobs:
             `go build -o /tmp/gooey-bin/ ./...` leaves the tree clean.
 
             Report real output — never assert a command passed without running it.
-        run: |
-          set -euo pipefail
-          # Random per-run heredoc delimiter so no extra_system_prompt content
-          # can ever collide with the GITHUB_OUTPUT terminator line.
-          delim="WF_CLAUDE_ARGS_$(openssl rand -hex 16)"
-          {
-            echo "value<<${delim}"
-            echo "--permission-mode default --max-turns ${MAX_TURNS} --allowedTools \"${ALLOWED_TOOLS}\" --model \"${MODEL}\""
-            if [ -n "$EXTRA_SYSTEM_PROMPT" ]; then
-              printf -- "--append-system-prompt '%s'\n" "${EXTRA_SYSTEM_PROMPT//\'/\'\\\'\'}"
-            fi
-            echo "${delim}"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: Run Claude Code
-        id: claude
-        uses: anthropics/claude-code-action@bbf0250c9672175517039bce8e01e0ec1dfc7b23 # v1.0.298
-        with:
-          claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
-          # Deliberately NOT `|| github.token` (unlike the checkout step above):
-          # an empty github_token here leaves claude-code-action's own OIDC
-          # token exchange in play, which is what performs the server-side
-          # workflow-validation (anti-exfil) check and merges
-          # additional_permissions. Falling back to a real github.token would
-          # short-circuit straight to that token, silently skipping both.
-          github_token: ${{ steps.app-token.outputs.token }}
-          allowed_bots: 'claude[bot]'
-
-          # This is an optional setting that allows Claude to read CI results on PRs
-          additional_permissions: |
-            actions: read
-
-          claude_args: ${{ steps.args.outputs.value }}
+          config: |
+            claude:
+              allowed_bots: claude[bot]
+              claude_args: --model sonnet --allowedTools "Bash(go:*),Bash(gofmt:*),Bash(curl:*)"
