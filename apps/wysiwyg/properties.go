@@ -113,6 +113,10 @@ type valueEditor struct {
 	// ns says the row is the document root's namespace declarations,
 	// which is many entries of Attrs rather than one. See declare.go.
 	ns bool
+	// nsUndo is those entries as they were when the editor opened. esc
+	// puts them back from here and not from undo's text, because a file
+	// can hold a declaration that the row's own parser refuses.
+	nsUndo map[string]string
 	// on is the node the editor OPENED on, held for identity only and
 	// never dereferenced — the distinction that makes it safe to keep a
 	// pointer at all under the rule above.
@@ -657,8 +661,7 @@ func (p *valueEditor) Open() {
 			"editors.go has no entry for it", r.kind, r.name))
 		return
 	}
-	p.name, p.body, p.ns, p.undo = r.name, r.body, r.ns, r.value
-	p.on, p.row = p.ed.sel, p.ed.attrSel.Get()
+	p.begin(r)
 	p.ed.editName.Set(r.name)
 	p.ed.editValue.Set(r.value)
 	p.ed.describe(r)
@@ -716,6 +719,15 @@ func (p *valueEditor) Open() {
 	p.pop.Open(nil)
 }
 
+// begin records what is being edited and what esc puts back.
+func (p *valueEditor) begin(r attrRow) {
+	p.name, p.body, p.ns, p.undo, p.nsUndo = r.name, r.body, r.ns, r.value, nil
+	p.on, p.row = p.ed.sel, p.ed.attrSel.Get()
+	if _, _, target := p.ed.target(); r.ns && target != nil {
+		p.nsUndo = namespaceAttrs(target)
+	}
+}
+
 // OpenAsText is the escape hatch, reachable from every row: the raw value
 // in a caret editor whatever the Kind. A per-Kind editor must not be the
 // only way in — KindStyle and KindCommand are BindsEither, so their
@@ -725,8 +737,7 @@ func (p *valueEditor) OpenAsText() {
 	if !ok {
 		return
 	}
-	p.name, p.body, p.ns, p.undo = r.name, r.body, r.ns, r.value
-	p.on, p.row = p.ed.sel, p.ed.attrSel.Get()
+	p.begin(r)
 	p.ed.editName.Set(r.name)
 	p.ed.editValue.Set(r.value)
 	p.ed.describe(r)
@@ -761,14 +772,14 @@ func (p *valueEditor) stale() bool {
 // original element.
 func (p *valueEditor) retire() {
 	p.on, p.row = nil, -1
-	p.name, p.body, p.ns, p.undo = "", false, false, ""
+	p.name, p.body, p.ns, p.undo, p.nsUndo = "", false, false, "", nil
 	p.Close()
 }
 
 // Close retires the editor and hands the keyboard back to the list.
 func (p *valueEditor) Close() {
 	p.on, p.row = nil, -1
-	p.name, p.body, p.ns = "", false, false
+	p.name, p.body, p.ns, p.nsUndo = "", false, false, nil
 	if p.Mode() == editNone {
 		return
 	}
@@ -842,6 +853,8 @@ func (p *valueEditor) Write(v string) {
 	switch {
 	case p.body:
 		target.Body = v
+	case p.ns && v == p.undo:
+		setNamespaces(target, p.nsUndo)
 	case p.ns:
 		// Text that is not a list of declarations has no markup to
 		// build, so it is refused here and the document is not touched.

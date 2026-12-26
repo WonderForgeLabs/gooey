@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"github.com/WonderForgeLabs/gooey/markup"
@@ -35,10 +36,9 @@ const NamespaceRowName = "xmlns:"
 // namespaceRow is the inspector row for n's declarations.
 func (ed *editor) namespaceRow(n *node) attrRow {
 	var decls []string
-	for _, k := range sortedKeys(n.Attrs) {
-		if isNamespaceAttr(k) {
-			decls = append(decls, strings.TrimPrefix(k, "xmlns:")+"="+n.Attrs[k])
-		}
+	held := namespaceAttrs(n)
+	for _, k := range sortedKeys(held) {
+		decls = append(decls, strings.TrimPrefix(k, "xmlns:")+"="+held[k])
 	}
 	// Two lines, because the description is two rows high and clips.
 	doc := "prefix=URI, space between"
@@ -86,8 +86,8 @@ func parseNamespaces(text string) (map[string]string, error) {
 // declarations. On an error n is as it was. opened is what the row held
 // when its editor opened.
 //
-// A DECLARATION FURTHER DOWN WINS, because markup.parse takes the last
-// one in document order. So a prefix that is bound to another URI below n
+// A DECLARATION FURTHER DOWN REPLACES THIS ONE, because markup.parse keeps
+// one table and writes each into it as it reads. So a prefix that is bound to another URI below n
 // is refused: the row would show a declaration that does nothing. One
 // that the row held already stays, since the file said so.
 func declareNamespaces(n *node, text, opened string) error {
@@ -102,16 +102,26 @@ func declareNamespaces(n *node, text, opened string) error {
 	collectNamespaces(&inner, below)
 	for _, k := range sortedKeys(decls) {
 		if uri, ok := below[k]; ok && uri != decls[k] && was[k] != decls[k] {
-			return fmt.Errorf("an element inside it declares %s=%q, and the last declaration wins", k, uri)
+			return fmt.Errorf("an element inside it declares %s=%q, and that one is used", k, uri)
 		}
 	}
-	for k := range n.Attrs {
-		if _, keep := decls[k]; isNamespaceAttr(k) && !keep {
-			delete(n.Attrs, k)
-		}
-	}
-	for k, uri := range decls {
-		n.Attrs[k] = uri
-	}
+	setNamespaces(n, decls)
 	return nil
+}
+
+// namespaceAttrs is a copy of n's prefixed declarations.
+func namespaceAttrs(n *node) map[string]string {
+	out := map[string]string{}
+	for k, v := range n.Attrs {
+		if isNamespaceAttr(k) {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+// setNamespaces makes decls the whole set of n's prefixed declarations.
+func setNamespaces(n *node, decls map[string]string) {
+	maps.DeleteFunc(n.Attrs, func(k, _ string) bool { return isNamespaceAttr(k) })
+	maps.Copy(n.Attrs, decls)
 }

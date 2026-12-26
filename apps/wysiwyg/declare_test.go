@@ -171,7 +171,7 @@ func TestARefusedDeclarationLeavesTheDocument(t *testing.T) {
 		{"no prefix", "=urn:b", "cannot be a namespace prefix"},
 		{"a prefix that is markup", "t/><Text=urn:b", "cannot be a namespace prefix"},
 		{"twice", "t=urn:a t=urn:b", "declared twice"},
-		{"bound below", "t=urn:a in=urn:b", "the last declaration wins"},
+		{"bound below", "t=urn:a in=urn:b", "and that one is used"},
 		{"still in use", "", "undeclared namespace prefix"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -200,22 +200,31 @@ func TestARefusedDeclarationLeavesTheDocument(t *testing.T) {
 	}
 }
 
-// TestEscapeRestoresTheDeclarationsTheFileHeld covers the file whose root
-// and inner element bind one prefix to two URIs: a NEW declaration like
-// the root's is refused, and esc must still put back the one it held.
+// TestEscapeRestoresTheDeclarationsTheFileHeld: a file can hold a
+// declaration that the row refuses to take, and esc must still put it back.
 func TestEscapeRestoresTheDeclarationsTheFileHeld(t *testing.T) {
-	ed, _, _ := openHandlerless(t)
-	ed.doc().Attrs["xmlns:t"] = "urn:a"
-	ed.doc().Kids[0].Attrs["xmlns:t"] = "urn:inner"
-	ed.rebuild()
-	ed.setSelection(ed.doc())
-	editAttr(t, ed, NamespaceRowName, "")
-	if _, held := ed.doc().Attrs["xmlns:t"]; held {
-		t.Fatal("clearing the row removed nothing, so esc has nothing to restore")
-	}
-	ed.props.PreviewKey(input.Named(input.KeyEsc))
-	if got := ed.doc().Attrs["xmlns:t"]; got != "urn:a" {
-		t.Errorf("esc left xmlns:t = %q, want what the file held", got)
+	for name, held := range map[string]struct{ attr, uri, inner string }{
+		"an inner element binds the prefix too": {"xmlns:t", "urn:a", "urn:inner"},
+		"no expression can use the prefix":      {"xmlns:my.ns", "urn:x", ""},
+		"the URI has a space":                   {"xmlns:t", "urn:a b", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			ed, _, _ := openHandlerless(t)
+			ed.doc().Attrs[held.attr] = held.uri
+			if held.inner != "" {
+				ed.doc().Kids[0].Attrs[held.attr] = held.inner
+			}
+			ed.rebuild()
+			ed.setSelection(ed.doc())
+			editAttr(t, ed, NamespaceRowName, "")
+			if _, still := ed.doc().Attrs[held.attr]; still {
+				t.Fatal("clearing the row removed nothing, so esc has nothing to restore")
+			}
+			ed.props.PreviewKey(input.Named(input.KeyEsc))
+			if got, back := ed.doc().Attrs[held.attr]; !back || got != held.uri {
+				t.Errorf("esc left %s = %q, %v; want %q, what the file held", held.attr, got, back, held.uri)
+			}
+		})
 	}
 }
 
