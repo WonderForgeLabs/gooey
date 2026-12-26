@@ -9,9 +9,9 @@ module github.com/WonderForgeLabs/gooey/hosts/packs
 go 1.27.5
 
 require (
-	github.com/WonderForgeLabs/gooey v0.0.0-20261224075343-772f95178a1b
-	github.com/WonderForgeLabs/gooey/handlers/exec v0.0.0-20261224075343-772f95178a1b
-	github.com/WonderForgeLabs/gooey/hosts/player v0.0.0-20261224075343-772f95178a1b
+	github.com/WonderForgeLabs/gooey v0.0.0-20261226095040-282b473fc648
+	github.com/WonderForgeLabs/gooey/handlers/exec v0.0.0-20261226095040-282b473fc648
+	github.com/WonderForgeLabs/gooey/hosts/player v0.0.0-20261226095040-282b473fc648
 	go.bytecodealliance.org/pkg v0.4.1
 )
 

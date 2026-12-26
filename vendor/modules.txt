@@ -89,23 +89,23 @@ github.com/Microsoft/go-winio/internal/fs
 github.com/Microsoft/go-winio/internal/socket
 github.com/Microsoft/go-winio/internal/stringbuffer
 github.com/Microsoft/go-winio/pkg/guid
-# github.com/WonderForgeLabs/gooey v0.0.0-20261224075343-772f95178a1b => .
+# github.com/WonderForgeLabs/gooey v0.0.0-20261226095040-282b473fc648 => .
 ## explicit; go 1.27.5
-# github.com/WonderForgeLabs/gooey/grpc v0.0.0-20261224075343-772f95178a1b => ./grpc
+# github.com/WonderForgeLabs/gooey/grpc v0.0.0-20261226095040-282b473fc648 => ./grpc
 ## explicit; go 1.27.5
-# github.com/WonderForgeLabs/gooey/handlers/exec v0.0.0-20261224075343-772f95178a1b => ./handlers/exec
+# github.com/WonderForgeLabs/gooey/handlers/exec v0.0.0-20261226095040-282b473fc648 => ./handlers/exec
 ## explicit; go 1.27.5
-# github.com/WonderForgeLabs/gooey/handlers/temporal v0.0.0-20261224075343-772f95178a1b => ./handlers/temporal
+# github.com/WonderForgeLabs/gooey/handlers/temporal v0.0.0-20261226095040-282b473fc648 => ./handlers/temporal
 ## explicit; go 1.27.5
-# github.com/WonderForgeLabs/gooey/hosts/player v0.0.0-20261224075343-772f95178a1b => ./hosts/player
+# github.com/WonderForgeLabs/gooey/hosts/player v0.0.0-20261226095040-282b473fc648 => ./hosts/player
 ## explicit; go 1.27.5
-# github.com/WonderForgeLabs/gooey/imagefmt/svg v0.0.0-20261224075343-772f95178a1b => ./imagefmt/svg
+# github.com/WonderForgeLabs/gooey/imagefmt/svg v0.0.0-20261226095040-282b473fc648 => ./imagefmt/svg
 ## explicit; go 1.27.5
-# github.com/WonderForgeLabs/gooey/mcp v0.0.0-20261224075343-772f95178a1b => ./mcp
+# github.com/WonderForgeLabs/gooey/mcp v0.0.0-20261226095040-282b473fc648 => ./mcp
 ## explicit; go 1.27.5
-# github.com/WonderForgeLabs/gooey/packs/temporal-visibility v0.0.0-20261224075343-772f95178a1b => ./packs/temporal-visibility
+# github.com/WonderForgeLabs/gooey/packs/temporal-visibility v0.0.0-20261226095040-282b473fc648 => ./packs/temporal-visibility
 ## explicit; go 1.27.5
-# github.com/WonderForgeLabs/gooey/paint v0.0.0-20261224075343-772f95178a1b => ./paint
+# github.com/WonderForgeLabs/gooey/paint v0.0.0-20261226095040-282b473fc648 => ./paint
 ## explicit; go 1.27.5
 # github.com/antlr4-go/antlr/v4 v4.13.1
 ## explicit; go 1.22

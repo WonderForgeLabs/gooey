@@ -3,7 +3,7 @@ module github.com/WonderForgeLabs/gooey/mcp
 go 1.27.5
 
 require (
-	github.com/WonderForgeLabs/gooey v0.0.0-20261224075343-772f95178a1b
+	github.com/WonderForgeLabs/gooey v0.0.0-20261226095040-282b473fc648
 	github.com/modelcontextprotocol/go-sdk v1.7.0
 )
 
