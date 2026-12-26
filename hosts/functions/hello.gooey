@@ -1,0 +1,30 @@
+<!-- One pack in five languages, on one page. build.sh fills in the digests.
+     gooey hello.gooey draws it, and gooey serve hello.gooey answers web
+     requests with the same functions. -->
+<Gooey xmlns="wonderforge.io/gooey/2026"
+       xmlns:x="wonderforge.io/gooey/x"
+       xmlns:rust="hello/rust"
+       xmlns:typescript="hello/typescript"
+       xmlns:python="hello/python"
+       xmlns:csharp="hello/csharp"
+       xmlns:go="hello/go">
+  <Gooey.Packages>
+    <Package Id="hello/rust" Mode="wasm" Source="rust.wasm" Digest="@rust@"/>
+    <Package Id="hello/typescript" Mode="wasm" Source="typescript.wasm" Digest="@typescript@"/>
+    <Package Id="hello/python" Mode="wasm" Source="python.wasm" Digest="@python@"/>
+    <Package Id="hello/csharp" Mode="wasm" Source="csharp.wasm" Digest="@csharp@"/>
+    <Package Id="hello/go" Mode="wasm" Source="go.wasm" Digest="@go@"/>
+  </Gooey.Packages>
+  <x:Property Name="Who" Type="string" Default="gooey"/>
+  <VStack Margin="2,1" Gap="1">
+    <TextBox Prompt="your name " Text="{{.Who}}"/>
+    <VStack>
+      <Text>{{rust:Greet .Who}}</Text>
+      <Text>{{typescript:Greet .Who}}</Text>
+      <Text>{{python:Greet .Who}}</Text>
+      <Text>{{csharp:Greet .Who}}</Text>
+      <Text>{{go:Greet .Who}}</Text>
+    </VStack>
+    <Text>and backwards: {{rust:Reverse .Who}}</Text>
+  </VStack>
+</Gooey>
