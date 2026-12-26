@@ -51,7 +51,7 @@ pip install gooey_control-*.whl
 ## TypeScript — two flavors (`clients/ts/`)
 
 Both are published to the **GitHub Packages npm registry**
-(`npm.pkg.github.com`, scope `@wonderforgelabs`) on `v*` tag pushes;
+(`npm.pkg.github.com`, scope `@wonderforgelabs`) on version tag pushes (`v[0-9]*`);
 versions come from the git tag. Consumers need an `.npmrc` pointing the
 scope at GitHub Packages with a token that can read packages:
 
