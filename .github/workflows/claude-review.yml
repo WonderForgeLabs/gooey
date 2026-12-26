@@ -12,8 +12,8 @@ on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, edited, labeled, unlabeled]
     # claude-code-action refuses to run an edited copy of the workflow that it is in. So
-    # after an edit of this file, start this workflow by hand, from the default branch.
-    paths-ignore: [.github/workflows/claude-review.yml]
+    # after an edit of this file the check is red, and the gate's comment says how to
+    # start this workflow by hand, from the default branch.
   workflow_dispatch:
     inputs:
       pr_number:
@@ -79,14 +79,14 @@ jobs:
       - id: head
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - id: review
-        uses: WonderForgeLabs/ci-kit/claude-review@48f767d80563d480ddbc265d81ca7d6d2aefb5b4 # v2.2.0
+        uses: WonderForgeLabs/ci-kit/claude-review@eca552726f0ac984c2afdb64b1bd3a8ea40b1600 # v2.7.1
         with:
           claude-code-oauth-token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           pr-number: ${{ env.PR }}
           head-sha: ${{ steps.head.outputs.sha }}
           status-context: claude-review
-          # A label on Dependabot's pull request, from a person, gets a real review: there
-          # is none yet to grade.
+          # A hold label that a person adds to or takes off Dependabot's pull request gets a
+          # real review: there may be none of this commit to grade.
           gate-only: ${{ inputs.gate_only || (github.event.label != null && github.event.pull_request.user.login != 'dependabot[bot]') }}
           about: |
             gooey, a terminal UI framework in Go, with hosts and clients in other
@@ -150,7 +150,7 @@ jobs:
             skip="Dependabot's updates are checked by CI, not reviewed."
           fi
           { echo "sha=$sha"; echo "skip=$skip"; } >> "$GITHUB_OUTPUT"
-      - uses: WonderForgeLabs/ci-kit/claude-review-gate@48f767d80563d480ddbc265d81ca7d6d2aefb5b4 # v2.2.0
+      - uses: WonderForgeLabs/ci-kit/claude-review-gate@eca552726f0ac984c2afdb64b1bd3a8ea40b1600 # v2.7.1
         with:
           result: ${{ needs.review.outputs.result }}
           pr-number: ${{ env.PR }}

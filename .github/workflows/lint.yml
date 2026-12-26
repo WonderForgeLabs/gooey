@@ -22,7 +22,7 @@ jobs:
         with:
           lfs: true
           persist-credentials: false
-      - uses: WonderForgeLabs/ci-kit/lint@d8b2e4a66f64e51b6826bacb81ead377ca29292a # v2.6.0
+      - uses: WonderForgeLabs/ci-kit/lint@eca552726f0ac984c2afdb64b1bd3a8ea40b1600 # v2.7.1
         with:
           # markdownlint has thousands of findings in the docs, so it is off for now.
           linters: actionlint shellcheck yamllint hadolint
