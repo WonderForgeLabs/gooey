@@ -53,6 +53,23 @@ Content-Security-Policy needs `'wasm-unsafe-eval'` in its `script-src`.
 file server. When to run an app here and when on a host is in
 `docs/specs/2026-12-25-serve-in-the-page.md`.
 
+### Changing it while it is open
+
+`transport.control` is gooey's control plane for that page, with the names of
+`gooey.control.v1`. The program runs on, and what the person typed stays:
+
+```ts
+await transport.control.patchMarkup("Title",
+  `<Gooey xmlns="wonderforge.io/gooey/2026"><Text Name="Title">Changed while it is open</Text></Gooey>`);
+```
+
+`getMarkup` and `listValues` read; `setProperty`, `patchMarkup` and
+`swapMarkup` change; `validateMarkup` says beforehand what would be refused.
+Opening the page again undoes it all. Nothing outside the page can reach
+`control` unless your code passes it on, and whoever has it can say anything
+to the person who looks at the page, so ask who they are first. The sample
+puts it on `globalThis.gooey`, to try from the browser's console.
+
 ## Getting it
 
 Each version is a release of this repository, `gooey-react-v<version>`, with
@@ -60,7 +77,7 @@ the npm tarball and its SHA-256. No registry and no token is needed, so a
 fork's CI can install it:
 
 ```sh
-pnpm add https://github.com/WonderForgeLabs/gooey/releases/download/gooey-react-v0.1.0/wonderforgelabs-gooey-react-0.1.0.tgz
+pnpm add https://github.com/WonderForgeLabs/gooey/releases/download/gooey-react-v0.2.0/wonderforgelabs-gooey-react-0.2.0.tgz
 ```
 
 The lockfile keeps the tarball's hash. React is a peer dependency.

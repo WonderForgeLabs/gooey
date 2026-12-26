@@ -479,8 +479,8 @@ func TestOpenRefusesUngrantedNamespaces(t *testing.T) {
 	}
 
 	// The session's context is sealed whatever the document declares.
-	ss := &Session{}
-	ctx, err := ss.context(nil, hello())
+	ss := &Session{hello: hello()}
+	ctx, _, err := ss.context(nil)
 	if err != nil {
 		t.Fatal(err)
 	}

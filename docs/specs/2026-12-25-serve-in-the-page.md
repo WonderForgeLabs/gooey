@@ -77,6 +77,18 @@ that ends when the page closes it.
 ends the program. The page says so and offers a reload, and the next open
 starts the program again. A page that cannot be loaded says that too.
 
+**The control plane reaches an open page through the page (2026-12-26).**
+`gooey.control.v1` changes an app that runs: its values, its markup. It needs
+a `gooey.App` and a listener, and a program in a page has neither, so an open
+page could only be changed by a new build. `serve.Session` now has the markup
+verbs (`Markup`, `ValidateMarkup`, `SwapMarkup`, `PatchMarkup`), a view
+answers requests with the contract's names, and `wasmTransport` returns them
+as `transport.control`. New markup passes what `serve.Open` asks of the
+host's own, the values and the program stay, and a refusal leaves the page as
+it was. `SetProperty` sets text, numbers and booleans; a list is the
+program's to set. Keys, pointers and screens are not there, because a served
+page has none.
+
 **No `eval`, one word in the policy.** A page with a
 `Content-Security-Policy` needs `'wasm-unsafe-eval'` in its `script-src`. It
 lets WebAssembly compile and does not allow `eval`. The browser test runs
@@ -95,6 +107,14 @@ The session is sealed as it is on a host. That still matters for a program
 that is given markup from somewhere else: the markup reaches the `serve`
 commands and the capabilities the page listed, and nothing more.
 
+The control over an open page has no address and no global name: it is the
+object that the page's own code got from `wasmTransport`. So the engine asks
+nobody who they are, and the page decides whom it answers. What it hands on
+is worth a decision. Whoever has it can make the page say anything to the
+person who looks at it, and can put any of the page's commands on any button,
+under any words. It gives no right that the page's own scripts did not have,
+and a page opened again is the program's own.
+
 ## When to use which
 
 | | Engine on a host | Engine in the page |
@@ -102,14 +122,15 @@ commands and the capabilities the page listed, and nothing more.
 | Needs a process that runs the page | yes | no, only files |
 | The first page | small | about 2 MB more to download, once |
 | A click | a round trip | a function call |
-| Somebody else, an agent or a second device, on the same page | yes, the state is on the host | no |
+| Somebody else, an agent or a second device, on the same page | yes, the state is on the host | only if the page passes its `control` on to them |
 | A notification with no page open | yes | no |
 | Values the visitor may not see | possible | not possible |
 
 ## Limits
 
 - Each view holds its state in the page. A reload starts anew, unless the
-  program keeps something itself.
+  program keeps something itself. It also undoes what `control` changed.
+- A value that `control` sets lasts until the program sets it again.
 - The engine runs on the page's one thread, so a command that computes for
   long holds up the page. One that waits, for a read say, does not.
 - WASM packs (`<Gooey.Packages>`) do not run here. The host that runs them
