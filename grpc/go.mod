@@ -3,8 +3,7 @@ module github.com/WonderForgeLabs/gooey/grpc
 go 1.27.5
 
 require (
-	connectrpc.com/connect v1.20.0
-	github.com/WonderForgeLabs/gooey v0.0.0-20261226095040-282b473fc648
+	connectrpc.com/connect v1.21.1
 	google.golang.org/grpc v1.86.0
 	google.golang.org/protobuf v1.36.12
 )
