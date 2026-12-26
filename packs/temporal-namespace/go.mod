@@ -17,7 +17,7 @@ module github.com/WonderForgeLabs/gooey/packs/temporal-namespace
 go 1.27.5
 
 require (
-	go.temporal.io/api v1.64.4
+	go.temporal.io/api v1.64.6
 	go.temporal.io/sdk v1.53.0
 	google.golang.org/grpc v1.86.0
 )
