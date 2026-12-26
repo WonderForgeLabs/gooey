@@ -163,6 +163,15 @@ impl Grant {
             }
             .into());
         }
+        // Each is compared whole, so a pattern would be a grant that reads
+        // wide and allows nothing.
+        let names = matches!(capability, Capability::Env | Capability::Net);
+        if names && scope.iter().any(|name| name.contains('*')) {
+            return Err(format!(
+                "a * stands for nothing in {}: write each one out",
+                capability.name()
+            ));
+        }
         Ok(Grant {
             package: package.into(),
             capability,
@@ -589,6 +598,14 @@ mod tests {
                 "p=net:https://a.example,https://b.example/v1",
                 "net needs the addresses",
             ),
+            // Neither would ever match: each is one whole name.
+            ("p=net:https://*.example.com", "a * stands for nothing"),
+            (
+                "p=net:https://a.example,https://*",
+                "a * stands for nothing",
+            ),
+            ("p=env:AWS_*", "a * stands for nothing"),
+            ("p=env:*", "a * stands for nothing"),
         ] {
             let e = Grant::parse(bad).unwrap_err();
             assert!(e.contains(why), "{bad}: {e}");

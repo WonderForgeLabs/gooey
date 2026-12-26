@@ -479,7 +479,7 @@ impl PackHost {
             packs: HashMap::new(),
             declared: Vec::new(),
             events: Events::new(),
-            children: Children::default(),
+            children: Children::new(),
             remote: None,
         })
     }

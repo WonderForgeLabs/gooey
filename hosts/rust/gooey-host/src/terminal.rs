@@ -154,7 +154,8 @@ fn restore_to(out: &mut impl Write) {
 /// gives a process that a signal ended. Without it a signal ends the
 /// process with no drop run, and the terminal stays raw, on the alternate
 /// screen and in mouse mode. In raw mode ctrl+c and `ctrl+\` are keys, so
-/// SIGINT and SIGQUIT come from `kill`. While a child holds the terminal
+/// SIGINT and SIGQUIT come from `kill`. The programs that packs have running
+/// are killed, as the drop of their host does. While a child holds the terminal
 /// (`--allow-process`) those two do nothing here, as in `system(3)`: the
 /// terminal sends them to every process in the foreground, and they were
 /// meant for the child (#658). The wait is on a thread of its own, so a guest
@@ -192,6 +193,7 @@ pub fn restore_on_signal() -> Result<()> {
                     Some(mut tty) => restore_to(&mut tty),
                     None => restore(),
                 }
+                crate::commands::close_all();
                 std::process::exit(128 + signo);
             }
         })
