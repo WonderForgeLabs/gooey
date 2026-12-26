@@ -88,15 +88,25 @@ pub fn serve(
         .max_blocking_threads(THREADS)
         .build()?;
     listener.set_nonblocking(true)?;
+    let programs = Programs(node.clone());
     let served = runtime.block_on(async {
         let listener = tokio::net::TcpListener::from_std(listener)?;
-        accept(node.clone(), listener, stop).await;
+        accept(node, listener, stop).await;
         Ok(())
     });
     // A call that still runs holds the node, and this process ends without it.
-    node.end_programs();
+    drop(programs);
     runtime.shutdown_timeout(Duration::from_millis(100));
     served
+}
+
+/// Ends the programs of a node's packs when it drops, however that comes.
+struct Programs(Arc<Node>);
+
+impl Drop for Programs {
+    fn drop(&mut self) {
+        self.0.end_programs();
+    }
 }
 
 /// Ends when this process is asked to stop: ctrl+c, or SIGTERM on Unix. A
