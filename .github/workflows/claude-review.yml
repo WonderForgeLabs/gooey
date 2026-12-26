@@ -85,9 +85,9 @@ jobs:
           pr-number: ${{ env.PR }}
           head-sha: ${{ steps.head.outputs.sha }}
           status-context: claude-review
-          # A hold label on Dependabot's pull request, from a person, gets a real review:
-          # there is none yet to grade. Taking it off grades that review.
-          gate-only: ${{ inputs.gate_only || (github.event.label != null && (github.event.pull_request.user.login != 'dependabot[bot]' || github.event.action == 'unlabeled')) }}
+          # A hold label that a person adds to or takes off Dependabot's pull request gets a
+          # real review: there may be none of this commit to grade.
+          gate-only: ${{ inputs.gate_only || (github.event.label != null && github.event.pull_request.user.login != 'dependabot[bot]') }}
           about: |
             gooey, a terminal UI framework in Go, with hosts and clients in other
             languages. Read `CLAUDE.md` first: it is the authority on the modules and on

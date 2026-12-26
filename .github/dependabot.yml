@@ -165,7 +165,7 @@ updates:
 
   # The actions, among them WonderForgeLabs/ci-kit, which holds the review, the
   # merge gate and the linters. ci-kit has a pull request of its own, for all its parts:
-  # they have one version.
+  # they have one version. Its review check passes like that of Dependabot's others.
   - package-ecosystem: github-actions
     directories:
       - '/'
