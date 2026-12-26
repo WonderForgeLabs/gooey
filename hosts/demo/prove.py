@@ -278,7 +278,7 @@ d = folder()
 (d / "gooey").write_bytes(other)
 (d / "gooey").chmod(0o755)
 with Terminal(d, gooey=d / "gooey") as t:
-    screen = t.until(r"^\[.\] condition")
+    screen = t.until(r"^ *\[.\] condition")
 save("control-patched-player.txt", screen)
 check("the checkbox mark overwritten inside the player: the page draws the new one",
       "[x] condition" in first and "[W] condition" in screen,
@@ -290,7 +290,7 @@ shutil.rmtree(d)
 sandbox = (OUT / "sandbox.gooey").read_text(encoding="utf-8")
 d = folder(sandbox)
 with Terminal(d) as t:
-    t.until(r"^eats memory\s+\S+")
+    t.until(r"^ *eats memory\s+\S+")
     t.keys("End")
     t.type("!")
     screen = t.until(r"STILL HERE!")
