@@ -109,9 +109,8 @@ func TestTheContextListCoversTheOnesTheEditorActuallyUses(t *testing.T) {
 // TestARebuildCarriesAHandlerNamespaceAndPinsTheDispatcher, which is
 // what replaced the latch that used to sit below this test.
 //
-// What a user still cannot do is ADD a declaration from the properties
-// pane: the pane is driven from ElementDef.Attrs and xmlns is not a
-// declared attribute of anything. See #500.
+// Adding a declaration from the properties pane is #500, and
+// TestAHandlerNamespaceIsDeclaredAndUsedFromThePane drives it.
 func TestTheCanvasBuildsMarkupARealAppAccepts(t *testing.T) {
 	const uri = "urn:gooey:test:462"
 	markup.RegisterHandlers(uri, markup.HandlerFunc(

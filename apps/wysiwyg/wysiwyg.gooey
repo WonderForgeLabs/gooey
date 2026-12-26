@@ -199,6 +199,11 @@
          eyeballs. A theme that repainted the tree would be a theme that
          had quietly stopped being a property. -->
     <KeyBinding Gesture="t" Command="{{.ToggleTheme}}"/>
+    <!-- EDIT AS TEXT: the selected property's raw value in the caret
+         editor, whatever its kind. A command row's list holds the live
+         commands and nothing else, so this is the way to type a handler
+         expression, {{prefix:Func}}, into one. -->
+    <KeyBinding Gesture="e" Command="{{.EditText}}"/>
 
     <!-- THE DOCK GESTURES, and every one of them exists because a
          pointer-only dock cannot be verified AT ALL: mouse reports

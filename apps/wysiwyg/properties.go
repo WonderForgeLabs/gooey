@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 
@@ -109,6 +110,9 @@ type valueEditor struct {
 	// is re-resolved through ed.target() at every write.
 	name string
 	body bool
+	// ns says the row is the document root's namespace declarations,
+	// which is many entries of Attrs rather than one. See declare.go.
+	ns bool
 	// on is the node the editor OPENED on, held for identity only and
 	// never dereferenced — the distinction that makes it safe to keep a
 	// pointer at all under the rule above.
@@ -653,7 +657,7 @@ func (p *valueEditor) Open() {
 			"editors.go has no entry for it", r.kind, r.name))
 		return
 	}
-	p.name, p.body, p.undo = r.name, r.body, r.value
+	p.name, p.body, p.ns, p.undo = r.name, r.body, r.ns, r.value
 	p.on, p.row = p.ed.sel, p.ed.attrSel.Get()
 	p.ed.editName.Set(r.name)
 	p.ed.editValue.Set(r.value)
@@ -721,7 +725,7 @@ func (p *valueEditor) OpenAsText() {
 	if !ok {
 		return
 	}
-	p.name, p.body, p.undo = r.name, r.body, r.value
+	p.name, p.body, p.ns, p.undo = r.name, r.body, r.ns, r.value
 	p.on, p.row = p.ed.sel, p.ed.attrSel.Get()
 	p.ed.editName.Set(r.name)
 	p.ed.editValue.Set(r.value)
@@ -757,14 +761,14 @@ func (p *valueEditor) stale() bool {
 // original element.
 func (p *valueEditor) retire() {
 	p.on, p.row = nil, -1
-	p.name, p.body, p.undo = "", false, ""
+	p.name, p.body, p.ns, p.undo = "", false, false, ""
 	p.Close()
 }
 
 // Close retires the editor and hands the keyboard back to the list.
 func (p *valueEditor) Close() {
 	p.on, p.row = nil, -1
-	p.name, p.body = "", false
+	p.name, p.body, p.ns = "", false, false
 	if p.Mode() == editNone {
 		return
 	}
@@ -834,16 +838,17 @@ func (p *valueEditor) Write(v string) {
 	// against an already-broken build would refuse the very edit that
 	// repairs it.
 	built := p.ed.remote != nil || p.ed.docRoot != nil
-	var old string
-	var had bool
-	if p.body {
-		old, had = target.Body, true
-	} else {
-		old, had = target.Attrs[p.name]
-	}
+	body, attrs := target.Body, maps.Clone(target.Attrs)
 	switch {
 	case p.body:
 		target.Body = v
+	case p.ns:
+		// Text that is not a list of declarations has no markup to
+		// build, so it is refused here and the document is not touched.
+		if err := declareNamespaces(target, v, p.undo); err != nil {
+			p.ed.status.Set("✗ " + p.name + " on <" + target.Elem + "> was not changed: " + err.Error())
+			return
+		}
 	case v == "":
 		delete(target.Attrs, p.name)
 	default:
@@ -855,14 +860,7 @@ func (p *valueEditor) Write(v string) {
 		// EXACTLY WHAT WAS THERE, which is not the forward write's rule:
 		// that one reads "" as "delete", and an attribute the file held
 		// as Content="" would come back deleted. Raised in review of #569.
-		switch {
-		case p.body:
-			target.Body = old
-		case had:
-			target.Attrs[p.name] = old
-		default:
-			delete(target.Attrs, p.name)
-		}
+		target.Body, target.Attrs = body, attrs
 		// BEFORE the rebuild, as at the other six: the refused write must
 		// not stay on the undo stack, or one ctrl+z re-enters the state
 		// this revert exists to prevent.
