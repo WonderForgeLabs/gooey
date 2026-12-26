@@ -975,8 +975,16 @@ export function mount(win: Window & typeof globalThis): void {
   ime.addEventListener("compositionend", () => { commit(); dropped = false; });
   // The element's own history is of text the app has had already.
   ime.addEventListener("beforeinput", (e) => { if (e.inputType?.startsWith("history")) e.preventDefault(); });
-  ime.addEventListener("input", () => {
-    if (!composing) { commit(); return; }
+  ime.addEventListener("input", (ev) => {
+    const e = ev as InputEvent;
+    if (!composing) {
+      // Text of the dropped composition says so. Anything else, such as an
+      // emoji panel's, is new, and the field's that has the focus now.
+      if (dropped && (e.isComposing || e.inputType?.includes("Composition"))) { ime.value = ""; return; }
+      dropped = false;
+      commit();
+      return;
+    }
     ime.style.width = "0";
     ime.style.width = px(ime.scrollWidth + 2); // and its caret
   });

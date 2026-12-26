@@ -450,7 +450,7 @@ test("a mouse's back and forward buttons press nothing", () => {
   g.tree(msg(page({ role: "button", label: "Erase", bounds: b(0, 0, 9, 1) })));
   posted.length = 0;
   for (const button of [3, 4]) {
-    mouse("mousedown", 2, 0, { button });
+    assert.ok(mouse("mousedown", 2, 0, { button }).defaultPrevented);
     mouse("mouseup", 2, 0, { button });
   }
   assert.deepEqual(posted, []);
@@ -807,7 +807,7 @@ test("the keyboard is on the input method's element only for a field", () => {
 // browser reports the end of the composition: at the change of the element's
 // value, at its blur with the text put back, later, or never.
 for (const ends of ["value", "blur", "later", "never"]) test(`text half composed is dropped with the field it is in (${ends})`, () => {
-  const { posted, app, ime, show, fire, active } = composer();
+  const { window, posted, app, ime, show, fire, active } = composer();
   const word = "\u306b\u307b";
   let value = "", focus = app.focus;
   Object.defineProperty(ime, "value", {
@@ -847,12 +847,18 @@ for (const ends of ["value", "blur", "later", "never"]) test(`text half composed
   half();
   show(page({ ...plain, id: "r/0", focused: false }, plain));
   assert.ok(!composing(), "two fields with no names");
-  if (ends === "later") { value = word; fire("compositionend"); }
+  if (ends === "later") {
+    // Its last text comes first: Chromium's event, then WebKit's.
+    for (const e of [{ inputType: "insertCompositionText", isComposing: true }, { inputType: "insertFromComposition" }]) {
+      value = word;
+      ime.dispatchEvent(Object.assign(new window.Event("input", { bubbles: true }), e));
+      assert.equal(value, "");
+    }
+  }
   assert.deepEqual(posted, []);
-  if (ends === "never") fire("compositionstart");
-  fire("input", word);
-  if (ends === "never") fire("compositionend");
-  assert.deepEqual(posted, [text(word)], "what comes next is the field's");
+  fire("input", "\u{1f600}");
+  assert.deepEqual(posted, [text("\u{1f600}")], "an emoji panel's text is the field's");
+  if (ends === "later") { value = word; fire("compositionend"); }
 });
 
 test("undo in the input method's element does not send its text again", () => {
