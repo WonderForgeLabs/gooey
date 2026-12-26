@@ -17,6 +17,8 @@ hosts/rust/target/release/gooey hosts/player/samples/hello.gooey
 
 `hosts/player/samples/more` has larger pages to open: a form that checks
 itself, an order, a story, a poster and a file reader.
+[`hosts/functions`](functions/README.md) has one pack in Rust, TypeScript,
+Python, C# and Go, to copy for a pack of your own.
 
 The `gooey` build embeds the player and the page, and fails unless
 `GOOEY_PLAYER_WASM` and `GOOEY_WEB_PAGE` are the absolute paths of
