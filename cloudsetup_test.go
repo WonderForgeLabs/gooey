@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 )
 
 // .claude/cloud-setup.sh installs what the Verify section of CLAUDE.md
@@ -122,12 +123,21 @@ func TestCloudSetupSaysWhatFailedAndPicksUpWhereItStopped(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	rustLate := filepath.Join(s.serve, "rust.late")
+	writeBytes(t, rustLate, nil, 0o644)
 	s.limit = "1"
+	began := time.Now()
 	out := s.run(t)
-	if !strings.Contains(out, "NOT complete. Failed: componentize-go opa oras.") {
+	if !strings.Contains(out, "NOT complete. Failed: componentize-go opa oras rust rust-crates.") {
 		t.Errorf("with downloads that hang, it said:\n%s", out)
 	}
+	if took := time.Since(began); took > 40*time.Second {
+		t.Errorf("a download that hangs went on for %v after the limit", took)
+	}
 	s.limit = ""
+	if err := os.Remove(rustLate); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range tools {
 		if err := os.Rename(filepath.Join(s.serve, name+".late"), filepath.Join(s.serve, name)); err != nil {
 			t.Fatal(err)
@@ -240,9 +250,14 @@ func newCloudSession(t *testing.T) *cloudSession {
 	writeBytes(t, filepath.Join(s.repo, ciWorkflow), []byte(ci), 0o644)
 
 	log := "#!/bin/sh\necho \"${0##*/} $*\" >> '" + s.callsFile + "'\n"
-	for _, name := range []string{"go", "cargo", "rustup"} {
-		writeBytes(t, filepath.Join(s.bin, name), []byte(log), 0o755)
-	}
+	writeBytes(t, filepath.Join(s.bin, "go"), []byte(log), 0o755)
+	// While the toolchain is late, cargo is only rustup's: it downloads the
+	// toolchain, unless the caller tells it not to.
+	late := "[ -e '" + filepath.Join(s.serve, "rust.late") + "' ] || exit 0\n"
+	writeBytes(t, filepath.Join(s.bin, "rustup"), []byte(log+late+"exec sleep 60\n"), 0o755)
+	writeBytes(t, filepath.Join(s.bin, "cargo"), []byte(log+late+`[ "${RUSTUP_AUTO_INSTALL:-}" != 0 ] || exit 1
+exec sleep 60
+`), 0o755)
 	writeBytes(t, filepath.Join(s.opt, "node24/bin/node"), []byte("#!/bin/sh\necho v24.0.0\n"), 0o755)
 	writeBytes(t, filepath.Join(s.bin, "node"), []byte("#!/bin/sh\necho v22.0.0\n"), 0o755)
 	writeBytes(t, filepath.Join(s.bin, "git"), []byte(log+`case "$*" in *--is-shallow-repository) echo false ;; esac`+"\n"), 0o755)
