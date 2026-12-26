@@ -171,13 +171,13 @@ func (p *page) Build() (gooey.Component, error) {
 	if err := p.load(pkgs, strict); err != nil {
 		return nil, p.restore(err)
 	}
-	last := *p.ctx
+	before := *p.ctx
 	p.ctx.Values = values
 	p.ctx.Named = map[string]gooey.Component{}
 	p.ctx.Declared = nil
 	root, err := markup.Load(pinned{FS: p.fsys, name: p.name, data: src}, p.name, p.ctx)
 	if err != nil {
-		p.ctx.Values, p.ctx.Named, p.ctx.Declared = last.Values, last.Named, last.Declared
+		p.ctx.Values, p.ctx.Named, p.ctx.Declared = before.Values, before.Named, before.Declared
 		return nil, p.restore(err)
 	}
 	p.built, p.types = pkgs, types
