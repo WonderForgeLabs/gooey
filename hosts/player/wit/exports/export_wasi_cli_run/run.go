@@ -25,19 +25,20 @@ import (
 	witTypes "go.bytecodealliance.org/pkg/wit/types"
 )
 
-const usage = "usage: player [--check | --view [--render=cells|desktop] | --snapshot COLSxROWS | --wants] /<file>"
+const usage = "usage: player [--check | --view [--render=cells|desktop] | --snapshot COLSxROWS | --wants | --packages] /<file>"
 
 // Run takes os.Args as [player, "/<file>"], [player, "--check",
 // "/<file>"], [player, "--view", "/<file>"] or [player, "--snapshot",
-// "<COLS>x<ROWS>", "/<file>"], or [player, "--wants", "/<file>"], where the
-// path is in the player's file
+// "<COLS>x<ROWS>", "/<file>"], [player, "--wants", "/<file>"], or [player,
+// "--packages", "/<file>"], where the path is in the player's file
 // system (the host preopens the document's directory as /). It runs the
 // document (view.Run), with --check only loads it, with --view runs it
 // with a view loop on gooey:host/view when the host has a view attached
 // (a --render after --view is used in place of the document's own Render),
 // with --snapshot prints its first frame on stdout (load.Snapshot), and
-// with --wants prints what its packages ask for (load.Wants) and loads
-// nothing. Every other mode loads the document's WASM packages through the host's
+// with --wants prints what its packages ask for (load.Wants) and with
+// --packages which they are (load.Packages), and both load nothing. Every
+// other mode loads the document's WASM packages through the host's
 // gooey:host/packs (witHost). It returns Err, the exit code 1, after
 // printing the error on stderr. A signal that ended the run exits with
 // exitCode's 128 plus the signal's number, which Err (exit 1) cannot
@@ -66,11 +67,11 @@ func run(args []string) error {
 		render, args = v, []string{args[0], args[2]}
 	}
 	switch {
-	case len(args) == 2 && (args[0] == "--check" || args[0] == "--view" || args[0] == "--wants"):
+	case len(args) == 2 && (args[0] == "--check" || args[0] == "--view" || args[0] == "--wants" || args[0] == "--packages"):
 		mode, args = args[0], args[1:]
 	case len(args) == 3 && args[0] == "--snapshot":
 		mode, size, args = args[0], args[1], args[2:]
-	case len(args) != 1 || args[0] == "--check" || args[0] == "--view" || args[0] == "--snapshot" || args[0] == "--wants":
+	case len(args) != 1 || args[0] == "--check" || args[0] == "--view" || args[0] == "--snapshot" || args[0] == "--wants" || args[0] == "--packages":
 		return errors.New(usage)
 	}
 	name, ok := strings.CutPrefix(args[0], "/")
@@ -83,12 +84,16 @@ func run(args []string) error {
 	switch mode {
 	case "--check":
 		return load.Check(fsys, name, witHost{})
-	case "--wants":
-		wants, err := load.Wants(fsys, name)
+	case "--wants", "--packages":
+		of := load.Wants
+		if mode == "--packages" {
+			of = load.Packages
+		}
+		out, err := of(fsys, name)
 		if err != nil {
 			return err
 		}
-		_, err = os.Stdout.Write(wants)
+		_, err = os.Stdout.Write(out)
 		return err
 	case "--snapshot":
 		cols, rows, err := load.ParseSize(size)

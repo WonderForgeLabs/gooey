@@ -92,7 +92,8 @@ the [packs spec](specs/2026-12-21-gooey-packs-wasm.md) §3 and §4.
 | From | To | Today |
 |---|---|---|
 | a page | a pack's function | yes: `{{p:Fn .Arg}}` in a value, `{{p:Fn .Arg \| into .Target}}` for an event |
-| a Rust program that embeds `gooey-host` | a pack's function | yes, through `packs::PackHost`, the same way the player does |
+| a Rust program that embeds `gooey-host` | a pack's function | yes, through `packs::PackHost`, the same way the player does, or `packs::node::Node`, which keeps instances warm |
+| a program on this machine | a pack's function | yes, over HTTP: [`gooey serve`](functions.md) |
 | a pack | the page | no: it answers, and never starts anything |
 | a pack | the host | only the interfaces below, each one granted |
 | a pack | another pack | yes, through the host, with a grant for that pair, when the other one reaches nothing; not in strict mode |
@@ -191,6 +192,7 @@ when a page is better served from a host.
 |---|---|
 | Why WASM, why a Rust host, why OPA | [ADR-001](ADR/001-wasm-core-and-rust-host.md) |
 | The pack contract, `<Gooey.Packages>`, loading, limits, errors | [packs spec](specs/2026-12-21-gooey-packs-wasm.md) |
+| Packs that answer web requests | [functions](functions.md) |
 | What a pack may reach | [grants spec](specs/2026-12-24-gooey-pack-grants.md) |
 | Fetching packs from a server, packs that ship with a machine, the cache, offline | [registry spec](specs/2026-12-22-gooey-pack-registry.md) |
 | How big a pack is, and what makes it smaller | [pack sizes](specs/2026-12-24-pack-sizes.md) |
@@ -208,10 +210,11 @@ so that it is not mistaken for the parts above.
   ([#792](https://github.com/WonderForgeLabs/gooey/issues/792)).
 - **A pack with a typed WIT interface of its own** that a page can call, with
   its records mapped to a page's values (the same issue).
-- **Functions that start on a request and stay warm**, called through a bus
-  and wherever they run: the
+- **Functions with a key and state, and functions called through a bus and
+  wherever they run**: the rest of the
   [functions design](specs/2026-12-24-functions-runtime.md)
-  ([#788](https://github.com/WonderForgeLabs/gooey/issues/788)).
+  ([#788](https://github.com/WonderForgeLabs/gooey/issues/788)). Its first
+  step, one machine that answers HTTP, is [built](functions.md).
 - **Sending a call elsewhere** in place of allow or refuse
   ([#637](https://github.com/WonderForgeLabs/gooey/issues/637)): to a remote
   host ([#638](https://github.com/WonderForgeLabs/gooey/issues/638)) or a

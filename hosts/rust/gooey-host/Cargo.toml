@@ -5,6 +5,8 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+# An image in a function's arguments (src/serve.rs).
+base64.workspace = true
 crossterm.workspace = true
 sha2.workspace = true
 # The pack registry's fetch and cache (src/remote.rs). serde_json reads
@@ -16,6 +18,8 @@ futures-util.workspace = true
 http.workspace = true
 http-body.workspace = true
 http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
 oci-client.workspace = true
 reqwest.workspace = true
 rustls.workspace = true

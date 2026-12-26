@@ -56,6 +56,9 @@ depends on is wasmtime-wasi's, in `hosts/wit/deps`.
   a document can use yet (#656).
 - `gooey --check FILE` loads the document and prints its load errors, with
   no terminal needed. `gooey --version` prints the version.
+- `gooey serve FILE` draws nothing: it answers web requests of this machine
+  with the functions of the document's WASM packages, and keeps them warm
+  ([docs/functions.md](../docs/functions.md)).
 - The document's directory is preopened read-only as `/`, so the document
   reads files beside it and nothing outside. A symlinked document resolves
   to its target's directory (`hosts/rust/gooey/src/args.rs` `document`).
