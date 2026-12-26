@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 /// Room for `PackLimits::chain` packs that call each other, each with
 /// wasmtime's 512 KiB for its own code and the host's calls between. A
 /// thread that runs out of stack ends the program.
-const STACK: usize = 8 << 20;
+pub(crate) const STACK: usize = 8 << 20;
 
 /// The calls that are running, and the answers not taken yet. `T` is an
 /// answer.

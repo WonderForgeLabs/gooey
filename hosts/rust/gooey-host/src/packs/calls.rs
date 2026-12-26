@@ -267,12 +267,16 @@ impl Callee {
                 kept.store.set_fuel(fuel)?;
                 set_time(&mut kept.store, ticks(time));
                 kept.store.data().stderr.clear();
+                if let Some(due) = caller.data().due {
+                    kept.store.data_mut().wait_until(due);
+                }
                 kept
             }
             None => {
                 let data = caller.data();
                 let mut state = PackState::new(&self.limits, self.asker.clone(), data.due);
                 state.limiter.together = data.limiter.together.clone();
+                state.limiter.node = data.limiter.node.clone();
                 let mut store = Store::new(self.pre.engine(), state);
                 store.limiter(|s| &mut s.limiter);
                 store.set_hostcall_fuel(hostcall_fuel(&self.limits));
