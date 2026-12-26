@@ -23,7 +23,9 @@ func Serve(open Open) {
 		os.Exit(2)
 	}
 	// open(surface, hello, message) starts a view and returns its act(json),
-	// again(), which asks for the whole tree, and close(). hello and act are JSON, and so is what message gets.
+	// again(), which asks for the whole tree, control(json, answer), whose
+	// answer is called once, later, and close(). hello and the two requests
+	// are JSON, and so is what message and answer get.
 	ready.Invoke(js.FuncOf(func(_ js.Value, args []js.Value) any {
 		hello, err := decodeHello([]byte(args[1].String()))
 		if err != nil {
@@ -32,7 +34,7 @@ func Serve(open Open) {
 		message := args[2]
 		v := newView(open, args[0].String(), hello, func(b []byte) { message.Invoke(string(b)) })
 
-		var act, again, end js.Func
+		var act, again, control, end js.Func
 		act = js.FuncOf(func(_ js.Value, args []js.Value) any {
 			a, err := DecodeAct([]byte(args[0].String()))
 			if err != nil {
@@ -45,14 +47,20 @@ func Serve(open Open) {
 			v.again()
 			return nil
 		})
+		control = js.FuncOf(func(_ js.Value, args []js.Value) any {
+			req, answer := []byte(args[0].String()), args[1]
+			go func() { answer.Invoke(string(v.control(req))) }()
+			return nil
+		})
 		end = js.FuncOf(func(js.Value, []js.Value) any {
 			v.close()
 			act.Release()
 			again.Release()
+			control.Release()
 			end.Release()
 			return nil
 		})
-		return map[string]any{"act": act, "again": again, "close": end}
+		return map[string]any{"act": act, "again": again, "control": control, "close": end}
 	}))
 	select {}
 }

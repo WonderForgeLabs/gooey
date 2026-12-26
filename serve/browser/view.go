@@ -20,6 +20,9 @@
 // own rights and no others, so anything that decides what they may do stays
 // on a server that checks.
 //
+// The page can also change an open view, as gooey.control.v1 changes an app:
+// see control.go, and wasmTransport's control.
+//
 // Decision record: docs/specs/2026-12-25-serve-in-the-page.md.
 package browser
 

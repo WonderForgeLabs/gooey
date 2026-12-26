@@ -43,7 +43,7 @@ async function show(p: WasmProgram, surface = "sample") {
   await act(async () => root.render(<Gooey transport={transport} />));
   const node = (name: string) => [...body.querySelectorAll<HTMLElement>("[data-gooey-id]")].find((e) => e.dataset.gooeyId!.endsWith(`n:${name}`));
   return {
-    body, node,
+    body, node, control: transport.control,
     text: (name: string) => node(name)?.textContent ?? "",
     click: (name: string) => act(async () => void node(name)!.dispatchEvent(new window.MouseEvent("click", { bubbles: true }))),
     type: (name: string, value: string) => act(async () => {
@@ -102,6 +102,47 @@ test("the program reads through the page's fetch, and says when it cannot", asyn
   await p.unmount();
 });
 
+const gooey = (inner: string) =>
+  `<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:serve="wonderforge.io/gooey/serve">${inner}</Gooey>`;
+
+test("the page's code changes the page while it is open", async () => {
+  const p = await show(program());
+  await until("it opens", () => p.text("Tally") !== "");
+  await p.type("Who", "Ada");
+  await p.click("Add");
+  await until("the click counts", () => p.text("Tally") === "1 from Ada");
+
+  const { control } = p;
+  assert.match(await control.getMarkup(), /Runs in this page/);
+  assert.equal((await control.listValues()).Who, "Ada");
+  await control.setProperty("Note", "Set from outside");
+  await until("the value shows", () => p.text("Note") === "Set from outside");
+  await control.patchMarkup("Title", gooey('<Text Name="Title">Changed while it is open</Text>'));
+  await until("the patch shows", () => p.text("Title") === "Changed while it is open");
+  assert.equal((p.node("Who") as HTMLInputElement).value, "Ada");
+  await p.click("Add");
+  await until("the program runs on", () => p.text("Tally") === "2 from Ada");
+
+  const refused = gooey("<Canvas/>");
+  await assert.rejects(control.validateMarkup(refused), /Canvas/);
+  await assert.rejects(control.swapMarkup(refused), /Canvas/);
+  await assert.rejects(control.setProperty("Note", 1), /a string/);
+  assert.equal(p.text("Title"), "Changed while it is open");
+
+  const all = gooey('<VStack><Text Name="All">{{.Tally}}</Text><Button Name="Add" Content="More" Click="{{serve:Command `add` .Who}}"/></VStack>');
+  await control.validateMarkup(all);
+  await control.swapMarkup(all);
+  await until("the swap shows", () => p.text("All") === "2 from Ada" && p.node("Title") === undefined);
+  await p.click("Add");
+  await until("the new button works", () => p.text("All") === "3 from Ada");
+  await p.unmount();
+  await assert.rejects(control.getMarkup(), /not running/);
+
+  const again = await show(program());
+  await until("it opens as the program made it", () => again.text("Title") === "Runs in this page");
+  await again.unmount();
+});
+
 test("a surface the program does not have is said to be one", async () => {
   const p = await show(program(), "other");
   await until("it says so", () => /could not be opened/.test(p.body.textContent!));
@@ -127,6 +168,7 @@ test("a crash ends every view, and the next open starts the program again", asyn
   assert.match(said.join("\n"), /the button asked for it/);
   await b.click("Add");
   await until("a click says that nothing was done", () => /not running/.test(b.body.textContent!));
+  await assert.rejects(b.control.getMarkup(), /not running/);
   await a.unmount();
   await b.unmount();
   const c = await show(shared);

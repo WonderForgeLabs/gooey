@@ -37,6 +37,7 @@ interface View {
   readonly error?: string;
   act(json: string): { readonly error: string } | null | undefined;
   again(): void;
+  control(json: string, answer: (json: string) => void): void;
   close(): void;
 }
 type OpenView = (surface: string, hello: string, message: (json: string) => void) => View;
@@ -126,17 +127,71 @@ export interface WasmOptions {
   readonly program: WasmProgram;
 }
 
-export function wasmTransport(options: WasmOptions): Transport {
+/**
+ * Changes a page while it is open: gooey's control plane (gooey.control.v1)
+ * for a view whose engine is in the page. The program runs on, and the
+ * values stay, with what the person typed. A page that is opened again is
+ * the program's own again.
+ *
+ * Whoever has this can say anything to the person who looks at the page, and
+ * can put any of the page's commands on any button. Nobody has it but the
+ * code that made the transport, so that code decides who may ask for what.
+ *
+ * What is refused rejects, says why, and leaves the page as it was.
+ */
+export interface PageControl {
+  /** The markup that the page shows now. */
+  getMarkup(): Promise<string>;
+  /** The values that the markup can bind, by name. */
+  listValues(): Promise<Readonly<Record<string, unknown>>>;
+  /**
+   * Sets one value: a string, a number or a boolean, as the program made it.
+   * The program goes on setting its values, so it may set this one again.
+   */
+  setProperty(name: string, value: string | number | boolean): Promise<void>;
+  /** Rejects if swapMarkup would. */
+  validateMarkup(source: string): Promise<void>;
+  /** Replaces all that the page shows. */
+  swapMarkup(source: string): Promise<void>;
+  /**
+   * Replaces the element that has this Name. The source is rooted at <Gooey>
+   * and has one child, with the same Name.
+   */
+  patchMarkup(name: string, source: string): Promise<void>;
+}
+
+export interface WasmTransport extends Transport {
+  readonly control: PageControl;
+}
+
+export function wasmTransport(options: WasmOptions): WasmTransport {
   return new WasmSession(options);
 }
 
-class WasmSession implements Transport {
+/** What the program answers: controlAnswer in serve/browser/control.go. */
+interface ControlAnswer {
+  readonly source?: string;
+  readonly values?: Record<string, unknown>;
+  readonly error?: string;
+}
+
+class WasmSession implements WasmTransport {
   readonly #surface: string;
   readonly #program: WasmProgram;
   #onNotice: (notice: Notice) => void = () => {};
   #view: View | undefined;
   /** Which open() runs; what an earlier one still gets is dropped. */
   #run = 0;
+  /** What tells each control request in progress that the view is gone. */
+  readonly #asking = new Set<() => void>();
+  readonly control: PageControl = {
+    getMarkup: async () => (await this.#ask({ method: "GetMarkup" })).source ?? "",
+    listValues: async () => (await this.#ask({ method: "ListValues" })).values ?? {},
+    setProperty: async (name, value) => void (await this.#ask({ method: "SetProperty", name, value })),
+    validateMarkup: async (source) => void (await this.#ask({ method: "ValidateMarkup", source })),
+    swapMarkup: async (source) => void (await this.#ask({ method: "SwapMarkup", source })),
+    patchMarkup: async (name, source) => void (await this.#ask({ method: "PatchMarkup", name, source })),
+  };
 
   constructor(o: WasmOptions) {
     this.#surface = o.surface;
@@ -157,7 +212,10 @@ class WasmSession implements Transport {
         if (run !== this.#run) return;
         void program.over.then(() => {
           // A program that is over takes no more calls, close included.
-          if (run === this.#run) this.#view = undefined;
+          if (run === this.#run) {
+            this.#view = undefined;
+            this.#unanswered();
+          }
           end(CRASHED);
         });
         notice({ kind: "opened" });
@@ -206,6 +264,30 @@ class WasmSession implements Transport {
     const view = this.#view;
     this.#view = undefined;
     view?.close();
+    this.#unanswered();
+  }
+
+  #unanswered(): void {
+    this.#asking.forEach((gone) => gone());
+    this.#asking.clear();
+  }
+
+  #ask(request: object): Promise<ControlAnswer> {
+    return new Promise((resolve, reject) => {
+      const view = this.#view;
+      const gone = (): void => reject(new Error(NOT_RUNNING));
+      if (view === undefined) {
+        gone();
+        return;
+      }
+      this.#asking.add(gone);
+      view.control(JSON.stringify(request), (json) => {
+        this.#asking.delete(gone);
+        const answer = JSON.parse(json) as ControlAnswer;
+        if (answer.error === undefined) resolve(answer);
+        else reject(new Error(answer.error));
+      });
+    });
   }
 
   #take(m: Message, onTree: (tree: Tree) => boolean, notice: (n: Notice) => void, end: (message: string) => void): void {

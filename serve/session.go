@@ -118,9 +118,11 @@ var graphMu sync.Mutex
 // one at a time. A panic in that work closes the session and is the
 // method's error; the process keeps running.
 type Session struct {
-	id   string
-	cfg  Config
-	disp *gooey.Dispatcher
+	id    string
+	kind  Kind
+	hello Hello
+	cfg   Config
+	disp  *gooey.Dispatcher
 	// async is the Dispatcher the document's handlers post on
 	// (markup.Target.Deliver, from any goroutine). It is not disp, so the
 	// session knows when work that was not a caller's changed the graph.
@@ -131,7 +133,9 @@ type Session struct {
 	stopped chan struct{}
 	once    sync.Once
 
-	// Owned by the session's goroutine.
+	// Owned by the session's goroutine. src is the markup that root was
+	// built from.
+	src     []byte
 	root    gooey.Component
 	names   map[gooey.Component]string
 	handles map[string]any
@@ -182,32 +186,18 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 		return nil, err
 	}
 	ss := newSession(s.ID, cfg)
-	ss.rev = s.Revision
+	ss.kind, ss.hello, ss.rev = s.Kind, h, s.Revision
 	go ss.loop()
 	var err error
 	rerr := ss.run(func() {
-		var vctx, ctx *markup.Context
-		if vctx, err = ss.context(s.Values, h); err != nil {
-			return
-		}
-		if err = Validate(s.Markup, s.Kind, vctx); err != nil {
+		var b built
+		if b, err = ss.buildOver(s.Markup, s.Values); err != nil {
 			// The stored markup is the host's, not the client's: the
 			// error is no refusal of the client, and its chain is cut.
-			err = fmt.Errorf("serve: the surface's markup is refused: %s", err)
+			err = fmt.Errorf("serve: the surface cannot be built: %s", err)
 			return
 		}
-		// A fresh context, so the session's handles are the ones the
-		// built tree binds.
-		if ctx, err = ss.context(s.Values, h); err != nil {
-			return
-		}
-		if ss.root, err = markup.Build(s.Markup, ctx); err != nil {
-			return
-		}
-		ss.names = map[gooey.Component]string{}
-		for n, c := range ctx.Named {
-			ss.names[c] = n
-		}
+		ss.show(s.Markup, b)
 		ss.tree, ss.targets = treeAndTargets(ss.root, ss.names)
 	})
 	if rerr != nil {
@@ -259,40 +249,39 @@ func checkNamespaces(src []byte, h Hello) error {
 	}
 }
 
-// context builds a fresh sealed binding context over vals. It runs on
-// the session's goroutine, and the handles it makes become the session's.
-func (s *Session) context(vals map[string]any, h Hello) (*markup.Context, error) {
-	s.handles = map[string]any{}
-	values := map[string]any{}
+// context builds a fresh sealed binding context over vals, and the handles
+// that hold them. It runs on the session's goroutine.
+func (s *Session) context(vals map[string]any) (*markup.Context, map[string]any, error) {
+	handles, values := map[string]any{}, map[string]any{}
 	for k, v := range vals {
 		switch x := v.(type) {
 		case string:
-			s.handles[k] = prop.NewSource(x)
+			handles[k] = prop.NewSource(x)
 		case int:
-			s.handles[k] = prop.NewSource(x)
+			handles[k] = prop.NewSource(x)
 		case int64:
-			s.handles[k] = prop.NewSource(x)
+			handles[k] = prop.NewSource(x)
 		case bool:
-			s.handles[k] = prop.NewSource(x)
+			handles[k] = prop.NewSource(x)
 		case float64:
-			s.handles[k] = prop.NewSource(x)
+			handles[k] = prop.NewSource(x)
 		case []map[string]any:
 			p := prop.NewSource(copyRecords(x))
-			s.handles[k] = p
+			handles[k] = p
 			values[k] = components.RecordsSource(p)
 			continue
 		default:
-			return nil, fmt.Errorf("serve: value %q is %T; a surface value is a string, int, int64, bool, float64 or []map[string]any", k, v)
+			return nil, nil, fmt.Errorf("serve: value %q is %T; a surface value is a string, int, int64, bool, float64 or []map[string]any", k, v)
 		}
-		values[k] = s.handles[k]
+		values[k] = handles[k]
 	}
 	providers := map[string]markup.HandlerProvider{ServeURI: serveNamespace{s}}
-	for _, c := range h.Capabilities {
+	for _, c := range s.hello.Capabilities {
 		if c != "" {
 			providers[CapabilityURIPrefix+c] = capabilityNamespace{s, c}
 		}
 	}
-	return &markup.Context{Values: values, Styles: s.cfg.Styles, Providers: providers, Dispatcher: s.async, Sealed: true}, nil
+	return &markup.Context{Values: values, Styles: s.cfg.Styles, Providers: providers, Dispatcher: s.async, Sealed: true}, handles, nil
 }
 
 // copyRecords copies a records slice and each of its rows.
@@ -358,25 +347,28 @@ func (s *Session) Pending() []CapabilityRequest {
 // given. After Close it returns nil.
 func (s *Session) Values() map[string]any {
 	var out map[string]any
-	s.run(func() {
-		out = make(map[string]any, len(s.handles))
-		for k, h := range s.handles {
-			switch p := h.(type) {
-			case *prop.Property[string]:
-				out[k] = p.Get()
-			case *prop.Property[int]:
-				out[k] = p.Get()
-			case *prop.Property[int64]:
-				out[k] = p.Get()
-			case *prop.Property[bool]:
-				out[k] = p.Get()
-			case *prop.Property[float64]:
-				out[k] = p.Get()
-			case *prop.Property[[]map[string]any]:
-				out[k] = copyRecords(p.Get())
-			}
+	s.run(func() { out = s.values() })
+	return out
+}
+
+func (s *Session) values() map[string]any {
+	out := make(map[string]any, len(s.handles))
+	for k, h := range s.handles {
+		switch p := h.(type) {
+		case *prop.Property[string]:
+			out[k] = p.Get()
+		case *prop.Property[int]:
+			out[k] = p.Get()
+		case *prop.Property[int64]:
+			out[k] = p.Get()
+		case *prop.Property[bool]:
+			out[k] = p.Get()
+		case *prop.Property[float64]:
+			out[k] = p.Get()
+		case *prop.Property[[]map[string]any]:
+			out[k] = copyRecords(p.Get())
 		}
-	})
+	}
 	return out
 }
 
