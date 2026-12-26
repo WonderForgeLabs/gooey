@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"gopkg.in/yaml.v3"
@@ -171,4 +172,48 @@ func TestTheLegThatRunsTheRootModuleGetsFullHistory(t *testing.T) {
 	// are pinned by execution rather than by two copies of a string. This
 	// test owns only the half it can see: that the step reads the
 	// matrix's answer instead of recomputing one.
+}
+
+// TestAJobThatIsToldToRunTheRootSuiteGetsFullHistory holds the same rule
+// for the jobs that hand an agent its instructions: one that says
+// `go test ./...` sends it to the root suite, which fails in a clone of
+// depth 1 for a reason that is in nobody's change (#533).
+func TestAJobThatIsToldToRunTheRootSuiteGetsFullHistory(t *testing.T) {
+	files, err := filepath.Glob(".github/workflows/*.yml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	told := 0
+	for _, file := range files {
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var wf ghWorkflow
+		if err := yaml.Unmarshal(b, &wf); err != nil {
+			t.Fatalf("%s does not parse as YAML: %v", file, err)
+		}
+		for name, job := range wf.Jobs {
+			var instructed bool
+			for _, st := range job.Steps {
+				for _, v := range st.With {
+					instructed = instructed || strings.Contains(fmt.Sprint(v), "go test ./...")
+				}
+			}
+			if !instructed {
+				continue
+			}
+			told++
+			for i, st := range job.Steps {
+				if isCheckout(st.Uses) && fmt.Sprint(st.With["fetch-depth"]) != "0" {
+					t.Errorf("%s: job %q is told to run `go test ./...`, and its step %d checks out "+
+						"with fetch-depth %v. The root suite needs 0, the whole history",
+						file, name, i+1, st.With["fetch-depth"])
+				}
+			}
+		}
+	}
+	if told == 0 {
+		t.Error("no job's instructions say `go test ./...`, so this test checks nothing")
+	}
 }
