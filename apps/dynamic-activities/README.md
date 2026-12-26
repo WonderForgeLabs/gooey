@@ -189,7 +189,8 @@ That starts, in one process tree:
 
 Port 0 means the kernel picks; the app reads the address back from the **listener**, never
 from the flag, so several instances coexist and the companion always gets the port that
-was actually bound. The companion shares the app's lifetime: it starts before the first
+was actually bound. The MCP port is remembered and taken again on the next start if it is
+free, so a client registered against it survives a restart. The companion shares the app's lifetime: it starts before the first
 frame and its whole process group is killed when the app quits. Its stdout/stderr go to
 `worker.log` beside this README.
 

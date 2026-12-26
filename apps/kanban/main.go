@@ -66,7 +66,6 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -445,11 +444,13 @@ func mcpTrafficLogger(next http.Handler, capture func(dir, text string)) http.Ha
 func main() {
 	// Port 0 by default: the kernel picks a free one, so several instances
 	// (and several agents) coexist without colliding on a well-known port.
+	// mcp.Listen below asks for the last run's port first, so a client
+	// registered against the board survives a restart.
 	// The address is only ever read back from the listener — never from
 	// this flag — so the resolved port reaches the help panel and the
-	// worker companion's GOOEY_MCP_URL alike. Pass -mcp 127.0.0.1:7778 for
-	// a fixed port when a client is registered against one.
-	addr := flag.String("mcp", "127.0.0.1:0", "bind address for the MCP server; port 0 picks a free port; empty disables it. UNAUTHENTICATED — a non-loopback address exposes it")
+	// worker companion's GOOEY_MCP_URL alike. Pass -mcp 127.0.0.1:7778 to
+	// choose the port yourself.
+	addr := flag.String("mcp", "127.0.0.1:0", "bind address for the MCP server; port 0 takes the port of the last run if it is free, else another; empty disables it. UNAUTHENTICATED — a non-loopback address exposes it")
 	withWorker := flag.Bool("with-worker", true, "launch the Python Temporal dynamic-UI worker (apps/kanban/worker) as a companion, sharing this app's process lifetime; pass -with-worker=false to disable")
 	workerPython := flag.String("worker-python", "python3", "python interpreter for the worker companion; point it at a venv's bin/python if system python lacks apps/kanban/worker/requirements.txt")
 	workerTaskQueue := flag.String("worker-task-queue", "kanban-dynamic-ui", "Temporal task queue the worker companion polls")
@@ -538,9 +539,9 @@ func main() {
 		if err != nil {
 			gooey.Exit(err)
 		}
-		ln, err := net.Listen("tcp", *addr)
+		ln, err := mcp.Listen(*addr, mcp.UserPortFile("kanban"))
 		if err != nil {
-			gooey.Exit(fmt.Errorf("kanban: listen %s: %w", *addr, err))
+			gooey.Exit(fmt.Errorf("kanban: %w", err))
 		}
 		// srv.URL()/srv.Addr() read a listener mcp.New never sets (only
 		// mcp.Serve does), so the endpoint this app actually bound is
