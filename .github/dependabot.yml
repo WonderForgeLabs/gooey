@@ -165,7 +165,8 @@ updates:
 
   # The actions, among them WonderForgeLabs/ci-kit, which holds the review, the
   # merge gate and the linters. ci-kit has a pull request of its own, for all its parts:
-  # they have one version. Its review check passes like that of Dependabot's others.
+  # they have one version. Its review check passes without a review, unless a person adds
+  # a hold label: then start the review by hand, because the PR edits claude-review.yml.
   - package-ecosystem: github-actions
     directories:
       - '/'
