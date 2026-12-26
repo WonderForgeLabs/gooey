@@ -916,37 +916,23 @@ jobs:
           path: ${{ runner.temp }}/web-page
           if-no-files-found: ignore
 
-  # The Rust host (hosts/rust, #634): one Cargo workspace, outside the Go
-  # module discovery above. The same steps as eh-homelab/ScadBuddy's `rust`
-  # job: the toolchain comes from rust-toolchain.toml, then fmt, clippy and
-  # the tests, --locked against the committed Cargo.lock.
+  # What the jobs that build gooey read and Cargo does not build: the player,
+  # the packs, the sample pictures and the Web engine's page (hosts/web/build.sh,
+  # `GOOEY_WEB_PAGE`), each built once here, with the checks that belong to
+  # them. A job of its own, so that `rust`, `gooey-linux`, `gooey-binaries` and
+  # `gooey-macos` start together after about 2 minutes. Inside `rust` they made
+  # the three builds wait for its 13 minutes of tests as well (#841).
   #
-  # The player comes first: the `gooey` crate embeds hosts/player's
-  # player.wasm (GOOEY_PLAYER_WASM), and its build.rs fails without it, so
-  # even clippy needs it. The same variable switches on the gooey-host tests
-  # that run a document in the player. The player builds with the
-  # Go that go.work names (hosts/player needs 1.27.1 or later) and with
-  # componentize-go,
-  # which is downloaded as a release asset pinned by sha256: `go install`
-  # would fetch its binary unpinned at run time.
-  #
-  # The `gui` feature (the Web engine: gooey-web, wry, WebKitGTK) is on by
-  # default, and it needs WebKitGTK's development files, which the hosted
-  # image does not promise. So this job checks the workspace without it
-  # (`--exclude gooey-web --no-default-features`), and `gooey-linux` checks the
-  # whole workspace with it, inside a container that has them. This job also
-  # builds the Web engine's page (hosts/web/build.sh, `GOOEY_WEB_PAGE`) once,
-  # for every job that builds gooey with `gui`, and runs the page's tests.
-  rust:
+  # The player and the packs build with the Go that go.work names (hosts/player
+  # needs 1.27.1 or later) and with componentize-go, which is downloaded as a
+  # release asset pinned by sha256: `go install` would fetch its binary unpinned
+  # at run time.
+  rust-inputs:
     # GitHub-hosted for the reason given at the first job.
     runs-on: ubuntu-latest
-    # 45, not 30: the job also builds the player (Go, then componentize-go)
-    # before the Rust steps, which are the 30 minutes the budget was set for.
-    timeout-minutes: 45
-    defaults:
-      run:
-        working-directory: hosts/rust
-    # discover's "Decide whether the rust job runs" step says why.
+    timeout-minutes: 15
+    # discover's "Decide whether the rust job runs" step says why. The jobs
+    # that need this one are skipped with it.
     needs: discover
     if: needs.discover.outputs.rust == 'true'
     steps:
@@ -969,7 +955,6 @@ jobs:
 
       # The tarball holds one file, the componentize-go binary.
       - name: Install componentize-go v0.5.4
-        working-directory: .
         env:
           COMPONENTIZE_GO_SHA256: 51083f38c1a4b50887e6e53b94aa14fe3b55c3f18faaee0c47c7f136f7417486
         run: |
@@ -984,25 +969,19 @@ jobs:
           echo "$dir" >> "$GITHUB_PATH"
 
       - name: Build the player
-        working-directory: .
         run: |
           set -euo pipefail
           go version
           componentize-go --version
           OUT="$RUNNER_TEMP/player" hosts/player/build.sh
-          echo "GOOEY_PLAYER_WASM=$RUNNER_TEMP/player/player.wasm" >> "$GITHUB_ENV"
 
-      # The packs build with the same Go and componentize-go. The Rust pack
-      # tests read GOOEY_PACKS_DIR; with CI set, an unset one fails them.
+      # The packs build with the same Go and componentize-go.
       - name: Build the packs
-        working-directory: .
         run: |
           set -euo pipefail
           OUT="$RUNNER_TEMP/packs" hosts/packs/build.sh
-          echo "GOOEY_PACKS_DIR=$RUNNER_TEMP/packs" >> "$GITHUB_ENV"
 
       - name: Draw the sample pictures
-        working-directory: .
         run: |
           mkdir -p "$RUNNER_TEMP/pictures"
           go run ./hosts/player/samples/pictures/gen "$RUNNER_TEMP/pictures"
@@ -1010,7 +989,6 @@ jobs:
       # build.sh regenerates the committed bindings from hosts/wit, so a
       # world change committed without them fails here.
       - name: Check the generated bindings
-        working-directory: .
         run: |
           set -euo pipefail
           git diff --exit-code hosts/player/wit hosts/packs/wit
@@ -1020,6 +998,144 @@ jobs:
             echo "$untracked"
             exit 1
           fi
+
+      # Every job that builds gooey embeds this very file, so it is built once.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: player-wasm
+          path: ${{ runner.temp }}/player/player.wasm
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: sample-pictures
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: error
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gooey-packs
+          path: |
+            ${{ runner.temp }}/packs/*.wasm
+            ${{ runner.temp }}/packs/*.gooey
+            !${{ runner.temp }}/packs/fixture.wasm
+            ${{ runner.temp }}/packs/digests.txt
+          if-no-files-found: error
+
+      # The tests' own pack, for `rust` and gooey-linux.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gooey-packs-fixture
+          path: ${{ runner.temp }}/packs/fixture.wasm
+          if-no-files-found: error
+
+      # The page is built with Node and pnpm at the versions below, not the
+      # runner image's own: the image's Node is not known to be 24 (hosts/web's
+      # build.sh needs it), and it holds no pnpm. Both are release assets
+      # pinned by sha256; pnpm's tarball holds the `pnpm` executable and its
+      # `dist/` folder, so the folder goes on PATH whole. build.sh installs
+      # hosts/web's dependencies with --frozen-lockfile, so the lockfile pins
+      # them. Node's version is the one `hosts/web` was written against; pnpm's
+      # is package.json's `packageManager`. `pnpm test` runs build.sh, which
+      # writes dist/page.html, and then the page's tests, as CLAUDE.md's
+      # Verify block does.
+      - name: Build and test the Web engine's page
+        env:
+          NODE_VERSION: 24.22.3
+          NODE_SHA256: 4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
+          PNPM_VERSION: 12.6.0
+          PNPM_SHA256: 3f4c66f668d0e84219679982d095b30da68325e1fac9284e7f5dc1584bd3d13e
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/web-tools"
+          mkdir -p "$dir/node" "$dir/pnpm"
+          curl -fsSL -o "$dir/node.tar.xz" \
+            "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"
+          echo "$NODE_SHA256  $dir/node.tar.xz" | sha256sum -c -
+          tar -xJf "$dir/node.tar.xz" -C "$dir/node" --strip-components=1
+          curl -fsSL -o "$dir/pnpm.tar.gz" \
+            "https://github.com/pnpm/pnpm/releases/download/v${PNPM_VERSION}/pnpm-linux-x64.tar.gz"
+          echo "$PNPM_SHA256  $dir/pnpm.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/pnpm.tar.gz" -C "$dir/pnpm"
+          export PATH="$dir/node/bin:$dir/pnpm:$PATH"
+          node --version
+          pnpm --version
+          grep -q "\"packageManager\": \"pnpm@${PNPM_VERSION}\"" hosts/web/package.json
+          (cd hosts/web && pnpm test)
+          test -s hosts/web/dist/page.html
+          mkdir -p "$RUNNER_TEMP/web"
+          cp hosts/web/dist/page.html "$RUNNER_TEMP/web/page.html"
+
+      # gooey-linux, gooey-binaries and gooey-macos embed this very file.
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: web-page
+          path: ${{ runner.temp }}/web/page.html
+          if-no-files-found: error
+
+  # The Rust host (hosts/rust, #634): one Cargo workspace, outside the Go
+  # module discovery above. The same steps as eh-homelab/ScadBuddy's `rust`
+  # job: the toolchain comes from rust-toolchain.toml, then fmt, clippy and
+  # the tests, --locked against the committed Cargo.lock.
+  #
+  # It needs `rust-inputs`: the `gooey` crate embeds hosts/player's
+  # player.wasm (GOOEY_PLAYER_WASM), and its build.rs fails without it, so
+  # even clippy needs it. The same variable switches on the gooey-host tests
+  # that run a document in the player.
+  #
+  # The `gui` feature (the Web engine: gooey-web, wry, WebKitGTK) is on by
+  # default, and it needs WebKitGTK's development files, which the hosted
+  # image does not promise. So this job checks the workspace without it
+  # (`--exclude gooey-web --no-default-features`), and `gooey-linux` checks the
+  # whole workspace with it, inside a container that has them.
+  rust:
+    # GitHub-hosted for the reason given at the first job.
+    runs-on: ubuntu-latest
+    # The tests alone took up to 18 minutes (December 2026), and a run with no
+    # Cargo cache compiles wasmtime first.
+    timeout-minutes: 45
+    defaults:
+      run:
+        working-directory: hosts/rust
+    needs: rust-inputs
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+
+      # The Go that go.work names, as in the `test` job.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: false
+
+      # A tool the image lacks fails here, by name, not in a later step.
+      - name: Check the tools this job uses
+        run: |
+          for t in curl tar sha256sum go git; do
+            command -v "$t" >/dev/null || { echo "missing tool: $t"; exit 1; }
+          done
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: player-wasm
+          path: ${{ runner.temp }}/player
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          pattern: gooey-packs*
+          merge-multiple: true
+          path: ${{ runner.temp }}/packs
+
+      # With CI set, a test that finds one of these unset fails.
+      - name: Point the tests at the player and the packs
+        run: |
+          set -euo pipefail
+          test -s "$RUNNER_TEMP/player/player.wasm"
+          test -s "$RUNNER_TEMP/packs/digests.txt"
+          test -s "$RUNNER_TEMP/packs/fixture.wasm"
+          echo "GOOEY_PLAYER_WASM=$RUNNER_TEMP/player/player.wasm" >> "$GITHUB_ENV"
+          echo "GOOEY_PACKS_DIR=$RUNNER_TEMP/packs" >> "$GITHUB_ENV"
 
       # gooey-host embeds the compiled grant policy, so building gooey needs
       # no OPA. This is where the committed file is held to its source, and
@@ -1061,81 +1177,6 @@ jobs:
           packs=$(go list ./hosts/packs/... | grep -v -e '/wit/imports/' -e '/wit/exports/wit_exports')
           # shellcheck disable=SC2086 # one package path per word
           go vet ./host $pkgs $packs
-
-      # gooey-binaries embeds this very file, so it is built once.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: player-wasm
-          path: ${{ runner.temp }}/player/player.wasm
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: sample-pictures
-          path: ${{ runner.temp }}/pictures
-          if-no-files-found: error
-
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: gooey-packs
-          path: |
-            ${{ runner.temp }}/packs/*.wasm
-            ${{ runner.temp }}/packs/*.gooey
-            !${{ runner.temp }}/packs/fixture.wasm
-            ${{ runner.temp }}/packs/digests.txt
-          if-no-files-found: error
-
-      # The tests' own pack, for gooey-linux, which runs the same tests.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: gooey-packs-fixture
-          path: ${{ runner.temp }}/packs/fixture.wasm
-          if-no-files-found: error
-
-      # The page is built with Node and pnpm at the versions below, not the
-      # runner image's own: the image's Node is not known to be 24 (hosts/web's
-      # build.sh needs it), and it holds no pnpm. Both are release assets
-      # pinned by sha256; pnpm's tarball holds the `pnpm` executable and its
-      # `dist/` folder, so the folder goes on PATH whole. build.sh installs
-      # hosts/web's dependencies with --frozen-lockfile, so the lockfile pins
-      # them. Node's version is the one `hosts/web` was written against; pnpm's
-      # is package.json's `packageManager`. `pnpm test` runs build.sh, which
-      # writes dist/page.html, and then the page's tests, as CLAUDE.md's
-      # Verify block does.
-      - name: Build and test the Web engine's page
-        working-directory: .
-        env:
-          NODE_VERSION: 24.22.3
-          NODE_SHA256: 4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb
-          PNPM_VERSION: 12.6.0
-          PNPM_SHA256: 3f4c66f668d0e84219679982d095b30da68325e1fac9284e7f5dc1584bd3d13e
-        run: |
-          set -euo pipefail
-          dir="$RUNNER_TEMP/web-tools"
-          mkdir -p "$dir/node" "$dir/pnpm"
-          curl -fsSL -o "$dir/node.tar.xz" \
-            "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz"
-          echo "$NODE_SHA256  $dir/node.tar.xz" | sha256sum -c -
-          tar -xJf "$dir/node.tar.xz" -C "$dir/node" --strip-components=1
-          curl -fsSL -o "$dir/pnpm.tar.gz" \
-            "https://github.com/pnpm/pnpm/releases/download/v${PNPM_VERSION}/pnpm-linux-x64.tar.gz"
-          echo "$PNPM_SHA256  $dir/pnpm.tar.gz" | sha256sum -c -
-          tar -xzf "$dir/pnpm.tar.gz" -C "$dir/pnpm"
-          export PATH="$dir/node/bin:$dir/pnpm:$PATH"
-          node --version
-          pnpm --version
-          grep -q "\"packageManager\": \"pnpm@${PNPM_VERSION}\"" hosts/web/package.json
-          (cd hosts/web && pnpm test)
-          test -s hosts/web/dist/page.html
-          mkdir -p "$RUNNER_TEMP/web"
-          cp hosts/web/dist/page.html "$RUNNER_TEMP/web/page.html"
-
-      # gooey-linux, gooey-binaries and gooey-macos embed this very file.
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
-        with:
-          name: web-page
-          path: ${{ runner.temp }}/web/page.html
-          if-no-files-found: error
 
       # One pin, rust-toolchain.toml's; the action takes it as an input.
       - name: Read the pinned toolchain
@@ -1218,7 +1259,7 @@ jobs:
             { echo "::error::publishing the same packs again changed their manifests"; exit 1; }
           hosts/packs/check-published.sh 127.0.0.1:5000/wonderforgelabs/gooey-packs
 
-  # Publishes the packs that `rust` built and tested, from main only, to one
+  # Publishes the packs that `rust-inputs` built and `rust` tested, from main only, to one
   # public package on GitHub's registry (#761; the owner approved publishing
   # them on 2026-12-24). hosts/packs/publish.sh says what the tags mean. No
   # other job may write a package but `image`. Nothing waits on this job:
@@ -1318,7 +1359,7 @@ jobs:
   # newest in the image's Debian release, so a security update can change
   # WebKitGTK between runs. That is a known gap, not a pin.
   gooey-linux:
-    needs: rust
+    needs: rust-inputs
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -1395,7 +1436,7 @@ jobs:
   # used before is built for Ubuntu 18.04 and needs its libtinfo.so.5, which
   # ubuntu-latest no longer has.
   gooey-binaries:
-    needs: rust
+    needs: rust-inputs
     runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
@@ -1644,7 +1685,7 @@ jobs:
   # secret and the workflow's token is read-only. The binary links only system frameworks and
   # libSystem, which every macOS has.
   gooey-macos:
-    needs: rust
+    needs: rust-inputs
     runs-on: macos-latest
     timeout-minutes: 45
     defaults:
@@ -1714,18 +1755,18 @@ jobs:
           path: hosts/rust/target/release/gooey
           if-no-files-found: error
 
-  # The gate for the runner's builds. `rust`, `gooey-linux`, `gooey-binaries`,
+  # The gate for the runner's builds. `rust-inputs`, `rust`, `gooey-linux`, `gooey-binaries`,
   # `gooey-windows` and `gooey-macos` are not in `modules`' needs, and a job nothing needs
   # blocks nothing: this job needs them all and runs even when one fails or
   # is skipped. When `discover` decided that the `rust` job runs, each must
   # have succeeded, so a skipped build is a failure here, as in `modules`.
-  # When it decided that no file the builds read changed, all five must be
+  # When it decided that no file the builds read changed, all six must be
   # skipped, and that passes. `discover` itself must have succeeded, because
-  # its failure skips the five as well. The branch ruleset (outside this
+  # its failure skips the six as well. The branch ruleset (outside this
   # repository) must name this job, `gooey-runner`, as a required check;
   # until it does a red build above does not block a merge.
   gooey-runner:
-    needs: [discover, rust, gooey-linux, gooey-binaries, gooey-windows, gooey-macos]
+    needs: [discover, rust-inputs, rust, gooey-linux, gooey-binaries, gooey-windows, gooey-macos]
     if: always()
     runs-on: ubuntu-latest
     steps:
@@ -1735,6 +1776,7 @@ jobs:
         env:
           DISCOVER_RESULT: ${{ needs.discover.result }}
           RUST_RUNS: ${{ needs.discover.outputs.rust }}
+          INPUTS_RESULT: ${{ needs.rust-inputs.result }}
           RUST_RESULT: ${{ needs.rust.result }}
           LINUX_RESULT: ${{ needs.gooey-linux.result }}
           BINARIES_RESULT: ${{ needs.gooey-binaries.result }}
@@ -1743,6 +1785,7 @@ jobs:
         run: |
           set -euo pipefail
           echo "discover:       $DISCOVER_RESULT (rust job runs: $RUST_RUNS)"
+          echo "rust-inputs:    $INPUTS_RESULT"
           echo "rust:           $RUST_RESULT"
           echo "gooey-linux:    $LINUX_RESULT"
           echo "gooey-binaries: $BINARIES_RESULT"
@@ -1754,6 +1797,7 @@ jobs:
             false) want=skipped ;;
             *) echo "::error::discover did not say whether the rust job runs"; exit 1 ;;
           esac
+          [ "$INPUTS_RESULT" = "$want" ] || { echo "::error::rust-inputs is $INPUTS_RESULT, want $want"; exit 1; }
           [ "$RUST_RESULT" = "$want" ] || { echo "::error::rust is $RUST_RESULT, want $want"; exit 1; }
           [ "$LINUX_RESULT" = "$want" ] || { echo "::error::gooey-linux is $LINUX_RESULT, want $want"; exit 1; }
           [ "$BINARIES_RESULT" = "$want" ] || { echo "::error::gooey-binaries is $BINARIES_RESULT, want $want"; exit 1; }
