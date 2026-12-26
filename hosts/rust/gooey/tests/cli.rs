@@ -175,6 +175,11 @@ impl OnPty {
 
     /// Starts gooey with `args`.
     fn spawn_with(args: &[&str], envs: &[(&str, &str)]) -> Self {
+        Self::spawn_logging(args, envs, None)
+    }
+
+    /// Starts gooey with `args`, and its stderr in `log` if there is one.
+    fn spawn_logging(args: &[&str], envs: &[(&str, &str)], log: Option<std::fs::File>) -> Self {
         use std::io::Read;
         use std::os::fd::{FromRawFd, OwnedFd};
         use std::sync::{Arc, Mutex};
@@ -225,7 +230,7 @@ impl OnPty {
             .envs(envs.iter().copied())
             .stdin(tty())
             .stdout(tty())
-            .stderr(tty())
+            .stderr(log.map_or_else(tty, Stdio::from))
             .spawn()
             .unwrap();
         OnPty {
@@ -474,6 +479,28 @@ fn a_host_panic_shows_after_the_terminal_is_restored() {
     // One line per Go package with an init (GODEBUG=inittrace=1).
     let guest = shown.find("init internal/");
     assert!(guest.is_some_and(|g| g < panic), "{shown:?}");
+}
+
+/// With stderr in a file, nothing there waits for the terminal: the panic is
+/// written as it happens, before the player's text, which still comes at the
+/// end.
+#[cfg(all(unix, debug_assertions))]
+#[test]
+fn a_host_panic_goes_to_a_log_at_once() {
+    let dir = Scratch::new("panic-log");
+    let log = dir.0.join("log");
+    let envs = [("GOOEY_TEST_PANIC_AT_COLS", "100"), ("RUST_BACKTRACE", "0")];
+    let to = std::fs::File::create(&log).unwrap();
+    let mut run = OnPty::spawn_logging(&[HELLO], &envs, Some(to));
+    let started = run.wait_for(0, b"WORLD");
+    run.resize(100);
+    let status = run.ended();
+    assert!(started, "the document never drew:\n{}", run.dump());
+    assert_eq!(status.code(), Some(101), "{status}");
+    let log = std::fs::read_to_string(&log).unwrap();
+    let panic = log.find("thread 'gooey-player'");
+    let guest = log.find("init internal/");
+    assert!(panic.is_some() && panic < guest, "{log:?}");
 }
 
 /// A load error longer than what gooey keeps of the player's stderr shows

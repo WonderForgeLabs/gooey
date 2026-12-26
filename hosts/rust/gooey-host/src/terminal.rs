@@ -91,8 +91,14 @@ fn held_panics() -> std::sync::MutexGuard<'static, Option<String>> {
 
 /// Holds the report of every panic from here to the [`RawTerminal`]'s
 /// drop. The hook stays installed after that, since a panicking thread
-/// may not change it.
+/// may not change it. A stderr that is no terminal (`2>log`) has nothing
+/// to wait for, and is written at once: a report held there would be lost
+/// with a signal.
 fn hold_panics() {
+    use std::io::IsTerminal;
+    if !std::io::stderr().is_terminal() {
+        return;
+    }
     static HOOK: std::sync::Once = std::sync::Once::new();
     HOOK.call_once(|| {
         let before = std::panic::take_hook();

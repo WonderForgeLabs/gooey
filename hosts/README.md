@@ -97,8 +97,9 @@ depends on is wasmtime-wasi's, in `hosts/wit/deps`.
   terminal is restored, its controls escaped. `gooey` keeps the last
   1 MiB of it; when there was more, a line before it says how many bytes
   were dropped (`gooey-host` `terminal::held_stderr`). A panic of `gooey`
-  itself prints last, and the exit code is then 101
-  (`terminal::RawTerminal`).
+  itself prints last, and when it ends the run the exit code is 101
+  (`terminal::RawTerminal`). With stderr sent somewhere other than a
+  terminal, the panic is written there at once.
 
 `hosts/player/build.sh` needs componentize-go on `PATH` and Go 1.27.1 or
 later, which every build in this Go workspace needs
