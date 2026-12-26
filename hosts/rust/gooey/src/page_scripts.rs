@@ -31,7 +31,7 @@ pub fn sources(html: &str) -> Result<String, String> {
                 .ok_or_else(|| format!("a <script> with no {what}"))
         };
         let open = end(">", at)?;
-        if lower[at..open].contains("src") {
+        if has_src(&lower[at..open]) {
             return Err("a <script> loaded from an address, which the page cannot reach".into());
         }
         let close = end("</script", open)?;
@@ -43,12 +43,35 @@ pub fn sources(html: &str) -> Result<String, String> {
         return Err("no script".into());
     }
     let sources = hashes.join(" ");
-    if !html.contains(&format!("script-src {sources};")) {
+    if !own_policy(html, &lower).contains(&format!("script-src {sources};")) {
         return Err(format!(
             "scripts its own policy does not name: that needs \"script-src {sources}\""
         ));
     }
     Ok(sources)
+}
+
+/// Whether a tag's attributes, in lower case, have a `src`. A name that only
+/// ends in it (`data-src`) is not one.
+fn has_src(attributes: &str) -> bool {
+    attributes.match_indices("src").any(|(i, name)| {
+        let before = attributes[..i].chars().next_back();
+        let after = attributes[i + name.len()..].trim_start();
+        before.is_some_and(|c| c.is_ascii_whitespace() || c == '/' || c == '"' || c == '\'')
+            && (after.is_empty() || after.starts_with(['=', '/']))
+    })
+}
+
+/// The page's own copy of the policy: its `<meta http-equiv>`, which comes
+/// before every script, so no script's text can pass for it. Empty when
+/// there is none.
+fn own_policy<'a>(html: &'a str, lower: &str) -> &'a str {
+    let head = lower.find("<script").unwrap_or(lower.len());
+    let Some(tag) = lower[..head].find("<meta http-equiv=\"content-security-policy\"") else {
+        return "";
+    };
+    let end = lower[tag..head].find('>').map_or(head, |i| tag + i);
+    &html[tag..end]
 }
 
 #[cfg(test)]
@@ -71,6 +94,7 @@ mod tests {
             format!("<script>{HELLO}</script>"),
             format!("<SCRIPT type=\"text/javascript\">{HELLO}</SCRIPT >"),
             format!("<scripts>x</scripts><script>{HELLO}</script>"),
+            format!("<script data-src=\"a\" srcs>{HELLO}</script>"),
         ] {
             assert_eq!(
                 sources(&page(HELLO_HASH, &body)).as_deref(),
@@ -103,6 +127,12 @@ mod tests {
             (HELLO_HASH, "<script src=\"a.js\"></script>"),
             (HELLO_HASH, "<script>alert('Hello, world.');"),
             (HELLO_HASH, "<script"),
+            (HELLO_HASH, "<script type=\"module\"src='a.js'></script>"),
+            // Its own text naming the hash is not the page's policy naming it.
+            (
+                "'none'",
+                "<!-- script-src 'sha256-qznLcsROx4GACP2dm0UCKCzCG+HiZ1guq6ZZDob/Tng='; --><script>alert('Hello, world.');</script>",
+            ),
         ] {
             assert!(sources(&page(sources_, body)).is_err(), "{body}");
         }
