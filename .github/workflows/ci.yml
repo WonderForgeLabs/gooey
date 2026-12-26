@@ -1166,6 +1166,10 @@ jobs:
           tar -xzf "$dir/wasi-sdk.tar.gz" -C "$dir/wasi-sdk" --strip-components=1
           echo "$dir/wit-bindgen" >> "$GITHUB_PATH"
           echo "WASI_SDK_PATH=$dir/wasi-sdk" >> "$GITHUB_ENV"
+          # There, global.json picks .NET 10: the image has newer ones, and a
+          # workload is installed for the one that installs it.
+          cd hosts/functions/csharp
+          dotnet --version
           dotnet workload install wasi-experimental
 
       - name: Build the pack in each language
@@ -1249,9 +1253,11 @@ jobs:
           test -s "$RUNNER_TEMP/player/player.wasm"
           test -s "$RUNNER_TEMP/packs/digests.txt"
           test -s "$RUNNER_TEMP/packs/fixture.wasm"
-          echo "GOOEY_PLAYER_WASM=$RUNNER_TEMP/player/player.wasm" >> "$GITHUB_ENV"
-          echo "GOOEY_PACKS_DIR=$RUNNER_TEMP/packs" >> "$GITHUB_ENV"
-          echo "GOOEY_FUNCTIONS_DIR=$RUNNER_TEMP/functions" >> "$GITHUB_ENV"
+          {
+            echo "GOOEY_PLAYER_WASM=$RUNNER_TEMP/player/player.wasm"
+            echo "GOOEY_PACKS_DIR=$RUNNER_TEMP/packs"
+            echo "GOOEY_FUNCTIONS_DIR=$RUNNER_TEMP/functions"
+          } >> "$GITHUB_ENV"
 
       # gooey-host embeds the compiled grant policy, so building gooey needs
       # no OPA. This is where the committed file is held to its source, and
