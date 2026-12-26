@@ -1072,8 +1072,8 @@ export function mount(win: Window & typeof globalThis): void {
   });
   app.addEventListener("contextmenu", (e) => { if (live()) e.preventDefault(); });
   // A press on text that is selected in the page starts the browser's own drag
-  // of it, in which no mouse event comes, the release neither. A splitter
-  // whose line an earlier drag selected would not move.
+  // of it, in which no mouse event comes, not even the release: the app
+  // would hold the press until the next click.
   app.addEventListener("dragstart", (e) => { if (live()) e.preventDefault(); });
   // One wheel event for each row's worth of scrolling: a touchpad sends many
   // small ones.
