@@ -753,11 +753,29 @@ test("the keyboard is on the input method's element only for a field", () => {
   assert.ok(active() === app);
   mouse("mouseup", 40, 9);
   assert.ok(active() === ime);
-  (window as unknown as { getSelection(): object }).getSelection = () => ({ toString: () => "picked" });
+  let picked = "picked";
+  (window as unknown as { getSelection(): object }).getSelection = () => ({ toString: () => picked, removeAllRanges: () => { picked = ""; } });
   mouse("mousedown", 40, 9);
   mouse("mouseup", 44, 9);
   show();
   assert.ok(active() === app);
+  // A press on a field drops the selection, so that one can compose in it.
+  mouse("mousedown", 5, 2);
+  mouse("mouseup", 5, 2);
+  show();
+  assert.equal(picked, "");
+  assert.ok(active() === ime);
+});
+
+test("undo in the input method's element does not send its text again", () => {
+  const { window, ime } = composer();
+  const undone = (inputType: string) => {
+    const e = new window.Event("beforeinput", { bubbles: true, cancelable: true });
+    Object.defineProperty(e, "inputType", { value: inputType });
+    ime.dispatchEvent(e);
+    return e.defaultPrevented;
+  };
+  assert.deepEqual(["historyUndo", "historyRedo", "insertText", "insertCompositionText"].map(undone), [true, true, false, false]);
 });
 
 test("a press ends a composition before it is sent", () => {

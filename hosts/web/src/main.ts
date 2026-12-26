@@ -922,6 +922,8 @@ export function mount(win: Window & typeof globalThis): void {
   }
   ime.addEventListener("compositionstart", () => { composing = true; ime.className = "composing"; });
   ime.addEventListener("compositionend", commit);
+  // The element's own history is of text the app has had already.
+  ime.addEventListener("beforeinput", (e) => { if (e.inputType?.startsWith("history")) e.preventDefault(); });
   ime.addEventListener("input", () => {
     if (!composing) { commit(); return; }
     ime.style.width = "0";
@@ -1036,6 +1038,10 @@ export function mount(win: Window & typeof globalThis): void {
     // A press on a control is the app's alone; elsewhere it can also start
     // selecting text, for the browser's own copy.
     if (at || e.button !== 0) e.preventDefault();
+    // That also keeps the browser from dropping what is selected in the page,
+    // and with a selection a field gets no input method (`keyboard`). Whoever
+    // presses a field means to type.
+    if (at?.role === "field") win.getSelection?.()?.removeAllRanges();
   });
   // What the mouse does on the bar is not the app's, but for a drag that
   // began in the app and its end.
