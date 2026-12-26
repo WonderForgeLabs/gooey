@@ -488,6 +488,16 @@ impl PackHost {
     /// `gooey://` source, from a store, or from the cache or fetched into
     /// it, checked against `digest`.
     fn remote_pack(&mut self, source: &str, digest: &str) -> Result<Vec<u8>, LoadError> {
+        self.remote_pack_in(cache_root(&self.policy), source, digest)
+    }
+
+    /// [`remote_pack`](Self::remote_pack) with the cache at `root`, or none.
+    fn remote_pack_in(
+        &mut self,
+        root: Option<PathBuf>,
+        source: &str,
+        digest: &str,
+    ) -> Result<Vec<u8>, LoadError> {
         let policy = &self.policy;
         let limit = policy.limits.component_bytes;
         if !policy.remote {
@@ -505,21 +515,42 @@ impl PackHost {
             return Err(LoadError::Invalid(m));
         }
         let entry_name = cache_entry_name(digest);
-        let mut damaged = Vec::new();
+        let mut passed_over = Vec::new();
         for store in &policy.stores {
             let entry = cache_entry(store, digest);
             match read_pack(store, &entry, Place::Store(&entry_name), limit) {
-                Ok(bytes) if sha256(&bytes) == digest => return Ok(bytes),
+                Ok(bytes) => {
+                    let actual = sha256(&bytes);
+                    if actual == digest {
+                        return Ok(bytes);
+                    }
+                    // Not run, and not removed: a store is somebody else's.
+                    passed_over.push((store, format!("{entry_name} has digest {actual}")));
+                }
                 Err(LoadError::NotFound(_)) => {}
-                // Not run, and not removed: a store is somebody else's.
-                Ok(_) | Err(_) => damaged.push(entry),
+                Err(e) => passed_over.push((store, load_text(e))),
             }
         }
-        let root = cache_root(policy).ok_or_else(|| {
-            LoadError::Invalid(format!(
-                "{source}: there is no user cache directory to keep packs in"
+        let miss = |cache| {
+            LoadError::NotFound(offline_miss(
+                source,
+                digest,
+                !policy.stores.is_empty(),
+                cache,
+                &passed_over,
             ))
-        })?;
+        };
+        let Some(root) = root else {
+            // Offline nothing would be kept, so the lack of a place to keep
+            // it is not what is wrong.
+            return Err(if policy.offline && !policy.stores.is_empty() {
+                miss(false)
+            } else {
+                LoadError::Invalid(format!(
+                    "{source}: there is no user cache directory to keep packs in"
+                ))
+            });
+        };
         if let Some(m) = cache_escape(&root, source) {
             return Err(LoadError::Invalid(m));
         }
@@ -534,12 +565,7 @@ impl PackHost {
             _ => remove_entry(&root, digest),
         }
         if policy.offline {
-            return Err(LoadError::NotFound(offline_miss(
-                source,
-                digest,
-                !policy.stores.is_empty(),
-                &damaged,
-            )));
+            return Err(miss(true));
         }
         let remote =
             match &mut self.remote {
@@ -596,18 +622,24 @@ impl PackHost {
     }
 }
 
-/// The offline row. With stores it says that they were looked in too, and
-/// names an entry there that was passed over: with no request to make, that
-/// entry is why the page does not load.
-fn offline_miss(source: &str, digest: &str, stores: bool, damaged: &[PathBuf]) -> String {
-    let places = if stores {
-        "a pack store or the pack cache"
-    } else {
-        "the pack cache"
+/// The offline row. It names the places that were looked in, and with them
+/// each store whose entry was passed over and why: with no request to make,
+/// that entry is why the page does not load.
+fn offline_miss(
+    source: &str,
+    digest: &str,
+    stores: bool,
+    cache: bool,
+    passed_over: &[(&PathBuf, String)],
+) -> String {
+    let places = match (stores, cache) {
+        (true, true) => "a pack store or the pack cache",
+        (true, false) => "a pack store",
+        (false, _) => "the pack cache",
     };
     let mut m = format!("{source}: {digest} is not in {places}, and gooey is offline");
-    for entry in damaged {
-        m.push_str(&format!("; {} does not hold it", entry.display()));
+    for (store, why) in passed_over {
+        m.push_str(&format!("; in {}, {why}", store.display()));
     }
     m
 }
@@ -2391,6 +2423,46 @@ mod tests {
     impl Drop for Scratch {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// An appliance's user can have no home, and so no cache directory. A
+    /// store is enough there, and offline a miss is the offline row: that
+    /// nothing could be kept is not what is wrong.
+    #[test]
+    fn with_no_cache_directory_the_stores_are_what_there_is() {
+        let scratch = Scratch::new("no-cache");
+        let digest = sha256(b"the pack");
+        let entry = cache_entry(&scratch.0, &digest);
+        std::fs::create_dir_all(entry.parent().unwrap()).unwrap();
+        let source = "gooey://packs.example/acme/fx";
+        let load = |offline, stores: &[&Path]| {
+            let policy = PackPolicy {
+                remote: true,
+                offline,
+                stores: stores.iter().map(|s| s.to_path_buf()).collect(),
+                ..PackPolicy::default()
+            };
+            PackHost::new(scratch.0.clone(), policy)
+                .unwrap()
+                .remote_pack_in(None, source, &digest)
+                .map_err(|e| format!("{e:?}"))
+        };
+
+        std::fs::write(&entry, b"the pack").unwrap();
+        assert_eq!(load(true, &[&scratch.0]), Ok(b"the pack".to_vec()));
+
+        std::fs::write(&entry, b"garbage").unwrap();
+        let miss = load(true, &[&scratch.0]).unwrap_err();
+        let row = format!("{source}: {digest} is not in a pack store, and gooey is offline; in ");
+        assert!(miss.starts_with("LoadError::NotFound"), "{miss}");
+        assert!(miss.contains(&row), "{miss}");
+        assert!(miss.contains(&sha256(b"garbage")), "{miss}");
+
+        // To fetch it, or with nowhere at all to look, a directory is needed.
+        for (offline, stores) in [(false, &[&*scratch.0][..]), (true, &[])] {
+            let no_place = load(offline, stores).unwrap_err();
+            assert!(no_place.contains("no user cache directory"), "{no_place}");
         }
     }
 

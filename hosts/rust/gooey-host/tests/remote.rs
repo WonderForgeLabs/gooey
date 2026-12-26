@@ -392,13 +392,53 @@ fn a_damaged_store_entry_is_passed_over_and_kept() {
         load(&offline, &source, &digest),
         Err(LoadError::NotFound(format!(
             "{source}: {digest} is not in a pack store or the pack cache, and gooey is offline; \
-             {} does not hold it",
-            entry.display()
+             in {}, sha256/{} has digest {}",
+            damaged.path().display(),
+            digest.strip_prefix("sha256:").unwrap(),
+            digest_of(b"garbage"),
         ))),
     );
     load(&policy, &source, &digest).unwrap_or_else(|e| panic!("loading: {e:?}"));
     assert_eq!(server.seen().len(), 1, "one request");
     assert_eq!(std::fs::read(&entry).unwrap(), b"garbage");
+}
+
+/// Each entry that cannot be read is passed over for a reason of its own,
+/// which the offline row gives.
+#[test]
+fn a_store_entry_that_cannot_be_read_says_why() {
+    let digest = digest_of(b"the pack");
+    let entry = format!("sha256/{}", digest.strip_prefix("sha256:").unwrap());
+    let large = store(&[(&digest, b"more than 8 bytes")]);
+    let directory = store(&[]);
+    std::fs::create_dir_all(cache_entry(directory.path(), &digest)).unwrap();
+    let cache = TempDir::new();
+    #[allow(unused_mut)]
+    let mut cases = vec![
+        (&large, "is 17 bytes; a pack may be at most 8"),
+        (&directory, "is not a regular file"),
+    ];
+    #[cfg(unix)]
+    let (outside, link) = (store(&[(&digest, b"the pack")]), store(&[]));
+    #[cfg(unix)]
+    {
+        let at = cache_entry(link.path(), &digest);
+        std::fs::create_dir_all(at.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(cache_entry(outside.path(), &digest), at).unwrap();
+        cases.push((&link, "it leads outside the pack store"));
+    }
+    for (store, why) in cases {
+        let policy = PackPolicy {
+            offline: true,
+            stores: vec![store.path().to_path_buf()],
+            ..small(cache.path())
+        };
+        let said = message(load(&policy, "gooey://packs.example/acme/fx", &digest));
+        let (_, passed_over) = said.split_once("gooey is offline; ").expect(&said);
+        let start = format!("in {}, {entry}", store.path().display());
+        assert!(passed_over.starts_with(&start), "{said}");
+        assert!(passed_over.ends_with(why), "{said}");
+    }
 }
 
 #[test]

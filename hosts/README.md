@@ -424,7 +424,7 @@ the pin:
   and not `0`, reads the stores and the cache only. A miss is a load error:
   `<source>: <digest> is not in the pack cache, and gooey is offline`. With
   stores it says `is not in a pack store or the pack cache`, and names each
-  store entry that it passed over.
+  store whose entry it passed over, with the reason.
   `gooey pull` ignores `GOOEY_OFFLINE` and takes no `--offline`: given
   one, it exits 2 with its usage error.
 - **The cache** is `gooey/packs/sha256/<hex>` under the user cache
