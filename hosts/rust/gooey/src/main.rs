@@ -12,6 +12,7 @@ mod launch;
 #[cfg(test)]
 mod page_scripts;
 mod register;
+mod serve;
 
 use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -98,6 +99,12 @@ fn go(cmd: Cmd) -> Result<u8, Usage> {
             Ok(0)
         }
         Cmd::Pull { reference } => Ok(pull(&reference)),
+        Cmd::Serve {
+            file,
+            listen,
+            keeps,
+            packs,
+        } => serve::serve(&file, listen, &keeps, packs),
         Cmd::Check { file, packs } => {
             let (dir, guest) = args::document(&file)?;
             if let Err(e) = access::asked(&file) {
