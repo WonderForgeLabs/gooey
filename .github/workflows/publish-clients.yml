@@ -1,4 +1,4 @@
-# Publishes the generated gooey.control.v1 clients on v* tag pushes
+# Publishes the generated gooey.control.v1 clients on version tag pushes
 # (issue #110). A separate workflow from ci.yml on purpose: publishing
 # is a release act, not a gate; tags are cut from green main.
 #
@@ -21,7 +21,8 @@ name: Publish clients
 
 on:
   push:
-    tags: ['v*']
+    # Not v*: with a tag that is no version, npm-publish takes the placeholder version.
+    tags: ['v[0-9]*']
 
 permissions:
   contents: read
