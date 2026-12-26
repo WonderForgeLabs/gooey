@@ -1542,7 +1542,7 @@ var defToastHost = &ElementDef{
 			// toast's Err and on the toast itself.
 			factory := templateFactory(tmpl.Children[0], ctx)
 			h.Template = func(values map[string]any, wrap func(gooey.Action) gooey.Action) (gooey.Component, error) {
-				w, err := factory(values, wrap)
+				w, err := factory(values, wrap, nil)
 				if err != nil && !errors.Is(err, errTemplateTooDeep) {
 					err = fmt.Errorf("markup: <ToastHost.ToastTemplate>: %w", err)
 				}

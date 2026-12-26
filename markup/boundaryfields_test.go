@@ -126,6 +126,9 @@ var boundaryPartition = map[string]struct {
 		"borrow a prefix the page happened to declare"},
 	"declared": {false, "the dependency properties of the control being " +
 		"instantiated, installed for the duration of one setup call"},
+	"declHome": {true, "a list in a control registers its rows' surfaces where " +
+		"the control registered its own: the page's Declared"},
+	"declRow": {true, "a list in a control placed in a row ends with that row"},
 	"wrapCommand": {true, "a control placed inside a <ToastHost.ToastTemplate> " +
 		"is still inside the toast, so a command it runs dismisses the toast " +
 		"like one the template ran itself"},
@@ -211,10 +214,12 @@ var rowPartition = map[string]struct {
 	"wrapCommand": {true, "a list inside a <ToastHost.ToastTemplate> is still " +
 		"inside the toast; a toast template's own instance REPLACES it with its " +
 		"toast's wrapper, which is the one place it is set"},
-	"Declared": {false, "TAKEN BACK after one round of inheriting it: nothing " +
-		"retires a row, so sharing the page registry pinned one entry and one " +
-		"dead row subtree per row ever shown. The reasoning is on " +
-		"Context.Declared in markup.go and the gap is tracked as #512"},
+	"Declared": {false, "the row builds into a map of its own, and rowSurfaces " +
+		"copies it to the page's for as long as the row is realized: sharing " +
+		"the page's map would leave nothing to say which entries go with the row"},
+	"declHome": {true, "a row's declared surfaces register with the page"},
+	"declRow": {false, "REPLACED by the row's own record, which links back to " +
+		"the page's so that an outer row takes its inner rows with it"},
 }
 
 // TestEveryPartitionTableIsRegistered derives the set of partition
@@ -786,6 +791,7 @@ func TestEveryInheritedRegistrationReachesAControl(t *testing.T) {
 		// instantiates a control cannot see the wrong declarations, and
 		// a crossing declared breaks that. Raised in review of #490.
 		declared: map[string]any{"PageDecl": nil},
+		declRow:  &rowSurfaces{},
 		// A wrapper that answers with a SENTINEL: funcs do not compare,
 		// so the arm asks the child's wrapper what it returns rather
 		// than whether it has one.
@@ -838,6 +844,10 @@ func TestEveryInheritedRegistrationReachesAControl(t *testing.T) {
 			_, crossed = child.Providers["urn:test:zonk"]
 		case "Declared":
 			_, crossed = child.Declared[declSentinel]
+		case "declHome":
+			crossed = child.declHome == page
+		case "declRow":
+			crossed = child.declRow == page.declRow
 		case "Includes":
 			// The FS itself, asked a question only the page's answers —
 			// behind a nil check, because dropping the propagation
@@ -1347,6 +1357,7 @@ func TestEveryInheritedRegistrationReachesATemplateRow(t *testing.T) {
 			},
 		},
 		declared:    map[string]any{"PageDecl": nil},
+		declRow:     &rowSurfaces{},
 		wrapCommand: func(gooey.Action) gooey.Action { return wrapSentinel },
 	}
 	// The ancestry is normally pushed by control(); there is no control
@@ -1375,6 +1386,15 @@ func TestEveryInheritedRegistrationReachesATemplateRow(t *testing.T) {
 			_, crossed = row.Providers["urn:test:zonk"]
 		case "Declared":
 			_, crossed = row.Declared[declSentinel]
+		case "declHome":
+			crossed = row.declHome == page
+		case "declRow":
+			if row.declRow == nil || row.declRow.outer != page.declRow {
+				t.Errorf("a template row's own record does not link to the one " +
+					"around it, so an outer row that retires leaves this row's " +
+					"surfaces in the page's Declared")
+			}
+			crossed = row.declRow == page.declRow
 		case "Includes":
 			// THE FS ITSELF, asked a question only the page's answers.
 			// `!= nil` says "there is an FS here", not "it is the

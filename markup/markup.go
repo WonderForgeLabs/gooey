@@ -168,26 +168,11 @@ type Context struct {
 	// declared properties without reflection: the declarations are the
 	// only property schema a markup-built component has.
 	//
-	// PAGE-WIDE STOPS AT AN ITEM-TEMPLATE ROW, and that is a narrowing
-	// of the sentence above rather than an oversight. A row context is
-	// built per realization and never unregisters, and nothing sweeps
-	// retired rows — so sharing this map with rows meant a scrolling list
-	// over a declaring template added one permanent entry, and kept one
-	// dead row subtree reachable, per row ever shown. markup/itemsview.go
-	// therefore leaves it unset and control() gives each row its own.
-	//
-	// The cost is real and belongs here rather than only in a test table:
-	// a control instantiated inside an <ItemsView.ItemTemplate> is not in
-	// the page registry, so control/snapshot.go finds no declared surface
-	// for it and the MCP tree snapshot reports none. Page-wide visibility
-	// of a row's declared surface is a goal worth having; it cannot be
-	// bought with unbounded retention, and what it needs first is a
-	// retirement seam, which is issue #512. This is the one full
-	// statement of that gap: the two other sites that used to restate it
-	// (markup/itemsview.go's Declared bullet and the rowPartition row in
-	// markup/boundaryfields_test.go) now point here and cite the issue,
-	// so closing it retires the note rather than leaving three copies to
-	// find. Raised in review of #490.
+	// A control in an <ItemsView.ItemTemplate> row is here for as long as
+	// its row is: ItemsView.Retired takes the entry out when the row
+	// leaves the window, so a scrolling list does not keep every row it
+	// ever showed. A control in a <ToastHost.ToastTemplate> is not here,
+	// because nothing says when a toast is gone.
 	//
 	// Created on demand at the first control instantiation; nil until
 	// then. Rebuilding a page should reset it the way Named is reset —
@@ -289,6 +274,14 @@ type Context struct {
 	// markup-declared resources", and every lookup then falls through to
 	// Styles — which is why every existing document loads unchanged.
 	res resourceEnv
+	// declHome is the Context whose Declared map a row built under this
+	// one registers in; nil means this one. It is the Context and not the
+	// map, because a row is realized long after the build, and a rebuild
+	// or a patch (control.PatchMarkup) replaces the page's map.
+	declHome *Context
+	// declRow is the innermost template row this context is inside, nil
+	// outside one. See rowSurfaces.
+	declRow *rowSurfaces
 	// controls is the chain of markup controls currently being
 	// instantiated, outermost first — the ANCESTRY of the element being
 	// built, not a set of everything seen. A control appearing twice in
