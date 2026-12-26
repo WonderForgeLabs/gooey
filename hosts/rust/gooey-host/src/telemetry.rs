@@ -8,7 +8,7 @@
 //! either: they can be anything a person typed.
 
 use std::pin::Pin;
-use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU8, Ordering::Relaxed};
 use std::sync::mpsc;
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
@@ -111,14 +111,16 @@ impl Telemetry {
             resource = resource.with_service_name("gooey");
         }
         let resource = resource.build();
-        // What one signal's client has told, the other's does not tell again.
         let (tell, failing): (Tell, _) = (Arc::new(tell), Arc::default());
-        let client = |signal| Client::new(timeout(&get, signal), tell.clone(), &failing);
+        let client = |signal, bit| {
+            let timeout = timeout(&get, signal);
+            Client::new(timeout, tell.clone(), (Arc::clone(&failing), bit))
+        };
         let cannot = |e: opentelemetry_otlp::ExporterBuildError| e.to_string();
 
         let spans = if traces {
             let exporter = SpanExporter::builder().with_http();
-            let exporter = exporter.with_http_client(client("TRACES")?);
+            let exporter = exporter.with_http_client(client("TRACES", 1)?);
             let provider = SdkTracerProvider::builder()
                 .with_resource(resource.clone())
                 .with_batch_exporter(exporter.build().map_err(cannot)?)
@@ -130,7 +132,7 @@ impl Telemetry {
         };
         let numbers = if metrics {
             let exporter = MetricExporter::builder().with_http();
-            let exporter = exporter.with_http_client(client("METRICS")?);
+            let exporter = exporter.with_http_client(client("METRICS", 2)?);
             let provider = SdkMeterProvider::builder()
                 .with_resource(resource)
                 .with_periodic_exporter(exporter.build().map_err(cannot)?)
@@ -469,7 +471,9 @@ type Tell = Arc<dyn Fn(&str) + Send + Sync>;
 #[derive(Clone)]
 struct Client {
     client: reqwest::blocking::Client,
-    failing: Arc<AtomicBool>,
+    /// The signals that fail, a bit for each, and which one this sends. The
+    /// first is told of, and none while another fails.
+    failing: (Arc<AtomicU8>, u8),
     tell: Tell,
 }
 
@@ -480,7 +484,7 @@ impl std::fmt::Debug for Client {
 }
 
 impl Client {
-    fn new(timeout: Duration, tell: Tell, failing: &Arc<AtomicBool>) -> Result<Client, String> {
+    fn new(timeout: Duration, tell: Tell, failing: (Arc<AtomicU8>, u8)) -> Result<Client, String> {
         let tls = crate::remote::tls_config().map_err(|e| e.to_string())?;
         let client = reqwest::blocking::Client::builder()
             .tls_backend_preconfigured(tls)
@@ -489,7 +493,7 @@ impl Client {
             .build();
         Ok(Client {
             client: client.map_err(|e| e.to_string())?,
-            failing: failing.clone(),
+            failing,
             tell,
         })
     }
@@ -505,8 +509,12 @@ impl Client {
                 _ => Some("the request failed".into()),
             },
         };
-        let was = self.failing.swap(why.is_some(), Relaxed);
-        if let Some(why) = why.filter(|_| !was) {
+        let (failing, own) = &self.failing;
+        let was = match why {
+            Some(_) => failing.fetch_or(*own, Relaxed),
+            None => failing.fetch_and(!own, Relaxed),
+        };
+        if let Some(why) = why.filter(|_| was == 0) {
             (self.tell)(&format!("traces and metrics are not sent: {why}"));
         }
     }
@@ -595,6 +603,32 @@ mod tests {
             found.map(|(_, v)| v.to_string())
         };
         Telemetry::from_env(get, |_| {})
+    }
+
+    /// A collector can take one signal and not the other.
+    #[test]
+    fn what_fails_is_told_once() {
+        let told = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let into = told.clone();
+        let tell: Tell = Arc::new(move |line: &str| into.lock().unwrap().push(line.to_owned()));
+        let failing = Arc::<AtomicU8>::default();
+        let client = |bit| Client::new(EXPORT, tell.clone(), (failing.clone(), bit)).unwrap();
+        let (traces, metrics) = (client(1), client(2));
+        let answer = |status: u16| {
+            let answer = Response::builder().status(status);
+            Ok(answer.body(Bytes::new()).unwrap())
+        };
+        for _ in 0..3 {
+            traces.told(&answer(404));
+            metrics.told(&answer(200));
+        }
+        assert_eq!(told.lock().unwrap().len(), 1);
+        metrics.told(&answer(503));
+        assert_eq!(told.lock().unwrap().len(), 1);
+        traces.told(&answer(200));
+        metrics.told(&answer(200));
+        traces.told(&answer(503));
+        assert_eq!(told.lock().unwrap().len(), 2);
     }
 
     #[test]

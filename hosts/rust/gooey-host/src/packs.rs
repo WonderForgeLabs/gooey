@@ -210,7 +210,8 @@ pub struct PackPolicy {
     /// Told of every crossing into a pack; `None` tells no one.
     pub trace: Option<PackTrace>,
     /// Where a node ([`node::Node`]) sends its traces and metrics. A page has
-    /// none.
+    /// none. Whoever sets it keeps a clone for as long as the node is there,
+    /// and calls [`Telemetry::stop`] after it.
     pub telemetry: Telemetry,
 }
 
