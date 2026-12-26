@@ -129,6 +129,10 @@ body { font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; }
 .track { border-radius: 5px; overflow: hidden; background: color-mix(in srgb, var(--fg) 20%, var(--on)); }
 .track div { left: 0; top: 0; bottom: 0; border-radius: 5px; background: var(--fg); }
 .picture { position: absolute; user-select: none; pointer-events: none; }
+/* What an input method is composing, over the cells at the caret. */
+#ime { position: absolute; width: 1px; margin: 0; padding: 0; border: 0; outline: 0; opacity: 0; pointer-events: none;
+  font: inherit; color: var(--term-bright); background: var(--term-bg); }
+#ime.composing { opacity: 1; }
 /* The parts, for a screen reader: there, and not seen. */
 #parts, #parts div { position: absolute; overflow: hidden; white-space: pre; }
 #parts { inset: 0; color: transparent; user-select: none; pointer-events: none; }
@@ -202,8 +206,11 @@ export function keyEvent(e: {
   const altGr = e.getModifierState?.("AltGraph") === true || (e.ctrlKey && e.altKey && !/^[A-Za-z0-9]$/.test(k));
   if (altGr || (e.altKey && !/^[A-Za-z0-9]$/.test(k))) return { keys: { text: k } };
   if (e.ctrlKey || e.altKey) {
-    const name = k === " " ? "space" : e.altKey && e.shiftKey ? k : k.toLowerCase();
-    return { keys: { gestures: [(e.ctrlKey ? "ctrl+" : "") + (e.altKey ? "alt+" : "") + name] } };
+    // With ctrl a letter has no case, so its shift is a modifier of its own.
+    // Any other character already is the shifted one.
+    const shift = e.ctrlKey && e.shiftKey && /^[A-Za-z]$/.test(k);
+    const name = k === " " ? "space" : e.altKey && e.shiftKey && !shift ? k : k.toLowerCase();
+    return { keys: { gestures: [(e.ctrlKey ? "ctrl+" : "") + (e.altKey ? "alt+" : "") + (shift ? "shift+" : "") + name] } };
   }
   return { keys: { text: k } };
 }
@@ -255,7 +262,16 @@ export function mount(win: Window & typeof globalThis): void {
   desk.setAttribute("aria-hidden", "true");
   const parts = el("div");
   parts.id = "parts";
-  screen.append(cells, desk, pictures, parts);
+  // An input method composes only in an element that can be edited, and puts
+  // its candidates at that element's caret. This is that element: it has the
+  // browser's focus while a field has the app's (`keyboard`), and holds
+  // nothing but text that is not the app's yet.
+  const ime = el("input");
+  ime.id = "ime";
+  ime.type = "text";
+  for (const a of ["autocomplete", "autocapitalize", "autocorrect"]) ime.setAttribute(a, "off");
+  ime.setAttribute("spellcheck", "false");
+  screen.append(cells, desk, pictures, parts, ime);
 
   // One cell in CSS pixels, measured once the screen is in the page, and the
   // height of the font's own line, which a desktop row is a third more than.
@@ -768,7 +784,15 @@ export function mount(win: Window & typeof globalThis): void {
       return e;
     });
     kept = next;
-    if (list.length !== desk.children.length || list.some((e, i) => desk.children[i] !== e)) desk.replaceChildren(...list);
+    // What stays is not taken out and put back: that would start a caret's
+    // blink again.
+    const stay = new Set(list);
+    for (const e of [...desk.children] as HTMLElement[]) if (!stay.has(e)) e.remove();
+    let at = desk.firstChild;
+    for (const e of list) {
+      if (e === at) at = at.nextSibling;
+      else desk.insertBefore(e, at);
+    }
     // Text wider than its place is set smaller. All are measured, then all
     // are set, so the page is laid out once.
     const wide = made.flatMap((e): [HTMLElement, number][] => {
@@ -855,6 +879,57 @@ export function mount(win: Window & typeof globalThis): void {
     return null;
   };
 
+  // The cell of a field's caret: the block the app draws there, or the glyph
+  // it reverses.
+  function caretCell(b: Bounds, s: Screen): [number, number] {
+    for (let y = b.y; y < b.y + b.h; y++) {
+      const r = s.rows[y]?.find((r) => r.x >= b.x && r.x < b.x + b.w && (r.t.startsWith("\u2588") || s.styles[r.s ?? 0]?.reverse));
+      if (r) return [r.x, y];
+    }
+    return [b.x, b.y];
+  }
+  // Gooey owns focus; the page only keeps the window's keyboard on it: on the
+  // input method's element for a field, else on the app, where no input
+  // method takes a page's letter keys. Focus in that element would drop text
+  // that is, or is being, selected in the page, and no password is composed.
+  function keyboard(): void {
+    const f = live() ? focusedField(root) : null;
+    const typed = f && f.hints?.kind !== "password" && !screen.classList.contains("pressing") && !selectedText();
+    const to = typed ? ime : app;
+    if (doc.activeElement !== to) to.focus({ preventScroll: true });
+  }
+  function placeIme(msg: TreeMessage): void {
+    const f = focusedField(msg.root);
+    if (!f?.bounds) return;
+    const [x, y] = caretCell(f.bounds, msg.screen);
+    ime.setAttribute("aria-label", f.label ?? f.name ?? "");
+    ime.style.left = edge(x, cw);
+    ime.style.top = edge(y, ch);
+    ime.style.height = px(ch);
+    ime.style.maxWidth = across(x, msg.cols - x, cw);
+  }
+  // What an input method commits is in the element, by the end of a
+  // composition or, with none (an emoji panel, dictation), at the input event.
+  // WebKit sends both for one commit, so the element is emptied as it is read.
+  let composing = false;
+  function commit(): void {
+    composing = false;
+    ime.className = "";
+    ime.style.width = "";
+    const t = ime.value;
+    ime.value = "";
+    if (t && live()) post({ keys: { text: t } });
+  }
+  ime.addEventListener("compositionstart", () => { composing = true; ime.className = "composing"; });
+  ime.addEventListener("compositionend", commit);
+  // The element's own history is of text the app has had already.
+  ime.addEventListener("beforeinput", (e) => { if (e.inputType?.startsWith("history")) e.preventDefault(); });
+  ime.addEventListener("input", () => {
+    if (!composing) { commit(); return; }
+    ime.style.width = "0";
+    ime.style.width = px(ime.scrollWidth + 2); // and its caret
+  });
+
   // The app is as large as the window, as it is as large as its terminal.
   let asked = "";
   function fit(): void {
@@ -929,9 +1004,9 @@ export function mount(win: Window & typeof globalThis): void {
       parted = key;
       parts.replaceChildren(...part(msg.root));
     }
+    placeIme(msg);
     fit();
-    // Gooey owns focus; the page only keeps the window's keyboard on it.
-    if (doc.activeElement !== app) app.focus();
+    keyboard();
   }
 
   // The mouse, as a terminal reports it: presses, releases, moves between
@@ -955,17 +1030,23 @@ export function mount(win: Window & typeof globalThis): void {
   const live = (): boolean => !dead && mode === "tree" && root !== null;
   app.addEventListener("mousedown", (e) => {
     if (!live()) return;
+    // Before the press: it ends a composition, whose text is the field's that
+    // was typed in.
+    screen.classList.add("pressing");
+    app.focus();
     const at = mouse("press", e, BUTTONS[e.button] ?? "left");
     // A press on a control is the app's alone; elsewhere it can also start
     // selecting text, for the browser's own copy.
     if (at || e.button !== 0) e.preventDefault();
-    screen.classList.add("pressing");
-    app.focus();
+    // That also keeps the browser from dropping what is selected in the page,
+    // and with a selection a field gets no input method (`keyboard`). Whoever
+    // presses a field means to type.
+    if (at?.role === "field") win.getSelection?.()?.removeAllRanges();
   });
   // What the mouse does on the bar is not the app's, but for a drag that
   // began in the app and its end.
   const onBar = (e: MouseEvent): boolean => bar.contains(e.target as Node | null) && !screen.classList.contains("pressing");
-  doc.addEventListener("mouseup", (e) => { const mine = onBar(e); screen.classList.remove("pressing"); if (live() && !mine) mouse("release", e, BUTTONS[e.button] ?? "left"); });
+  doc.addEventListener("mouseup", (e) => { const mine = onBar(e); screen.classList.remove("pressing"); if (!live()) return; if (!mine) mouse("release", e, BUTTONS[e.button] ?? "left"); keyboard(); });
   doc.addEventListener("mousemove", (e) => {
     if (live() && !onBar(e)) mouse("move", e, e.buttons & 1 ? "left" : e.buttons & 4 ? "middle" : e.buttons & 2 ? "right" : "");
   });
@@ -1086,6 +1167,9 @@ export function mount(win: Window & typeof globalThis): void {
       }
       return;
     }
+    // A key the input method took. WebKit sends the one that ends a
+    // composition after compositionend, so only its code still says so.
+    if (e.isComposing || e.keyCode === 229) return;
     if (e.key === BAR_KEY && barred && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
       e.preventDefault();
       if (!e.repeat) switchLook();
@@ -1116,10 +1200,11 @@ export function mount(win: Window & typeof globalThis): void {
       e.preventDefault();
     });
   }
-  // The page has no editable element, so WebKit enables its Paste command
-  // (Ctrl+V's key binding, the macOS Edit menu's Paste) only when this
-  // event is cancelled (WebCore Editor::canDHTMLPaste). The text still
-  // arrives only through the paste event below.
+  // Outside a field the page has no editable element with the focus, so
+  // WebKit enables its Paste command (Ctrl+V's key binding, the macOS Edit
+  // menu's Paste) only when this event is cancelled (WebCore
+  // Editor::canDHTMLPaste). The text still arrives only through the paste
+  // event below.
   doc.addEventListener("beforepaste", (e: Event) => {
     if (dead || mode !== "tree") return;
     e.preventDefault();

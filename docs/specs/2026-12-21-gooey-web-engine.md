@@ -220,6 +220,16 @@ the rule binds the first one that does.
   modified key as a gesture, in `input.ParseGesture`'s syntax: the
   modifiers `ctrl+`, `alt+` and `shift+`, and the key names of
   `input/key.go` `keyNames`.
+  A letter with ctrl and shift is `ctrl+shift+a`: `input.ParseGesture`
+  reads it as `ctrl+a`, since a terminal sends one byte for both, but it is
+  not the quit key as `ctrl+c` is.
+- What an input method commits is `text` too, sent once, at the end of its
+  composition (added 2026-12-26,
+  [#677](https://github.com/WonderForgeLabs/gooey/issues/677)). The keys it
+  takes meanwhile are not sent: an event with `isComposing`, or with
+  `keyCode` 229, the only sign of it on the keydown WebKit sends after
+  `compositionend`. The App does not know of text that is still being
+  composed; the page shows it at the caret.
 - `paste` carries the clipboard's plain text. The player hands it to the
   App as one `input.PasteOf(input.PasteEvent{Text: …})`, exactly what a
   terminal's bracketed paste delivers: it reaches only the focused
@@ -245,6 +255,28 @@ the rule binds the first one that does.
 - `close` ends the App as its own quit does. It comes only from the host
   (Surface 4, closing the window); the host drops a `close` the page posts.
 - An event the player cannot parse is dropped and written to its stderr.
+
+**Where an input method composes.** Browsers let one compose only in an
+element that can be edited, and show its candidates at that element's caret.
+The page has one such element, over the cell of the field's caret as the App
+drew it. It has the browser's focus while the App's focus is a `field`,
+except a password's, and gives it up while the mouse is down and while text
+in the page is selected. On any other element the page's letter keys are
+shortcuts, so nothing is composed there.
+
+**Known gaps** ([#677](https://github.com/WonderForgeLabs/gooey/issues/677)):
+
+- On macOS, Option with a key is text, the character it makes there, so an
+  `alt+` gesture of a letter or digit cannot be pressed on a layout that
+  makes one (Option+X is `≈`). Terminals differ here: the usual default is
+  text, with a setting that makes one or both Option keys alt, and gooey has
+  no such setting yet.
+- A component that takes text but whose role is not `field` gets the keys
+  and no input method.
+- Measured on no system's input method yet; the tests send the events
+  Chromium and WebKit are known to send. On macOS a letter held in a field
+  can open the accent menu, whose choice would come after the letter and not
+  replace it (unmeasured).
 
 **Fixtures:** `hosts/web/fixtures/*.tree.json` are tree messages, and
 `*.input.json` arrays of input events. The player's tests produce the

@@ -238,7 +238,15 @@ func TestCtrlCQuitsWhenNothingTakesIt(t *testing.T) {
 		t.Fatal("ctrl+c with a selection ended the app")
 	case <-time.After(300 * time.Millisecond):
 	}
-	r.send(`{"keys":{"gestures":["end"]}}`, `{"keys":{"gestures":["ctrl+c"]}}`)
+	// The page says a ctrl+letter's shift. To the App it is ctrl+c, but it is
+	// not the quit key.
+	r.send(`{"keys":{"gestures":["end"]}}`, `{"keys":{"gestures":["ctrl+shift+c"]}}`)
+	select {
+	case <-r.app.Done():
+		t.Fatal("ctrl+shift+c ended the app")
+	case <-time.After(300 * time.Millisecond):
+	}
+	r.send(`{"keys":{"gestures":["ctrl+c"]}}`)
 	select {
 	case <-r.app.Done():
 	case <-time.After(10 * time.Second):
