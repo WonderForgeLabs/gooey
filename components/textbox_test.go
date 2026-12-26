@@ -2069,8 +2069,10 @@ func TestAnArrowKeyStepsByClusterNotByRune(t *testing.T) {
 //
 // class() sorts a combining mark into classPunct — unicode.IsSpace,
 // IsLetter and IsDigit are all false for an Mn — so the run boundary the
-// word walk stops at falls BETWEEN a base letter and its accent. Every
-// destructive outcome moveKey's doc enumerates for the arrow was still
+// word walk stopped at fell BETWEEN a base letter and its accent. classAt
+// keeps a mark with its base now, but a prepended sign such as U+0600 is
+// classPunct and joins the digit after it, so a run can still end inside a
+// cluster. Every destructive outcome moveKey's doc enumerates for the arrow was still
 // reachable through ctrl+arrow, and selectWord added one the arrow path
 // does not have: Render's overlap arm reverses the WHOLE cluster for a
 // selection covering half of it, so the highlight and the range that
