@@ -214,16 +214,18 @@ fn a_node_runs_so_many_and_no_more() {
     let packs = ["w", "x", "y"].map(worker);
     let served = load(policy(&packs), limits, &packs.map(|p| (p, keep))).unwrap();
     let node = &served.node;
-    let calls = vec![asks("w", 400), asks("w", 400), asks("x", 100)];
+    let calls = vec![asks("w", 1000), asks("w", 1000), asks("x", 100)];
     let done = together(node, calls);
-    // x ran beside the first w, whatever order they came in.
-    assert!(done[2].waited < Duration::from_millis(300), "{done:?}");
+    // x ran beside the first w, whatever order they came in. Half a call's
+    // time is far from both ends: the three do not come at one moment.
+    let half = Duration::from_millis(500);
+    assert!(done[2].waited < half, "{done:?}");
 
-    let calls = vec![asks("w", 300), asks("x", 300), asks("y", 300)];
+    let calls = vec![asks("w", 1000), asks("x", 1000), asks("y", 1000)];
     let mut waited: Vec<_> = together(node, calls).iter().map(|d| d.waited).collect();
     waited.sort();
-    assert!(waited[2] >= Duration::from_millis(300), "{waited:?}");
-    assert!(waited[1] < Duration::from_millis(300), "{waited:?}");
+    assert!(waited[2] > half, "{waited:?}");
+    assert!(waited[1] < half, "{waited:?}");
 }
 
 #[test]
