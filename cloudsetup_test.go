@@ -97,11 +97,42 @@ func TestCloudSetupTouchesNothingOutsideACloudSession(t *testing.T) {
 	}
 }
 
-// One session through its whole life: no network, then a download that is
+// The Node that ci.yml names is used where the machine has it, and missed
+// where it has another.
+func TestCloudSetupWantsTheNodeThatCINames(t *testing.T) {
+	s := newCloudSession(t)
+	if err := os.Rename(filepath.Join(s.opt, "node24"), filepath.Join(s.opt, "node22")); err != nil {
+		t.Fatal(err)
+	}
+	if out := s.run(t); !strings.Contains(out, "NOT complete. Failed: node.") {
+		t.Errorf("with Node 22 alone, it said:\n%s", out)
+	}
+}
+
+// One session through its whole life: no answer, no network, then a download that is
 // not the pinned file, then the real ones, then a resume.
 func TestCloudSetupSaysWhatFailedAndPicksUpWhereItStopped(t *testing.T) {
 	s := newCloudSession(t)
 	tools := []string{"componentize-go", "opa", "oras"}
+
+	// A server that never answers: the run ends itself, before the hook's own
+	// time limit would end it and lose what it has to say.
+	for _, name := range tools {
+		if err := os.Rename(filepath.Join(s.serve, name), filepath.Join(s.serve, name+".late")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s.limit = "1"
+	out := s.run(t)
+	if !strings.Contains(out, "NOT complete. Failed: componentize-go opa oras.") {
+		t.Errorf("with downloads that hang, it said:\n%s", out)
+	}
+	s.limit = ""
+	for _, name := range tools {
+		if err := os.Rename(filepath.Join(s.serve, name+".late"), filepath.Join(s.serve, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
 
 	good := map[string][]byte{}
 	for _, name := range tools {
@@ -111,7 +142,7 @@ func TestCloudSetupSaysWhatFailedAndPicksUpWhereItStopped(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	out := s.run(t)
+	out = s.run(t)
 	if !strings.Contains(out, "NOT complete. Failed: componentize-go opa oras.") {
 		t.Errorf("with no download working, it said:\n%s", out)
 	}
@@ -142,6 +173,9 @@ func TestCloudSetupSaysWhatFailedAndPicksUpWhereItStopped(t *testing.T) {
 		}
 	}
 	env := string(readBytes(t, s.envFile))
+	if want := s.opt + "/node24/bin:"; !strings.Contains(env, want) {
+		t.Errorf("the environment file does not put %s on PATH:\n%s", want, env)
+	}
 
 	if err := os.Remove(s.callsFile); err != nil {
 		t.Fatal(err)
@@ -161,7 +195,7 @@ func TestCloudSetupSaysWhatFailedAndPicksUpWhereItStopped(t *testing.T) {
 // that pins tools this test made, and stand-ins for every command that
 // would reach the network or this checkout.
 type cloudSession struct {
-	remote, repo, home, bin, serve, callsFile, envFile string
+	remote, repo, home, bin, serve, opt, limit, callsFile, envFile string
 }
 
 func newCloudSession(t *testing.T) *cloudSession {
@@ -174,10 +208,11 @@ func newCloudSession(t *testing.T) *cloudSession {
 		home:      filepath.Join(dir, "home"),
 		bin:       filepath.Join(dir, "bin"),
 		serve:     filepath.Join(dir, "serve"),
+		opt:       filepath.Join(dir, "opt"),
 		callsFile: filepath.Join(dir, "calls"),
 		envFile:   filepath.Join(dir, "env"),
 	}
-	for _, d := range []string{s.home, s.bin, s.serve, filepath.Join(s.repo, ".claude"), filepath.Join(s.repo, ".github/workflows"), filepath.Join(s.repo, "hosts/rust")} {
+	for _, d := range []string{s.home, s.bin, s.serve, filepath.Join(s.opt, "node24/bin"), filepath.Join(s.repo, ".claude"), filepath.Join(s.repo, ".github/workflows"), filepath.Join(s.repo, "hosts/rust")} {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -200,6 +235,7 @@ func newCloudSession(t *testing.T) *cloudSession {
             "https://github.com/open-policy-agent/opa/releases/download/v${OPA_VERSION}/opa_linux_amd64_static"
           ORAS_SHA256: %s
             https://github.com/oras-project/oras/releases/download/v1.2.3/oras_1.2.3_linux_amd64.tar.gz
+          node-version: 24
 `, tool("componentize-go", true), tool("opa", false), tool("oras", true))
 	writeBytes(t, filepath.Join(s.repo, ciWorkflow), []byte(ci), 0o644)
 
@@ -207,7 +243,8 @@ func newCloudSession(t *testing.T) *cloudSession {
 	for _, name := range []string{"go", "cargo", "rustup"} {
 		writeBytes(t, filepath.Join(s.bin, name), []byte(log), 0o755)
 	}
-	writeBytes(t, filepath.Join(s.bin, "node"), []byte("#!/bin/sh\necho v24.0.0\n"), 0o755)
+	writeBytes(t, filepath.Join(s.opt, "node24/bin/node"), []byte("#!/bin/sh\necho v24.0.0\n"), 0o755)
+	writeBytes(t, filepath.Join(s.bin, "node"), []byte("#!/bin/sh\necho v22.0.0\n"), 0o755)
 	writeBytes(t, filepath.Join(s.bin, "git"), []byte(log+`case "$*" in *--is-shallow-repository) echo false ;; esac`+"\n"), 0o755)
 	writeBytes(t, filepath.Join(s.bin, "curl"), []byte(log+`while [ $# -gt 0 ]; do
   case "$1" in
@@ -218,6 +255,7 @@ func newCloudSession(t *testing.T) *cloudSession {
   esac
   shift
 done
+[ ! -e '`+s.serve+`'/"$name.late" ] || exec sleep 60
 cp '`+s.serve+`'/"$name" "$out"
 `), 0o755)
 	return s
@@ -229,6 +267,8 @@ func (s *cloudSession) run(t *testing.T) string {
 	cmd.Env = []string{
 		"CLAUDE_CODE_REMOTE=" + s.remote,
 		"CLAUDE_ENV_FILE=" + s.envFile,
+		"GOOEY_CLOUD_SETUP_LIMIT=" + s.limit,
+		"GOOEY_CLOUD_SETUP_OPT=" + s.opt,
 		"HOME=" + s.home,
 		"PATH=" + s.bin + ":/usr/local/bin:/usr/bin:/bin",
 	}

@@ -8,8 +8,9 @@
 # session sets. Your own machine is never touched.
 #
 # What it installs is read from the files that pin it, never written here:
-# .github/workflows/ci.yml (componentize-go, OPA, oras, each with its sha256),
-# hosts/rust/rust-toolchain.toml, hosts/rust/Cargo.lock and go.work.
+# .github/workflows/ci.yml (componentize-go, OPA and oras, each with its
+# sha256, and Node's major version), hosts/rust/rust-toolchain.toml,
+# hosts/rust/Cargo.lock and go.work.
 #
 # It is safe to run again: each step first checks whether its work is done. It
 # always exits 0, because only then does Claude Code show a hook's output to
@@ -53,13 +54,21 @@ bin=$HOME/.local/bin
 tmp=$(mktemp -d) || { echo "gooey cloud setup: mktemp failed, nothing was installed"; exit 0; }
 trap 'rm -rf "$tmp"' EXIT
 
+# settings.json gives the hook 600 seconds, and a hook that runs over loses its
+# output. So every download stops in time for the summary below to be read.
+limit=${GOOEY_CLOUD_SETUP_LIMIT:-500}
+in_time() {
+  local left=$((limit - SECONDS))
+  timeout -k 5 "$((left > 0 ? left : 1))" "$@"
+}
+
 # fetch_tool <name> <sha256> <url>: the binary goes to a directory named by the
 # checksum, so a new pin installs beside the old one and the link moves to it.
 fetch_tool() {
   local name=$1 sha=$2 url=$3 dir=$tools/$1-$2 work=$tmp/$1
   if [ ! -x "$dir/$name" ]; then
     mkdir -p "$work" "$dir" || return 1
-    curl -fsSL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 240 -o "$work/download" "$url" || return 1
+    in_time curl -fsSL --retry 3 --retry-all-errors --connect-timeout 20 -o "$work/download" "$url" || return 1
     echo "$sha  $work/download" | sha256sum -c - || return 1
     case "$url" in
       *.tar.gz) tar -xzf "$work/download" -C "$work" "$name" || return 1 ;;
@@ -76,31 +85,32 @@ fetch_tool() {
 # LFS files. A cloud clone can be shallow, and holds LFS pointers.
 git_history() {
   if [ "$(git rev-parse --is-shallow-repository)" = true ]; then
-    git fetch --quiet --unshallow origin || return 1
+    in_time git fetch --quiet --unshallow origin || return 1
   fi
   git rev-parse --verify --quiet refs/remotes/origin/main >/dev/null ||
-    git fetch --quiet origin main:refs/remotes/origin/main
+    in_time git fetch --quiet origin main:refs/remotes/origin/main
 }
 git_lfs() {
   # `-` in the second column is a file that is still a pointer.
   local files
   files=$(git lfs ls-files) || return 1
-  ! awk '$2 == "-" { found = 1 } END { exit !found }' <<<"$files" || git lfs pull
+  ! awk '$2 == "-" { found = 1 } END { exit !found }' <<<"$files" || in_time git lfs pull
 }
 
 # A go.work that asks for a newer Go than the machine's makes `go` download it.
-go_toolchain() { go version; }
+go_toolchain() { in_time go version; }
 
 # rustup reads the channel and the components from rust-toolchain.toml.
 rust_toolchain() {
   cd hosts/rust || return 1
   RUSTUP_AUTO_INSTALL=0 cargo fmt --version && RUSTUP_AUTO_INSTALL=0 cargo clippy --version ||
-    rustup toolchain install
+    in_time rustup toolchain install
 }
 rust_crates() {
   cd hosts/rust || return 1
   local target=x86_64-unknown-linux-gnu
-  cargo fetch --locked --offline --target "$target" || cargo fetch --locked --target "$target"
+  cargo fetch --locked --offline --target "$target" ||
+    in_time cargo fetch --locked --target "$target"
 }
 
 # Each step's output goes to a file, and is shown only when the step fails.
@@ -125,14 +135,18 @@ step go go_toolchain &
 { step rust rust_toolchain; step rust-crates rust_crates; } &
 wait
 
-# hosts/web and clients/web/gooey-react want Node 24; a cloud machine has it
-# beside its default, Node 22.
+# hosts/web and clients/web/gooey-react want the Node that ci.yml names. A
+# cloud machine has it in /opt beside its default, an older one.
 path=
-if [ -x /opt/node24/bin/node ]; then
-  path=/opt/node24/bin:
-elif [[ "$(node --version 2>/dev/null)" != v24.* ]]; then
-  echo "node-24" >>"$tmp/failed"
-  echo "neither /opt/node24/bin/node nor the node on PATH is Node 24" >"$tmp/node-24.log"
+opt=${GOOEY_CLOUD_SETUP_OPT:-/opt}
+if ! major=$(pinned 'node-version: ([0-9]+)'); then
+  echo "node" >>"$tmp/failed"
+  echo "ci.yml does not name one node-version" >"$tmp/node.log"
+elif [ -x "$opt/node$major/bin/node" ]; then
+  path=$opt/node$major/bin:
+elif [[ "$(node --version 2>/dev/null)" != v"$major".* ]]; then
+  echo "node" >>"$tmp/failed"
+  echo "neither $opt/node$major/bin/node nor the node on PATH is Node $major" >"$tmp/node.log"
 fi
 case ":$PATH:" in *":$bin:"*) ;; *) path=$path$bin: ;; esac
 if [ -n "$path" ] && [ -n "${CLAUDE_ENV_FILE:-}" ]; then
@@ -152,6 +166,6 @@ else
   echo "gooey cloud setup: ready. The Verify section of CLAUDE.md can run as written, except the parts that need Docker or WebKitGTK."
 fi
 if [ -n "$path" ]; then
-  echo "Put this in front of each command that needs these tools or Node 24: export PATH=\"$path\$PATH\""
+  echo "Put this in front of each command that needs these tools or Node: export PATH=\"$path\$PATH\""
 fi
 exit 0
