@@ -36,6 +36,10 @@ wasmtime.workspace = true
 # src/page_scripts.rs's own tests.
 [dev-dependencies]
 base64.workspace = true
+# tests/telemetry.rs: a collector, and two small packs.
+opentelemetry-proto.workspace = true
+prost.workspace = true
+wat.workspace = true
 
 # Registration (the HKEY_CURRENT_USER keys, SHChangeNotify) and the console
 # launcher (CREATE_NEW_CONSOLE).

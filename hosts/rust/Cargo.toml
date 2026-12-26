@@ -29,6 +29,15 @@ hyper = { version = "1", features = ["http1", "server"] }
 hyper-util = { version = "0.1", features = ["server-graceful", "tokio"] }
 libc = "0.2"
 oci-client = { version = "0.20", default-features = false, features = ["rustls-tls-no-provider"] }
+# The traces and metrics of functions (gooey-host src/telemetry.rs), sent as
+# OTLP over HTTP with a reqwest client of ours, so with remote.rs's TLS.
+opentelemetry = { version = "0.33", default-features = false, features = ["trace", "metrics", "internal-logs"] }
+opentelemetry-http = { version = "0.33", default-features = false, features = ["reqwest-blocking"] }
+opentelemetry-otlp = { version = "0.33", default-features = false, features = ["http-proto", "trace", "metrics", "internal-logs"] }
+opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "metrics", "internal-logs"] }
+# Test-only: what the collector of gooey's tests/telemetry.rs reads.
+opentelemetry-proto = { version = "0.33", default-features = false, features = ["gen-tonic-messages", "trace", "metrics"] }
+prost = "0.14"
 reqwest = { version = "0.13", default-features = false, features = ["rustls-no-provider", "stream"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-platform-verifier = "0.7"
