@@ -241,6 +241,7 @@ discovery in [CLAUDE.md](CLAUDE.md) and the generated block in
 
 - [docs/getting-started.md](docs/getting-started.md) — hands-on tutorial, five steps to a componentized app
 - [docs/architecture.md](docs/architecture.md) — the deep guide: rendering planes, property graph, Composer, input, markup
+- [docs/architecture/map.md](docs/architecture/map.md) — the layers, and what each part may import; a test holds the code to it
 - [docs/markup-reference.md](docs/markup-reference.md) — every element, attribute, gesture, and binding rule
 - [docs/wasm.md](docs/wasm.md) — packs as WebAssembly components: the WIT, who may call whom, which languages, and who decides what a pack may reach
 - [docs/learn/](docs/learn/index.md) — the tutorial series, how-to guides, and concepts, with runnable code under [docs/learn/examples/](docs/learn/examples)

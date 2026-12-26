@@ -47,8 +47,9 @@ clients through one settle-barriered door.
 | `hosts` | Programs that run a Gooey app built for WASI: `hosts/rust` (`gooey`, the standalone runner of a `.gooey` document; `gooey-host`, the Preview 1 host; both on wasmtime), `hosts/player` (the Go player component `gooey` embeds), `hosts/packs` (the packs a page can load as WASM components), `hosts/wit` (the WIT between them), and demos for the Wasmtime CLI and .NET. See [wasm.md](wasm.md) for how they fit, [hosts/README.md](../hosts/README.md) for building and running them, and [ADR-001](ADR/001-wasm-core-and-rust-host.md) for why |
 | `proto`, `clients` | The `gooey.control.v1` and `gooey.serve.v1` proto contracts and the committed generated clients — Go under `grpc/gen`, Python and TypeScript under `clients/` |
 
-The dependency runs one way: **`components` imports the root, and the
-root never imports `components`.** That is what makes the component set
+What each part may import is [the map](architecture/map.md), and a test
+holds the code to it. Its most important arrow: **`components` imports the
+root, and the root never imports `components`.** That is what makes the component set
 replaceable — an app can write its own `Component` implementations
 against the same contracts and owe nothing to the built-ins. The root
 package's own tests use throwaway fakes for exactly this reason; the

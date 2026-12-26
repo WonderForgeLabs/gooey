@@ -239,7 +239,6 @@ export GOOEY_PACKS_DIR=$PWD/hosts/packs/target
 (export GOOS=wasip1 GOARCH=wasm && go build -o "$(mktemp -d)/" ./... &&
   go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/) \
     $(go list ./hosts/packs/... | grep -v -e /wit/imports/ -e /wit/exports/wit_exports))
-  go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/))
 (cd hosts/web && pnpm test)   # builds dist/page.html, then the page's tests
 export GOOEY_WEB_PAGE=$PWD/hosts/web/dist/page.html
 cd hosts/rust
@@ -458,6 +457,16 @@ goes red.
 
 Each of these is checkable. Say so explicitly in your report when a change
 touches one.
+
+**Imports follow the map.** [docs/architecture/map.md](docs/architecture/map.md)
+gives every part of the tree a layer and names what it may import, inside
+the tree and outside it. `internal/arch` holds that map as a table, and
+`arch.TestImportsFollowTheMap` compares it with every Go file, nested modules
+included, from the ROOT module's suite. A new package needs a place on it,
+and a new import between parts needs a line. Add the line only when the
+design should allow it: a red test here usually means that the import is
+wrong. After a change to the table, write the page again with
+`go test ./internal/arch -update`.
 
 **No reflection in core.** Bindings resolve to typed `*prop.Property[T]`
 handles at build time (lvalue semantics, not value), through registries and
@@ -1001,9 +1010,11 @@ them, and `App.Every` shipped the signal-no-join defect in the runtime
 itself until [PR #282](https://github.com/WonderForgeLabs/gooey/pull/282)
 delegated it too (`App.Every`, `app.go:416`). A `Startable` that still
 hand-rolls its
-own `done`/`stopped` pair is a claim that neither shape fits —
-`Companion.Start` (`components/companion.go:133`) is the one legitimate
-case, joining a subprocess `Wait()` rather than a ticker.
+own `done`/`stopped` pair is a claim that neither shape fits, and two make
+it: `Companion.Start` (`components/companion.go:133`) joins a subprocess
+`Wait()` rather than a ticker, and `FileWatcher.Start`
+(`components/filewatcher.go:162`) reads the disk off the UI goroutine and
+posts only what changed.
 
 **Never call `Fd()` on the tty.** `os.File.Fd()` puts the file in blocking
 mode and removes it from Go's netpoller; after that a pending `Read` is an

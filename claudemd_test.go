@@ -1177,7 +1177,7 @@ func TestCLAUDEMDCitationsResolve(t *testing.T) {
 // sentence is about the two ifs at :303-308, so the citation is
 // repointable; it was repointed and the constant went back up. Raised
 // in review of #458.
-const wantIdentChecked = 24
+const wantIdentChecked = 25
 
 // TestTheCLAUDEMDCitationGuardCatchesWhatItIsFor points the guard at documents
 // whose defects are known, and is the arm that keeps the guard honest.
