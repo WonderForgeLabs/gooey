@@ -215,6 +215,31 @@ func TestShrinkingTheListDropsRowsAndClearsTheirCells(t *testing.T) {
 	}
 }
 
+// TestEnterOnAShrunkListActivatesTheHighlightedRow: the view clamps a stale
+// Selected to paint it, and the Activate command indexes the collection with
+// the property. The two must name one row, or enter is an index out of range.
+func TestEnterOnAShrunkListActivatesTheHighlightedRow(t *testing.T) {
+	src, sel, v, c := newList(t, numbered(10), 20, 6)
+	opened := ""
+	v.Activate = gooey.Command(func() {
+		if items := src.Get(); sel.Get() < len(items) {
+			opened = items[sel.Get()].Title
+		}
+	})
+	sel.Set(9)
+	c.Frame()
+	src.Set(numbered(3))
+	f, _ := c.Frame()
+	if !reversedRow(f.Cells, 2, 20) {
+		t.Fatal("the last of the three rows is not highlighted, so this test checks nothing")
+	}
+
+	c.HandleKey(input.Named(input.KeyEnter))
+	if opened != "item2" {
+		t.Errorf("enter opened %q with Selected = %d, want the highlighted item2", opened, sel.Get())
+	}
+}
+
 func TestItemShapeChangeRebuildsTheRow(t *testing.T) {
 	src := prop.NewSource([]story{{Title: "a"}})
 	// A projection whose key set depends on the item is the case a row

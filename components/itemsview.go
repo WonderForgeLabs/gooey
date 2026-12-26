@@ -728,6 +728,9 @@ func (v *ItemsView) HandleKey(ev input.KeyEvent) bool {
 		if !gooey.CanExecute(v.Activate) {
 			return false
 		}
+		// The bound index can still be past the end of a list that shrank.
+		// The command reads it, and must get the row that is highlighted.
+		v.selectIndex(sel, n)
 		v.Activate.Run()
 		return true
 	}
