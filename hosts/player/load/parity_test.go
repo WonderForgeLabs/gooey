@@ -3,6 +3,7 @@ package load_test
 import (
 	"errors"
 	"io/fs"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -262,6 +263,49 @@ func TestAReloadThatAddsAPackageLoadsIt(t *testing.T) {
 	want := []hostLoad{{"acme:a", "a.wasm", packDigest}}
 	if !slices.Equal(h.loads, want) {
 		t.Fatalf("the host saw loads %v, want %v", h.loads, want)
+	}
+}
+
+// An edited page's declarations are its state, as a fresh load of it has
+// them: a property the edit adds is there with its Default, one whose Type
+// the edit changes is of the new type, and one it drops is gone. A property
+// that is declared as before keeps its value, and so does everything of the
+// page on the screen when the edited one does not load.
+func TestAReloadReadsThePagesDeclarations(t *testing.T) {
+	src := func(body string) *fstest.MapFile {
+		return &fstest.MapFile{Data: []byte(`<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:x="wonderforge.io/gooey/x">` + body + `</Gooey>`)}
+	}
+	fsys := fstest.MapFS{"page.gooey": src(
+		`<x:Property Name="A" Type="string" Default="one"/><x:Property Name="N" Type="string" Default="7"/><Text>{{.A}} {{.N}}</Text>`)}
+	content, ctx, err := load.Document(fsys, "page.gooey", nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := content.Build(); err != nil {
+		t.Fatal(err)
+	}
+	ctx.Values["A"].(*prop.Property[string]).Set("typed")
+
+	fsys["page.gooey"] = src(`<x:Property Name="A" Type="string" Default="one"/><x:Property Name="B" Type="string" Default="two"/>` +
+		`<x:Property Name="N" Type="int" Default="8"/><Text Name="shown">{{.A}} {{.B}} {{.N}}</Text>`)
+	root, err := content.Build()
+	if err != nil {
+		t.Fatalf("the reload that adds .B: %v", err)
+	}
+	if got := screen(root); !strings.HasPrefix(got, "typed two 8 ") {
+		t.Fatalf("the reloaded page shows %q", got)
+	}
+	if _, ok := ctx.Values["N"].(*prop.Property[int]); !ok {
+		t.Fatalf(".N is a %T after the edit made it an int", ctx.Values["N"])
+	}
+
+	kept := maps.Clone(ctx.Values)
+	fsys["page.gooey"] = src(`<x:Property Name="A" Type="string" Default="one"/><Text>{{.B}}</Text>`)
+	if _, err := content.Build(); err == nil {
+		t.Fatal("the reloaded page reads .B, which it no longer declares")
+	}
+	if !maps.Equal(ctx.Values, kept) || ctx.Named["shown"] == nil {
+		t.Fatalf("a page that did not load left %v and the names %v, want the last page's %v and shown", ctx.Values, ctx.Named, kept)
 	}
 }
 
