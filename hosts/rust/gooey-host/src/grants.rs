@@ -236,6 +236,16 @@ impl Gate {
         })))
     }
 
+    /// Compiles the policy now, so that the first question does not wait for
+    /// it. One that cannot be made says so when it is asked.
+    pub fn ready(&self) {
+        let mut state = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let _ = state.policy();
+    }
+
     /// Whether `package` may use `resource`, or, for `None`, whether it
     /// may use any resource of the capability. A policy that cannot
     /// answer refuses.
@@ -345,16 +355,8 @@ pub(crate) const ARGUMENT_BYTES: usize = 64 << 10;
 const RESOURCE_BYTES: usize = 4096;
 
 impl State {
-    fn ask(
-        &mut self,
-        package: &Package,
-        what: Capability,
-        resource: Option<&str>,
-        arguments: Option<&[String]>,
-    ) -> Result<bool> {
-        if let Some(n) = resource.map(str::len).filter(|n| *n > RESOURCE_BYTES) {
-            bail!("it asks about {n} bytes, and may about {RESOURCE_BYTES}");
-        }
+    /// The instance to ask, made when there is none.
+    fn policy(&mut self) -> Result<&mut Policy> {
         if self.policy.is_none() {
             let grants: Vec<_> = self
                 .grants
@@ -378,7 +380,21 @@ impl State {
             };
             self.policy = Some(Policy::new(module, &json!({ "grants": grants }))?);
         }
-        let answer = self.policy.as_mut().expect("made above").ask(&json!({
+        Ok(self.policy.as_mut().expect("made above"))
+    }
+
+    fn ask(
+        &mut self,
+        package: &Package,
+        what: Capability,
+        resource: Option<&str>,
+        arguments: Option<&[String]>,
+    ) -> Result<bool> {
+        if let Some(n) = resource.map(str::len).filter(|n| *n > RESOURCE_BYTES) {
+            bail!("it asks about {n} bytes, and may about {RESOURCE_BYTES}");
+        }
+        let policy = self.policy()?;
+        let answer = policy.ask(&json!({
             "package": package.id,
             "digest": package.digest,
             "capability": what.name(),
