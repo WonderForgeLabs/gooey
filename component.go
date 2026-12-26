@@ -441,6 +441,16 @@ func frozenAllow(w Component) Allow {
 // row highlight). It must be re-applied after an underlying repaint.
 type Decorator interface{ DecoratesCells() }
 
+// LiveDecorator is a Decorator that says whether it re-styles cells now. The
+// z-ordered repaint forces it while the answer is true, and passes over it
+// otherwise: there is nothing to put back, and a forced paint would count. A
+// Decorator without this method is never forced by that pass, so it must read
+// all that repaints the cells under it.
+type LiveDecorator interface {
+	Decorator
+	DecoratesNow() bool
+}
+
 // CellPassthrough is implemented by transparent containers whose Render
 // neither owns nor re-styles cells. Their paint nodes never need to be
 // restored when an overlay leaves a region.

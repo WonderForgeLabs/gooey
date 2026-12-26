@@ -734,8 +734,9 @@ evaluation-only-reads discipline holds. The same pass makes overlapping
 `Canvas` children correct, and three exemptions keep the counts tight:
 a chrome-only container never forces its own descendants, a `Hidden`
 node writes no cells and so forces nothing, and a `Decorator` (a
-component that owns no cells, like the ItemsView row highlight) is never
-forced from below. All of it
+component that owns no cells, like the ItemsView row highlight) is
+forced from below only while it re-styles something (`LiveDecorator`).
+All of it
 landed as [PR #88](https://github.com/WonderForgeLabs/gooey/pull/88) (epic
 [#26](https://github.com/WonderForgeLabs/gooey/issues/26)), whose three
 children are the three cases:

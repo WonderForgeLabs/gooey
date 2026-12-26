@@ -27,6 +27,8 @@
 package components
 
 import (
+	"strings"
+
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/prop"
 	"github.com/WonderForgeLabs/gooey/render"
@@ -101,6 +103,18 @@ func gapBefore(w gooey.Component, placedAny bool) bool {
 func collapsed(w gooey.Component) bool {
 	l := gooey.LayoutOf(w)
 	return l != nil && l.Visibility == gooey.Collapsed
+}
+
+// blank clears r for a component that is a gooey.Container and draws there.
+// The Composer pre-clears a leaf and not a container, so such a component
+// erases its own old cells. It is a string write, like the rest of what such
+// a component draws, so a blank with no ground takes the panel's background;
+// Set takes a lone blank for a clear, down to the terminal's own.
+func blank(f *gooey.Frame, r gooey.Rect) {
+	spaces := strings.Repeat(" ", max(0, r.W))
+	for y := r.Y; y < r.Y+r.H; y++ {
+		f.Cells.SetString(r.X, y, spaces, render.Style{})
+	}
 }
 
 // clipCols truncates s to w display COLUMNS. It is render.ClipCols under

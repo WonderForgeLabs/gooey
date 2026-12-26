@@ -728,6 +728,9 @@ func (v *ItemsView) HandleKey(ev input.KeyEvent) bool {
 		if !gooey.CanExecute(v.Activate) {
 			return false
 		}
+		// The bound index can still be past the end of a list that shrank.
+		// The command reads it, and must get the row that is highlighted.
+		v.selectIndex(sel, n)
 		v.Activate.Run()
 		return true
 	}
@@ -1056,9 +1059,14 @@ func (h *rowHighlight) ChildComponents() []gooey.Component { return nil }
 // DecoratesCells marks the highlight for the Composer's z-ordered
 // repaint: it owns no cells, so a repaint below it has nothing of its to
 // restore, and forcing it would charge every content change in an
-// unselected row an extra paint. A live (selected) overlay re-applies
-// through the dependencies Render records — that is the contract.
+// unselected row an extra paint.
 func (h *rowHighlight) DecoratesCells() {}
+
+// DecoratesNow is true for the selected row. The values that Render reads
+// cover a new projection and nothing else: a panel behind the list that
+// repaints, or a component of the template that repaints for a reason of its
+// own, also writes the row's cells again.
+func (h *rowHighlight) DecoratesNow() bool { return h.row.selected.Get() }
 
 func (h *rowHighlight) Measure(avail gooey.Size) gooey.Size { return avail }
 
