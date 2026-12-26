@@ -782,10 +782,14 @@ jobs:
 
       # Fetch main into a neutral local branch so the comparison works
       # both on PRs (against the target) and on pushes to main itself
-      # (trivially against HEAD).
+      # (trivially against HEAD). A PR is compared with the main that its
+      # merge commit was made from, not with today's: a field that main
+      # gained after the run began is missing here, and it read as deleted.
       - name: Proto breaking against main
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || 'main' }}
         run: |
-          git fetch origin main:refs/heads/ci-buf-breaking-base
+          git fetch --no-tags origin "$BASE:refs/heads/ci-buf-breaking-base"
           "$RUNNER_TEMP/buf" breaking proto --against '.git#branch=ci-buf-breaking-base,subdir=proto'
 
       # Committed generated code must be exactly what the pinned plugins
