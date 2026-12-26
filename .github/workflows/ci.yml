@@ -1079,8 +1079,8 @@ jobs:
           path: ${{ runner.temp }}/web/page.html
           if-no-files-found: error
 
-  # The pack of hosts/functions in each language, for `rust`'s
-  # gooey/tests/functions.rs: it calls each over HTTP after a restart, prints
+  # The pack of hosts/functions in each language, for gooey/tests/functions.rs
+  # in `rust` and `gooey-linux`: it calls each over HTTP after a restart, prints
   # what the calls took, and draws all of them on one page. The versions of
   # what each language brings are in its own files there; those of the two
   # tools that no such file can name are here.
@@ -1488,7 +1488,7 @@ jobs:
   # newest in the image's Debian release, so a security update can change
   # WebKitGTK between runs. That is a known gap, not a pin.
   gooey-linux:
-    needs: rust-inputs
+    needs: [rust-inputs, functions]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -1512,6 +1512,11 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/packs
 
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gooey-functions
+          path: ${{ runner.temp }}/functions
+
       - name: Build the image
         run: .github/scripts/gooey-linux-image.sh gooey-linux-gui:ci
 
@@ -1534,6 +1539,7 @@ jobs:
           GOOEY_PLAYER_WASM: ${{ runner.temp }}/player/player.wasm
           GOOEY_WEB_PAGE: ${{ runner.temp }}/web/page.html
           GOOEY_PACKS_DIR: ${{ runner.temp }}/packs
+          GOOEY_FUNCTIONS_DIR: ${{ runner.temp }}/functions
           GOOEY_CARGO_HOME: ${{ runner.temp }}/gooey-cargo-home
         run: .github/scripts/gooey-linux-gui.sh gooey-linux-gui:ci
 
