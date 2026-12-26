@@ -41,6 +41,7 @@ type ButtonBar struct {
 	mgr   *gooey.FocusManager
 	sizes []gooey.Size
 	slots []int // x of each member, for the separator painter
+	was   []int // slots before this Arrange, kept to be filled again
 	cut   []cutMember
 	over  bool // the bar did not fit
 
@@ -137,9 +138,10 @@ func (b *ButtonBar) Measure(avail gooey.Size) gooey.Size {
 // a button nobody can see.
 func (b *ButtonBar) Arrange(r gooey.Rect) {
 	b.Base.Arrange(r)
-	was, wasOver := append([]int(nil), b.slots...), b.over
+	b.was = append(b.was[:0], b.slots...)
+	wasOver := b.over
 	defer func() {
-		if b.over != wasOver || !slices.Equal(was, b.slots) {
+		if b.over != wasOver || !slices.Equal(b.was, b.slots) {
 			b.chromeProp().Set(b.chromeProp().Get() + 1)
 		}
 	}()

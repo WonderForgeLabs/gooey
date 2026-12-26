@@ -126,6 +126,16 @@ func TestAFunctionKeyWithNoMappingIsNotTyped(t *testing.T) {
 	}
 }
 
+// TestOnlyAFunctionKeysLetterIsSwallowed: what follows ESC [ [ and is no
+// letter of F1 to F5 was typed.
+func TestOnlyAFunctionKeysLetterIsSwallowed(t *testing.T) {
+	in := []byte("\x1b[[x")
+	_, n, ok := Decode(in, false)
+	if ok || n != 3 {
+		t.Fatalf("Decode(%q) = %d bytes, ok %v, want the 3 before the x and no event", in, n, ok)
+	}
+}
+
 // A bare ESC is also the first byte of every escape sequence: it must
 // stay pending until the caller reports the input went idle.
 func TestDecodeEscAmbiguity(t *testing.T) {

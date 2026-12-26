@@ -978,7 +978,7 @@ needs justifying rather than updating.
 `gooey.Command(...)` or `gooey.NewCommand(...).When(canProp)`. Never test
 one with `!= nil`; use `gooey.CanExecute(a)` (`input.go:49`), which is
 nil-tolerant and also consults `CanExecute()`. A disabled binding keeps
-bubbling rather than being consumed (`input.go:870` — the `CanExecute`
+bubbling rather than being consumed (`input.go:907` — the `CanExecute`
 conjunct simply falls through to the next binding, then the next
 ancestor).
 

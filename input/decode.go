@@ -337,13 +337,14 @@ func decodeCSI(b []byte, d deadline) (Event, int, bool) {
 	}
 	params, final, n := string(b[2:i]), b[i], i+1
 
-	// F1 to F5 on the Linux console: ESC [ [ and a letter. No CSI ends in '[',
-	// so the letter is part of the key and not one that the user typed.
+	// F1 to F5 on the Linux console: ESC [ [ and a letter from A to E. No CSI
+	// ends in '[', so the letter is part of the key and not one that the user
+	// typed.
 	if params == "" && final == '[' {
-		if len(b) > n {
+		if len(b) > n && b[n] >= 'A' && b[n] <= 'E' {
 			return Event{}, n + 1, false
 		}
-		if !idle {
+		if len(b) == n && !idle {
 			return Event{}, 0, false
 		}
 	}
