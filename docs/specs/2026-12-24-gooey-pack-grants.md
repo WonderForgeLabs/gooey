@@ -223,7 +223,8 @@ is the player's.
   killed 2 seconds later. The first `result_bytes` of each stream are kept
   and the rest is read and dropped.
 - **It ends with the page:** when the host closes, every group is killed.
-  A `gooey` that is itself killed cannot do that. On Windows only the
+  A `gooey` in a terminal does so too on SIGHUP (the terminal's window was
+  closed), SIGTERM, SIGINT and SIGQUIT. One that is killed outright cannot. On Windows only the
   program is killed, and not what it started.
 - **Only an event call runs one** (packs spec §7.5).
 
