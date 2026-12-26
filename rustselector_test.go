@@ -25,7 +25,7 @@ import (
 // .rs file under hosts/rust that names an existing path outside it
 // (resolved from the file's directory, its crate's directory and the
 // repo root), and every *.sh the steps of the rust and rust-inputs jobs
-// run (rust-inputs builds what rust tests with). Each must be a
+// run (rust-inputs and functions build what rust tests with). Each must be a
 // path the pattern selects; for a directory, every file in it.
 
 // rustSelector is the `grep -qE` pattern of the step.
@@ -68,7 +68,7 @@ func rustJobSelector(t *testing.T) *regexp.Regexp {
 }
 
 // rustJobScripts are the *.sh paths the steps of the rust job, and of the
-// job that builds its inputs, run.
+// jobs that build its inputs, run.
 func rustJobScripts(t *testing.T) []string {
 	t.Helper()
 	var wf struct {
@@ -84,7 +84,7 @@ func rustJobScripts(t *testing.T) []string {
 	// A path with a directory: a bare "build.sh" is prose in an echo.
 	script := regexp.MustCompile(`[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+\.sh\b`)
 	var out []string
-	for _, name := range []string{"rust-inputs", "rust"} {
+	for _, name := range []string{"rust-inputs", "functions", "rust"} {
 		job, ok := wf.Jobs[name]
 		if !ok {
 			t.Fatalf("%s: no %s job", ciWorkflow, name)

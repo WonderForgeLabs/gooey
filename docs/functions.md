@@ -99,6 +99,25 @@ twice as long each time after that, up to a minute. An answer ends it.
 A pack's compiled code is kept on disk between runs
 (`gooey-host` `compiled`), so a restart does not compile it again.
 
+### How fast
+
+[One small pack in five languages](../hosts/functions/README.md), measured on
+2026-12-26 with a release build on a Linux machine with 4 cores: the time of a
+whole request from a program on the same machine, over 20 restarts.
+
+| Language | First call after a restart, median | The slowest of 20 | Warm call, median |
+|---|---|---|---|
+| Rust | 0.26 ms | 0.70 ms | 0.15 ms |
+| TypeScript | 0.53 ms | 0.96 ms | 0.17 ms |
+| Go | 1.21 ms | 1.69 ms | 0.17 ms |
+| Python | 1.43 ms | 1.78 ms | 0.17 ms |
+| C# | 18.40 ms | 19.67 ms | 0.20 ms |
+
+Nearly all of C#'s first call is its runtime's own work at the first call into
+an instance. With `--warm 1` it took 5 ms. `gooey serve` itself was ready 0.2 s
+after its start with these five packs, and 6.3 s the first time, when it
+compiled them.
+
 ## Traces and metrics
 
 They go to an [OpenTelemetry](https://opentelemetry.io) collector, by the

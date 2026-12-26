@@ -182,7 +182,8 @@ jobs:
       # Whether `rust-inputs`, `rust` and the builds after them run. A cold
       # build of wasmtime and cranelift takes a runner for up to its whole
       # timeout, so a pull request runs them only when it changes a file under
-      # hosts/rust, hosts/demo, hosts/player, hosts/packs, hosts/registry,
+      # hosts/rust, hosts/demo, hosts/functions, hosts/player, hosts/packs,
+      # hosts/registry,
       # hosts/web, hosts/wit, hosts/testdata, markup/testdata,
       # handlers/*/testdata or vendor/, a Go file, a go.mod or go.sum, go.work
       # or go.work.sum, or this file. The Go paths are there because `rust`
@@ -213,7 +214,7 @@ jobs:
           fi
           git fetch --no-tags --depth=1 origin "$BASE_SHA"
           changed=$(git diff --name-only "$BASE_SHA" HEAD)
-          if grep -qE '^(hosts/rust/|hosts/demo/|hosts/player/|hosts/packs/|hosts/registry/|hosts/web/|hosts/wit/|hosts/testdata/|markup/testdata/|handlers/[^/]+/testdata/|vendor/|\.github/workflows/ci\.yml$|go\.work(\.sum)?$)|\.go$|(^|/)go\.(mod|sum)$' <<<"$changed"; then
+          if grep -qE '^(hosts/rust/|hosts/demo/|hosts/functions/|hosts/player/|hosts/packs/|hosts/registry/|hosts/web/|hosts/wit/|hosts/testdata/|markup/testdata/|handlers/[^/]+/testdata/|vendor/|\.github/workflows/ci\.yml$|go\.work(\.sum)?$)|\.go$|(^|/)go\.(mod|sum)$' <<<"$changed"; then
             echo "run=true" | tee -a "$GITHUB_OUTPUT"
           else
             echo "run=false" | tee -a "$GITHUB_OUTPUT"
@@ -1078,6 +1079,109 @@ jobs:
           path: ${{ runner.temp }}/web/page.html
           if-no-files-found: error
 
+  # The pack of hosts/functions in each language, for `rust`'s
+  # gooey/tests/functions.rs: it calls each over HTTP after a restart, prints
+  # what the calls took, and draws all of them on one page. The versions of
+  # what each language brings are in its own files there; those of the two
+  # tools that no such file can name are here.
+  functions:
+    # GitHub-hosted for the reason given at the first job.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: discover
+    if: needs.discover.outputs.rust == 'true'
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          lfs: true
+
+      # The Go that go.work names, as in the `test` job.
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: go.work
+          cache: false
+
+      # The tarball holds one file, the componentize-go binary.
+      - name: Install componentize-go v0.5.4
+        env:
+          COMPONENTIZE_GO_SHA256: 51083f38c1a4b50887e6e53b94aa14fe3b55c3f18faaee0c47c7f136f7417486
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/componentize-go"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/componentize-go.tar.gz" \
+            https://github.com/bytecodealliance/componentize-go/releases/download/v0.5.4/componentize-go-linux-amd64.tar.gz
+          echo "$COMPONENTIZE_GO_SHA256  $dir/componentize-go.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/componentize-go.tar.gz" -C "$dir" componentize-go
+          chmod +x "$dir/componentize-go"   # the archive holds it as 0644
+          echo "$dir" >> "$GITHUB_PATH"
+
+      # One pin, rust-toolchain.toml's; the action takes it as an input.
+      - name: Read the pinned toolchain
+        id: toolchain
+        run: |
+          set -euo pipefail
+          channel=$(sed -n 's/^channel = "\(.*\)"$/\1/p' hosts/rust/rust-toolchain.toml)
+          test -n "$channel"
+          echo "channel=$channel" | tee -a "$GITHUB_OUTPUT"
+
+      # The SHA is the `rust` job's; see there.
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master as of 2026-12-10
+        with:
+          toolchain: ${{ steps.toolchain.outputs.channel }}
+          targets: wasm32-wasip2
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 24
+
+      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+        with:
+          dotnet-version: 10.0.1xx
+
+      - name: Install componentize-py
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/py"
+          "$RUNNER_TEMP/py/bin/pip" install --quiet -r hosts/functions/python/requirements.txt
+          echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
+
+      # wasi-sdk's version is the one .NET 10's WASI workload asks for.
+      - name: Install wit-bindgen v0.64.1, wasi-sdk 25 and .NET's WASI workload
+        env:
+          WIT_BINDGEN_SHA256: 89a947e25c2d5916e58c5d26a9e5c1e075844c5002644b1c37cf81be62a2558f
+          WASI_SDK_SHA256: 52640dde13599bf127a95499e61d6d640256119456d1af8897ab6725bcf3d89c
+          DOTNET_CLI_TELEMETRY_OPTOUT: 1
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/wasm-tools"
+          mkdir -p "$dir/wit-bindgen" "$dir/wasi-sdk"
+          curl -fsSL -o "$dir/wit-bindgen.tar.gz" \
+            https://github.com/bytecodealliance/wit-bindgen/releases/download/v0.64.1/wit-bindgen-0.64.1-x86_64-linux.tar.gz
+          echo "$WIT_BINDGEN_SHA256  $dir/wit-bindgen.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/wit-bindgen.tar.gz" -C "$dir/wit-bindgen" --strip-components=1
+          curl -fsSL -o "$dir/wasi-sdk.tar.gz" \
+            https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-25/wasi-sdk-25.0-x86_64-linux.tar.gz
+          echo "$WASI_SDK_SHA256  $dir/wasi-sdk.tar.gz" | sha256sum -c -
+          tar -xzf "$dir/wasi-sdk.tar.gz" -C "$dir/wasi-sdk" --strip-components=1
+          echo "$dir/wit-bindgen" >> "$GITHUB_PATH"
+          echo "WASI_SDK_PATH=$dir/wasi-sdk" >> "$GITHUB_ENV"
+          dotnet workload install wasi-experimental
+
+      - name: Build the pack in each language
+        env:
+          DOTNET_CLI_TELEMETRY_OPTOUT: 1
+        run: |
+          set -euo pipefail
+          OUT="$RUNNER_TEMP/functions" hosts/functions/build.sh
+          ls -l "$RUNNER_TEMP/functions"
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: gooey-functions
+          path: ${{ runner.temp }}/functions
+          if-no-files-found: error
+
   # The Rust host (hosts/rust, #634): one Cargo workspace, outside the Go
   # module discovery above. The same steps as eh-homelab/ScadBuddy's `rust`
   # job: the toolchain comes from rust-toolchain.toml, then fmt, clippy and
@@ -1103,7 +1207,7 @@ jobs:
       run:
         working-directory: hosts/rust
     # No `if:` here or on the builds: they are skipped when rust-inputs is.
-    needs: rust-inputs
+    needs: [rust-inputs, functions]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1133,6 +1237,11 @@ jobs:
           merge-multiple: true
           path: ${{ runner.temp }}/packs
 
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: gooey-functions
+          path: ${{ runner.temp }}/functions
+
       # With CI set, a test that finds one of these unset fails.
       - name: Point the tests at the player and the packs
         run: |
@@ -1142,6 +1251,7 @@ jobs:
           test -s "$RUNNER_TEMP/packs/fixture.wasm"
           echo "GOOEY_PLAYER_WASM=$RUNNER_TEMP/player/player.wasm" >> "$GITHUB_ENV"
           echo "GOOEY_PACKS_DIR=$RUNNER_TEMP/packs" >> "$GITHUB_ENV"
+          echo "GOOEY_FUNCTIONS_DIR=$RUNNER_TEMP/functions" >> "$GITHUB_ENV"
 
       # gooey-host embeds the compiled grant policy, so building gooey needs
       # no OPA. This is where the committed file is held to its source, and
@@ -1216,6 +1326,13 @@ jobs:
       # with CI set, a missing go fails them rather than skipping.
       - name: Test
         run: cargo test --workspace --exclude gooey-web --no-default-features --locked
+
+      # The test ran above, where its output is not shown. This is a debug
+      # build on a shared machine: the numbers say what changed, not how fast
+      # gooey is.
+      - name: Show what a call takes in each language
+        run: |
+          cargo test -p gooey --no-default-features --locked --test functions -- --nocapture after_a_restart
 
       # The tarball holds the oras binary and its LICENSE.
       - name: Install oras v1.5.0
