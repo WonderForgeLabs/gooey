@@ -14,22 +14,9 @@ const finishedPoll = 20 * time.Millisecond
 type events struct {
 	h  Host
 	mu sync.Mutex
-	// waiting is each call that has no answer yet. A goroutine asks for
+	// waiting is what to do with each call's answer. A goroutine asks for
 	// answers exactly while it holds one.
-	waiting map[uint64]waiting
-	// started counts the calls that started.
-	started uint64
-	// answered is, for a target that calls are running for, the last
-	// started of those that were answered.
-	answered map[any]uint64
-}
-
-// waiting is a call that is running.
-type waiting struct {
-	// target is the property its answer goes to, and nth which call it is.
-	target any
-	nth    uint64
-	done   func(Value, error)
+	waiting map[uint64]func(Value, error)
 }
 
 // hostEvents is each host's events, for the run. A call started by a page
@@ -39,17 +26,15 @@ var hostEvents = map[Host]*events{}
 func eventsOf(h Host) *events {
 	e, ok := hostEvents[h]
 	if !ok {
-		e = &events{h: h, waiting: map[uint64]waiting{}, answered: map[any]uint64{}}
+		e = &events{h: h, waiting: map[uint64]func(Value, error){}}
 		hostEvents[h] = e
 	}
 	return e
 }
 
-// start starts a call for target. done gets its answer: at once when it
-// does not start, or else later, on another goroutine, unless a call for
-// the same target that started after it was answered before it: calls end
-// in any order, and the target keeps the answer to the last thing asked.
-func (e *events) start(id, fn string, args []Value, target any, done func(Value, error)) {
+// start starts a call. done gets its answer: at once when it does not
+// start, or else later, on another goroutine.
+func (e *events) start(id, fn string, args []Value, done func(Value, error)) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	call, err := e.h.Start(id, fn, args)
@@ -57,8 +42,7 @@ func (e *events) start(id, fn string, args []Value, target any, done func(Value,
 		done(Value{}, err)
 		return
 	}
-	e.started++
-	e.waiting[call] = waiting{target: target, nth: e.started, done: done}
+	e.waiting[call] = done
 	if len(e.waiting) == 1 {
 		go e.poll()
 	}
@@ -80,18 +64,10 @@ func (e *events) deliver() bool {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	for _, f := range e.h.Finished() {
-		w, ok := e.waiting[f.Call]
-		if !ok {
-			continue
+		if done, ok := e.waiting[f.Call]; ok {
+			delete(e.waiting, f.Call)
+			done(f.Value, f.Err)
 		}
-		delete(e.waiting, f.Call)
-		if w.nth > e.answered[w.target] {
-			e.answered[w.target] = w.nth
-			w.done(f.Value, f.Err)
-		}
-	}
-	if len(e.waiting) == 0 {
-		clear(e.answered)
 	}
 	return len(e.waiting) > 0
 }

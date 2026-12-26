@@ -126,7 +126,8 @@ func (p *provider) value(c *markup.Call) (Function, func() (Value, error), error
 // NewCommand is an event site. The command runs on the UI goroutine, as
 // every event does; it reads the arguments and starts the call there, and
 // the result comes to the site's target when the call ends, so a function
-// that waits holds up no page.
+// that waits holds up no page. The target keeps the answer to the call that
+// was started last (markup.Target.ForCall).
 func (p *provider) NewCommand(c *markup.Call) (gooey.Command, error) {
 	fn, ok := p.fns[c.Fn]
 	if ok && fn.Positions&EventPosition == 0 {
@@ -143,17 +144,18 @@ func (p *provider) NewCommand(c *markup.Call) (gooey.Command, error) {
 	if err != nil {
 		return nil, err
 	}
-	done, err := delivery(c, fn.Types)
+	answer, err := delivery(c, fn.Types)
 	if err != nil {
 		return nil, err
 	}
 	return gooey.Command(func() {
+		done := answer(c.Target.ForCall())
 		vals, err := read(args)
 		if err != nil {
 			done(Value{}, err)
 			return
 		}
-		p.ev.start(p.id, c.Fn, vals, c.Target.Raw(), done)
+		p.ev.start(p.id, c.Fn, vals, done)
 	}), nil
 }
 
@@ -168,37 +170,41 @@ func showable(c *markup.Call, t *Types) error {
 // delivery is what becomes of an event call's answer: the target's text,
 // or for a target that is not text its value, with a failure's text in
 // the property beside it (markup.Target.Errors), which a success clears.
-func delivery(c *markup.Call, t *Types) (func(Value, error), error) {
-	target := c.Target
-	if target.Errors() == nil {
+// It takes each call's own target.
+func delivery(c *markup.Call, t *Types) (func(markup.Target) func(Value, error), error) {
+	if c.Target.Errors() == nil {
 		if err := showable(c, t); err != nil {
 			return nil, err
 		}
-		return func(v Value, err error) { target.Deliver(text(c, t, v, err)) }, nil
+		return func(target markup.Target) func(Value, error) {
+			return func(v Value, err error) { target.Deliver(text(c, t, v, err)) }
+		}, nil
 	}
 	if t == nil {
 		return nil, fmt.Errorf("%s does not say what it gives, so its result goes to a string property; .%s is %T",
-			c.Fn, target.Path(), target.Raw())
+			c.Fn, c.Target.Path(), c.Target.Raw())
 	}
-	set, ok := setterOf(target.Raw(), t.Returns)
+	set, ok := setterOf(c.Target.Raw(), t.Returns)
 	if !ok {
-		return nil, fmt.Errorf("%s gives %s, which .%s, a %T, cannot hold", c.Fn, t.Returns, target.Path(), target.Raw())
+		return nil, fmt.Errorf("%s gives %s, which .%s, a %T, cannot hold", c.Fn, t.Returns, c.Target.Path(), c.Target.Raw())
 	}
-	return func(v Value, err error) {
-		var apply func()
-		if err = kept(t, v, err); err == nil {
-			apply, err = set(v)
+	return func(target markup.Target) func(Value, error) {
+		return func(v Value, err error) {
+			var apply func()
+			if err = kept(t, v, err); err == nil {
+				apply, err = set(v)
+			}
+			target.Post(func() {
+				if err != nil {
+					target.Errors().Set(failed(c, err))
+					return
+				}
+				apply()
+				if target.Errors().Get() != "" { // or what shows it paints again
+					target.Errors().Set("")
+				}
+			})
 		}
-		target.Post(func() {
-			if err != nil {
-				target.Errors().Set(failed(c, err))
-				return
-			}
-			apply()
-			if target.Errors().Get() != "" { // or what shows it paints again
-				target.Errors().Set("")
-			}
-		})
 	}, nil
 }
 

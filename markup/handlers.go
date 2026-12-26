@@ -190,7 +190,7 @@ func (t Target) Errors() *prop.Property[string] { return t.errs }
 
 // Post runs set on the UI goroutine, where a TypedProvider sets the
 // target. It is safe to call from any goroutine. For a target from ForCall
-// it does not run set once a later call has answered.
+// it does not run set once a later call has answered. A nil set is nothing.
 func (t Target) Post(set func()) {
 	if t.d == nil || set == nil {
 		return
