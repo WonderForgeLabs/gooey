@@ -8,6 +8,7 @@ import (
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/input"
 	"github.com/WonderForgeLabs/gooey/prop"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // The damage-count assertions in this file are contract tests, not
@@ -597,6 +598,48 @@ func TestAStripThatGetsShorterErasesItsOldEnd(t *testing.T) {
 		if got := rowsOf(f.Cells, 3); strings.Join(got, "\n") != strings.Join(tc.want, "\n") {
 			t.Errorf("%s: rows = %q, want %q", tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestAClearedStripKeepsThePanelsBackground: what a strip erases is the
+// panel's again, and not a hole down to the terminal's own color.
+func TestAClearedStripKeepsThePanelsBackground(t *testing.T) {
+	panel := render.RGB(10, 20, 30)
+	header, opts := Str("Inbox (10)"), Strs([]string{"one", "two", "three"})
+	last, vis := btn("c", nil), prop.NewSource(gooey.Visible)
+	gooey.LayoutOf(last).BindVisibility(vis)
+	for name, tc := range map[string]struct {
+		w      gooey.Component
+		change func()
+	}{
+		"Tabs":               {&Tabs{Items: []TabItem{{Header: header, Content: text("page")}, {Header: Str("Sent"), Content: text("sent")}}}, func() { header.Set("Inbox") }},
+		"Segmented":          {&Segmented{Options: opts, Selected: prop.NewSource(0)}, func() { opts.Set([]string{"one", "2"}) }},
+		"vertical Segmented": {&Segmented{Options: opts, Selected: prop.NewSource(0), Vertical: true}, func() { opts.Set([]string{"one"}) }},
+		"ButtonBar":          {&ButtonBar{Separator: "|", Children: []gooey.Component{btn("a", nil), btn("b", nil), last}}, func() { vis.Set(gooey.Collapsed) }},
+	} {
+		c := gooey.NewComposer(&Border{Child: tc.w, Background: Col(panel)}, 40, 5)
+		c.Focus().ClearFocus()
+		// holes are the cells inside the border with no background. The selected
+		// header is reversed, and what that swaps is its own business.
+		holes := func() (at []int) {
+			f, _ := c.Frame()
+			for y := 1; y < 4; y++ {
+				for x := 1; x < 39; x++ {
+					if st := f.Cells.At(x, y).Style; !st.Bg.Set && !st.Reverse {
+						at = append(at, y*100+x)
+					}
+				}
+			}
+			return at
+		}
+		if got := holes(); got != nil {
+			t.Errorf("%s: cells (row*100+column) with no background at first: %v", name, got)
+		}
+		tc.change()
+		if got := holes(); got != nil {
+			t.Errorf("%s: cells (row*100+column) with no background after the change: %v", name, got)
+		}
+		opts.Set([]string{"one", "two", "three"})
 	}
 }
 
