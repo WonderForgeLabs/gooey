@@ -222,7 +222,10 @@ component (`hosts/player`), so build that first: `GOOEY_PLAYER_WASM` names
 the file, and the `gooey` crate does not build without it. The host's pack
 tests (`gooey-host/tests/packs.rs`, `parity.rs`) load the WASM packs
 `hosts/packs/build.sh` builds from the directory `GOOEY_PACKS_DIR` names
-(`hosts/README.md`, "WASM packs"). Each `build.sh` script needs
+(`hosts/README.md`, "WASM packs"), and `gooey/tests/functions.rs` calls
+one pack in five languages from the directory
+`GOOEY_FUNCTIONS_DIR` names, which `hosts/functions/build.sh` builds (its
+tools are in `hosts/functions/README.md`). Each `build.sh` script needs
 componentize-go on `PATH` and Go 1.27.1 or later, which the whole
 workspace needs (ADR-001, Consequences). Verify it on its own, as
 `ci.yml`'s `rust-inputs` and `rust` jobs do, from the repo root:
@@ -232,10 +235,12 @@ workspace needs (ADR-001, Consequences). Verify it on its own, as
 git diff --exit-code hosts/player/wit   # build.sh regenerates the committed bindings
 (cd hosts/packs && OUT=$PWD/target ./build.sh)
 git diff --exit-code hosts/packs/wit    # and so does this one
+OUT=$PWD/hosts/functions/target hosts/functions/build.sh   # one pack in five languages
 hosts/rust/gooey-host/policy/build.sh   # with OPA 1.23.3: tests the grant policy and compiles it
 git diff --exit-code hosts/rust/gooey-host/policy
 export GOOEY_PLAYER_WASM=$PWD/hosts/player/target/player.wasm
 export GOOEY_PACKS_DIR=$PWD/hosts/packs/target
+export GOOEY_FUNCTIONS_DIR=$PWD/hosts/functions/target
 (export GOOS=wasip1 GOARCH=wasm && go build -o "$(mktemp -d)/" ./... &&
   go vet ./host $(go list ./hosts/player/... | grep -v /wit/imports/) \
     $(go list ./hosts/packs/... | grep -v -e /wit/imports/ -e /wit/exports/wit_exports))
@@ -293,7 +298,7 @@ whose `unsafe.Pointer` use trips its `unsafeptr` check), and
 `gooey-host/tests/go_wasip1.rs` runs the `host` package's wasip1 tests
 under `gooey-host`'s Preview 1 host. `CI=true` makes a test
 that builds Go fail, not skip, when `go` is missing, and a test that needs
-`GOOEY_PACKS_DIR` fail, not skip, when it is unset.
+`GOOEY_PACKS_DIR` or `GOOEY_FUNCTIONS_DIR` fail, not skip, when it is unset.
 
 The browser client of `gooey.serve.v1` (`clients/web/gooey-react`, React)
 is TypeScript, so no Go command reaches it, and the page built from it is

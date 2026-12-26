@@ -1101,7 +1101,8 @@ jobs:
           go-version-file: go.work
           cache: false
 
-      # The tarball holds one file, the componentize-go binary.
+      # The tarball holds one file, the componentize-go binary. `rust-inputs`
+      # installs the same one: move both.
       - name: Install componentize-go v0.5.4
         env:
           COMPONENTIZE_GO_SHA256: 51083f38c1a4b50887e6e53b94aa14fe3b55c3f18faaee0c47c7f136f7417486
@@ -1901,14 +1902,14 @@ jobs:
           path: hosts/rust/target/release/gooey
           if-no-files-found: error
 
-  # The gate for the runner's builds. `rust-inputs`, `rust`, `gooey-linux`, `gooey-binaries`,
-  # `gooey-windows` and `gooey-macos` are not in `modules`' needs, and a job nothing needs
+  # The gate for the runner's builds. `rust-inputs`, `functions`, `rust`, `gooey-linux`,
+  # `gooey-binaries`, `gooey-windows` and `gooey-macos` are not in `modules`' needs, and a job nothing needs
   # blocks nothing: this job needs them all and runs even when one fails or
   # is skipped. When `discover` decided that the `rust` job runs, each must
   # have succeeded, so a skipped build is a failure here, as in `modules`.
-  # When it decided that no file the builds read changed, all six must be
+  # When it decided that no file the builds read changed, all seven must be
   # skipped, and that passes. `discover` itself must have succeeded, because
-  # its failure skips the six as well. The branch ruleset (outside this
+  # its failure skips the seven as well. The branch ruleset (outside this
   # repository) must name this job, `gooey-runner`, as a required check;
   # until it does a red build above does not block a merge.
   gooey-runner:

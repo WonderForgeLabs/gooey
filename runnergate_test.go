@@ -74,6 +74,7 @@ func TestTheRunnerGateAcceptsASkipOnlyWhenDiscoverDecidedIt(t *testing.T) {
 		{"the Rust tests failed beside the builds", "success", "true", "success failure success success success success success", false},
 		{"the Rust tests were cancelled", "success", "true", "success cancelled success success success success success", false},
 		{"the five packs failed, so the tests that call them were skipped", "success", "true", "success skipped skipped success success success failure", false},
+		{"the five packs were cancelled", "success", "true", "success skipped skipped success success success cancelled", false},
 		{"the Linux build failed", "success", "true", "success success failure success success success success", false},
 		{"the static binaries failed", "success", "true", "success success success failure skipped success success", false},
 		{"the Windows binary does not run", "success", "true", "success success success success failure success success", false},
