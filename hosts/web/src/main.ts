@@ -894,8 +894,15 @@ export function mount(win: Window & typeof globalThis): void {
   // that is, or is being, selected in the page, and no password is composed.
   function keyboard(): void {
     const f = live() ? focusedField(root) : null;
-    const typed = f && f.hints?.kind !== "password" && !screen.classList.contains("pressing") && !selectedText();
+    const typed = f?.bounds && f.hints?.kind !== "password" && !screen.classList.contains("pressing") && !selectedText();
     const to = typed ? ime : app;
+    // The app took its focus off the field that is composed in. Half a word
+    // is nobody's text, least of all the next element's: it is dropped, and
+    // leaving the element ends its composition.
+    if (composing && (to !== ime || f?.id !== composedIn)) {
+      ime.value = "";
+      app.focus({ preventScroll: true });
+    }
     if (doc.activeElement !== to) to.focus({ preventScroll: true });
   }
   function placeIme(msg: TreeMessage): void {
@@ -912,6 +919,7 @@ export function mount(win: Window & typeof globalThis): void {
   // composition or, with none (an emoji panel, dictation), at the input event.
   // WebKit sends both for one commit, so the element is emptied as it is read.
   let composing = false;
+  let composedIn: string | undefined;
   function commit(): void {
     composing = false;
     ime.className = "";
@@ -920,7 +928,11 @@ export function mount(win: Window & typeof globalThis): void {
     ime.value = "";
     if (t && live()) post({ keys: { text: t } });
   }
-  ime.addEventListener("compositionstart", () => { composing = true; ime.className = "composing"; });
+  ime.addEventListener("compositionstart", () => {
+    composing = true;
+    composedIn = focusedField(root)?.id;
+    ime.className = "composing";
+  });
   ime.addEventListener("compositionend", commit);
   // The element's own history is of text the app has had already.
   ime.addEventListener("beforeinput", (e) => { if (e.inputType?.startsWith("history")) e.preventDefault(); });

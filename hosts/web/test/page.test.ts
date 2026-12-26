@@ -767,6 +767,31 @@ test("the keyboard is on the input method's element only for a field", () => {
   assert.ok(active() === ime);
 });
 
+test("text half composed when the app takes its focus off the field is dropped", () => {
+  const { posted, app, ime, show, field, fire, active } = composer();
+  const focus = app.focus;
+  app.focus = () => { focus(); if (ime.className) fire("compositionend"); }; // as the browser does
+  const half = () => { fire("compositionstart"); fire("input", "\u306b\u307b"); };
+  show(field({ id: "a" }));
+  half();
+  show(field({ id: "a", value: "abc" }));
+  assert.equal(ime.className, "composing", "the same field, drawn again");
+  show(page({ role: "button", label: "Go", focused: true, bounds: b(0, 0, 6, 1) }));
+  assert.ok(active() === app);
+  show(field({ id: "a" }));
+  half();
+  show(field({ id: "b" }));
+  assert.equal(ime.className, "");
+  assert.ok(active() === ime, "the next field can compose");
+  assert.deepEqual(posted, []);
+});
+
+test("a field with no place on the screen gets no input method", () => {
+  const { app, show, field, active } = composer();
+  show(field({ bounds: undefined }));
+  assert.ok(active() === app);
+});
+
 test("undo in the input method's element does not send its text again", () => {
   const { window, ime } = composer();
   const undone = (inputType: string) => {
@@ -855,8 +880,8 @@ test("a paste posts one paste event and no keys", () => {
 });
 
 // WebKit enables its Paste command (a key binding, or macOS's Edit menu)
-// on a page with no editable element only when a beforepaste listener
-// cancels the event (WebCore Editor::canDHTMLPaste).
+// with no editable element focused only when a beforepaste listener cancels
+// the event (WebCore Editor::canDHTMLPaste).
 function beforepaste(doc: Document) {
   const e = new (doc.defaultView as unknown as { Event: typeof Event }).Event("beforepaste", { bubbles: true, cancelable: true });
   doc.dispatchEvent(e);
