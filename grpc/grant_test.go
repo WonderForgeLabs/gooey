@@ -351,6 +351,32 @@ func TestGrantRefusesRegisteringOutsideItsNamespace(t *testing.T) {
 	})
 }
 
+// Unregister is Register's inverse, and it is scoped the same way: a guest
+// that takes the host's names out of the context breaks the host's next
+// page, and its peer's next patch.
+func TestGrantRefusesUnregisteringOutsideItsNamespace(t *testing.T) {
+	r := newIslandRig(t)
+	unreg := func(names ...string) error {
+		_, err := r.left.ctl.UnregisterNames(context.Background(), &controlv1.UnregisterNamesRequest{Names: names})
+		return err
+	}
+	const denied = "outside this session's granted values"
+	wantCode(t, unreg("Host.Secret"), codes.PermissionDenied, denied)
+	wantCode(t, unreg("Right"), codes.PermissionDenied, denied)
+	// All or nothing: its own name stays when another in the batch is refused.
+	wantCode(t, unreg("Left.Body", "Host.Danger"), codes.PermissionDenied, denied)
+	// A name that is not there is not found, whoever asks.
+	wantCode(t, unreg("Host.Sekret"), codes.NotFound, "no such name")
+
+	if err := r.host.patch("HostBar", fragment("HostBar", "{{.Host.Secret}} {{.Right.Body}} {{.Left.Body}}")); err != nil {
+		t.Fatalf("the host's markup lost a name to a refused call: %v", err)
+	}
+	if err := unreg("Left.Body"); err != nil {
+		t.Fatalf("unregistering its own: %v", err)
+	}
+	wantCode(t, unreg("Left.Body"), codes.NotFound, "no such name")
+}
+
 // ---- the escalation that makes value scoping worth anything ----
 //
 // Refusing SetProperty on .Host.Secret while leaving the BINDING surface

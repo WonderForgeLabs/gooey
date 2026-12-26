@@ -101,6 +101,7 @@ hide, and hiding is the stronger option wherever it is available.
 | `SetProperty(name, …)` | **refuse** unless `name` is in the granted value list |
 | `InvokeCommand(name)` | **refuse** unless granted. Commands live in the same namespace as properties and are granted identically |
 | `RegisterProperties` | **refuse** unless every new name falls under a granted prefix |
+| `UnregisterNames` | **refuse** the whole batch unless every name is granted. Added 2026-12-26: until then a guest could take the host's names out of the context, and the host's next page that bound one did not build |
 | `SetFocus(name)` | **refuse** unless inside the island |
 | `SendKeys` | **refuse** unless the CURRENTLY FOCUSED component is inside the island. Keys are not name-addressed; they go where focus is |
 | `SendPointer` | **refuse** unless `FocusManager.MouseTarget(ev)` — where dispatch would actually route it — is inside the island |
