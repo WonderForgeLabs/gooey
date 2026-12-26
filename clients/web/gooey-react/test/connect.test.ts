@@ -154,6 +154,29 @@ test("an act that waits while the connection breaks, or the session ends, is sai
   }
 });
 
+// A field shows what was typed. Text that did not reach the server has to go
+// from it, or a command sent later runs without the text the person sees.
+test("after an act that was not sent, or may not have been, the whole tree follows", async () => {
+  const typed = { nodeId: "f", action: { case: "setValue", value: "lamp" } } as const;
+  const online = () => window.dispatchEvent(new window.Event("online"));
+  const broke = run([opened, new TypeError("Failed to fetch"), { snapshot: tree(1) }], 60_000);
+  await broke.until(() => broke.seen.includes("live"));
+  broke.transport.act(typed);
+  await broke.until(() => broke.seen.includes("lost"));
+  online();
+  await broke.until(() => broke.calls.length === 3);
+  assert.deepEqual(broke.calls[2]!.body, { sessionId: "one" });
+  broke.transport.close();
+
+  const away = run([opened, refusal("unavailable", 503), { snapshot: tree(1) }], 50);
+  await away.until(() => away.seen.includes("lost"));
+  away.transport.act(typed);
+  online();
+  await away.until(() => away.calls.length === 3);
+  assert.deepEqual(away.calls[2]!.body, { sessionId: "one" });
+  away.transport.close();
+});
+
 test("a refused act shows the server's words, and the whole tree follows", async () => {
   const t = run([opened, refusal("invalid_argument", 400, "that is no size"), { snapshot: tree(1) }], 60_000);
   await t.until(() => t.seen.includes("live"));

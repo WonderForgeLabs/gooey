@@ -97,6 +97,7 @@ class ConnectSession implements Transport {
 
   act(act: Act): void {
     if (!this.#connected) {
+      this.#resync = true; // as in #failed
       this.#onNotice({ kind: "refused", message: NOT_CONNECTED });
       return;
     }
@@ -260,6 +261,9 @@ class ConnectSession implements Transport {
     }
     this.#connected = false;
     this.#acts = [];
+    // A field still shows text that the server may not have, and would not
+    // send it again before a command. The whole tree puts the server's there.
+    if (acting || waiting) this.#resync = true;
     this.#onNotice({ kind: "lost" });
     if (acting) refuse(BROKEN_ACT);
     else if (waiting) refuse(NOT_CONNECTED);
