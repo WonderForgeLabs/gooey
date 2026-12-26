@@ -27,9 +27,10 @@ The contract they all keep is
 experimental, in Microsoft's own words.
 
 CI's `functions` job builds them, and `gooey/tests/functions.rs` calls each
-over HTTP after a restart, prints what the calls took, and draws the page:
+over HTTP after a restart, prints what the calls took, and draws the page. With
+`GOOEY_PLAYER_WASM` set as in [../README.md](../README.md):
 
 ```sh
 GOOEY_FUNCTIONS_DIR=$PWD/target cargo test --manifest-path ../rust/Cargo.toml \
-  --release -p gooey --test functions -- --nocapture
+  --release --no-default-features -p gooey --test functions -- --nocapture
 ```
