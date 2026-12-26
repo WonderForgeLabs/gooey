@@ -251,7 +251,8 @@ func TestAResizeResizesTheApp(t *testing.T) {
 	r.next(t)
 	r.send(`{"resize":{"cols":0,"rows":9}}`, `{"resize":{"cols":64,"rows":20}}`)
 	m := r.until(t, "the app is 64 by 20", func(m Message) bool { return m.Cols == 64 && len(m.Screen.Rows) == 20 })
-	if m.Rows != 20 || m.Root.Bounds.W != 64 {
+	// hello.gooey's root has a margin of one column at each side.
+	if m.Rows != 20 || m.Root.Bounds.W != 62 {
 		t.Errorf("rows %d, root %+v", m.Rows, m.Root.Bounds)
 	}
 }

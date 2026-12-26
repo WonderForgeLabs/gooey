@@ -715,7 +715,8 @@ type paintItem struct {
 // the zero rect (#493).
 //
 // AT THE ROOT IT DIVERGED, because Compose and Composer both call
-// root.Arrange directly and bypass the ArrangeChild sandwich, so a
+// root.Arrange directly (layoutTree) and bypass the ArrangeChild sandwich
+// but for the margin (rootSlot), so a
 // collapsed root keeps full-screen bounds and its children keep theirs.
 // Measured on a root with one child:
 //

@@ -490,6 +490,11 @@ own methods in the FrameworkElement behavior — the "sandwich":
   `Start`/`Center`/`End` use the cached desired size and position it
   inside the slot. Only then does `w.Arrange` run with the final rect.
 
+The root is nobody's child, so it gets one part of this: the frame's
+layout measures and arranges it in the screen less its own `Margin`
+(`rootSlot`). An explicit size, an alignment and a `Visibility` on a root
+do nothing.
+
 `MeasureChild` and `ArrangeChild` refuse a component that is already on
 their path, and stop at `MaxLayoutDepth` (512). Both record a
 `LayoutFault` instead of recursing further, so a constructible markup
