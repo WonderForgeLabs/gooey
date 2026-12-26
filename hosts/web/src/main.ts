@@ -1040,11 +1040,14 @@ export function mount(win: Window & typeof globalThis): void {
   const live = (): boolean => !dead && mode === "tree" && root !== null;
   app.addEventListener("mousedown", (e) => {
     if (!live()) return;
+    // A mouse's back and forward buttons are not the app's.
+    const button = BUTTONS[e.button];
+    if (!button) return;
     // Before the press: it ends a composition, whose text is the field's that
     // was typed in.
     screen.classList.add("pressing");
     app.focus();
-    const at = mouse("press", e, BUTTONS[e.button] ?? "left");
+    const at = mouse("press", e, button);
     // A press on a control is the app's alone; elsewhere it can also start
     // selecting text, for the browser's own copy.
     if (at || e.button !== 0) e.preventDefault();
@@ -1056,7 +1059,14 @@ export function mount(win: Window & typeof globalThis): void {
   // What the mouse does on the bar is not the app's, but for a drag that
   // began in the app and its end.
   const onBar = (e: MouseEvent): boolean => bar.contains(e.target as Node | null) && !screen.classList.contains("pressing");
-  doc.addEventListener("mouseup", (e) => { const mine = onBar(e); screen.classList.remove("pressing"); if (!live()) return; if (!mine) mouse("release", e, BUTTONS[e.button] ?? "left"); keyboard(); });
+  doc.addEventListener("mouseup", (e) => {
+    const button = BUTTONS[e.button], bars = onBar(e);
+    if (!button) return;
+    screen.classList.remove("pressing");
+    if (!live()) return;
+    if (!bars) mouse("release", e, button);
+    keyboard();
+  });
   doc.addEventListener("mousemove", (e) => {
     if (live() && !onBar(e)) mouse("move", e, e.buttons & 1 ? "left" : e.buttons & 4 ? "middle" : e.buttons & 2 ? "right" : "");
   });

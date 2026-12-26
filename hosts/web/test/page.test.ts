@@ -445,6 +445,22 @@ test("the mouse is reported at its cell", () => {
   assert.equal((doc.querySelector("#screen") as HTMLElement).style.cursor, "pointer");
 });
 
+test("a mouse's back and forward buttons press nothing", () => {
+  const { g, doc, posted, mouse } = setup();
+  g.tree(msg(page({ role: "button", label: "Erase", bounds: b(0, 0, 9, 1) })));
+  posted.length = 0;
+  for (const button of [3, 4]) {
+    mouse("mousedown", 2, 0, { button });
+    mouse("mouseup", 2, 0, { button });
+  }
+  assert.deepEqual(posted, []);
+  // One let go of during a drag does not end the drag.
+  mouse("mousedown", 2, 0);
+  mouse("mouseup", 2, 0, { button: 3, buttons: 1 });
+  assert.ok(doc.querySelector("#screen")!.classList.contains("pressing"));
+  assert.equal(posted.length, 1);
+});
+
 test("the wheel is one event for each step", () => {
   const { g, posted, mouse } = setup();
   g.tree(msg(empty));
