@@ -72,6 +72,53 @@ func TestFocusSkipsCollapsedSubtrees(t *testing.T) {
 	}
 }
 
+// TestFocusLeavesAFieldThatCollapses: what the user types goes to a field that
+// is on the screen, whether the focused one collapsed later or never showed.
+func TestFocusLeavesAFieldThatCollapses(t *testing.T) {
+	fields := make([]*TextBox, 3)
+	shown := make([]*prop.Property[gooey.Visibility], 3)
+	kids := make([]gooey.Component, 3)
+	for i := range fields {
+		fields[i], shown[i] = &TextBox{Text: Str("")}, prop.NewSource(gooey.Visible)
+		gooey.LayoutOf(fields[i]).BindVisibility(shown[i])
+		kids[i] = fields[i]
+	}
+	page := &VStack{Children: kids}
+	toasts := &ToastHost{Duration: -1, Template: func(map[string]any, func(gooey.Action) gooey.Action) (gooey.Component, error) {
+		return btn("undo", nil), nil
+	}}
+	typeInto := func(c *gooey.Composer, what string, want int) {
+		t.Helper()
+		c.Frame()
+		c.HandleKey(input.Rune('x'))
+		for i, f := range fields {
+			if got := f.Text.Get(); (got != "") != (i == want) {
+				t.Errorf("%s: field %d holds %q, want the typed rune in field %d only", what, i, got, want)
+			}
+			f.Text.Set("")
+		}
+	}
+
+	shown[0].Set(gooey.Collapsed)
+	c := gooey.NewComposer(&Grid{Children: []gooey.Component{page, toasts}}, 20, 4)
+	typeInto(c, "the first field starts collapsed", 1)
+
+	toasts.Show("saved")
+	c.Frame()
+	shown[1].Set(gooey.Collapsed)
+	typeInto(c, "the focused field collapses", 2)
+
+	shown[0].Set(gooey.Visible)
+	shown[2].Set(gooey.Collapsed)
+	typeInto(c, "the last field collapses under a toast with a button", 0)
+
+	shown[0].Set(gooey.Collapsed)
+	c.Frame()
+	if got := c.Focus().Focused(); got != gooey.Component(fields[0]) {
+		t.Errorf("with only a toast's button on the screen, focus = %T, want it to stay", got)
+	}
+}
+
 // Focus is a paint dependency, not a global invalidation: moving it must
 // repaint the component losing focus and the one gaining it, nothing else.
 func TestFocusMoveDamageIsTwoComponents(t *testing.T) {

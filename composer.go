@@ -1294,6 +1294,7 @@ func (c *Composer) Frame() (*Frame, int) {
 			}
 		}
 	}
+	c.focus.leaveCollapsed()
 	// Paint in z-order — c.paint, which is depth-first pre-order followed
 	// by the lifted overlay layer, rank-bucketed within it — forcing the
 	// repaint of anything that sits ABOVE a rect somebody below just

@@ -184,6 +184,33 @@ func TestTabsSwitchRescuesFocusFromTheOutgoingPage(t *testing.T) {
 	}
 }
 
+// The rescue does not depend on Select: a viewmodel that writes the bound
+// Selected (a ctrl+t binding on the page) leaves the page just the same.
+func TestAViewmodelTabSwitchRescuesFocusToo(t *testing.T) {
+	sel := prop.NewSource(0)
+	name := Str("")
+	tabs := &Tabs{
+		Items: []TabItem{
+			{Header: Str("one"), Content: &VStack{Children: []gooey.Component{&TextBox{Text: name}}}},
+			{Header: Str("two"), Content: &Text{Content: Str("page two")}},
+		},
+		Selected: sel,
+	}
+	c := gooey.NewComposer(tabs, 24, 4)
+	c.Frame()
+	c.Focus().FocusNext()
+
+	sel.Set(1)
+	c.Frame()
+	c.HandleKey(input.Rune('x'))
+	if got := name.Get(); got != "" {
+		t.Errorf("typing with page two on the screen wrote %q into page one's field", got)
+	}
+	if got := c.Focus().Focused(); got != gooey.Component(tabs) {
+		t.Errorf("focus = %T, want the Tabs strip", got)
+	}
+}
+
 // A hidden page's focus stops are unreachable: tab traversal from the
 // strip lands in the ACTIVE page, never in a collapsed one.
 func TestTabsHiddenPageLeavesFocusOrder(t *testing.T) {
