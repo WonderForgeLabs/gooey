@@ -553,7 +553,7 @@ func TestASlowAnswerDoesNotReplaceANewerOne(t *testing.T) {
 	b.eventually(t, out, "ERROR: fx:Shout: too many")
 	h.start = nil
 	clicker(t, b, "other")()
-	h.finish(packs.Finished{Call: 4, Value: said("C")}, packs.Finished{Call: 5, Value: said("P")})
+	h.finish(packs.Finished{Call: 4, Value: said("C")}, packs.Finished{Call: 6, Value: said("P")})
 	b.eventually(t, other, "P")
 	if got := out.Get(); got != "ERROR: fx:Shout: too many" {
 		t.Fatalf("the target holds %q, the answer to a click before the one that did not start", got)
