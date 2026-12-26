@@ -489,3 +489,47 @@ func TestRegistrationErrors(t *testing.T) {
 		})
 	}
 }
+
+// press presses the focused button and returns at once.
+func (h *harness) press() {
+	h.t.Helper()
+	if !h.comp.HandleKey(input.Named(input.KeyEnter)) {
+		h.t.Fatal("enter did not reach the focused button")
+	}
+}
+
+// settle runs what the next answer posts.
+func (h *harness) settle() {
+	h.t.Helper()
+	select {
+	case <-h.disp.Wake():
+		h.disp.Drain()
+	case <-time.After(15 * time.Second):
+		h.t.Fatal("no answer came")
+	}
+}
+
+// The first click's command runs until the gate file is there; the page
+// keeps the output of the second.
+func TestASlowCommandDoesNotReplaceANewerOne(t *testing.T) {
+	gate := filepath.Join(t.TempDir(), "gate")
+	register(t, []exechandlers.Command{
+		{Name: "say", Path: helper, Args: []string{"held", gate}, ArgPolicy: exechandlers.ArgsAny},
+	})
+	what := prop.NewSource("slow")
+	h := build(t, page("{{sys:Run `say` .What | into .Out}}"), map[string]any{"What": what})
+	h.press()
+	what.Set("quick")
+	h.press()
+	h.settle()
+	if got := h.out.Get(); got != "quick\n" {
+		t.Fatalf("out=%q, want the second click's output", got)
+	}
+	if err := os.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	h.settle() // the first answer, which is passed over
+	if got := h.out.Get(); got != "quick\n" {
+		t.Fatalf("out=%q, the first click's output; want the last one's", got)
+	}
+}

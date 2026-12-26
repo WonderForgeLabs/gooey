@@ -833,6 +833,32 @@ func TestPendingListsUnansweredRequestsInOrder(t *testing.T) {
 	}
 }
 
+// A client may answer its requests in any order. The target keeps the
+// answer to the last one made, and an older one is still answered: it is
+// no longer pending.
+func TestAnOlderCapabilityResultDoesNotReplaceANewerOne(t *testing.T) {
+	s := open(t, scanSurface(), hello("nfc"), Config{})
+	var made []CapabilityRequest
+	for range 2 {
+		res, err := s.Apply(Act{SurfaceID: "s1", NodeID: "r/n:scan", Invoke: "Click"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		made = append(made, res.Requests...)
+	}
+	for _, r := range []CapabilityResult{{RequestID: made[1].RequestID, Value: "new"}, {RequestID: made[0].RequestID, Value: "old"}} {
+		if _, err := s.Apply(Act{SurfaceID: "s1", CapabilityResult: &r}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := s.Values()["Tag"]; got != "new" {
+		t.Errorf("Values()[Tag] = %v, want the answer to the last request", got)
+	}
+	if got := s.Pending(); len(got) != 0 {
+		t.Errorf("Pending = %+v, want none", got)
+	}
+}
+
 // TestAnActAfterALateResultReadsTheGraphAsItIs: a handler's result can
 // reach the graph between two acts, from the handler's own goroutine and
 // with no commit. The next act must run on the graph as that result left

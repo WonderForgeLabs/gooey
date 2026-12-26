@@ -450,13 +450,14 @@ test("a mouse's back and forward buttons press nothing", () => {
   g.tree(msg(page({ role: "button", label: "Erase", bounds: b(0, 0, 9, 1) })));
   posted.length = 0;
   for (const button of [3, 4]) {
-    mouse("mousedown", 2, 0, { button });
+    assert.ok(mouse("mousedown", 2, 0, { button }).defaultPrevented);
     mouse("mouseup", 2, 0, { button });
   }
   assert.deepEqual(posted, []);
   // One let go of during a drag does not end the drag.
   mouse("mousedown", 2, 0);
-  mouse("mouseup", 2, 0, { button: 3, buttons: 1 });
+  const up = mouse("mouseup", 2, 0, { button: 3, buttons: 1 });
+  assert.ok(up.defaultPrevented, "nor do they go back in the window's history");
   assert.ok(doc.querySelector("#screen")!.classList.contains("pressing"));
   assert.equal(posted.length, 1);
 });
@@ -464,7 +465,7 @@ test("a mouse's back and forward buttons press nothing", () => {
 // A browser that drags text sends no mouse event until it is dropped, and
 // then no mouseup: the app would get a press with no move and no release.
 test("a drag that starts on selected text is the app's, not the browser's", () => {
-  const { window, g, doc, mouse } = setup();
+  const { window, g, doc, mouse, posted } = setup();
   const drag = () => {
     const e = new window.Event("dragstart", { bubbles: true, cancelable: true });
     doc.querySelector("#view")!.firstElementChild!.dispatchEvent(e);
@@ -473,6 +474,9 @@ test("a drag that starts on selected text is the app's, not the browser's", () =
   g.tree(msg(empty, { rows: [[at(0, "selected")]] }));
   mouse("mousedown", 2, 0);
   assert.ok(drag());
+  posted.length = 0;
+  mouse("mouseup", 5, 0);
+  assert.equal((posted[0] as { mouse: { kind: string } }).mouse.kind, "release");
   gooeyOf(window).error({ message: "boom" });
   assert.ok(!drag(), "an error's text can be dragged out");
 });
@@ -801,9 +805,9 @@ test("the keyboard is on the input method's element only for a field", () => {
 
 // The app's focus moves while a word is half composed. ends says when the
 // browser reports the end of the composition: at the change of the element's
-// value or at its blur, and then with the text put back.
-for (const ends of ["value", "blur"]) test(`text half composed is dropped with the field it is in (${ends})`, () => {
-  const { posted, app, ime, show, fire, active } = composer();
+// value, at its blur with the text put back, later, or never.
+for (const ends of ["value", "blur", "later", "never"]) test(`text half composed is dropped with the field it is in (${ends})`, () => {
+  const { window, posted, app, ime, show, fire, active } = composer();
   const word = "\u306b\u307b";
   let value = "", focus = app.focus;
   Object.defineProperty(ime, "value", {
@@ -826,6 +830,7 @@ for (const ends of ["value", "blur"]) test(`text half composed is dropped with t
 
   show(page({ ...button, focused: true }));
   assert.ok(!composing() && active() === app, "a button has the focus");
+  if (ends === "later") { value = word; fire("compositionend"); }
 
   show(page(first, { ...second, focused: false }));
   half();
@@ -842,7 +847,23 @@ for (const ends of ["value", "blur"]) test(`text half composed is dropped with t
   half();
   show(page({ ...plain, id: "r/0", focused: false }, plain));
   assert.ok(!composing(), "two fields with no names");
+  if (ends === "later") {
+    // Its last text comes first: Chromium's event, then WebKit's.
+    for (const e of [{ inputType: "insertCompositionText", isComposing: true }, { inputType: "insertFromComposition" }]) {
+      value = word;
+      ime.dispatchEvent(Object.assign(new window.Event("input", { bubbles: true }), e));
+      assert.equal(value, "");
+    }
+  }
+  if (ends === "later") {
+    // Or its last text comes after its end.
+    fire("compositionend");
+    value = word;
+    ime.dispatchEvent(Object.assign(new window.Event("input", { bubbles: true }), { inputType: "insertFromComposition" }));
+  }
   assert.deepEqual(posted, []);
+  fire("input", "\u{1f600}");
+  assert.deepEqual(posted, [text("\u{1f600}")], "an emoji panel's text is the field's");
 });
 
 test("undo in the input method's element does not send its text again", () => {

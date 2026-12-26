@@ -79,7 +79,10 @@ one-shot and command-shaped, while a watch is a subscription with a
 lifetime — that arrives with the pipeline grammar v2 or a companion.
 
 Results marshal back to the UI goroutine through the document's
-`Dispatcher` (required at load time). See the
+`Dispatcher` (required at load time). After several clicks the target
+keeps the answer to the last one, whichever call ends last. That goes for
+`Write` and `Append` too: the error of an older write that ends after a
+newer one's status is not shown. See the
 [handler-namespaces reference](../../docs/markup-reference.md#handler-namespaces)
 and the design record `docs/specs/2026-08-10-fs-pack.md`.
 

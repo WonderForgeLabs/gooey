@@ -298,3 +298,37 @@ func TestAllNamesCoversBothHalves(t *testing.T) {
 		t.Fatalf("AllNames()=%q", got)
 	}
 }
+
+// slow is a provider whose one call answers when the test says so.
+type slow struct{ target markup.Target }
+
+func (s *slow) NewCommand(c *markup.Call) (gooey.Command, error) {
+	return func() { s.target = c.Target.ForCall() }, nil
+}
+
+// env:Set and env:Unset answer at once, which is still after a slower
+// call that was started before them.
+func TestAnOlderAnswerDoesNotReplaceTheStatus(t *testing.T) {
+	for _, call := range []string{"Set `EDITOR` `vim`", "Unset `EDITOR`"} {
+		grant(t, envhandlers.NewWritable("EDITOR").Configure(envhandlers.WithEnviron(map[string]string{"EDITOR": "vi"})), true)
+		s, status := &slow{}, prop.NewSource("-")
+		ctx := &markup.Context{Values: map[string]any{"Status": status}, Dispatcher: gooey.NewDispatcher(),
+			Providers: map[string]markup.HandlerProvider{"urn:slow": s}}
+		w, err := markup.Build([]byte(`<Gooey xmlns:env="`+envhandlers.URI+`" xmlns:s="urn:slow"><VStack>`+
+			`<Button Content="slow" Click="{{s:Run | into .Status}}"/>`+
+			`<Button Content="env" Click="{{env:`+call+` | into .Status}}"/></VStack></Gooey>`), ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := gooey.NewComposer(w, 24, 3)
+		for _, stop := range c.Focus().Order() {
+			c.Focus().SetFocus(stop)
+			c.HandleKey(input.Named(input.KeyEnter))
+		}
+		s.target.Deliver("old")
+		ctx.Dispatcher.Drain()
+		if got := status.Get(); got != "" {
+			t.Errorf("env:%s: status=%q, want its own empty one", call, got)
+		}
+	}
+}

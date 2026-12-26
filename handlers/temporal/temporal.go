@@ -28,9 +28,9 @@
 //
 // Activities retry by default, so an activity invoked from markup may
 // run MORE THAN ONCE for a single click. Bind these handlers to
-// idempotent activities. The delivery side is naturally last-write-wins:
-// each completion Sets the target property, so a retried run simply
-// overwrites with the same answer.
+// idempotent activities. A click delivers once, when its activity has
+// completed, however often it ran. After several clicks the target keeps
+// the answer to the last one (markup.Target.ForCall).
 package temporalhandlers
 
 import (
@@ -132,6 +132,7 @@ func (p *Provider) activity(c *markup.Call) (gooey.Command, error) {
 		for i, a := range rest {
 			args[i] = a.String()
 		}
+		target := target.ForCall()
 		go func() { target.Deliver(p.run(typeName, args)) }()
 	}, nil
 }

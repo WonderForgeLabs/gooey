@@ -251,8 +251,9 @@ policy inside the provider's configured `ScheduleToCloseTimeout`.
 
 At-least-once still applies: a Temporal activity invoked from markup
 may run more than once per click regardless of `retry`, so handlers
-should target idempotent activities, and `into` Sets are naturally
-last-write-wins. The grammar reference ships with that paragraph.
+should target idempotent activities. `into` keeps the answer to the call
+that was started last (`markup.Target.ForCall`). The grammar reference
+ships with that paragraph.
 
 ## The provider contract, v2
 

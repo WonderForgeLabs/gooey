@@ -112,7 +112,9 @@ A document may call a device capability the client listed in its hello:
 2. The client runs the capability on the device.
 3. The client sends an `Act` with `capability_result{request_id, value}`.
    The session writes `value` into the call's `into` target, once. The
-   answer is a diff of the tree.
+   answer is a diff of the tree. When a later request for the same target
+   was answered before it, `value` is passed over: the target keeps the
+   answer to the last request made. The request is answered all the same.
 
 A client that missed step 1 finds the request in a `Get` diff, or, when
 it resyncs from a `Snapshot` (a `Get` without `since_revision`, a

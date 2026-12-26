@@ -60,6 +60,10 @@ type session struct {
 	// UI-goroutine-only: written at registration and at frame time.
 	last map[string]control.Value
 
+	// left is set by remove and never cleared: add takes no session whose
+	// Attach has returned. Guarded by the broadcaster's mu.
+	left bool
+
 	out      chan *controlv1.AttachResponse
 	lost     chan struct{}
 	lostOnce sync.Once
@@ -101,6 +105,11 @@ func (s *sessionServer) Attach(stream grpcgo.BidiStreamingServer[controlv1.Attac
 
 	// Register on the UI goroutine: the property baseline is read there,
 	// and the welcome's screen size and frame seq are UI state.
+	//
+	// The unregister is deferred BEFORE the registration, because Do can
+	// fail and leave it done, or still to come: a round that times out
+	// keeps its closure queued, and the barrier after it can time out too.
+	defer s.unregister(sess)
 	var welcome *controlv1.Welcome
 	if err := s.s.ui.Do(func() error {
 		welcome = s.register(sess)
@@ -108,7 +117,6 @@ func (s *sessionServer) Attach(stream grpcgo.BidiStreamingServer[controlv1.Attac
 	}); err != nil {
 		return statusOf(err)
 	}
-	defer s.unregister(sess)
 
 	if err := stream.Send(&controlv1.AttachResponse{
 		Msg: &controlv1.AttachResponse_Welcome{Welcome: welcome},
@@ -375,16 +383,30 @@ func (b *broadcaster) count() int {
 	return len(b.sessions)
 }
 
+// add joins a session to the broadcast set, unless it has left already.
+// Its closure can run after Attach gave up on the UI goroutine, and a
+// session added then would be counted, and sent every frame, for ever.
 func (b *broadcaster) add(ss *session) {
 	b.mu.Lock()
+	if ss.left {
+		b.mu.Unlock()
+		return
+	}
 	b.sessions[ss] = true
 	n, seq := len(b.sessions), b.next()
 	b.mu.Unlock()
 	b.notify(n, seq, false)
 }
 
+// remove takes a session out, and keeps out one that was not in yet. That
+// one changes no count, so the host hears nothing of it.
 func (b *broadcaster) remove(ss *session) {
 	b.mu.Lock()
+	ss.left = true
+	if !b.sessions[ss] {
+		b.mu.Unlock()
+		return
+	}
 	delete(b.sessions, ss)
 	n, seq := len(b.sessions), b.next()
 	b.mu.Unlock()

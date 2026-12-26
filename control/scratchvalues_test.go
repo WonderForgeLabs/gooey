@@ -92,3 +92,34 @@ func TestAPatchThatLandsPublishesItsMessage(t *testing.T) {
 		t.Errorf("the patch's message is not in the context: %v", err)
 	}
 }
+
+// A fragment is a document, and what a document may hold before its one
+// element is no part of the patch address: the element's Name is.
+func TestAPatchIsAddressedByTheElementItPutsIn(t *testing.T) {
+	for name, before := range map[string]string{
+		"nothing":       ``,
+		"resources":     `<Gooey.Resources><Resource Key="Pad" Type="int" Value="3"/></Gooey.Resources>`,
+		"packages":      `<Gooey.Packages></Gooey.Packages>`,
+		"a declaration": `<x:Property Name="Title" Type="string" Default="hi"/>`,
+		"both": `<x:Property Name="Title" Type="string" Default="hi"/>` +
+			`<Gooey.Resources><Resource Key="Pad" Type="int" Value="3"/></Gooey.Resources>`,
+	} {
+		s := swapped(t)
+		patch := func(as string) error {
+			_, err := s.PatchMarkup("Head", `<Gooey xmlns:x="`+markup.XNamespace+`">`+before+`<Text Name="`+as+`" Width="7">new</Text></Gooey>`)
+			return err
+		}
+		if err := patch("Other"); err == nil || !strings.Contains(err.Error(), `is Name="Other"`) {
+			t.Errorf("%s first, and an element of another name: %v", name, err)
+		}
+		gooey.LayoutOf(s.bind.Named["Head"]).Height = 2
+		if err := patch("Head"); err != nil {
+			t.Errorf("%s first: %v", name, err)
+			continue
+		}
+		// What the element restates is read off the same element.
+		if l := gooey.LayoutOf(s.bind.Named["Head"]); l.Width != 7 || l.Height != 2 {
+			t.Errorf("%s first: the layout is %dx%d, want 7x2", name, l.Width, l.Height)
+		}
+	}
+}

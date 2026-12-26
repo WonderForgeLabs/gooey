@@ -1439,6 +1439,19 @@ case ev := <-events:
 
 Nothing in the provider knows which components display the result. The `Set` dirties whatever read the property, and the next frame repaints exactly those.
 
+**A target keeps the answer to the call that was started last.** Every click starts a call, and calls end in any order. An older call runs to its end, but once a later one has answered into the same property, the older one's answer is passed over, an `"ERROR: …"` too. An older answer that comes first shows until the newer one comes. This holds for every event site with that property as its target: two buttons, the rows of a list, another page. Give each call that must be seen a target of its own.
+
+A provider written in Go gets this by taking `Target.ForCall` in its `Command`, once for each run, and delivering to that:
+
+```go
+return func() {
+    u, target := src.String(), target.ForCall()
+    go func() { target.Deliver(get(u)) }()
+}
+```
+
+One that delivers to `Call.Target` itself does not say which call it answers, so what it delivers shows when it comes.
+
 ### Providers
 
 | Namespace URI | Package | Functions |

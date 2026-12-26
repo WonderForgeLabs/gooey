@@ -196,7 +196,7 @@ func (p *Provider) read(c *markup.Call) (gooey.Command, error) {
 		// Read the argument handle HERE: the command runs on the UI
 		// goroutine, where touching properties is legal. The value, not
 		// the handle, crosses to the worker goroutine.
-		arg := src.String()
+		arg, target := src.String(), target.ForCall()
 		go func() { target.Deliver(files.Run(fn, arg)) }()
 	}, nil
 }
@@ -215,7 +215,7 @@ func (p *Provider) writeCmd(c *markup.Call) (gooey.Command, error) {
 	appendMode := c.Fn == NameAppend
 	fn := c.Fn
 	return func() {
-		name, data := src.String(), content.String()
+		name, data, target := src.String(), content.String(), target.ForCall()
 		go func() { target.Deliver(p.writeFile(fn, name, data, appendMode)) }()
 	}, nil
 }

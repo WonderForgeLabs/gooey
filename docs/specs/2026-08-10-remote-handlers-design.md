@@ -78,7 +78,7 @@ addressable results (activity ID + run ID).
   progress: `| progress .Pct` mapping heartbeat details onto a
   property — a TUI progress bar driven by a remote worker. (v2)
 - The at-least-once default means handlers should target idempotent
-  activities; `| into` Sets are naturally last-write-wins.
+  activities; `| into` keeps the answer to the call that was started last (`markup.Target.ForCall`).
 
 The consequence: **backend compute for a gooey app is distributed via
 Temporal.** The terminal declares *what* runs (activity type + args
