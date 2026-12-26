@@ -33,7 +33,7 @@ jobs:
           # The instructions below have the bot run the root suite, which
           # reads history (CLAUDE.md, Verify) and fails without it.
           fetch-depth: 0
-      - uses: actions/setup-go@v6
+      - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
       - uses: WonderForgeLabs/ci-kit/claude-bot@eca552726f0ac984c2afdb64b1bd3a8ea40b1600 # v2.7.1
