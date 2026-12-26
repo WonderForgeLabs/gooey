@@ -1776,7 +1776,7 @@ jobs:
 
       # Pull requests build the image to catch Dockerfile regressions, but
       # only pushes to main and v* tags publish it.
-      - uses: WonderForgeLabs/ci-kit/image@6e24f91d7f575ec1c0d5631b68bc82a377cd58fe # v2.7.0
+      - uses: WonderForgeLabs/ci-kit/image@eca552726f0ac984c2afdb64b1bd3a8ea40b1600 # v2.7.1
         with:
           image: ${{ env.IMAGE }}
           push: ${{ github.event_name == 'push' }}

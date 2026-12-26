@@ -164,8 +164,8 @@ updates:
     open-pull-requests-limit: 3
 
   # The actions, among them WonderForgeLabs/ci-kit, which holds the review, the
-  # merge gate and the linters. ci-kit has a pull request of its own: it edits
-  # claude-review.yml, so it gets no automatic review.
+  # merge gate and the linters. ci-kit has a pull request of its own, for all its parts:
+  # they have one version.
   - package-ecosystem: github-actions
     directories:
       - '/'
@@ -177,5 +177,8 @@ updates:
         patterns:
           - '*'
         exclude-patterns:
+          - 'WonderForgeLabs/ci-kit*'
+      ci-kit:
+        patterns:
           - 'WonderForgeLabs/ci-kit*'
     open-pull-requests-limit: 3

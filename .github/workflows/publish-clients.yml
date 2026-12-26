@@ -38,7 +38,7 @@ jobs:
 
       # Each takes its version from the tag, and leaves one alone that is published.
       - name: Publish @wonderforgelabs/gooey-control-connect
-        uses: WonderForgeLabs/ci-kit/npm-publish@6e24f91d7f575ec1c0d5631b68bc82a377cd58fe # v2.7.0
+        uses: WonderForgeLabs/ci-kit/npm-publish@eca552726f0ac984c2afdb64b1bd3a8ea40b1600 # v2.7.1
         with:
           directory: clients/ts/connect
           config: |
@@ -47,7 +47,7 @@ jobs:
               scope: '@wonderforgelabs'
 
       - name: Publish @wonderforgelabs/gooey-control-grpc
-        uses: WonderForgeLabs/ci-kit/npm-publish@6e24f91d7f575ec1c0d5631b68bc82a377cd58fe # v2.7.0
+        uses: WonderForgeLabs/ci-kit/npm-publish@eca552726f0ac984c2afdb64b1bd3a8ea40b1600 # v2.7.1
         with:
           directory: clients/ts/grpc-js
           config: |
