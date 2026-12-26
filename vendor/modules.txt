@@ -809,7 +809,7 @@ go.opentelemetry.io/otel/trace
 go.opentelemetry.io/otel/trace/embedded
 go.opentelemetry.io/otel/trace/internal/telemetry
 go.opentelemetry.io/otel/trace/noop
-# go.temporal.io/api v1.64.4
+# go.temporal.io/api v1.64.6
 ## explicit; go 1.25.4
 go.temporal.io/api/activity/v1
 go.temporal.io/api/batch/v1
@@ -848,6 +848,8 @@ go.temporal.io/api/schedule/v1
 go.temporal.io/api/sdk/v1
 go.temporal.io/api/serviceerror
 go.temporal.io/api/session/v1
+go.temporal.io/api/stream/v1
+go.temporal.io/api/streamservice/v1
 go.temporal.io/api/taskqueue/v1
 go.temporal.io/api/temporalnexus
 go.temporal.io/api/temporalproto
