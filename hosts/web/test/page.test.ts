@@ -937,6 +937,8 @@ test("the meta policy pins the inlined script", () => {
   const policy = `default-src 'none'; script-src 'sha256-${hash}'; style-src 'unsafe-inline'; img-src data:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'`;
   assert.ok(head.trimStart().startsWith(`<meta http-equiv="Content-Security-Policy" content="${policy}">`), "meta policy");
   assert.equal(html.match(/<script/g)!.length, 1);
+  // The hash lets no inline event handler run, so the page has none.
+  assert.doesNotMatch(html.replace(m[0], ""), /\son\w+\s*=|javascript:/i);
 });
 
 // The host calls the page after the load finishes, and WebKitGTK can say so

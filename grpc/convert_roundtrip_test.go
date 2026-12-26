@@ -9,6 +9,7 @@ import (
 
 	"github.com/WonderForgeLabs/gooey/control"
 	controlv1 "github.com/WonderForgeLabs/gooey/grpc/gen/gooey/control/v1"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // TestAnImageWithNoBytesRoundTripsToNoImage — encode and decode must be
@@ -42,6 +43,36 @@ func TestAnImageWithNoBytesRoundTripsToNoImage(t *testing.T) {
 	}
 	if got.Image != nil {
 		t.Errorf("image = %v, want nil — there were no bytes to build one from", got.Image)
+	}
+}
+
+// TestAColorKeepsItsAlphaOnTheWire is #776: a color with an alpha, read over
+// the wire and written back, came back opaque.
+//
+// The fully clear one is the end the field could be read backwards at, and
+// the opaque one is what a peer without the field sends.
+func TestAColorKeepsItsAlphaOnTheWire(t *testing.T) {
+	for _, tc := range []struct {
+		c    render.Color
+		wire uint32
+	}{
+		{render.ARGB(64, 1, 2, 3), 191},
+		{render.ARGB(0, 1, 2, 3), 255},
+		{render.RGB(1, 2, 3), 0},
+		{render.Color{}, 0},
+	} {
+		tv := valueToProto(control.ColorValue(tc.c))
+		if got := tv.GetColorValue().GetTransparency(); got != tc.wire {
+			t.Errorf("%+v is sent with transparency %d, want %d", tc.c, got, tc.wire)
+		}
+		got, err := valueFromProto(tv)
+		if err != nil || got.Color != tc.c {
+			t.Errorf("%+v came back as %+v (%v)", tc.c, got.Color, err)
+		}
+	}
+	old := &controlv1.Color{Set: true, Red: 1}
+	if got := colorFromProto(old); got.Alpha() != 255 {
+		t.Errorf("a color from a peer without the field has alpha %d, want 255", got.Alpha())
 	}
 }
 

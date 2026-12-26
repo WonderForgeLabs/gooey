@@ -24,7 +24,8 @@ import (
 // So the inputs are DISCOVERED, not listed: every string literal in a
 // .rs file under hosts/rust that names an existing path outside it
 // (resolved from the file's directory, its crate's directory and the
-// repo root), and every *.sh the rust job's steps run. Each must be a
+// repo root), and every *.sh the steps of the rust and rust-inputs jobs
+// run (rust-inputs builds what rust tests with). Each must be a
 // path the pattern selects; for a directory, every file in it.
 
 // rustSelector is the `grep -qE` pattern of the step.
@@ -66,7 +67,8 @@ func rustJobSelector(t *testing.T) *regexp.Regexp {
 	return nil
 }
 
-// rustJobScripts are the *.sh paths the rust job's steps run.
+// rustJobScripts are the *.sh paths the steps of the rust job, and of the
+// job that builds its inputs, run.
 func rustJobScripts(t *testing.T) []string {
 	t.Helper()
 	var wf struct {
@@ -79,15 +81,17 @@ func rustJobScripts(t *testing.T) []string {
 	if err := yaml.Unmarshal([]byte(readFileString(t, ciWorkflow)), &wf); err != nil {
 		t.Fatalf("%s: %v", ciWorkflow, err)
 	}
-	job, ok := wf.Jobs["rust"]
-	if !ok {
-		t.Fatalf("%s: no rust job", ciWorkflow)
-	}
 	// A path with a directory: a bare "build.sh" is prose in an echo.
 	script := regexp.MustCompile(`[A-Za-z0-9_.-]+/[A-Za-z0-9_./-]+\.sh\b`)
 	var out []string
-	for _, s := range job.Steps {
-		out = append(out, script.FindAllString(s.Run, -1)...)
+	for _, name := range []string{"rust-inputs", "rust"} {
+		job, ok := wf.Jobs[name]
+		if !ok {
+			t.Fatalf("%s: no %s job", ciWorkflow, name)
+		}
+		for _, s := range job.Steps {
+			out = append(out, script.FindAllString(s.Run, -1)...)
+		}
 	}
 	return out
 }
@@ -192,6 +196,7 @@ func TestTheRustJobRunsForEveryFileItReadsOutsideItsTree(t *testing.T) {
 		"handlers/str/testdata/parity.json",
 		"hosts/registry/cross-check.sh",
 		"hosts/packs/build.sh",
+		"hosts/player/build.sh",
 	} {
 		found := false
 		for _, p := range inputs {

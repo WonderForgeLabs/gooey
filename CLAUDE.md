@@ -225,7 +225,7 @@ tests (`gooey-host/tests/packs.rs`, `parity.rs`) load the WASM packs
 (`hosts/README.md`, "WASM packs"). Each `build.sh` script needs
 componentize-go on `PATH` and Go 1.27.1 or later, which the whole
 workspace needs (ADR-001, Consequences). Verify it on its own, as
-`ci.yml`'s `rust` job does, from the repo root:
+`ci.yml`'s `rust-inputs` and `rust` jobs do, from the repo root:
 
 ```sh
 (cd hosts/player && OUT=$PWD/target ./build.sh)

@@ -31,8 +31,8 @@ pub use usage::Usage;
 
 /// What the event loop shows.
 pub struct Gui {
-    /// The page HTML (GOOEY_WEB_PAGE).
-    pub page: &'static str,
+    /// The page (GOOEY_WEB_PAGE).
+    pub page: Page,
     /// The document, an absolute path (`gooey` makes it so). None waits for
     /// the OS to hand one over (macOS only: tao's Event::Opened).
     pub file: Option<PathBuf>,
@@ -42,6 +42,16 @@ pub struct Gui {
     /// (the remembered engine). Beats `picker`. With neither, the app
     /// window opens at once.
     pub preset: Option<Pick>,
+}
+
+/// The page, and what of it may run.
+#[derive(Clone, Copy, Debug)]
+pub struct Page {
+    /// Its HTML.
+    pub html: &'static str,
+    /// The `script-src` sources of the policy it is served with: the hash of
+    /// each of its scripts (`'sha256-…'`), so that no other runs.
+    pub script_src: &'static str,
 }
 
 /// Runs the process's one event loop (spec Surface 4, `gooey-web`).
