@@ -103,6 +103,17 @@ func collapsed(w gooey.Component) bool {
 	return l != nil && l.Visibility == gooey.Collapsed
 }
 
+// blank clears r for a component that is a gooey.Container and draws there.
+// The Composer pre-clears a leaf and not a container, so such a component
+// erases its own old cells. The empty style lets the background under it show.
+func blank(f *gooey.Frame, r gooey.Rect) {
+	for y := r.Y; y < r.Y+r.H; y++ {
+		for x := r.X; x < r.X+r.W; x++ {
+			f.Cells.Set(x, y, ' ', render.Style{})
+		}
+	}
+}
+
 // clipCols truncates s to w display COLUMNS. It is render.ClipCols under
 // a short local name, kept because ~25 paint sites read better without
 // the package qualifier.

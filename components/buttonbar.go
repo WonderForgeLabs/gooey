@@ -1,8 +1,11 @@
 package components
 
 import (
+	"slices"
+
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/input"
+	"github.com/WonderForgeLabs/gooey/prop"
 )
 
 // ButtonBar groups buttons into a toolbar: laid out left to right,
@@ -40,6 +43,10 @@ type ButtonBar struct {
 	slots []int // x of each member, for the separator painter
 	cut   []cutMember
 	over  bool // the bar did not fit
+
+	// chrome changes when Arrange moves the separators or the overflow mark.
+	// Render reads it: the bar's own bounds stay the same when that happens.
+	chrome *prop.Property[int]
 }
 
 // cutMember is a member this bar collapsed for overflow, remembering the
@@ -130,6 +137,12 @@ func (b *ButtonBar) Measure(avail gooey.Size) gooey.Size {
 // a button nobody can see.
 func (b *ButtonBar) Arrange(r gooey.Rect) {
 	b.Base.Arrange(r)
+	was, wasOver := append([]int(nil), b.slots...), b.over
+	defer func() {
+		if b.over != wasOver || !slices.Equal(was, b.slots) {
+			b.chromeProp().Set(b.chromeProp().Get() + 1)
+		}
+	}()
 	b.slots = b.slots[:0]
 	b.over = false
 	gap := b.gap()
@@ -169,10 +182,12 @@ func (b *ButtonBar) Arrange(r gooey.Rect) {
 // bounds: those cells belong to the members, whose paint nodes are
 // clean.
 func (b *ButtonBar) Render(f *gooey.Frame) {
+	b.chromeProp().Get()
 	r := b.Bounds()
 	if r.W <= 0 || r.H <= 0 {
 		return
 	}
+	b.blankGaps(f, r)
 	if b.Separator != "" {
 		sep := []rune(b.Separator)[0]
 		prev := -1
@@ -192,6 +207,38 @@ func (b *ButtonBar) Render(f *gooey.Frame) {
 	if b.over {
 		f.Cells.Set(r.X+r.W-1, r.Y, OverflowMark, styleAccent)
 	}
+}
+
+func (b *ButtonBar) chromeProp() *prop.Property[int] {
+	if b.chrome == nil {
+		b.chrome = prop.NewSource(0)
+	}
+	return b.chrome
+}
+
+// blankGaps clears the cells of the bar that no member owns, so that an old
+// separator or overflow mark does not stay there.
+func (b *ButtonBar) blankGaps(f *gooey.Frame, r gooey.Rect) {
+	for y := r.Y; y < r.Y+r.H; y++ {
+		for x := r.X; x < r.X+r.W; x++ {
+			if !b.owned(x, y) {
+				blank(f, gooey.Rect{X: x, Y: y, W: 1, H: 1})
+			}
+		}
+	}
+}
+
+// owned reports whether a member covers the cell.
+func (b *ButtonBar) owned(x, y int) bool {
+	for _, c := range b.Children {
+		if m, ok := c.(gooey.Bounded); ok {
+			at := m.Bounds()
+			if x >= at.X && x < at.X+at.W && y >= at.Y && y < at.Y+at.H {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // HandleKey moves focus along the bar. It is reached by bubbling from

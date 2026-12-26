@@ -196,6 +196,9 @@ func (t *Tabs) Render(f *gooey.Frame) {
 	hovered := !off && t.IsHovered()
 	focused := t.IsFocused()
 
+	// The strip row first: a container is not pre-cleared, so a header that
+	// got shorter would leave the end of the old strip on the screen.
+	blank(f, gooey.Rect{X: b.X, Y: b.Y, W: b.W, H: 1})
 	total := t.stripWidth()
 	x := b.X
 	for i := range t.Items {
