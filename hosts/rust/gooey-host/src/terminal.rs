@@ -103,14 +103,17 @@ fn hold_panics() {
     HOOK.call_once(|| {
         let before = std::panic::take_hook();
         std::panic::set_hook(Box::new(move |info| {
-            let mut held = held_panics();
-            match held.as_mut() {
-                Some(text) => text.push_str(&panic_report(info)),
-                None => {
-                    drop(held);
-                    before(info);
-                }
+            if held_panics().is_none() {
+                return before(info);
             }
+            // Built outside the lock, because a backtrace takes a while and
+            // the drop that puts the terminal back waits for the lock.
+            let report = panic_report(info);
+            if let Some(text) = held_panics().as_mut() {
+                return text.push_str(&report);
+            }
+            // The terminal was put back meanwhile.
+            before(info);
         }));
     });
     *held_panics() = Some(String::new());
@@ -118,6 +121,9 @@ fn hold_panics() {
 
 /// What the standard library's own hook prints of a panic. A panic's
 /// message can quote a document or a guest, so its controls are escaped.
+/// The backtrace is always the full one: the short form that
+/// `RUST_BACKTRACE=1` gives there is the hook's own trimming, which
+/// `std::backtrace` does not offer.
 fn panic_report(info: &std::panic::PanicHookInfo<'_>) -> String {
     use std::backtrace::{Backtrace, BacktraceStatus};
     let thread = std::thread::current();

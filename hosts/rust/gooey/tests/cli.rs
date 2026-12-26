@@ -476,7 +476,9 @@ fn a_host_panic_shows_after_the_terminal_is_restored() {
         .unwrap_or_else(|| panic!("no panic to read: {shown:?}\nof {:?}", run.dump()));
     assert_eq!(run.dump().matches(PANIC).count(), 1, "{:?}", run.dump());
     assert!(shown.contains(r"a test's panic \x1b[2J"), "{shown:?}");
-    // One line per Go package with an init (GODEBUG=inittrace=1).
+    // One line per Go package with an init (GODEBUG=inittrace=1), in the
+    // words of the Go runtime that built the player (go.work's version). A
+    // Go that words it otherwise fails here with nothing wrong in gooey.
     let guest = shown.find("init internal/");
     assert!(guest.is_some_and(|g| g < panic), "{shown:?}");
 }
