@@ -179,19 +179,20 @@ jobs:
             bash "${t}"
           done
 
-      # Whether the `rust` job runs. A cold build of wasmtime and cranelift
-      # takes a runner for up to its whole timeout, so a pull request
-      # runs it only when it changes a file under hosts/rust, hosts/demo,
-      # hosts/player, hosts/packs, hosts/registry, hosts/web, hosts/wit,
-      # hosts/testdata, markup/testdata, handlers/*/testdata or vendor/, a Go
-      # file, a go.mod or go.sum, go.work or go.work.sum, or this file. The Go
-      # paths are there because the job builds and vets the whole tree for
-      # wasip1, runs the host package's wasip1 tests, and embeds the player,
-      # which imports the core. hosts/demo (its pages), hosts/packs (build.sh,
-      # the parity page), hosts/registry (cross-check.sh), hosts/web (the page
-      # it builds and tests) and the testdata directories (the shared
-      # gooey:// cases, parity cases and escape vectors) hold files the job
-      # runs or its tests read.
+      # Whether `rust-inputs`, `rust` and the builds after them run. A cold
+      # build of wasmtime and cranelift takes a runner for up to its whole
+      # timeout, so a pull request runs them only when it changes a file under
+      # hosts/rust, hosts/demo, hosts/player, hosts/packs, hosts/registry,
+      # hosts/web, hosts/wit, hosts/testdata, markup/testdata,
+      # handlers/*/testdata or vendor/, a Go file, a go.mod or go.sum, go.work
+      # or go.work.sum, or this file. The Go paths are there because `rust`
+      # builds and vets the whole tree for wasip1 and runs the host package's
+      # wasip1 tests, and `rust-inputs` builds the player, which imports the
+      # core. hosts/demo (its pages), hosts/packs (build.sh, the parity page),
+      # hosts/registry (cross-check.sh), hosts/web (the page that `rust-inputs`
+      # builds and tests) and the testdata directories (the shared
+      # gooey:// cases, parity cases and escape vectors) hold files the jobs
+      # run or their tests read.
       # TestTheRustJobRunsForEveryFileItReadsOutsideItsTree
       # (rustselector_test.go) finds those files and fails when this
       # pattern misses one. Every push (main, a tag) runs it. The base
@@ -1097,6 +1098,7 @@ jobs:
     defaults:
       run:
         working-directory: hosts/rust
+    # No `if:` here or on the builds: they are skipped when rust-inputs is.
     needs: rust-inputs
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -1265,7 +1267,7 @@ jobs:
   # other job may write a package but `image`. Nothing waits on this job:
   # a page pins a digest, so a late or failed publish breaks no page.
   packs-publish:
-    needs: [modules, rust, gooey-binaries]
+    needs: [modules, rust-inputs, rust, gooey-binaries]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 10
