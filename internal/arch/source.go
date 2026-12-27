@@ -79,11 +79,12 @@ func Sites(fsys fs.FS) ([]Site, error) {
 					}
 				case *ast.TypeSpec:
 					if st, ok := n.Type.(*ast.StructType); ok && n.Name.IsExported() {
+						around := in // a type can stand in a function
 						for _, name := range funcFields(st) {
 							in = n.Name.Name + "." + name.Name
 							add(FuncEvent, name)
 						}
-						in = ""
+						in = around
 					}
 				}
 				return true
@@ -169,7 +170,7 @@ func Broken(parts []Part, rules []Rule, jobs []Job, sites []Site) []string {
 		kind     Kind
 		file, fn string
 	}
-	used := map[place]bool{}
+	used := map[place]int{}
 	for _, s := range sites {
 		p, _ := partOf(parts, s.Dir)
 		if p == nil {
@@ -180,7 +181,7 @@ func Broken(parts []Part, rules []Rule, jobs []Job, sites []Site) []string {
 			if p.Layer == Programs {
 				continue
 			}
-			used[at] = true
+			used[at]++
 			if !slices.ContainsFunc(jobs, func(j Job) bool { return j.File == s.File && j.Func == s.Func }) {
 				add("%s starts a goroutine that is not in Jobs (internal/arch/jobs.go). "+
 					"Say there what it does and what ends it, and join it when its owner stops", s)
@@ -191,7 +192,7 @@ func Broken(parts []Part, rules []Rule, jobs []Job, sites []Site) []string {
 			if r.Forbids != s.Kind || r.Where != nil && !r.Where(p) {
 				continue
 			}
-			used[at] = true
+			used[at]++
 			if !slices.ContainsFunc(r.Except, func(e SiteException) bool { return e.File == s.File && e.Func == s.Func }) {
 				add("%s has a %s. %s", s, s.Kind, r.Says)
 			}
@@ -199,9 +200,13 @@ func Broken(parts []Part, rules []Rule, jobs []Job, sites []Site) []string {
 	}
 	for _, r := range rules {
 		for _, e := range r.Except {
-			if !used[place{r.Forbids, e.File, e.Func}] {
+			switch n := used[place{r.Forbids, e.File, e.Func}]; {
+			case n == 0:
 				add("the rule %q makes an exception for %s in %s, and there is no %s there. Remove it",
 					r.Name, e.Func, e.File, r.Forbids)
+			case n != max(1, e.Times):
+				add("the rule %q makes an exception for %d %s in %s, %s, and there are %d. Look at each, then say Times: %d",
+					r.Name, max(1, e.Times), r.Forbids, e.File, e.Func, n, n)
 			}
 			if e.Why == "" {
 				add("the rule %q makes an exception for %s in %s and does not say why", r.Name, e.Func, e.File)
@@ -209,8 +214,12 @@ func Broken(parts []Part, rules []Rule, jobs []Job, sites []Site) []string {
 		}
 	}
 	for _, j := range jobs {
-		if !used[place{Goroutine, j.File, j.Func}] {
+		switch n := used[place{Goroutine, j.File, j.Func}]; {
+		case n == 0:
 			add("Jobs describes a goroutine in %s, %s, and there is none. Remove it", j.File, j.Func)
+		case n != max(1, j.Times):
+			add("Jobs describes a goroutine started in %d place of %s, %s, and there are %d. Describe each, then say Times: %d",
+				max(1, j.Times), j.File, j.Func, n, n)
 		}
 		if j.Does == "" || j.Ends == "" || j.Joined == "" && j.NotJoined == "" {
 			add("the job in %s, %s needs a Does, an Ends, and a Joined or a NotJoined", j.File, j.Func)

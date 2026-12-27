@@ -26,6 +26,7 @@ type SiteException struct {
 	File, Func string
 	Why        string
 	Issue      int // the issue that removes it, or 0 when it is meant to stay
+	Times      int // how often the function has it, when that is not once
 }
 
 func outsideCore(p *Part) bool { return p.Layer != Core && p.Layer != Programs }
@@ -75,7 +76,7 @@ var Topics = []struct {
 				{File: "control/markup.go", Func: "findParent", Issue: 375, Why: "finds the container to patch. No bound of its own"},
 				{File: "control/markup.go", Func: "collectSubtree", Issue: 375, Why: "collects what a patch removes. It stops at a component that it has met"},
 				{File: "control/markup.go", Func: "childSlot", Why: "counts one container's children. It walks nothing"},
-				{File: "control/snapshot.go", Func: "Service.walk", Issue: 375, Why: "writes the tree for a client. Its bound is the depth that the caller asked for, if any"},
+				{File: "control/snapshot.go", Func: "Service.walk", Issue: 375, Times: 2, Why: "writes the tree for a client. Its bound is the depth that the caller asked for, if any"},
 				{File: "hosts/player/view/view.go", Func: "mirror", Issue: 375, Why: "writes the tree for the page. It stops at gooey.MaxLayoutDepth"},
 				{File: "hosts/player/view/desktop.go", Func: "drawer.covered", Issue: 375, Why: "walks beside the tree that mirror wrote, so it ends where that does"},
 				{File: "serve/build.go", Func: "childrenOf", Issue: 375, Why: "the children for serve's tree of roles. No bound of its own"},
@@ -119,10 +120,10 @@ var Topics = []struct {
 			Why:     "Those two apply margin, size, alignment and visibility. A direct call drops all four without a word.",
 			Forbids: ChildLayout,
 			Except: []SiteException{
-				{File: "layout.go", Func: "MeasureChild", Why: "this is the call"},
-				{File: "layout.go", Func: "ArrangeChild", Why: "this is the call"},
-				{File: "layout.go", Func: "layoutTree", Why: "the root has no parent, and rootSlot applied its layout"},
-				{File: "apps/wysiwyg/drag.go", Func: "editor.cellsThrough", Why: "asks a Grid where its cells are, then puts back what it had"},
+				{File: "layout.go", Func: "MeasureChild", Times: 2, Why: "this is the call"},
+				{File: "layout.go", Func: "ArrangeChild", Times: 3, Why: "this is the call"},
+				{File: "layout.go", Func: "layoutTree", Times: 2, Why: "the root has no parent, and rootSlot applied its layout"},
+				{File: "apps/wysiwyg/drag.go", Func: "editor.cellsThrough", Times: 2, Why: "asks a Grid where its cells are, then puts back what it had"},
 			},
 			Tests: []string{sites},
 		},

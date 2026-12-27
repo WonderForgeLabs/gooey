@@ -5,7 +5,7 @@ date after that. How things are now is in [the architecture](../architecture.md)
 and this page says what became of each record: here, and not in the record
 itself, whose own words about its status are from its day.
 
-Newest first in each group. "Changed later" leads to a record that replaced a
+Newest first in each group, and the ADR last. "Changed later" leads to a record that replaced a
 part of this one.
 
 | Status | Means |

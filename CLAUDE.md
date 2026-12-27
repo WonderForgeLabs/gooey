@@ -481,7 +481,7 @@ wrong. After a change to the table, write the page again with
 handles at build time (lvalue semantics, not value), through registries and
 type switches. The only `"reflect"` imports in the repo are generated
 protobuf under `grpc/gen/` and one `*_test.go` in each activity pack, and a
-test keeps it so.
+test keeps it out of everything but generated code and tests.
 This is what keeps a future `gooey gen` able to compile markup ahead of
 time — the [`gooey gen` epic (#59)](https://github.com/WonderForgeLabs/gooey/issues/59)
 is what that future is — so "just use reflection here" is a design change,
@@ -590,8 +590,9 @@ because an owner three containers deep still drops its menu over a dock
 that is a sibling of its great-grandparent. `Overlay` is a MARKER with an
 empty method, not a predicate: a paint node's position is structural, and
 a bool would need the observer-and-re-sync machinery `Frozen` has. The
-four unbounded `ChildComponents` walks outside this package
-([#375](https://github.com/WonderForgeLabs/gooey/issues/375)) do not know
+`ChildComponents` walks outside this package, listed in
+[the rules](docs/architecture/rules.md#exceptions)
+([#375](https://github.com/WonderForgeLabs/gooey/issues/375)), do not know
 about layers and never needed to — none of them paints.
 
 **Inside that second layer the order is a RANK, not the document**

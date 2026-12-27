@@ -168,7 +168,7 @@ goroutine is gone.
 | `App.gracefulExit` in `app.go` | Runs the app's shutdown hook | The hook | App.gracefulExit, until the hook's timeout. Nobody after the timeout: a hook that ignores its context may not keep the terminal |
 | `App.startCompanions` in `companion.go` | Waits for a companion to exit, and posts it | The companion | App.Run, until the companions' timeout. Nobody after the timeout. App.CompanionLeaked says so |
 | `funcCompanion.Start` in `companion.go` | Runs a companion that is a function | Its context | The companion's Wait |
-| `cmdCompanion.Start` in `companion.go` | Waits for a companion that is a process, and stops it | The process, killed after a grace | The companion's Wait |
+| `cmdCompanion.Start` in `companion.go` | One waits for a companion that is a process, and one stops it | The process, killed after a grace | The companion's Wait |
 | `Companion.Start` in `components/companion.go` | Waits for the process of a `<Companion>`, and posts its exit | The process | The stop, until its timeout. Nobody after the timeout. Companion.Leaked says so |
 | `FileWatcher.Start` in `components/filewatcher.go` | Looks at the files' times, and posts a change | Its stop | The stop |
 | `Screen.Events` in `term/term.go` | Decodes the terminal's input | Screen.Restore, which closes the terminal | Screen.Restore, until term.DecoderTimeout. Nobody after the timeout. Screen.DecoderLeaked says so |

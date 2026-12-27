@@ -11,6 +11,7 @@ type Job struct {
 	Joined    string
 	NotJoined string
 	Issue     int
+	Times     int // in how many places the function starts one, when not in one
 }
 
 // Jobs are gooey's goroutines, except those of programs.
@@ -33,7 +34,7 @@ var Jobs = []Job{
 		NotJoined: "after the timeout. App.CompanionLeaked says so"},
 	{File: "companion.go", Func: "funcCompanion.Start", Does: "runs a companion that is a function",
 		Ends: "its context", Joined: "the companion's Wait"},
-	{File: "companion.go", Func: "cmdCompanion.Start", Does: "waits for a companion that is a process, and stops it",
+	{File: "companion.go", Func: "cmdCompanion.Start", Times: 2, Does: "one waits for a companion that is a process, and one stops it",
 		Ends: "the process, killed after a grace", Joined: "the companion's Wait"},
 	{File: "components/companion.go", Func: "Companion.Start", Does: "waits for the process of a `<Companion>`, and posts its exit",
 		Ends: "the process", Joined: "the stop, until its timeout",

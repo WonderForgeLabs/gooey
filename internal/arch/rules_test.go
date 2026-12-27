@@ -103,6 +103,10 @@ func (b *Box) ok() { b.Get("Fd"); wg.Go(poll) }
 			file: "widgets/a.go", src: `type Row struct { Gone, Click func() }; type row struct { Click func() }`,
 			want: "(Row.Click) has a func event",
 		},
+		"an event as a func, of a type in a function": {
+			file: "widgets/a.go", src: `func f() { type Row struct { Click func() }; go poll() }`,
+			want: "(f) starts a goroutine that is not in Jobs",
+		},
 		"a walk outside the core": {
 			file: "widgets/a.go", src: `func f() { for range c.ChildComponents() {} }`, want: "(f) has a tree walk",
 		},
@@ -117,6 +121,18 @@ func (b *Box) ok() { b.Get("Fd"); wg.Go(poll) }
 		"an exception nobody needs": {
 			edit: func(r []Rule, _ []Job) { r[2].Except[0].Func = "ArrangeChild" },
 			want: `makes an exception for ArrangeChild in core.go, and there is no child layout there`,
+		},
+		"fewer than the exception says": {
+			edit: func(r []Rule, _ []Job) { r[2].Except[0].Times = 2 },
+			want: "for 2 child layout in core.go, MeasureChild, and there are 1",
+		},
+		"one more than the exception allows": {
+			file: "core.go", src: `func MeasureChild(c Component, s Size) Size { c.Measure(s); return c.Measure(s) }`,
+			want: "for 1 child layout in core.go, MeasureChild, and there are 2",
+		},
+		"another goroutine in a function that starts one": {
+			file: "widgets/box.go", src: strings.Replace(clean, "go b.poll()", "go b.poll(); go b.poll()", 1),
+			want: "started in 1 place of widgets/box.go, Box.Arrange, and there are 2",
 		},
 		"an exception with no reason": {
 			edit: func(r []Rule, _ []Job) { r[2].Except[0].Why = "" }, want: "does not say why",
