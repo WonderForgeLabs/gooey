@@ -25,7 +25,8 @@ func init() {
 }
 
 // ciJobs are the jobs of .github/workflows/ci.yml. GitHub's settings, which no
-// file here holds, say which ones a merge needs.
+// file here holds, say which ones a merge needs. No test can read
+// them, so change required here when they change.
 var ciJobs = []struct {
 	name, proves string
 	required     bool
