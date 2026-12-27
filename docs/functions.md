@@ -103,27 +103,42 @@ twice as long each time after that, up to a minute. An answer ends it.
 A pack's compiled code is kept on disk between runs
 (`gooey-host` `compiled`), so a restart does not compile it again.
 
+### A pack saved already started
+
+Some languages bring a runtime that has to start before the first call, and C#'s
+takes far longer than the call. `wasmtime wizer` starts a pack while it is
+built, runs one of its functions, and writes the pack as it then is, so that an
+instance goes on from there.
+[build.sh](../hosts/functions/build.sh) does it for C# and Go.
+`componentize-qjs` and `componentize-py` do it themselves, and Rust has nothing
+to start.
+
+What a pack works out at its start is then the same in every instance: a random
+number, the time, a seed, a secret. Work such a thing out in the call. Run a
+function that changes nothing, and expect other bytes, so another digest, from
+each build.
+
 ### How fast
 
 [One small pack in five languages](../hosts/functions/README.md), measured on
-2026-12-26 with a release build on a Linux machine with 4 cores: the time of a
+2026-12-27 with a release build on a Linux machine with 4 cores: the time of a
 whole request from a program on the same machine, over 20 restarts.
 
 | Language | First call after a restart, median | The slowest of 20 | Warm call, median |
 |---|---|---|---|
-| Rust | 0.26 ms | 0.70 ms | 0.15 ms |
-| TypeScript | 0.53 ms | 0.96 ms | 0.17 ms |
-| Go | 1.21 ms | 1.69 ms | 0.17 ms |
-| Python | 1.43 ms | 1.78 ms | 0.17 ms |
-| C# | 18.40 ms | 19.67 ms | 0.20 ms |
+| Rust | 0.36 ms | 1.12 ms | 0.16 ms |
+| TypeScript | 0.83 ms | 1.61 ms | 0.19 ms |
+| Go | 0.90 ms | 2.23 ms | 0.18 ms |
+| Python | 1.69 ms | 2.67 ms | 0.18 ms |
+| C# | 3.33 ms | 5.74 ms | 0.21 ms |
 
-The same machine was slower later that day: C# then took 22 ms, the slowest 33,
-and each of the others under 5. On the machine of gooey's CI, C# took 15 ms.
+Not saved already started, C# took 20 ms and Go 1.5 ms. On a server with a
+processor from 2013 that first call took 112 ms in C#, and 2.4 ms in Rust, 5.8
+in TypeScript, 6.5 in Go and 11.4 in Python; the saved packs were not timed
+there.
 
-Nearly all of C#'s first call is its runtime's own work at the first call into
-an instance. With `--warm 1` it took 5 ms. `gooey serve` itself was ready 0.2 s
-after its start with these five packs, and 6.3 s the first time, when it
-compiled them.
+`gooey serve` itself was ready 0.3 s after its start with these five packs, and
+7.7 s the first time, when it compiled them.
 
 ## Traces and metrics
 
