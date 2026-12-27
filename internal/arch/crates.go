@@ -2,6 +2,7 @@ package arch
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 	"strings"
 )
@@ -31,24 +32,34 @@ var OnlyHere = []struct{ Dep, Crate, Why string }{
 	{"opentelemetry_sdk", "gooey-host", "what is measured is decided in one place, and no argument or result is in it"},
 }
 
+// renamed is a dependency under a name of its own: w = { package = "wry" }.
+var renamed = regexp.MustCompile(`\bpackage\s*=\s*"([^"]+)"`)
+
 // cargoDeps are the names in the dependency tables of a Cargo.toml that build
 // into the crate: those for tests and build scripts do not.
 func cargoDeps(toml string) []string {
 	var deps []string
-	in := false
+	in, long := false, false
 	for line := range strings.Lines(toml) {
 		line = strings.TrimSpace(line)
 		if head, ok := strings.CutPrefix(line, "["); ok {
+			long = false
 			head = strings.TrimRight(head, "]")
 			in = head == "dependencies" || strings.HasSuffix(head, ".dependencies") && !strings.HasPrefix(head, "workspace")
 			// [dependencies.name] is the long form of one entry.
-			if _, name, ok := strings.Cut(head, "dependencies."); ok && !strings.HasPrefix(head, "dev-") && !strings.HasPrefix(head, "build-") {
-				deps = append(deps, name)
+			if table, name, ok := strings.Cut(head, "dependencies."); ok && !strings.HasSuffix(table, "dev-") && !strings.HasSuffix(table, "build-") {
+				deps, long = append(deps, name), true
 			}
 			continue
 		}
+		if m := renamed.FindStringSubmatch(line); long && m != nil {
+			deps[len(deps)-1] = m[1]
+		}
 		if name, _, ok := strings.Cut(line, "="); in && ok && !strings.HasPrefix(line, "#") {
 			name, _, _ = strings.Cut(strings.Trim(strings.TrimSpace(name), `"`), ".")
+			if m := renamed.FindStringSubmatch(line); m != nil {
+				name = m[1]
+			}
 			deps = append(deps, name)
 		}
 	}

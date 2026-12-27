@@ -34,7 +34,7 @@ var ciJobs = []struct {
 	{name: "discover", proves: "every Go file is formatted. It finds the modules and says whether the Rust jobs are needed"},
 	{name: "test", proves: "every module builds, vets and passes its tests, with the race detector where another program's goroutines come in. `apps/*` are vetted, not tested"},
 	{name: "modules", required: true, proves: "`discover` and `test` passed, and not over an empty list"},
-	{name: "contract", required: true, proves: "`proto/` is sound and breaks no client, the generated code and `grpc/web/page` match their sources, and the page works in Chrome"},
+	{name: "contract", required: true, proves: "`proto/` is sound and breaks no client, the generated code and `grpc/web/page` match their sources, the page works in Chrome, and the diagrams in `docs` can be read and lead to each other"},
 	{name: "rust-inputs", proves: "the WebAssembly player and packs build, and so does the page for the desktop window"},
 	{name: "functions", proves: "the same pack builds in Go, Rust, TypeScript, Python and C#. `rust` and `gooey-linux` call each one"},
 	{name: "rust", proves: "the host runs them: its tests, the grant policy, a pack pulled from a registry, and functions called over HTTP"},

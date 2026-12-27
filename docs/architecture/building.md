@@ -59,6 +59,16 @@ files, the docs and the workflows: the layers and rules in `internal/arch`,
 the examples in the docs, the versions, and CI itself. So `go test ./...` at
 the root says most of what CI will.
 
+**The diagrams are checked too.** Those that start with a `%% c4:` line are
+levels that open each other. After you change one, run
+`node .github/c4/c4.cjs fix`, which writes its addresses, its colors and the
+links around it. CI fails when Mermaid can't read a diagram in `docs`, when a
+click leads nowhere, or when nothing above a level opens it. A new subsystem
+needs a box too: `internal/arch` asks for a level that opens its page. The
+check is a copy of one that several repositories share. In that folder only
+`config.json` and `package.json` with its lock are this repository's own, and
+Dependabot moves the Mermaid in the last two.
+
 `leak` is the helper for one of the rules: a test that starts something asks
 it whether the stop really waited.
 
@@ -72,7 +82,7 @@ settings say so, and no test reads them.
 | `discover` | Every Go file is formatted. It finds the modules and says whether the Rust jobs are needed |
 | `test` | Every module builds, vets and passes its tests, with the race detector where another program's goroutines come in. `apps/*` are vetted, not tested |
 | **`modules`** | `discover` and `test` passed, and not over an empty list |
-| **`contract`** | `proto/` is sound and breaks no client, the generated code and `grpc/web/page` match their sources, and the page works in Chrome |
+| **`contract`** | `proto/` is sound and breaks no client, the generated code and `grpc/web/page` match their sources, the page works in Chrome, and the diagrams in `docs` can be read and lead to each other |
 | `rust-inputs` | The WebAssembly player and packs build, and so does the page for the desktop window |
 | `functions` | The same pack builds in Go, Rust, TypeScript, Python and C#. `rust` and `gooey-linux` call each one |
 | `rust` | The host runs them: its tests, the grant policy, a pack pulled from a registry, and functions called over HTTP |

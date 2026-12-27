@@ -9,3 +9,5 @@ The packs built from this repository, and what they share.
 - [The map](../../docs/architecture/map.md): before you add an import.
 
 May import: pack logic, `go.bytecodealliance.org/pkg`.
+
+A module of its own. The root's `go test ./...` skips it: run it here.

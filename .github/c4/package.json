@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "name": "c4-diagrams-check",
+  "description": "What c4.cjs needs to read Mermaid diagrams. Keep mermaid at the version that GitHub runs: a Mermaid block with the line \"info\" shows it.",
+  "dependencies": {
+    "jsdom": "^27.4.0",
+    "mermaid": "^12.4.1"
+  }
+}

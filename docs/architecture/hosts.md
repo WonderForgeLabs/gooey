@@ -16,22 +16,58 @@ is on [WASM in gooey](../wasm.md).
 
 <!-- /arch:card -->
 
+<!-- c4:nav -->
+**C4 level 3, components**: [Architecture](../architecture.md) › [What runs](containers.md) › The host program and its engines
+<!-- /c4:nav -->
+
 ```mermaid
+%% c4: component
 flowchart TB
-  file["page.gooey"] --> gooey
-  subgraph one["one program: gooey"]
-    gooey["gooey: the command line,<br/>and the questions to the person"] --> host["gooey-host: wasmtime"]
-    gooey --> web["gooey-web: a window"]
-    web --> host
-    host -->|runs| player["the player: gooey's Go core<br/>as a component"]
-    host -->|runs, each apart| packs["packs"]
+  user(["User<br/>[Person]"]):::person
+
+  subgraph program["Host program, gooey [Container: Rust, wasmtime]"]
+    gooey["gooey<br/>[Component: Rust]<br/>The command line, and the questions to the person"]:::component
+    web["gooey-web<br/>[Component: Rust]<br/>A window with a web view"]:::component
+    page["hosts/web<br/>[Component: TypeScript]<br/>Draws the cells in that window"]:::component
+    host["gooey-host<br/>[Component: Rust, wasmtime]<br/>Runs WebAssembly, and holds every grant"]:::component
+    player["The player<br/>[Component: Go, as WebAssembly]<br/>gooey's core with a small main"]:::component
   end
-  player -->|cells, as bytes| term["the terminal"]
-  player -->|"cells, pictures and the tree, as JSON"| page["hosts/web, in the window"]
-  page -->|keys and mouse| player
-  host -->|only what was granted| machine["files, network, programs"]
-  registry["a pack registry"] --> host
+
+  packs["Packs<br/>[Container: WebAssembly]"]:::container
+  registry["Pack registry<br/>[Software System]"]:::external
+  machine["This machine<br/>[Software System]<br/>Files, network, programs, the terminal"]:::external
+
+  user -->|"gooey page.gooey"| gooey
+  gooey -->|"Runs the page in a terminal with"| host
+  gooey -->|"Opens a window with"| web
+  web -->|"Runs the page with"| host
+  web -->|"Cells, pictures and the tree [JSON]"| page
+  page -->|"Keys and mouse"| web
+  host -->|"Runs"| player
+  host -->|"Runs, each apart"| packs
+  host -->|"Fetches packs from [OCI]"| registry
+  host -->|"Reaches only what was granted"| machine
+
+  click gooey "https://github.com/WonderForgeLabs/gooey/tree/main/hosts/rust/gooey"
+  click web "https://github.com/WonderForgeLabs/gooey/tree/main/hosts/rust/gooey-web"
+  click page "https://github.com/WonderForgeLabs/gooey/tree/main/hosts/web"
+  click host "https://github.com/WonderForgeLabs/gooey/tree/main/hosts/rust/gooey-host"
+  click player "https://github.com/WonderForgeLabs/gooey/tree/main/hosts/player"
+  click packs "https://github.com/WonderForgeLabs/gooey/blob/main/docs/wasm.md"
+  %% c4:doc player "framework.md"
+  class program boundary
+  classDef person fill:#08427b,stroke:#052e56,color:#ffffff
+  classDef external fill:#6b7280,stroke:#4b5563,color:#ffffff
+  classDef container fill:#2f7bbf,stroke:#1f5a8f,color:#ffffff
+  classDef component fill:#85bbf0,stroke:#4a8fd0,color:#000000
+  classDef boundary fill:none,stroke:#6b7280,stroke-dasharray:5 5
 ```
+
+<!-- c4:links -->
+Click an underlined box, or open it here: [gooey](../../hosts/rust/gooey) · [gooey-web](../../hosts/rust/gooey-web) · [hosts/web](../../hosts/web) · [gooey-host](../../hosts/rust/gooey-host) · [The player](../../hosts/player) · [Packs](../wasm.md)
+
+Docs: [The player](framework.md)
+<!-- /c4:links -->
 
 ## The player
 
