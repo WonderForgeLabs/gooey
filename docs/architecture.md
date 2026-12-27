@@ -534,7 +534,8 @@ both. Nothing panics: read the report with
 `Composer.LayoutFault()`, `App.LayoutFault()`, or `Frame.LayoutFault()`
 on the one-shot path. The record is
 [`docs/specs/2026-08-23-layout-cycle-bounds.md`](specs/2026-08-23-layout-cycle-bounds.md),
-and the four walks outside the root package that remain unbounded are
+and the walks outside the root package, most of them with no bound, are
+listed in [the rules](architecture/rules.md#exceptions) and are
 [#375](https://github.com/WonderForgeLabs/gooey/issues/375).
 
 `Layout` itself is the FrameworkElement property set — margin

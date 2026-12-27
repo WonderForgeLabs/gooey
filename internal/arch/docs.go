@@ -2,6 +2,8 @@ package arch
 
 import (
 	"fmt"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,8 +18,9 @@ var block = regexp.MustCompile(`(?s)<!-- arch:([a-z]+) -->.*?<!-- /arch:([a-z]+)
 
 var openers = regexp.MustCompile(`<!-- /?arch:[a-z]+ -->`)
 
-// Fill writes each block of doc again from the map.
-func Fill(doc string, parts []Part) (string, error) {
+// Fill writes each block of doc again from the tables of this package. page is
+// the doc's path from the root.
+func Fill(page, doc string, parts []Part) (string, error) {
 	var err error
 	out := block.ReplaceAllStringFunc(doc, func(s string) string {
 		m := block.FindStringSubmatch(s)
@@ -33,6 +36,14 @@ func Fill(doc string, parts []Part) (string, error) {
 			body = partTables(parts)
 		case "exceptions":
 			body = exceptionTable(parts)
+		case "rules":
+			body = ruleLists()
+		case "sites":
+			body = siteTable()
+		case "jobs":
+			body = jobTable()
+		case "records":
+			body = recordTables(page)
 		default:
 			err = fmt.Errorf("there is no block arch:%s", m[1])
 			return s
@@ -161,4 +172,150 @@ func upperFirst(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+const repo = "https://github.com/WonderForgeLabs/gooey"
+
+func issue(n int) string { return fmt.Sprintf("[#%d](%s/issues/%d)", n, repo, n) }
+
+var issueRef = regexp.MustCompile(`#(\d+)`)
+
+func linkIssues(s string) string {
+	return issueRef.ReplaceAllString(s, "[#$1]("+repo+"/issues/$1)")
+}
+
+func ruleLists() string {
+	var b strings.Builder
+	for _, t := range Topics {
+		fmt.Fprintf(&b, "\n### %s\n", t.Name)
+		for _, r := range t.Rules {
+			fmt.Fprintf(&b, "\n**%s.** %s %s\n\n", r.Name, r.Says, linkIssues(r.Why))
+			if len(r.Tests) > 0 {
+				fmt.Fprintf(&b, "- Checked by %s\n", list(r.Tests, "`"))
+			}
+			if r.Gap != "" {
+				fmt.Fprintf(&b, "- Not seen by a test: %s\n", r.Gap)
+			}
+			if n := len(r.Except); n > 0 {
+				word := "exceptions"
+				if n == 1 {
+					word = "exception"
+				}
+				fmt.Fprintf(&b, "- %d %s, [below](#exceptions)\n", n, word)
+			}
+		}
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+func siteTable() string {
+	var b strings.Builder
+	for _, r := range Rules() {
+		if len(r.Except) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "\n**%s**\n\n| Where | Why | To remove |\n|---|---|---|\n", r.Name)
+		for _, e := range r.Except {
+			todo := "stays"
+			if e.Issue != 0 {
+				todo = issue(e.Issue)
+			}
+			fmt.Fprintf(&b, "| `%s` in `%s` | %s | %s |\n", e.Func, e.File, upperFirst(e.Why), todo)
+		}
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+// recordTables are the design records of one page of docs/architecture, or of
+// every page on any other, newest first. An ADR has a number for a date, and
+// comes last.
+func recordTables(page string) string {
+	var b strings.Builder
+	dir, one := path.Dir(page), strings.TrimSuffix(path.Base(page), ".md")
+	alone := slices.ContainsFunc(PageTitles, func(t Topic) bool { return t.Page == one })
+	link := func(file string) string {
+		rel, err := filepath.Rel(dir, path.Join("docs", file))
+		if err != nil {
+			panic(err) // both are relative
+		}
+		return filepath.ToSlash(rel)
+	}
+	records := slices.Clone(Records)
+	slices.Reverse(records)
+	slices.SortStableFunc(records, func(a, b Record) int {
+		if x, y := strings.HasPrefix(a.File, "ADR/"), strings.HasPrefix(b.File, "ADR/"); x != y {
+			if x {
+				return 1
+			}
+			return -1
+		}
+		return strings.Compare(dated(b.File), dated(a.File))
+	})
+	for _, t := range PageTitles {
+		if alone && t.Page != one {
+			continue
+		}
+		var rows strings.Builder
+		for _, r := range records {
+			if r.Page != t.Page {
+				continue
+			}
+			var more []string
+			if r.Left != "" {
+				more = append(more, "Not built: "+linkIssues(r.Left)+".")
+			}
+			for _, l := range r.Later {
+				more = append(more, fmt.Sprintf("[Changed later](%s).", link(l)))
+			}
+			fmt.Fprintf(&rows, "| %s | [%s](%s) | %s | %s |\n", dated(r.File), upperFirst(r.Says), link(r.File),
+				r.Status, strings.Join(more, " "))
+		}
+		if rows.Len() == 0 {
+			continue
+		}
+		if !alone {
+			fmt.Fprintf(&b, "\n### %s\n", t.Title)
+		}
+		b.WriteString("\n| From | Decided | Status | |\n|---|---|---|---|\n" + rows.String())
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+// dated is the date that a record's name starts with, or an ADR's number.
+// recordProblems has seen that there is one.
+func dated(file string) string {
+	m := recordName.FindStringSubmatch(file)
+	switch {
+	case m == nil:
+		return ""
+	case m[1] != "":
+		return "ADR-" + m[1]
+	}
+	return m[2]
+}
+
+func jobTable() string {
+	var b strings.Builder
+	b.WriteString("\n| Started in | What it does | Ends with | Who waits for it |\n|---|---|---|---|\n")
+	for _, j := range Jobs {
+		waits := upperFirst(j.Joined)
+		if j.NotJoined != "" {
+			if waits == "" {
+				waits = "Nobody"
+			}
+			waits += ": " + j.NotJoined
+			if j.Joined != "" {
+				waits = upperFirst(j.Joined) + ". Nobody " + j.NotJoined
+			}
+		}
+		if j.Issue != 0 {
+			waits += " (" + issue(j.Issue) + ")"
+		}
+		fmt.Fprintf(&b, "| `%s` in `%s` | %s | %s | %s |\n", j.Func, j.File, upperFirst(j.Does), upperFirst(j.Ends), waits)
+	}
+	b.WriteString("\n")
+	return b.String()
 }

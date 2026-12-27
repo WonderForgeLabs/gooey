@@ -753,3 +753,52 @@ func TestCloseWaitsForTheLastOnSessions(t *testing.T) {
 	}
 	h.srv.Close() // a second Close must not hang
 }
+
+// Close does not wait for a session's goroutine that is inside OnSessions
+// already, and that goroutine still brings the zero, last.
+func TestTheLastOnSessionsArrivesThroughASessionThatIsInside(t *testing.T) {
+	var armed atomic.Bool
+	inside, release := make(chan struct{}), make(chan struct{})
+	counts := make(chan int, 16)
+	vm, values := newVM()
+	h := attachHarness(t, newTestApp(t, testMarkup, values, nil), vm, Options{
+		OnSessions: func(n int) {
+			if armed.CompareAndSwap(true, false) {
+				close(inside)
+				<-release
+			}
+			counts <- n
+		},
+	})
+	a, b := attach(t, h, &controlv1.Subscription{}), attach(t, h, &controlv1.Subscription{})
+	a.recv()
+	b.recv()
+	waitCount(t, h.srv, "after two attaches", h.srv.Sessions, 2)
+
+	armed.Store(true)
+	a.cancel()
+	<-inside
+	closed := make(chan struct{})
+	go func() { h.srv.Close(); close(closed) }()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Error("Close waits for a session that is inside OnSessions")
+	}
+	close(release)
+	<-closed
+
+	last := -1
+	for last != 0 {
+		select {
+		case last = <-counts:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("the last count was %d and zero never came", last)
+		}
+	}
+	select {
+	case n := <-counts:
+		t.Errorf("OnSessions(%d) came after the zero", n)
+	case <-time.After(50 * time.Millisecond):
+	}
+}

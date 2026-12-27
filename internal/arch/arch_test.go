@@ -2,7 +2,6 @@ package arch
 
 import (
 	"flag"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
@@ -41,11 +40,11 @@ func TestEachPartNamesAPageThatExists(t *testing.T) {
 func TestTheDocsMatchTheMap(t *testing.T) {
 	blocks := 0
 	for _, page := range pages(t) {
-		b, err := os.ReadFile(page)
+		b, err := os.ReadFile(filepath.Join(root, page))
 		if err != nil {
 			t.Fatal(err)
 		}
-		want, err := Fill(string(b), Parts)
+		want, err := Fill(page, string(b), Parts)
 		if err != nil {
 			t.Errorf("%s: %v", page, err)
 			continue
@@ -58,7 +57,7 @@ func TestTheDocsMatchTheMap(t *testing.T) {
 			t.Errorf("%s does not say what internal/arch says. Run: go test ./internal/arch -update", page)
 			continue
 		}
-		if err := os.WriteFile(page, []byte(want), 0o644); err != nil {
+		if err := os.WriteFile(filepath.Join(root, page), []byte(want), 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -67,17 +66,16 @@ func TestTheDocsMatchTheMap(t *testing.T) {
 	}
 }
 
+// pages are the docs that may hold a block, from the root.
 func pages(t *testing.T) []string {
 	t.Helper()
-	found := []string{filepath.Join(root, guide)}
-	err := filepath.WalkDir(filepath.Join(root, "docs", "architecture"), func(p string, d fs.DirEntry, err error) error {
-		if err == nil && strings.HasSuffix(p, ".md") {
-			found = append(found, p)
-		}
-		return err
-	})
+	found := []string{guide, "docs/specs/README.md"}
+	more, err := filepath.Glob(filepath.Join(root, "docs/architecture/*.md"))
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, p := range more {
+		found = append(found, "docs/architecture/"+filepath.Base(p))
 	}
 	return found
 }
@@ -259,7 +257,7 @@ func TestTheCheckCatchesEachKindOfDrift(t *testing.T) {
 }
 
 func TestFillWritesABlockAndRefusesABrokenOne(t *testing.T) {
-	got, err := Fill("before\n<!-- arch:exceptions -->\nold\n<!-- /arch:exceptions -->\nafter", small())
+	got, err := Fill("a.md", "before\n<!-- arch:exceptions -->\nold\n<!-- /arch:exceptions -->\nafter", small())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -267,7 +265,7 @@ func TestFillWritesABlockAndRefusesABrokenOne(t *testing.T) {
 		strings.Contains(got, "old") || !strings.HasPrefix(got, "before\n") || !strings.HasSuffix(got, "\nafter") {
 		t.Errorf("got %q", got)
 	}
-	if got, err := Fill("<!-- arch:parts --><!-- /arch:parts -->", small()); err != nil || !strings.Contains(got, "**base**") {
+	if got, err := Fill("a.md", "<!-- arch:parts --><!-- /arch:parts -->", small()); err != nil || !strings.Contains(got, "**base**") {
 		t.Errorf("a new block on one line became %q, %v", got, err)
 	}
 	for _, bad := range []string{
@@ -275,7 +273,7 @@ func TestFillWritesABlockAndRefusesABrokenOne(t *testing.T) {
 		"<!-- arch:parts -->\n<!-- /arch:map -->",
 		"<!-- arch:nothing -->\n<!-- /arch:nothing -->",
 	} {
-		if _, err := Fill(bad, small()); err == nil {
+		if _, err := Fill("a.md", bad, small()); err == nil {
 			t.Errorf("Fill took %q", bad)
 		}
 	}
