@@ -592,7 +592,7 @@ github.com/moby/moby/client/internal/mod
 github.com/moby/moby/client/internal/timestamp
 github.com/moby/moby/client/pkg/stringid
 github.com/moby/moby/client/pkg/versions
-# github.com/modelcontextprotocol/go-sdk v1.7.0
+# github.com/modelcontextprotocol/go-sdk v1.9.1
 ## explicit; go 1.25.0
 github.com/modelcontextprotocol/go-sdk/auth
 github.com/modelcontextprotocol/go-sdk/internal/authutil
