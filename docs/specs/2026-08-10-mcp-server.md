@@ -241,8 +241,8 @@ guard. The last two are the load-bearing ones:
 - `checkLoopback` is ours because the SDK does not decide where you
   bind. A non-loopback `Addr` is still a hard error.
 - The `Origin` guard is ours because **the SDK does not check Origin by
-  default.** In v1.7.0 `StreamableHTTPOptions.CrossOriginProtection` is
-  nil unless set, and it is deprecated in favour of "wrap the handler
+  default.** In v1.7.0 (and still in v1.9.1, checked 2026-12-26)
+  `StreamableHTTPOptions.CrossOriginProtection` is nil unless set, and it is deprecated in favour of "wrap the handler
   with cross-origin protection middleware" — which is what
   `Server.originGuard` does. Wrapping rather than adopting also keeps
   the port pin: `net/http`'s `CrossOriginProtection` is a

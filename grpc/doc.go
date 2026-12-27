@@ -8,7 +8,7 @@
 // proto/gooey/control/v1 (package controlv1, import path pinned by
 // go_package). It is committed; regeneration is an explicit act:
 //
-//	go run github.com/bufbuild/buf/cmd/buf@v1.76.0 generate --template proto/buf.gen.yaml
+//	go tool buf generate --template proto/buf.gen.yaml
 //
 // run from the repo root. CI enforces no drift. The server
 // implementation (issue #111) lands in this module beside gen/.
