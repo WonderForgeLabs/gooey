@@ -1222,7 +1222,7 @@ jobs:
     defaults:
       run:
         working-directory: hosts/rust
-    # No `if:` here or on the builds: they are skipped when rust-inputs is.
+    # No `if:` here or on the builds: they are skipped when rust-inputs or functions is.
     needs: [rust-inputs, functions]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

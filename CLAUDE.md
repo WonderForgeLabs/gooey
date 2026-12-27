@@ -272,7 +272,7 @@ must be the absolute path of `hosts/web/dist/page.html`, and on Linux
 the build needs WebKitGTK's development files. `hosts/web/build.sh`
 writes that file and needs Node 24 and pnpm. CI's `gooey-linux` job
 checks the whole workspace with `gui` on in a container, and the same
-two scripts run it here (Docker, from the repo root, with the three
+two scripts run it here (Docker, from the repo root, with the four
 variables above set):
 
 ```sh
