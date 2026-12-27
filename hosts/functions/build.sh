@@ -54,7 +54,13 @@ build_csharp() {
   rm -rf gen
   wit-bindgen csharp --runtime mono --out-dir gen ../../wit/deps/gooey-pack --world pack
   dotnet publish --configuration Release
-  cp bin/Release/net10.0/wasi-wasm/AppBundle/hello.wasm "$out/csharp.wasm"
+  wasm=bin/Release/net10.0/wasi-wasm/AppBundle/hello.wasm
+  # Without the WASI workload the publish succeeds and makes no .wasm.
+  [ -f "$wasm" ] || {
+    echo "build.sh: dotnet publish made no $wasm; is the WASI workload installed (see README.md)?" >&2
+    exit 1
+  }
+  cp "$wasm" "$out/csharp.wasm"
 }
 
 # The one in ../packs, whose module has the Go bindings.
