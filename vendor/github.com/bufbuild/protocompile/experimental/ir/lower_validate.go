@@ -19,6 +19,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -56,7 +57,7 @@ func diagnoseUnusedImports(f *File, r *report.Report) {
 		}
 
 		r.Warnf("unused import %s", imp.Decl.ImportPath().AsLiteral().Text()).Apply(
-			report.Snippet(imp.Decl.ImportPath()),
+			report.Snippet(imp.Decl),
 			report.SuggestEdits(imp.Decl, "delete it", report.Edit{
 				Start: 0, End: imp.Decl.Span().Len(),
 			}),
@@ -75,6 +76,7 @@ func validateConstraints(f *File, r *report.Report) {
 	for ty := range seq.Values(f.AllTypes()) {
 		validateReservedNames(ty, r)
 		validateVisibility(ty, r)
+		validateProtoLimits(ty, r)
 		switch {
 		case ty.IsEnum():
 			validateEnum(ty, r)
@@ -104,6 +106,7 @@ func validateConstraints(f *File, r *report.Report) {
 		validateDefault(m, r)
 
 		validatePresence(m, r)
+		validateClosedEnumUse(m, r)
 		validateUTF8(m, r)
 		validateMessageEncoding(m, r)
 
@@ -187,6 +190,112 @@ func validateEnum(ty Type, r *report.Report) {
 	}
 
 	validateEnumValueNames(ty, r)
+	validateEnumValueJSON(ty, r)
+}
+
+// enumValueJSON returns the (pb.enumvalue.json).string option on an enum
+// value. An empty (pb.enumvalue.json) = {} is treated as unset.
+func enumValueJSON(m Member) Value {
+	ids := &m.Context().session.builtins
+	for option := range m.Options().Fields() {
+		if option.Field().InternedFullName() != ids.EnumValueJSON {
+			continue
+		}
+		for str := range option.AsMessage().Fields() {
+			if str.Field().InternedFullName() == ids.EnumValueJSONString {
+				return str
+			}
+		}
+	}
+	return Value{}
+}
+
+// validateEnumValueJSON validates custom JSON strings set with
+// (pb.enumvalue.json).string, following protoc's rules.
+func validateEnumValueJSON(ty Type, r *report.Report) {
+	custom := false
+	for member := range seq.Values(ty.Members()) {
+		if !enumValueJSON(member).IsZero() {
+			custom = true
+			break
+		}
+	}
+	if !custom {
+		return
+	}
+
+	type entry struct {
+		member Member
+		span   source.Spanner
+	}
+	names := make(map[string]entry)
+	primaries := make(map[int32]Member)
+
+	insert := func(name string, member Member, span source.Spanner) {
+		prev, ok := names[name]
+		if !ok {
+			names[name] = entry{member, span}
+			return
+		}
+		if prev.member != member && prev.member.Number() != member.Number() {
+			r.Errorf("JSON name `%s` is used by multiple %ss", name, taxa.EnumValue).Apply(
+				report.Snippetf(span, "used here"),
+				report.Snippetf(prev.span, "previously used here"),
+				report.Helpf("only aliases of the same number may share a JSON name"),
+			)
+		}
+	}
+
+	for member := range seq.Values(ty.Members()) {
+		str := enumValueJSON(member)
+		name, custom := str.AsString()
+
+		var span source.Spanner
+		if custom {
+			span = str.ValueAST()
+			if strings.ContainsRune(name, 0) {
+				r.Errorf("custom JSON name cannot contain NUL bytes").Apply(
+					report.Snippet(span),
+				)
+			}
+
+			// A custom name that is a number would be ambiguous with the
+			// number of a different value.
+			n, err := strconv.ParseInt(strings.Trim(name, " \t\n\v\f\r"), 10, 32)
+			if err == nil && int32(n) != member.Number() {
+				r.Errorf("custom JSON name `%s` is a number that does not match", name).Apply(
+					report.Snippetf(span, "this is `%d`", n),
+					report.Snippetf(member.AST().Value(), "but the value's number is `%d`", member.Number()),
+				)
+			}
+		}
+
+		if ty.AllowsAlias() {
+			if primary, ok := primaries[member.Number()]; !ok {
+				primaries[member.Number()] = member
+			} else {
+				primaryName, primaryHas := enumValueJSON(primary).AsString()
+				if primaryHas != custom || primaryName != name {
+					r.Errorf("aliases must have the same custom JSON name").Apply(
+						report.Snippetf(member.AST().Name(), "this has %s", describeJSONName(name, custom)),
+						report.Snippetf(primary.AST().Name(), "but this has %s", describeJSONName(primaryName, primaryHas)),
+					)
+				}
+			}
+		}
+
+		insert(member.Name(), member, member.AST().Name())
+		if custom {
+			insert(name, member, span)
+		}
+	}
+}
+
+func describeJSONName(name string, ok bool) string {
+	if !ok {
+		return "no custom JSON name"
+	}
+	return fmt.Sprintf("custom JSON name `%s`", name)
 }
 
 // validateEnumValueNames checks that enum values don't collide after
@@ -493,17 +602,25 @@ func validateExtensionDeclarations(ty Type, r *report.Report) {
 
 	// First, walk through all of the extension ranges to get their associated
 	// option objects.
-	options := make(map[MessageValue][]ReservedRange)
+	rangesByOptions := make(map[MessageValue][]ReservedRange)
+	var order []MessageValue // For deterministic diagnostics.
 	for r := range seq.Values(ty.ExtensionRanges()) {
 		if r.Options().IsZero() {
 			continue
 		}
-		mapsx.Append(options, r.Options(), r)
+		if _, ok := rangesByOptions[r.Options()]; !ok {
+			order = append(order, r.Options())
+		}
+		mapsx.Append(rangesByOptions, r.Options(), r)
 	}
+
+	// Declared names must be unique across all ranges of the message.
+	declaredNames := make(map[string]Value)
 
 	// Now, walk through each grouping of extensions and match up their
 	// declarations.
-	for options, ranges := range options {
+	for _, options := range order {
+		ranges := rangesByOptions[options]
 		rangeSpan := func() source.Span {
 			return source.JoinSeq(iterx.Map(slices.Values(ranges), func(r ReservedRange) source.Span {
 				return r.AST().Span()
@@ -542,11 +659,21 @@ func validateExtensionDeclarations(ty Type, r *report.Report) {
 
 		var haveMissingField bool
 		numbers := make(map[int32]struct{})
+		declaredNumbers := make(map[int64]Value)
 		for elem := range seq.Values(decls.Elements()) {
 			decl := elem.AsMessage()
 
 			number := decl.Field(builtins.ExtnDeclNumber)
 			if n, ok := number.AsInt(); ok {
+				if prev, dup := declaredNumbers[n]; dup {
+					r.Errorf("extension declaration number %d is declared multiple times", n).Apply(
+						report.Snippet(number.ValueAST()),
+						report.Snippetf(prev.ValueAST(), "previously declared here"),
+					)
+				} else {
+					declaredNumbers[n] = number
+				}
+
 				// Find the range that contains n.
 				var found bool
 				for _, r := range ranges {
@@ -610,9 +737,15 @@ func validateExtensionDeclarations(ty Type, r *report.Report) {
 				return true
 			}
 
-			// NOTE: name deduplication needs to wait until global linking,
-			// similar to extension number deduplication.
 			name := decl.Field(builtins.ExtnDeclName)
+			tyName := decl.Field(builtins.ExtnDeclType)
+
+			// Reserved declarations may omit both the name and the type.
+			reserved, _ := decl.Field(builtins.ExtnDeclReserved).AsBool()
+			if reserved && name.IsZero() && tyName.IsZero() {
+				continue
+			}
+
 			if !name.IsZero() {
 				validatePath(name, "fully-qualified name")
 			} else if !haveMissingField {
@@ -622,7 +755,6 @@ func validateExtensionDeclarations(ty Type, r *report.Report) {
 				haveMissingField = true
 			}
 
-			tyName := decl.Field(builtins.ExtnDeclType)
 			if !tyName.IsZero() {
 				v, _ := tyName.AsString()
 				if predeclared.Lookup(v) == predeclared.Unknown {
@@ -645,6 +777,17 @@ func validateExtensionDeclarations(ty Type, r *report.Report) {
 					report.Snippet(elem.AST()),
 				)
 				haveMissingField = true
+			}
+
+			if s, ok := name.AsString(); ok && !tyName.IsZero() {
+				if prev, dup := declaredNames[s]; dup {
+					r.Errorf("extension name `%s` is declared multiple times", s).Apply(
+						report.Snippet(name.ValueAST()),
+						report.Snippetf(prev.ValueAST(), "previously declared here"),
+					)
+				} else {
+					declaredNames[s] = name
+				}
 			}
 		}
 
@@ -675,9 +818,11 @@ func validateDeclaredExtension(m Member, r *report.Report) {
 	extendee := m.Container()
 	var decl MessageValue
 	var elem Element
+	var rng ReservedRange
 declSearch:
 	for r := range extendee.Ranges(m.Number()) {
-		decls := r.AsReserved().Options().Field(builtins.ExtnDecls)
+		rng = r.AsReserved()
+		decls := rng.Options().Field(builtins.ExtnDecls)
 		for v := range seq.Values(decls.Elements()) {
 			msg := v.AsMessage()
 			number := msg.Field(builtins.ExtnDeclNumber)
@@ -689,6 +834,18 @@ declSearch:
 		}
 	}
 	if decl.IsZero() {
+		// An extension needs a matching declaration if its range has any
+		// declarations or is explicitly marked as DECLARATION.
+		decls := rng.Options().Field(builtins.ExtnDecls)
+		verification := rng.Options().Field(builtins.ExtnVerification)
+		if v, _ := verification.AsInt(); !decls.IsZero() || (!verification.IsZero() && v == 0) {
+			r.Errorf("missing extension declaration for `%s`", m.FullName()).Apply(
+				report.Snippet(m.AST().Value()),
+				report.PageBreak,
+				report.Snippetf(rng.AST(), "requires declarations"),
+				report.Helpf("an extension range must declare all of its extensions if it is marked `DECLARATION` or declares any extension; otherwise, consider splitting up the range"),
+			)
+		}
 		return // Not a declared extension.
 	}
 
@@ -755,6 +912,24 @@ declSearch:
 
 func validatePresence(m Member, r *report.Report) {
 	if m.IsEnumValue() {
+		return
+	}
+
+	// Extensions cannot be required. In non-editions files this comes from the
+	// `required` keyword, which is not an editions feature, so it bypasses the
+	// feature-gated checks below; catch it here. (In editions, `LEGACY_REQUIRED`
+	// on an extension is expressed as a feature and is caught by the
+	// `case m.IsExtension()` branch below instead.)
+	if m.IsExtension() && m.Presence() == presence.Required {
+		d := r.Errorf("%s cannot be required", taxa.Extension)
+		if _, required := iterx.Find(m.AST().Type().Prefixes(), func(ty ast.TypePrefixed) bool {
+			return ty.Prefix() == keyword.Required
+		}); !required.IsZero() {
+			d.Apply(report.Snippet(required.PrefixToken()))
+		} else {
+			d.Apply(report.Snippet(m.AST()))
+		}
+		d.Apply(report.Helpf("extensions cannot use the `required` label"))
 		return
 	}
 
@@ -831,13 +1006,63 @@ func validatePresence(m Member, r *report.Report) {
 	}
 }
 
+// validateClosedEnumUse rejects fields that use a closed enum where the field
+// would fall back to the enum's zero value, which a closed enum need not
+// define. A "proto3" message may not reference a closed enum at all; editions
+// restricts this to implicit-presence fields.
+func validateClosedEnumUse(m Member, r *report.Report) {
+	enum := m.Element()
+	if !enum.IsClosedEnum() {
+		return
+	}
+
+	switch syn := m.Context().Syntax(); {
+	case syn == syntax.Proto3:
+		r.Errorf("closed enum `%s` cannot be used in a \"proto3\" message", enum.FullName()).Apply(
+			report.Snippet(m.TypeAST().RemovePrefixes()),
+			closedEnumNote(enum),
+			report.Helpf("fields in a \"proto3\" message must use open enums, which always define a zero value"),
+		)
+	case hasImplicitPresence(m):
+		r.Errorf("closed enum `%s` cannot be used in an implicit-presence field", enum.FullName()).Apply(
+			report.Snippet(m.TypeAST().RemovePrefixes()),
+			closedEnumNote(enum),
+			report.Helpf("an unset implicit-presence field falls back to the enum's zero value, which a closed enum need not define"),
+		)
+	}
+}
+
+// hasImplicitPresence reports whether m is a singular field with implicit
+// presence. Editions field-presence features are not reflected by
+// [Member.Presence], so the resolved feature value is consulted directly.
+func hasImplicitPresence(m Member) bool {
+	if !m.IsSingular() || m.Presence() == presence.Shared || m.IsExtension() {
+		return false // repeated, map, oneof member, or extension
+	}
+	builtins := m.Context().builtins()
+	v, _ := m.FeatureSet().Lookup(builtins.FeaturePresence).Value().AsInt()
+	return v == tags.FeatureSet_FieldPresence_Implicit
+}
+
+// closedEnumNote points at whatever makes an enum closed: its proto2 syntax
+// keyword, or its explicit `enum_type` feature.
+func closedEnumNote(enum Type) report.DiagnosticOption {
+	builtins := enum.Context().builtins()
+	feature := enum.FeatureSet().Lookup(builtins.FeatureEnum)
+	why := feature.Value().ValueAST().Span()
+	if feature.IsDefault() {
+		why = enum.Context().AST().Syntax().Value().Span()
+	}
+	return report.Snippetf(why, "`%s` is a closed enum", enum.FullName())
+}
+
 // validatePacked validates constraints on the packed option and feature.
 func validatePacked(m Member, r *report.Report) {
 	builtins := m.Context().builtins()
 
 	validate := func(span source.Span, isPacked bool) {
 		switch {
-		case m.IsSingular() || m.IsMap():
+		case m.IsSingular():
 			r.Errorf("expected repeated field, found singular field").Apply(
 				report.Snippet(m.TypeAST()),
 				report.Snippetf(span, "packed encoding set here"),
@@ -943,6 +1168,10 @@ func validateJSType(m Member, r *report.Report) {
 
 	option := m.Options().Field(builtins.JSType)
 	if option.IsZero() {
+		return
+	}
+	// JS_NORMAL is the default, so it's allowed on any field.
+	if v, _ := option.AsInt(); v == tags.FieldOptions_JsType_JsNormal {
 		return
 	}
 
@@ -1200,10 +1429,34 @@ func validateVisibility(ty Type, r *report.Report) {
 	// STRICT requires that we check two things:
 	//
 	// 1. Nested types are not explicitly exported.
-	// 2. Unless they are nested within a message that reserves all of its
-	//    field numbers.
+	// 2. Unless they are enums nested within a top-level, local message that
+	//    reserves all of its field numbers.
 	parent := ty.Parent()
 	if ty.Parent().IsZero() {
+		return
+	}
+
+	if ty.IsMessage() {
+		r.Errorf("nested message type marked as exported").Apply(
+			report.Snippetf(vis, "nested type exported here"),
+			report.Snippetf(parent.AST(), "... within this type"),
+			report.PageBreak,
+			report.Snippetf(why, "`STRICT` specified here"),
+			report.Helpf("in strict mode, nested message types cannot be marked as "+
+				"exported, even if all the field numbers of its parent are reserved"),
+		)
+		return
+	}
+
+	if !parent.Parent().IsZero() || !isLocal(parent) {
+		r.Errorf("nested enum type marked as exported").Apply(
+			report.Snippetf(vis, "nested type exported here"),
+			report.Snippetf(parent.AST(), "... within this type"),
+			report.PageBreak,
+			report.Snippetf(why, "`STRICT` specified here"),
+			report.Helpf("in strict mode, a nested enum type can only be marked as exported "+
+				"if it is nested within a top-level `local` message that declares `reserved 1 to max;`"),
+		)
 		return
 	}
 
@@ -1243,49 +1496,32 @@ func validateVisibility(ty Type, r *report.Report) {
 		}
 	}
 
-	if end <= gap {
-		// If there are multiple reserved ranges, protoc rejects this, because it
-		// doesn't do the same sophisticated interval sorting we do.
-		switch {
-		case parent.ReservedRanges().Len() != 1:
-			d := r.Errorf("expected exactly one reserved range").Apply(
-				report.Snippetf(vis, "nested type exported here"),
-				report.Snippetf(parent.AST(), "... within this type"),
-			)
-			ranges := parent.ReservedRanges()
-			if ranges.Len() > 0 {
-				d.Apply(
-					report.Snippetf(ranges.At(0).AST(), "one here"),
-					report.Snippetf(ranges.At(1).AST(), "another here"),
-				)
-			}
-			//nolint:dupword
-			d.Apply(
-				report.PageBreak,
-				report.Snippetf(why, "`STRICT` specified here"),
-				report.Helpf("in strict mode, nesting an exported type within another type "+
-					"requires that that type declare `reserved 1 to max;`, even if all of its field "+
-					"numbers are `reserved`"),
-				report.Helpf("protoc erroneously rejects this, despite being equivalent"),
-			)
-		case ty.IsMessage():
-			r.Errorf("nested message type marked as exported").Apply(
-				report.Snippetf(vis, "nested type exported here"),
-				report.Snippetf(parent.AST(), "... within this type"),
-				report.PageBreak,
-				report.Snippetf(why, "`STRICT` specified here"),
-				report.Helpf("in strict mode, nested message types cannot be marked as "+
-					"exported, even if all the field numbers of its parent are reserved"),
-			)
-		}
-
+	if end <= gap && parent.ReservedRanges().Len() == 1 {
 		return
 	}
 
-	// If this is true, the protoc check is bugged and we emit a warning...
-	bugged := parent.ReservedRanges().Len() == 1
+	if end <= gap {
+		// protoc requires the literal `reserved 1 to max;`, even if multiple
+		// ranges reserve the same numbers.
+		ranges := parent.ReservedRanges()
+		//nolint:dupword
+		r.Errorf("expected exactly one reserved range").Apply(
+			report.Snippetf(vis, "nested type exported here"),
+			report.Snippetf(parent.AST(), "... within this type"),
+			report.Snippetf(ranges.At(0).AST(), "one here"),
+			report.Snippetf(ranges.At(1).AST(), "another here"),
+			report.PageBreak,
+			report.Snippetf(why, "`STRICT` specified here"),
+			report.Helpf("in strict mode, nesting an exported type within another type "+
+				"requires that that type declare `reserved 1 to max;`, even if all of its field "+
+				"numbers are `reserved`"),
+			report.Helpf("replace these ranges with a single `reserved 1 to max;`"),
+		)
+		return
+	}
+
 	//nolint:dupword
-	d := r.SoftErrorf(!bugged, "%s `%s` does not reserve all field numbers", parent.noun(), parent.FullName()).Apply(
+	r.Errorf("%s `%s` does not reserve all field numbers", parent.noun(), parent.FullName()).Apply(
 		report.Snippetf(vis, "nested type exported here"),
 		report.Snippetf(parent.AST(), "... within this type"),
 		report.PageBreak,
@@ -1294,10 +1530,71 @@ func validateVisibility(ty Type, r *report.Report) {
 			`requires that that type reserve every field number (the "C++ namespace exception"), `+
 			"but this type does not reserve the field number %d", gap),
 	)
-	if bugged {
-		d.Apply(report.Helpf("protoc erroneously accepts this code due to a bug: it only " +
-			"checks that there is exactly one reserved range"))
+}
+
+// Limits enforced by PROTO_LIMITS2026.
+const (
+	limit2026FieldsPerMessage = 1500
+	limit2026OneofsPerMessage = 1000
+	limit2026FieldsPerOneof   = 1200
+	limit2026ValuesPerEnum    = 1700
+)
+
+// validateProtoLimits validates the limits set by features.enforce_proto_limits.
+func validateProtoLimits(ty Type, r *report.Report) {
+	key := ty.Context().builtins().FeatureProtoLimits
+	if key.IsZero() {
+		return // Feature doesn't exist (pre-2026)
 	}
+	if ty.Context().Syntax() < syntax.Edition2026 {
+		return // Limits are only enforced by default in 2026 and later
+	}
+
+	enforced := func(featureSet FeatureSet) bool {
+		value, _ := featureSet.Lookup(key).Value().AsInt()
+		return value != tags.FeatureSet_ProtoLimitsFeature_EnforceProtoLimits_LegacyNoExplicitLimits
+	}
+	check := func(what string, span source.Spanner, count, limit int) {
+		if count <= limit {
+			return
+		}
+		r.Errorf("%s exceeds the limit of %d", what, limit).Apply(
+			report.Snippetf(span, "this has %d", count),
+			report.Helpf("set `features.enforce_proto_limits = LEGACY_NO_EXPLICIT_LIMITS` to opt out of this check"),
+		)
+	}
+
+	switch {
+	case !enforced(ty.FeatureSet()):
+	case ty.IsEnum():
+		check("number of enum values", ty.AST().Name(), ty.Members().Len(), limit2026ValuesPerEnum)
+	default:
+		check("number of fields", ty.AST().Name(), ty.Members().Len(), limit2026FieldsPerMessage)
+		check("number of oneofs", ty.AST().Name(), ty.Oneofs().Len(), limit2026OneofsPerMessage)
+	}
+
+	for oneof := range seq.Values(ty.Oneofs()) {
+		if enforced(oneof.FeatureSet()) {
+			check("number of fields in oneof", oneof.AST().Name(), oneof.Members().Len(), limit2026FieldsPerOneof)
+		}
+	}
+}
+
+// isLocal returns whether a top-level type is local, either explicitly or
+// because the file's default_symbol_visibility makes it so. This matches the
+// check protoc uses for the STRICT nested enum exception.
+func isLocal(ty Type) bool {
+	switch id.Wrap(ty.AST().Context().Stream(), ty.Raw().visibility).Keyword() {
+	case keyword.Local:
+		return true
+	case keyword.Export:
+		return false
+	}
+
+	key := ty.Context().builtins().FeatureVisibility
+	value, _ := ty.Context().FeatureSet().Lookup(key).Value().AsInt()
+	return value == tags.FeatureSet_DefaultSymbolVisibility_Strict ||
+		value == tags.FeatureSet_DefaultSymbolVisibility_LocalAll
 }
 
 func validateNamingStyle(f *File, r *report.Report) {
@@ -1305,12 +1602,21 @@ func validateNamingStyle(f *File, r *report.Report) {
 	if key.IsZero() {
 		return // Feature doesn't exist (pre-2024)
 	}
+	if !f.Syntax().IsEdition() {
+		return // Features cannot be set outside of editions
+	}
 
-	// Helper to check if STYLE2024 is enabled at a given scope.
+	// Like protoc, each style implies all earlier ones, and STYLE_LEGACY
+	// disables them all.
+	styleOf := func(featureSet FeatureSet) int64 {
+		value, _ := featureSet.Lookup(key).Value().AsInt()
+		return value
+	}
+	atLeast := func(value, style int64) bool {
+		return value >= style && value != tags.FeatureSet_EnforceNamingStyle_Legacy
+	}
 	isStyle2024 := func(featureSet FeatureSet) bool {
-		feature := featureSet.Lookup(key)
-		value, _ := feature.Value().AsInt()
-		return value == tags.FeatureSet_EnforceNamingStyle_2024
+		return atLeast(styleOf(featureSet), tags.FeatureSet_EnforceNamingStyle_2024)
 	}
 
 	// Validate package name (file-level scope).
@@ -1365,29 +1671,35 @@ func validateNamingStyle(f *File, r *report.Report) {
 
 			// Validate field names (check at field level).
 			for field := range seq.Values(ty.Members()) {
-				if field.IsZero() || field.IsGroup() || !isStyle2024(field.FeatureSet()) {
+				style := styleOf(field.FeatureSet())
+				if !atLeast(style, tags.FeatureSet_EnforceNamingStyle_2024) {
 					continue
 				}
-				fieldName := field.Name()
-				if !isSnakeCase(fieldName) {
+				if !field.IsGroup() && !isSnakeCase(field.Name()) {
 					r.Errorf("field name should be snake_case").Apply(
 						report.Snippetf(field.AST().Name(), "this name violates STYLE2024"),
 						report.Helpf("STYLE2024 requires field names to be snake_case (e.g., my_field)"),
 					)
 				}
+				if atLeast(style, tags.FeatureSet_EnforceNamingStyle_2026) {
+					validateNameCollision(ty, "field", field.Name(), field.AST().Name(), r)
+				}
 			}
 
 			// Validate oneof names (check at oneof level).
 			for oneof := range seq.Values(ty.Oneofs()) {
-				if oneof.IsZero() || !isStyle2024(oneof.FeatureSet()) {
+				style := styleOf(oneof.FeatureSet())
+				if !atLeast(style, tags.FeatureSet_EnforceNamingStyle_2024) {
 					continue
 				}
-				oneofName := oneof.Name()
-				if !isSnakeCase(oneofName) {
+				if !isSnakeCase(oneof.Name()) {
 					r.Errorf("oneof name should be snake_case").Apply(
 						report.Snippetf(oneof.AST().Name(), "this name violates STYLE2024"),
 						report.Helpf("STYLE2024 requires oneof names to be snake_case (e.g., my_choice)"),
 					)
+				}
+				if atLeast(style, tags.FeatureSet_EnforceNamingStyle_2026) {
+					validateNameCollision(ty, "oneof", oneof.Name(), oneof.AST().Name(), r)
 				}
 			}
 		case ty.IsEnum():
@@ -1414,6 +1726,89 @@ func validateNamingStyle(f *File, r *report.Report) {
 			}
 		}
 	}
+
+	for extn := range seq.Values(f.AllExtensions()) {
+		style := styleOf(extn.FeatureSet())
+		if !atLeast(style, tags.FeatureSet_EnforceNamingStyle_2024) {
+			continue
+		}
+		if !extn.IsGroup() && !isSnakeCase(extn.Name()) {
+			r.Errorf("extension name should be snake_case").Apply(
+				report.Snippetf(extn.AST().Name(), "this name violates STYLE2024"),
+				report.Helpf("STYLE2024 requires extension names to be snake_case (e.g., my_extension)"),
+			)
+		}
+		if atLeast(style, tags.FeatureSet_EnforceNamingStyle_2026) {
+			// Like protoc, an extension is checked against the fields and
+			// oneofs of its extendee, but not against other extensions.
+			validateNameCollision(extn.Container(), "extension", extn.Name(), extn.AST().Name(), r)
+		}
+	}
+}
+
+var (
+	// collisionOptOut tells the user how to disable the STYLE2026 collision
+	// checks.
+	collisionOptOut = report.Helpf("set `features.enforce_naming_style = STYLE2024` to opt out of this check")
+
+	// collisionPrefixes are the prefixes checked by STYLE2026.
+	collisionPrefixes = []string{"has_", "get_", "set_", "clear_"}
+)
+
+// validateNameCollision checks the STYLE2026 rules for a field, oneof or
+// extension name that is likely to collide in generated code with the fields
+// and oneofs of ty.
+func validateNameCollision(ty Type, noun, name string, span source.Spanner, r *report.Report) {
+	if name == "descriptor" {
+		r.Errorf("%s cannot be named `descriptor`", noun).Apply(
+			report.Snippetf(span, "this name violates STYLE2026"),
+			report.Helpf("this name can collide with generated code"),
+			collisionOptOut,
+		)
+		return
+	}
+
+	for _, prefix := range collisionPrefixes {
+		other, ok := strings.CutPrefix(name, prefix)
+		if !ok {
+			continue
+		}
+		if prev := fieldOrOneofByName(ty, other); prev != nil {
+			r.Errorf("%s name cannot begin with `%s` if `%s` exists", noun, prefix, other).Apply(
+				report.Snippetf(span, "this name violates STYLE2026"),
+				report.Snippetf(prev, "`%s` declared here", other),
+				report.Helpf("this name can collide with generated code for `%s`", other),
+				collisionOptOut,
+			)
+			return
+		}
+	}
+
+	if other, ok := strings.CutSuffix(name, "_value"); ok {
+		if prev := fieldOrOneofByName(ty, other); prev != nil {
+			r.Errorf("%s name cannot end with `_value` if `%s` exists", noun, other).Apply(
+				report.Snippetf(span, "this name violates STYLE2026"),
+				report.Snippetf(prev, "`%s` declared here", other),
+				report.Helpf("this name can collide with generated code for `%s`", other),
+				collisionOptOut,
+			)
+		}
+	}
+}
+
+// fieldOrOneofByName returns the name of the field or oneof of ty called
+// name, or nil if there is none. Fields and oneofs share a namespace for the
+// STYLE2026 collision checks.
+func fieldOrOneofByName(ty Type, name string) source.Spanner {
+	if field := ty.MemberByName(name); !field.IsZero() {
+		return field.AST().Name()
+	}
+	for oneof := range seq.Values(ty.Oneofs()) {
+		if oneof.Name() == name {
+			return oneof.AST().Name()
+		}
+	}
+	return nil
 }
 
 // isPascalCase checks if a name is in PascalCase format.
