@@ -268,3 +268,22 @@ func TestSIGTSTPIsDeclinedWhenTheProcessCannotBeStopped(t *testing.T) {
 		t.Error("the app stopped painting after a declined ctrl+z")
 	}
 }
+
+// Close means no further posts, ever, and a signal's goroutine posts.
+func TestStopSignalsWaitsForItsGoroutine(t *testing.T) {
+	guard(t, syscall.SIGWINCH)
+	for range 50 {
+		a := NewApp(Tree(&label{text: prop.NewSource("hi")}))
+		a.startSignals()
+		stopped := a.sig.stopped
+		if err := syscall.Kill(os.Getpid(), syscall.SIGWINCH); err != nil {
+			t.Fatal(err)
+		}
+		a.stopSignals()
+		select {
+		case <-stopped:
+		default:
+			t.Fatal("stopSignals returned while the goroutine that posts signals was still running")
+		}
+	}
+}

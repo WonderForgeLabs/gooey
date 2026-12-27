@@ -29,7 +29,7 @@ import (
 // app is idle. hosts/rust/gooey-host/tests/player.rs
 // a_click_that_reads_a_file_shows_the_file runs that read.
 
-type signalHandle struct{ done chan struct{} }
+type signalHandle struct{ done, stopped chan struct{} }
 
 // resizePoll is how often a running app asks the host for the terminal's
 // size: often enough that a resize looks immediate, and one host call
@@ -46,9 +46,10 @@ func (a *App) startSignals() {
 	if ask == nil {
 		return
 	}
-	done := make(chan struct{})
-	a.sig = signalHandle{done: done}
+	done, stopped := make(chan struct{}), make(chan struct{})
+	a.sig = signalHandle{done: done, stopped: stopped}
 	go func() {
+		defer close(stopped)
 		tick := time.NewTicker(resizePoll)
 		defer tick.Stop()
 		var cols, rows int
@@ -66,11 +67,14 @@ func (a *App) startSignals() {
 	}()
 }
 
+// stopSignals returns when the goroutine has ended, so no size change is
+// posted after it.
 func (a *App) stopSignals() {
 	if a.sig.done == nil {
 		return
 	}
 	close(a.sig.done)
+	<-a.sig.stopped
 	a.sig = signalHandle{}
 }
 

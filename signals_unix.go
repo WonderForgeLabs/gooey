@@ -21,16 +21,17 @@ import (
 // against frames, not raced with them.
 
 type signalHandle struct {
-	ch   chan os.Signal
-	done chan struct{}
+	ch            chan os.Signal
+	done, stopped chan struct{}
 }
 
 func (a *App) startSignals() {
 	ch := make(chan os.Signal, 8)
 	signal.Notify(ch, syscall.SIGINT, syscall.SIGTERM, syscall.SIGWINCH, syscall.SIGTSTP)
-	done := make(chan struct{})
-	a.sig = signalHandle{ch: ch, done: done}
+	done, stopped := make(chan struct{}), make(chan struct{})
+	a.sig = signalHandle{ch: ch, done: done, stopped: stopped}
 	go func() {
+		defer close(stopped)
 		for {
 			select {
 			case <-done:
@@ -46,12 +47,15 @@ func (a *App) startSignals() {
 	}()
 }
 
+// stopSignals returns when the goroutine has ended, so no signal is posted
+// after it. The wait is short: Post does not block.
 func (a *App) stopSignals() {
 	if a.sig.ch == nil {
 		return
 	}
 	signal.Stop(a.sig.ch)
 	close(a.sig.done)
+	<-a.sig.stopped
 	a.sig = signalHandle{}
 }
 

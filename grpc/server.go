@@ -143,8 +143,9 @@ type Server struct {
 	bc   *broadcaster
 	opts Options
 
-	ln net.Listener
-	gs *grpcgo.Server
+	ln     net.Listener
+	gs     *grpcgo.Server
+	served chan struct{} // closed when the accept loop has ended. Nil without Serve
 
 	// serveMu guards the accept loop's outcome, which the goroutine
 	// started by Serve writes and any caller of Serving/ServeError
@@ -229,7 +230,9 @@ func Serve(host Host, opts Options) (*Server, error) {
 	// went on displaying its address, and the only symptom was that
 	// clients stopped being able to connect to a port the status bar
 	// still advertised.
+	s.served = make(chan struct{})
 	go func() {
+		defer close(s.served)
 		err := s.gs.Serve(ln)
 		// ErrServerStopped is a CLEAN shutdown, not a failure, and this
 		// normalisation is not defensive — it fixes a real race that a
@@ -320,8 +323,16 @@ func (s *Server) Addr() string {
 
 // Close stops the server, ending every open session. It does not touch
 // the app.
+//
+// It returns when the accept loop has ended, so Serving is false and the last
+// OnSessions(0) is delivered, or in the hands of a session's goroutine that is
+// inside OnSessions already. So do not call Close from OnSessions, and do not
+// let OnSessions wait for the goroutine that calls Close.
 func (s *Server) Close() {
 	if s.gs != nil {
 		s.gs.Stop()
+	}
+	if s.served != nil {
+		<-s.served
 	}
 }
