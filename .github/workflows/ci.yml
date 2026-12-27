@@ -1172,11 +1172,11 @@ jobs:
           tar -xzf "$dir/wasi-sdk.tar.gz" -C "$dir/wasi-sdk" --strip-components=1
           echo "$dir/wit-bindgen" >> "$GITHUB_PATH"
           echo "WASI_SDK_PATH=$dir/wasi-sdk" >> "$GITHUB_ENV"
-          # There, global.json picks .NET 10: the image has newer ones, and a
-          # workload is installed for the one that installs it.
+          # There, global.json picks the SDK, and a workload is installed for
+          # the one that installs it. hello.csproj says why it is .NET 10's.
           cd hosts/functions/csharp
           dotnet --version
-          dotnet workload install wasi-experimental
+          dotnet workload install wasi-experimental-net10
 
       # `rust` does this for hosts/rust, and this crate is not in there.
       - name: Check the Rust pack

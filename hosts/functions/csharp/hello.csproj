@@ -10,6 +10,10 @@
     <InvariantGlobalization>true</InvariantGlobalization>
     <WasmSingleFileBundle>true</WasmSingleFileBundle>
     <WasmBuildNative>true</WasmBuildNative>
+    <!-- SDK 11 does not see the net10.0 WASI workload by itself, and then publishes no .wasm
+         and no error. The target stays net10.0: 11.0.1's own WASI pack lacks a file that its
+         link step reads (WasiHttpWorld_component_type.wit). -->
+    <UsingWasiRuntimeWorkload>true</UsingWasiRuntimeWorkload>
     <NoWarn>$(NoWarn);CS0219;CS8981</NoWarn>
   </PropertyGroup>
   <ItemGroup>
