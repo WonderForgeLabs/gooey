@@ -8,7 +8,7 @@
 //! A page's packs and a node's are the same: the same files, digests, grants
 //! and limits, loaded by the same [`PackHost`]. What differs is who calls and
 //! how many at once. [`Node::call`] runs on its caller's thread, which needs
-//! room for [`STACK`].
+//! room for [`STACK`], and so does [`Node::new`]'s.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicUsize, Ordering::Relaxed};
@@ -186,7 +186,7 @@ pub struct Node {
     sweeper: Option<JoinHandle<()>>,
     /// It ticks the engine's clock, and its drop ends the programs that
     /// packs run.
-    _host: Mutex<PackHost>,
+    host: Mutex<PackHost>,
 }
 
 struct Inner {
@@ -345,7 +345,7 @@ impl Node {
         Ok(Node {
             inner,
             sweeper: Some(sweeper),
-            _host: Mutex::new(host),
+            host: Mutex::new(host),
         })
     }
 
@@ -357,6 +357,13 @@ impl Node {
     pub fn offer(&self, id: &str) -> Option<&Offered> {
         let at = *self.inner.by_id.get(id)?;
         Some(&self.inner.packages[at].offered)
+    }
+
+    /// Why `caller` may not call `package`, when it is here and the policy
+    /// does not let it.
+    pub(crate) fn refuses(&self, caller: &str, package: &str) -> Option<Failed> {
+        let at = *self.inner.by_id.get(package)?;
+        self.inner.allowed(caller, at).err()
     }
 
     /// What each package is doing now.
@@ -372,6 +379,15 @@ impl Node {
                 paused: pool.paused.is_some_and(|until| until > now),
             })
             .collect()
+    }
+
+    /// Ends the programs that packs run, and starts no more: for an end that
+    /// does not wait for the calls that run, and so drops no node.
+    pub(crate) fn end_programs(&self) {
+        let host = self.host.lock();
+        host.unwrap_or_else(|poisoned| poisoned.into_inner())
+            .children
+            .close();
     }
 
     /// The linear memory of all its instances, in bytes.
@@ -508,6 +524,8 @@ impl Inner {
         // Held until here: an instance that was given back is there for the
         // call whose turn this makes it.
         drop(turn);
+        // And now it is counted once.
+        self.make_room();
         if served.keep.least > 0 && (served.keep.clean || done.answer.is_err()) {
             self.sweep.notify_all();
         }
@@ -517,22 +535,12 @@ impl Inner {
     /// The package, when this caller may call it and it has the function.
     fn find(&self, call: &Call) -> Result<usize, Failed> {
         let shown = cut(&call.package, 128);
-        let caller = Package {
-            id: call.caller.clone(),
-            digest: String::new(),
-        };
         let at = self.by_id.get(&call.package).copied();
         let Some(at) = at else {
             return Err(Failed::Unknown(format!("there is no package {shown:?}")));
         };
-        let served = &self.packages[at];
-        if !self.gate.allows_pack(&caller, &served.package) {
-            return Err(Failed::Refused(format!(
-                "{:?} is not allowed to call the package {shown:?}",
-                cut(&call.caller, 128)
-            )));
-        }
-        let mut functions = served.offered.functions.iter();
+        self.allowed(&call.caller, at)?;
+        let mut functions = self.packages[at].offered.functions.iter();
         if !functions.any(|f| f.name == call.function) {
             return Err(Failed::Unknown(format!(
                 "{shown:?} has no function {:?}",
@@ -540,6 +548,23 @@ impl Inner {
             )));
         }
         Ok(at)
+    }
+
+    /// Whether the policy lets `caller` call package `at`.
+    fn allowed(&self, caller: &str, at: usize) -> Result<(), Failed> {
+        let package = &self.packages[at].package;
+        let from = Package {
+            id: caller.into(),
+            digest: String::new(),
+        };
+        if self.gate.allows_pack(&from, package) {
+            return Ok(());
+        }
+        Err(Failed::Refused(format!(
+            "{:?} is not allowed to call the package {:?}",
+            cut(caller, 128),
+            cut(&package.id, 128)
+        )))
     }
 
     /// Waits until a call of package `at` may run.
@@ -630,7 +655,6 @@ impl Inner {
     fn give_back(&self, at: usize, live: Live) {
         let since = Instant::now();
         self.lock().of[at].idle.push(Idle { live, since });
-        self.make_room();
     }
 
     /// Ends the instances idle longest while the node is past its memory.
@@ -638,7 +662,9 @@ impl Inner {
         while self.memory.load(Relaxed) > self.node.memory_bytes {
             let mut pools = self.lock();
             let oldest = (pools.of.iter().zip(&self.packages).enumerate())
-                .filter(|(_, (pool, served))| pool.idle.len() > served.keep.least)
+                .filter(|(_, (pool, served))| {
+                    !pool.idle.is_empty() && pool.kept(&served.keep) > served.keep.least
+                })
                 .min_by_key(|(_, (pool, _))| pool.idle[0].since)
                 .map(|(at, _)| at);
             let Some(at) = oldest else { return };

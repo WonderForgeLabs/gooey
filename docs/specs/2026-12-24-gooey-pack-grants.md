@@ -297,8 +297,10 @@ folder) is an error in place of the question, and `--check` reports it too.
 config directory, in one file for each page. It holds while the page's path,
 each pack's digest and everything it wants are the same; else gooey asks
 again. A changed page that wants the same of the same packs is not asked about
-again: what its packs can reach has not changed. `gooey settings
---forget-access` forgets every page's answer.
+again: what its packs can reach has not changed. A page that `gooey serve`
+serves is asked about apart, and that answer has a file of its own: every user
+of the machine can call it, and only its own user drives a page that is open.
+`gooey settings --forget-access` forgets every page's answers.
 
 ## 6. One pack calling another
 
