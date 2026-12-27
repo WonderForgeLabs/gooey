@@ -1,0 +1,41 @@
+# Only on the branch demo/linux-arm64, and not to be merged: a console gooey for
+# arm64 Linux, with the functions of a CI run of main, to time them on a machine.
+name: Demo linux-arm64
+on:
+  push:
+    branches: [demo/linux-arm64]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  build:
+    runs-on: ubuntu-22.04-arm
+    timeout-minutes: 45
+    env:
+      GH_TOKEN: ${{ github.token }}
+      RUN: "52136559822"   # CI of main at 465c22a4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Take the player and the functions of that run
+        run: |
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n player-wasm -D "$RUNNER_TEMP/player"
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" -n gooey-functions -D out/functions
+          find "$RUNNER_TEMP/player" out -type f | xargs ls -l
+      - name: Build
+        working-directory: hosts/rust
+        run: |
+          export GOOEY_PLAYER_WASM=$(find "$RUNNER_TEMP/player" -name player.wasm)
+          cargo build --release --locked -p gooey --no-default-features
+          cp target/release/gooey ../../out/gooey
+      - name: Time it here once
+        run: |
+          cp .github/measure.py out/
+          file out/gooey; sha256sum out/gooey
+          python3 out/measure.py out/gooey out/functions/hello.gooey "$RUNNER_TEMP/home" 20
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gooey-linux-arm64-timing
+          path: out
+          if-no-files-found: error
