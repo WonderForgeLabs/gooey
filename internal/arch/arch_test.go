@@ -37,6 +37,11 @@ func TestEachPageExists(t *testing.T) {
 		if !owned && len(p.Also) == 0 {
 			t.Errorf("the page %q describes no part of the map", p.Name)
 		}
+		for _, name := range p.Also {
+			if !slices.ContainsFunc(Parts, func(q Part) bool { return q.Name == name }) {
+				t.Errorf("the page %q describes %q too, and that is no part of the map", p.Name, name)
+			}
+		}
 	}
 	// A page that nobody lists is one that nobody finds.
 	for _, file := range pages(t) {

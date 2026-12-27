@@ -144,5 +144,9 @@ func TestTheTableNamesEachBuiltin(t *testing.T) {
 // isBase says whether f is an embedded gooey.Base.
 func isBase(f *ast.Field) bool {
 	sel, ok := f.Type.(*ast.SelectorExpr)
-	return ok && len(f.Names) == 0 && sel.Sel.Name == "Base"
+	if !ok || len(f.Names) != 0 || sel.Sel.Name != "Base" {
+		return false
+	}
+	from, ok := sel.X.(*ast.Ident)
+	return ok && from.Name == "gooey"
 }

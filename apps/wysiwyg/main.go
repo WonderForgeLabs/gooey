@@ -48,8 +48,9 @@
 //
 // The editor serves its own control plane (-serve, -mcp) as well as
 // attaching to another app's (-attach). That is not symmetry for its own
-// sake: each region of the page has a Name, so the next version of a pane
-// can be patched into the running editor. serve_test.go is the evidence.
+// sake: the page and every region but the explorer have a Name, so the next
+// version of one of those panes can be patched into the running editor.
+// serve_test.go is the evidence.
 //
 //	go run . -serve 127.0.0.1:7777 -mcp 127.0.0.1:7778
 //
