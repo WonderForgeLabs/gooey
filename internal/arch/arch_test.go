@@ -30,12 +30,8 @@ func TestImportsFollowTheMap(t *testing.T) {
 
 func TestEachPageExists(t *testing.T) {
 	for _, p := range Pages {
-		_, err := os.Stat(filepath.Join(root, p.File()))
-		switch {
-		case p.ToCome == 0 && err != nil:
+		if _, err := os.Stat(filepath.Join(root, p.File())); err != nil {
 			t.Errorf("the page %q: %v", p.Name, err)
-		case p.ToCome != 0 && err == nil:
-			t.Errorf("%s is there, so %q needs no ToCome any more", p.File(), p.Name)
 		}
 		owned := slices.ContainsFunc(Parts, func(q Part) bool { return q.Page == p.Name })
 		if !owned && len(p.Also) == 0 {

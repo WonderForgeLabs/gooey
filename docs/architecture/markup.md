@@ -99,80 +99,16 @@ described in [routed dispatch](input.md#routed-dispatch): `{{.Save}}` resolves a
 `Values` (works in markup-only controls, no code-behind), a bare name
 resolves through `Handlers` (requires code-behind).
 
-### Handler namespaces: behavior as a capability grant
+### Namespaces: what a page does and reads beyond its app
 
-The DSL has a third, prefixed form for event attributes — shipped, not
-sketched:
-
-```xml
-<Gooey xmlns="wonderforge.io/gooey/2026"
-       xmlns:net="gooey.dev/handlers/net">
-  <Button Content="fetch" Click="{{net:Get .Url | into .Body}}"/>
-</Gooey>
-```
-
-A prefixed expression produces a `gooey.Command` from a
-*framework-provided* handler instead of a viewmodel func. Four handler
-packs ship — `net` (HTTP GET), `fs` (rooted file access, read-only
-unless the writable grant is registered), `temporal` (standalone
-activities), and `exec` (allowlisted local commands, conventional
-prefix `sys:`) — plus the workflow namespace (conventional prefix
-`wf:`) that signals exactly one Temporal workflow, which is what lets a
-workflow serve its own approval UI. The heavy packs are nested modules,
-so the root module stays free of their SDKs. The design holds three lines:
-**registration is the capability grant**
-(`markup.RegisterHandlers(URI, provider)` — a document reaches exactly
-the capabilities its host registered and can never widen its own grant,
-which is what makes served, untrusted markup safe to run); arguments
-keep lvalue semantics (`.Url` is a handle read at invoke time, not at
-load); and results return through the optional `| into` stage,
-delivered onto the UI goroutine via the context's `Dispatcher`
-(`markup.Target.Deliver` — delivering to an absent target is a no-op)
-because properties are goroutine-confined. Calls end in any order, and a
-target keeps the answer to the one that was started last
-(`markup.Target.ForCall` numbers them). `| into` is the only stage
-that ships; `| err`, `| progress`, multiple targets and bounded
-retry/timeout are designed in the v2 grammar and tracked as epic
-[#38](https://github.com/WonderForgeLabs/gooey/issues/38). Grammar and
-provider tables:
-[markup-reference.md](../markup-reference.md#handler-namespaces); the pack
-taxonomy and grant doctrine:
-[specs/2026-08-10-pack-distribution.md](../specs/2026-08-10-pack-distribution.md);
-the original design record, now history rather than plan:
-[specs/2026-08-10-remote-handlers-design.md](../specs/2026-08-10-remote-handlers-design.md).
-
-### Value namespaces: the pull half of the same mechanism
-
-A handler namespace answers "what happens when the user does this". It
-is reachable only from an event attribute, and its result is *pushed*
-into a property by `| into`. An ambient reading like the environment, or
-a pure transform like uppercasing a name, is not an event — it **is**
-the value of a binding, and wants to go where a binding goes:
-
-```xml
-<Gooey xmlns="wonderforge.io/gooey/2026"
-       xmlns:env="gooey.dev/handlers/env"
-       xmlns:str="gooey.dev/handlers/str">
-  <Text>{{str:Upper .User}} @ {{env:Get `HOSTNAME`}}</Text>
-</Gooey>
-```
-
-Same grammar, opposite direction. A `{{ns:Func …}}` expression in a
-value position resolves at build time to a `*prop.Property[string]`
-handle, exactly as `{{.Path}}` does, and composes with literals and
-paths in the same interpolation. The damage guarantee comes for free:
-the provider builds its handle with `prop.NewComputed`, so every
-argument read runs *inside* an evaluation and is therefore a
-subscription — `{{str:Upper .Name}}` repaints exactly the components
-that display it, when and only when `.Name` changes. The registry is
-separate on purpose: `markup.RegisterValues` grants a document the
-capability to **read** a namespace, `markup.RegisterHandlers` the
-capability to **write** one, so a namespace offering both is registered
-twice and a host can grant either half. Three packs ship in-tree:
-`handlers/env`, `handlers/str` and `handlers/sets` — the last one set
-algebra over name sets, which is how a page composes `<Frozen Allow>`.
-Decision record:
-[specs/2026-08-12-value-namespaces.md](../specs/2026-08-12-value-namespaces.md).
+An event can name a function of a pack the app registered,
+`{{net:Get .Url | into .Body}}`, and a value can too,
+`{{env:Get `USER`}}`. The prefix goes through the document's `xmlns` table
+to a URI, and the URI to a provider that the host granted. The provider
+returns a `gooey.Command` for an event, and a property handle for a value,
+while the page loads, so what is wrong with a call is a load error.
+[Handlers and packs](handlers.md) has the grants, the packs and how a
+result gets back to the page.
 
 ### UserControl: context isolation and the attribute hand-off
 

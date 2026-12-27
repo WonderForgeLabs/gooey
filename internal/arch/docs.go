@@ -18,6 +18,10 @@ var block = regexp.MustCompile(`(?s)<!-- arch:([a-z]+) -->.*?<!-- /arch:([a-z]+)
 
 var openers = regexp.MustCompile(`<!-- /?arch:[a-z]+ -->`)
 
+// generated are the blocks whose tables come from the program and not from this
+// package, which imports nothing of it. The tests, which may, add them.
+var generated = map[string]func(page string) string{}
+
 // Fill writes each block of doc again from the tables of this package. page is
 // the doc's path from the root.
 func Fill(page, doc string, parts []Part) (string, error) {
@@ -52,6 +56,10 @@ func Fill(page, doc string, parts []Part) (string, error) {
 		case "records":
 			body = recordTables(page)
 		default:
+			if write := generated[m[1]]; write != nil {
+				body = write(page)
+				break
+			}
 			err = fmt.Errorf("there is no block arch:%s", m[1])
 			return s
 		}
@@ -249,10 +257,6 @@ func pageTable(page string) string {
 	var b strings.Builder
 	b.WriteString("\n| Page | What it covers |\n|---|---|\n")
 	for _, p := range Pages {
-		if p.ToCome != 0 {
-			fmt.Fprintf(&b, "| %s, to come (%s) | %s |\n", p.Title, issue(p.ToCome), upperFirst(p.What))
-			continue
-		}
 		fmt.Fprintf(&b, "| [%s](%s) | %s |\n", p.Title, from(page, p.File()), upperFirst(p.What))
 	}
 	b.WriteString("\n")

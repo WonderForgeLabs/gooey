@@ -36,16 +36,16 @@ clients through one settle-barriered door.
 | [Components, layout and the Composer](architecture/composition.md) | What a component is, how the tree is laid out, and how a frame repaints only what changed |
 | [Terminal and input](architecture/input.md) | Keys, mouse and paste, from the terminal to the component that acts |
 | [The runtime](architecture/runtime.md) | The loop that runs an app, signals, and the services beside it |
-| The built-in components, to come ([#886](https://github.com/WonderForgeLabs/gooey/issues/886)) | What ships, and what they share |
+| [The built-in components](architecture/components.md) | What ships, and what they share |
 | [Markup](architecture/markup.md) | From a .gooey file to a tree of bound components |
-| Handlers and packs, to come ([#887](https://github.com/WonderForgeLabs/gooey/issues/887)) | What a page can do beyond its app's own code, and who allows it |
+| [Handlers and packs](architecture/handlers.md) | What a page can do beyond its app's own code, and who allows it |
 | [The control plane](architecture/control.md) | How an agent or a tool works a running app |
-| Served pages, to come ([#888](https://github.com/WonderForgeLabs/gooey/issues/888)) | The same page, drawn by a browser or a phone |
-| Forms, settings and formatting, to come ([#889](https://github.com/WonderForgeLabs/gooey/issues/889)) | Validation, stored settings, and values as text |
-| Images and drawing, to come ([#889](https://github.com/WonderForgeLabs/gooey/issues/889)) | Image files, SVG, and 2D drawing |
+| [Served pages](architecture/serving.md) | The same page, drawn by a browser or a phone |
+| [Forms, settings and formatting](architecture/forms.md) | Validation, stored settings, and values as text |
+| [Images and drawing](architecture/imaging.md) | Image files, SVG, and 2D drawing |
 | [WebAssembly packs and hosts](wasm.md) | Code from outside, and the programs that run a page with it |
-| Apps and demos, to come ([#889](https://github.com/WonderForgeLabs/gooey/issues/889)) | The designer and the showcase apps, and what each proves |
-| How the repository is built, to come ([#889](https://github.com/WonderForgeLabs/gooey/issues/889)) | Modules, checks and releases |
+| [Apps and demos](architecture/programs.md) | The designer and the showcase apps, and what each proves |
+| [How the repository is built](architecture/building.md) | Modules, checks and releases |
 
 <!-- /arch:pages -->
 

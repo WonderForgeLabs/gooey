@@ -30,45 +30,26 @@
 //     one whose absence would have the editor offering positioning that
 //     applyLayout silently discards.
 //
-// # The page is empty, and that is the current state of the work
+// # The page
 //
-// The four-pane shell this file used to arrange is gone:
+// wysiwyg.gooey is an activity rail, a <DockHost> of panes around the
+// design surface, and a status bar. The canvas comes first: you touch the
+// thing you are making, and the outline, the properties and the code follow
+// the selection. An earlier page was four panes that made you operate a
+// markup TREE and showed the canvas as a side effect.
 //
-//	┌────────────────────────────┬──────────────────┐
-//	│ Preview   (REBUILT)        │ Palette          │
-//	├────────────────────────────┼──────────────────┤
-//	│ Markup output              │ Inspector INPUTS │
-//	└────────────────────────────┴──────────────────┘
-//
-// It worked, and it was the wrong shape: it made you operate a markup
-// TREE and showed you a canvas as a side effect, when the canvas is what
-// you want to touch. Rearranging four boxes would not have fixed that, so
-// the layout is being built again rather than edited — canvas first.
-//
-// What survives, and where:
-//
-//   - the four panes, as controls in components/<pane>/, each declaring
-//     its own surface with <x:Property> and owning its own chrome. They
-//     are unmounted, not deleted: wysiwyg.gooey no longer instantiates
-//     them. panes_test.go is what still holds them to their contracts.
-//   - everything below the panes — the document model, the catalog-driven
-//     palette and inspector, the per-Kind editors, remote mode — is
-//     untouched. It is the part that was never the problem.
-//
-// The one structural rule the old layout existed to enforce is now
-// enforced by construction: the preview subtree is thrown away and rebuilt
-// on every edit, and replacing a subtree resets component-local state — a
-// caret most visibly. <Preview> is a control whose markup is a fixed
+// One structural rule is enforced by construction: the preview subtree is
+// thrown away and rebuilt on every edit, and replacing a subtree resets
+// component-local state — a caret most visibly. <Preview> is a control whose markup is a fixed
 // Border around its host, with no slot for children, so an input inside
 // the rebuilt island is no longer an arrangement a page can express.
 //
-// # Building the next one
+// # Its own control plane
 //
 // The editor serves its own control plane (-serve, -mcp) as well as
 // attaching to another app's (-attach). That is not symmetry for its own
-// sake: with no UI left, patching the running editor through its own
-// control plane is how the next UI arrives, and serve_test.go is the
-// evidence that the empty page can actually receive one.
+// sake: each region of the page has a Name, so the next version of a pane
+// can be patched into the running editor. serve_test.go is the evidence.
 //
 //	go run . -serve 127.0.0.1:7777 -mcp 127.0.0.1:7778
 //
