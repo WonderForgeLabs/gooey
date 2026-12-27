@@ -33,6 +33,12 @@ func Fill(doc string, parts []Part) (string, error) {
 			body = partTables(parts)
 		case "exceptions":
 			body = exceptionTable(parts)
+		case "rules":
+			body = ruleLists()
+		case "sites":
+			body = siteTable()
+		case "jobs":
+			body = jobTable()
 		default:
 			err = fmt.Errorf("there is no block arch:%s", m[1])
 			return s
@@ -161,4 +167,81 @@ func upperFirst(s string) string {
 		return s
 	}
 	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+const repo = "https://github.com/WonderForgeLabs/gooey"
+
+func issue(n int) string { return fmt.Sprintf("[#%d](%s/issues/%d)", n, repo, n) }
+
+var issueRef = regexp.MustCompile(`#(\d+)`)
+
+func linkIssues(s string) string {
+	return issueRef.ReplaceAllString(s, "[#$1]("+repo+"/issues/$1)")
+}
+
+func ruleLists() string {
+	var b strings.Builder
+	for _, t := range Topics {
+		fmt.Fprintf(&b, "\n### %s\n", t.Name)
+		for _, r := range t.Rules {
+			fmt.Fprintf(&b, "\n**%s.** %s %s\n\n", r.Name, r.Says, linkIssues(r.Why))
+			if len(r.Tests) > 0 {
+				fmt.Fprintf(&b, "- Checked by %s\n", list(r.Tests, "`"))
+			}
+			if r.Gap != "" {
+				fmt.Fprintf(&b, "- Not seen by a test: %s\n", r.Gap)
+			}
+			if n := len(r.Except); n > 0 {
+				word := "exceptions"
+				if n == 1 {
+					word = "exception"
+				}
+				fmt.Fprintf(&b, "- %d %s, [below](#exceptions)\n", n, word)
+			}
+		}
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+func siteTable() string {
+	var b strings.Builder
+	for _, r := range Rules() {
+		if len(r.Except) == 0 {
+			continue
+		}
+		fmt.Fprintf(&b, "\n**%s**\n\n| Where | Why | To remove |\n|---|---|---|\n", r.Name)
+		for _, e := range r.Except {
+			todo := "stays"
+			if e.Issue != 0 {
+				todo = issue(e.Issue)
+			}
+			fmt.Fprintf(&b, "| `%s` in `%s` | %s | %s |\n", e.Func, e.File, upperFirst(e.Why), todo)
+		}
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+func jobTable() string {
+	var b strings.Builder
+	b.WriteString("\n| Started in | What it does | Ends with | Who waits for it |\n|---|---|---|---|\n")
+	for _, j := range Jobs {
+		waits := upperFirst(j.Joined)
+		if j.NotJoined != "" {
+			if waits == "" {
+				waits = "Nobody"
+			}
+			waits += ": " + j.NotJoined
+			if j.Joined != "" {
+				waits = upperFirst(j.Joined) + ". Nobody " + j.NotJoined
+			}
+		}
+		if j.Issue != 0 {
+			waits += " (" + issue(j.Issue) + ")"
+		}
+		fmt.Fprintf(&b, "| `%s` in `%s` | %s | %s | %s |\n", j.Func, j.File, upperFirst(j.Does), upperFirst(j.Ends), waits)
+	}
+	b.WriteString("\n")
+	return b.String()
 }

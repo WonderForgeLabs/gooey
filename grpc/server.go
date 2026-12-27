@@ -132,6 +132,10 @@ type Options struct {
 	// the guarantee the mailbox in notify exists to provide.
 	//
 	// If you have real work to do, post it and return.
+	//
+	// DO NOT CALL Close FROM IT, nor wait here for the goroutine that does:
+	// Close waits for the goroutine that delivers the zero, and that may be
+	// this one.
 	OnSessions func(n int)
 }
 

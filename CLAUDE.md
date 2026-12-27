@@ -458,6 +458,15 @@ goes red.
 Each of these is checkable. Say so explicitly in your report when a change
 touches one.
 
+[docs/architecture/rules.md](docs/architecture/rules.md) lists them with the
+test that keeps each one, what no test can see, and every exception. It is
+written from `internal/arch`, whose `arch.TestTheSourceFollowsTheRules` reads the
+source of every module for reflection, `Fd()`, a parent that lays out a child
+directly, an event field that is a `func()`, a walk over `ChildComponents()`
+outside the core, and a goroutine that `arch.Jobs` does not list. When it
+fails, change the code. Add an exception only with a reason, and with an issue
+when the code is what is wrong.
+
 **Imports follow the map.** [docs/architecture/map.md](docs/architecture/map.md)
 gives every part of the tree a layer and names what it may import, inside
 the tree and outside it. `internal/arch` holds that map as a table, and
@@ -471,9 +480,8 @@ wrong. After a change to the table, write the page again with
 **No reflection in core.** Bindings resolve to typed `*prop.Property[T]`
 handles at build time (lvalue semantics, not value), through registries and
 type switches. The only `"reflect"` imports in the repo are generated
-protobuf under `grpc/gen/` and one `*_test.go` per activity pack — eight
-today, one under each `packs/temporal-*`, none of them core. Check with
-`git grep -l '"reflect"'` rather than trusting this sentence's arithmetic.
+protobuf under `grpc/gen/` and one `*_test.go` in each activity pack, and a
+test keeps it so.
 This is what keeps a future `gooey gen` able to compile markup ahead of
 time — the [`gooey gen` epic (#59)](https://github.com/WonderForgeLabs/gooey/issues/59)
 is what that future is — so "just use reflection here" is a design change,
@@ -532,12 +540,12 @@ A control that includes itself is a **load** error naming the loop.
 Nothing panics: `Composer.LayoutFault()` / `App.LayoutFault()` record the
 breach.
 
-Four walks OUTSIDE this package are still unbounded — `components/adorn.go`,
-`components/buttonbar.go`, `control/markup.go`, `control/snapshot.go`. They
-are safe only because a cyclic tree can no longer *become* a live
-composition, and would still hang on one handed to them directly. That these
-were eleven sites of one missing idea — the framework has no single
-"walk the children" seam — is
+Walks OUTSIDE this package have their own recursion too, and most have no
+bound. [The rules](docs/architecture/rules.md#exceptions) list each one, and
+a new one fails the test. They are safe only because a cyclic tree can no
+longer *become* a live composition, and would still hang on one handed to
+them directly. That they are many sites of one missing idea — the framework
+has no single "walk the children" seam — is
 [#375](https://github.com/WonderForgeLabs/gooey/issues/375); the decision
 record is `docs/specs/2026-08-23-layout-cycle-bounds.md`.
 

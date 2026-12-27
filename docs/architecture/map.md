@@ -113,7 +113,7 @@ listed at the end.
    tests need is marked so, since it is in the module's `go.mod` all the same.
 4. **Reaching the machine is named.** Only the parts in the last column, and
    the packages in the exceptions table below, open a socket, start a process
-   or call JavaScript. The rest compute and draw.
+   or call JavaScript. The rest compute and draw. Their tests may do more.
 5. **Nothing imports a program.** A test may reach up into other parts, since
    the core's own tests drive real components. Not even a test may import
    something with a `main`.

@@ -24,29 +24,10 @@ type Package struct {
 }
 
 // Scan reads the imports of every Go file below fsys, whatever its build
-// constraints. It skips vendor and node_modules, and what the go command does
-// not see either: testdata, and names that start with a dot or an underscore.
+// constraints (see walkGo for what it skips).
 func Scan(fsys fs.FS) (map[string]Package, error) {
 	pkgs := map[string]Package{}
-	err := fs.WalkDir(fsys, ".", func(p string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		n := d.Name()
-		hidden := p != "." && (n[0] == '.' || n[0] == '_')
-		if d.IsDir() {
-			if hidden || n == "vendor" || n == "testdata" || n == "node_modules" {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if hidden || !strings.HasSuffix(p, ".go") {
-			return nil
-		}
-		src, err := fs.ReadFile(fsys, p)
-		if err != nil {
-			return err
-		}
+	err := walkGo(fsys, func(p string, src []byte) error {
 		f, err := parser.ParseFile(token.NewFileSet(), p, src, parser.ImportsOnly)
 		if err != nil {
 			return err
