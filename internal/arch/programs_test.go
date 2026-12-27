@@ -15,7 +15,7 @@ import (
 )
 
 func init() {
-	generated["programs"] = func(string) (string, error) { return programTables(programs) }
+	generated["programs"] = programTables
 }
 
 // shows are the folders whose folders are programs that show something.
@@ -62,10 +62,10 @@ func programs(dir string) ([]program, error) {
 	return all, nil
 }
 
-func programTables(in func(dir string) ([]program, error)) (string, error) {
+func programTables(string) (string, error) {
 	var b strings.Builder
 	for _, s := range shows {
-		all, err := in(s.dir)
+		all, err := programs(s.dir)
 		if err != nil {
 			return "", err
 		}

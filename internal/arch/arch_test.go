@@ -85,7 +85,7 @@ func TestTheDocsMatchTheMap(t *testing.T) {
 // pages are the docs that may hold a block, from the root.
 func pages(t *testing.T) []string {
 	t.Helper()
-	found := []string{"docs/architecture.md", "docs/wasm.md", "docs/specs/README.md"}
+	found := []string{"CLAUDE.md", "docs/architecture.md", "docs/wasm.md", "docs/specs/README.md"}
 	more, err := filepath.Glob(filepath.Join(root, "docs/architecture/*.md"))
 	if err != nil {
 		t.Fatal(err)
