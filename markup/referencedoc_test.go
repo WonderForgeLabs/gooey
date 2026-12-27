@@ -538,7 +538,7 @@ func inheritingFields(part partition) []string {
 // TWO VOCABULARIES, ONE TRIGGER, because the question gets asked both
 // ways and a guard that hears one can be switched off by word choice.
 // The forbid guard heard only "inherit" until review of #490 measured
-// the hole: docs/architecture.md:1264 asks "which half of it CROSSES a
+// the hole: docs/architecture/markup.md asks "which half of it CROSSES a
 // control boundary", contains no form of "inherit", and was written by
 // the same branch to replace a stale enumeration.
 //
@@ -581,7 +581,7 @@ var backtickedWord = regexp.MustCompile("`([A-Za-z]+)`")
 // a different question — "does this paragraph answer what crosses by
 // naming fields" — and `Values` and `Named` in one sentence is exactly
 // that answer, given from the isolating side. Measured:
-// docs/architecture.md's second answering
+// docs/architecture/markup.md's second answering
 // paragraph names only those two, so under the inheriting-only bar it
 // was never adjudicated and deleting its citation left both boundary
 // guards green — the per-page-vs-per-paragraph defect the round before
@@ -651,7 +651,7 @@ func enumeratesThePartition(part partition, flat string) bool {
 // TestTheReferencePartitionMatchesTheCode reads docs/markup-reference.md
 // and only its partition paragraph, so three other pages went on carrying
 // the four-of-ten list this branch exists to retire —
-// docs/architecture.md, docs/getting-started.md and
+// docs/architecture/markup.md, docs/getting-started.md and
 // docs/learn/05-usercontrols.md, two of them TUTORIALS, which is where a
 // control author learns the rule rather than where they check it. A rule
 // the reference is held to and every other page is not, is a rule about
@@ -714,7 +714,7 @@ func TestNoPageEnumeratesTheBoundaryPartition(t *testing.T) {
 			// AND THE OTHER VOCABULARY. The crossing question gets asked
 			// two ways and this guard heard one: "which half of it
 			// CROSSES a control boundary" contains no form of "inherit",
-			// so docs/architecture.md:1264 — written by this very branch
+			// so docs/architecture/markup.md — written by this very branch
 			// to replace a stale enumeration — could have its citation
 			// deleted with both guards green. Measured in review of
 			// #490.
@@ -999,7 +999,7 @@ func TestPartitionRunSideIndexesOneStringOnly(t *testing.T) {
 // than by silence here.
 //
 // EVERY ENUMERATING PARAGRAPH, NOT THE FIRST ONE ON THE PAGE. This set
-// `cited` and broke at the first match, and docs/architecture.md has two
+// `cited` and broke at the first match, and docs/architecture/markup.md has two
 // answering paragraphs (:1264 and :1388) — so deleting the citation from
 // the second was invisible here, and invisible to the forbid guard too
 // because that one stands down on a paragraph naming no fields. A
@@ -1017,7 +1017,7 @@ func TestPartitionRunSideIndexesOneStringOnly(t *testing.T) {
 // there. This direction asks a different question: does the paragraph
 // answer what crosses by naming fields. `Values` and `Named` in one
 // sentence is precisely that answer, given from the isolating side —
-// and docs/architecture.md's second answering paragraph is exactly that
+// and docs/architecture/markup.md's second answering paragraph is exactly that
 // shape, so under the forbid guard's bar it was never adjudicated and
 // deleting its citation left both boundary guards green. That is the
 // per-page-vs-per-paragraph defect the paragraph above claims to have
@@ -1031,7 +1031,7 @@ func TestPartitionRunSideIndexesOneStringOnly(t *testing.T) {
 func TestEveryPageThatAnswersWhatCrossesCitesThePartition(t *testing.T) {
 	adjudicated := 0
 	for _, page := range []string{
-		"../docs/architecture.md",
+		"../docs/architecture/markup.md",
 		"../docs/getting-started.md",
 		"../docs/learn/05-usercontrols.md",
 		"../docs/markup-reference.md",

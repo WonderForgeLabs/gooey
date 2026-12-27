@@ -359,4 +359,4 @@ error, because declarations own the public surface.
 - **[Tutorial 6: Write a custom component](06-custom-components.md)** — the
   rows-component layer under controls like these.
 - Concept: [markup tiers](concepts/markup-tiers.md)
-- Depth: [architecture.md — UserControl](../architecture.md#usercontrol-context-isolation-and-the-attribute-hand-off).
+- Depth: [how it works: UserControl](../architecture/markup.md#usercontrol-context-isolation-and-the-attribute-hand-off).

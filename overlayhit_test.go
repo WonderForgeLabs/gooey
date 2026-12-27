@@ -711,7 +711,7 @@ func TestAnOverlayOutsideItsParentPaintsAndIsNotHit(t *testing.T) {
 	if hit := NewFocusManager(root).HitTest(0, 1); hit == Component(inside) {
 		t.Error("HitTest reached a child arranged outside its parent's bounds. That " +
 			"is a BEHAVIOUR CHANGE and a good one, but it is not what mouse.go, " +
-			"docs/architecture.md, components/popup.go and components/menu.go now " +
+			"docs/architecture/input.md, components/popup.go and components/menu.go now " +
 			"say — update the contract sentence in all four, and say why the " +
 			"ancestor prune was dropped.")
 	}
@@ -792,7 +792,7 @@ func TestTheHitWalkAllocatesNothing(t *testing.T) {
 			"allocated %v times per call, want exactly 2 — one per container. More "+
 			"than that is the walk's own garbage, which the zero above says there is "+
 			"none of; fewer means ChildComponents stopped allocating, and mouse.go, "+
-			"docs/architecture.md and CLAUDE.md all say it does", n)
+			"docs/architecture/input.md and CLAUDE.md all say it does", n)
 	}
 }
 

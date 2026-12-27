@@ -28,10 +28,25 @@ func TestImportsFollowTheMap(t *testing.T) {
 	}
 }
 
-func TestEachPartNamesAPageThatExists(t *testing.T) {
-	for _, p := range Parts {
-		if _, err := os.Stat(filepath.Join(root, p.Page)); err != nil {
-			t.Errorf("part %q: %v", p.Name, err)
+func TestEachPageExists(t *testing.T) {
+	for _, p := range Pages {
+		_, err := os.Stat(filepath.Join(root, p.File()))
+		switch {
+		case p.ToCome == 0 && err != nil:
+			t.Errorf("the page %q: %v", p.Name, err)
+		case p.ToCome != 0 && err == nil:
+			t.Errorf("%s is there, so %q needs no ToCome any more", p.File(), p.Name)
+		}
+		owned := slices.ContainsFunc(Parts, func(q Part) bool { return q.Page == p.Name })
+		if !owned && len(p.Also) == 0 {
+			t.Errorf("the page %q describes no part of the map", p.Name)
+		}
+	}
+	// A page that nobody lists is one that nobody finds.
+	for _, file := range pages(t) {
+		name := strings.TrimSuffix(filepath.Base(file), ".md")
+		if filepath.Dir(file) == "docs/architecture" && name != "map" && name != "rules" && pageNamed(name) == nil {
+			t.Errorf("%s is not in Pages (internal/arch/pages.go)", file)
 		}
 	}
 }
@@ -69,7 +84,7 @@ func TestTheDocsMatchTheMap(t *testing.T) {
 // pages are the docs that may hold a block, from the root.
 func pages(t *testing.T) []string {
 	t.Helper()
-	found := []string{guide, "docs/specs/README.md"}
+	found := []string{"docs/architecture.md", "docs/wasm.md", "docs/specs/README.md"}
 	more, err := filepath.Glob(filepath.Join(root, "docs/architecture/*.md"))
 	if err != nil {
 		t.Fatal(err)
@@ -83,14 +98,14 @@ func pages(t *testing.T) []string {
 // small is a map of four parts, for the tests that break it.
 func small() []Part {
 	return []Part{
-		{Name: "base", Layer: Foundations, What: "w", Page: "p", Dirs: []string{"base"},
+		{Name: "base", Layer: Foundations, What: "w", Page: "markup", Dirs: []string{"base"},
 			ThirdParty: []string{"example.com/light"}},
-		{Name: "core", Layer: Core, What: "w", Page: "p", Dirs: []string{"."}, Uses: []string{"base"},
+		{Name: "core", Layer: Core, What: "w", Page: "markup", Dirs: []string{"."}, Uses: []string{"base"},
 			ForTests: []string{"example.com/testing"}},
-		{Name: "tools", Layer: Services, What: "w", Page: "p", Dirs: []string{"tools/..."},
+		{Name: "tools", Layer: Services, What: "w", Page: "markup", Dirs: []string{"tools/..."},
 			Uses: []string{"core"}, Powers: []string{"net"},
 			Only: []Exception{{Dir: "tools/run", Import: "os/exec", Why: "it runs things"}}},
-		{Name: "programs", Layer: Programs, What: "w", Page: "p", Dirs: []string{"cmd/..."}},
+		{Name: "programs", Layer: Programs, What: "w", Page: "markup", Dirs: []string{"cmd/..."}},
 	}
 }
 
@@ -183,7 +198,7 @@ func TestTheCheckCatchesEachKindOfDrift(t *testing.T) {
 		},
 		"two parts with one name": {
 			parts: func(p []Part) []Part {
-				return append(p, Part{Name: "base", Layer: Foundations, What: "w", Page: "p"})
+				return append(p, Part{Name: "base", Layer: Foundations, What: "w", Page: "markup"})
 			},
 			want: `two parts named "base"`,
 		},
@@ -195,6 +210,10 @@ func TestTheCheckCatchesEachKindOfDrift(t *testing.T) {
 		"a part with no page": {
 			parts: func(p []Part) []Part { p[0].Page = ""; return p },
 			want:  `part "base" needs a What and a Page`,
+		},
+		"a part whose page is not listed": {
+			parts: func(p []Part) []Part { p[0].Page = "old"; return p },
+			want:  `names the page "old", which is not in Pages`,
 		},
 		"a part that says nothing": {
 			parts: func(p []Part) []Part { p[0].What = ""; return p },

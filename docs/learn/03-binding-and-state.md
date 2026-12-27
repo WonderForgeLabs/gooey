@@ -214,4 +214,4 @@ what makes that property a repaint trigger. Tutorial 6 builds on this.
 - **[Tutorial 4: Handle input with commands and key bindings](04-input-commands.md)**
 - Concept: [the property graph](concepts/property-graph.md) ·
   [damage tracking](concepts/damage.md)
-- Depth: [architecture.md — the property system](../architecture.md#the-property-system).
+- Depth: [how it works: the property system](../architecture/properties.md).
