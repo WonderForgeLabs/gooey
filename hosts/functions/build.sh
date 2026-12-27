@@ -51,7 +51,8 @@ build_python() {
 build_csharp() {
   need dotnet wit-bindgen
   cd csharp
-  rm -rf gen
+  # The old bundle goes too, so that a .wasm found below is this publish's.
+  rm -rf gen bin/Release/net10.0/wasi-wasm/AppBundle
   wit-bindgen csharp --runtime mono --out-dir gen ../../wit/deps/gooey-pack --world pack
   dotnet publish --configuration Release
   wasm=bin/Release/net10.0/wasi-wasm/AppBundle/hello.wasm
