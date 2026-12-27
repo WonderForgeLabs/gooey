@@ -114,7 +114,8 @@ instance goes on from there.
 to start.
 
 What a pack works out at its start is then the same in every instance: a random
-number, the time, a seed, a secret. Work such a thing out in the call. Run a
+number, the time, a seed, a secret. So are the runtime's own seeds, like the one
+of Go's maps. Work such a thing out in the call. Run a
 function that changes nothing, and expect other bytes, so another digest, from
 each build.
 
