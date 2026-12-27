@@ -107,7 +107,7 @@ A pack's compiled code is kept on disk between runs
 
 Some languages bring a runtime that has to start before the first call, and C#'s
 takes far longer than the call. `wasmtime wizer` starts a pack while it is
-built, runs one of its functions, and writes the pack as it then is, so that an
+built, runs some of its functions, and writes the pack as it then is, so that an
 instance goes on from there.
 [build.sh](../hosts/functions/build.sh) does it for C# and Go.
 `componentize-qjs` and `componentize-py` do it themselves, and Rust has nothing
@@ -122,21 +122,28 @@ each build.
 ### How fast
 
 [One small pack in five languages](../hosts/functions/README.md), measured on
-2026-12-27 with a release build on a Linux machine with 4 cores: the time of a
-whole request from a program on the same machine, over 20 restarts.
+2026-12-27 with a release build on a Linux machine with 4 cores, by
+[first-calls.py](../hosts/functions/first-calls.py): the time of a whole request
+from a program on the same machine, over 20 restarts.
 
-| Language | First call after a restart, median | The slowest of 20 | Warm call, median |
-|---|---|---|---|
-| Rust | 0.36 ms | 1.12 ms | 0.16 ms |
-| TypeScript | 0.83 ms | 1.61 ms | 0.19 ms |
-| Go | 0.90 ms | 2.23 ms | 0.18 ms |
-| Python | 1.69 ms | 2.67 ms | 0.18 ms |
-| C# | 3.33 ms | 5.74 ms | 0.21 ms |
+| Language | First call after a restart, median | The slowest of 20 | First call with `--warm 1`, median | Warm call, median |
+|---|---|---|---|---|
+| Rust | 0.30 ms | 1.28 ms | 0.19 ms | 0.17 ms |
+| TypeScript | 0.61 ms | 1.12 ms | 0.36 ms | 0.21 ms |
+| Go | 0.77 ms | 5.37 ms | 0.30 ms | 0.21 ms |
+| C# | 0.78 ms | 1.42 ms | 0.35 ms | 0.25 ms |
+| Python | 1.56 ms | 2.05 ms | 0.43 ms | 0.23 ms |
 
 Not saved already started, C# took 20 ms and Go 1.5 ms. On a server with a
 processor from 2013 that first call took 112 ms in C#, and 2.4 ms in Rust, 5.8
 in TypeScript, 6.5 in Go and 11.4 in Python; the saved packs were not timed
 there.
+
+The traces say where a first call's time goes: into code that runs for the first
+time, and into pages of memory touched for the first time, which are copied one
+by one from the pack's image. In none of these five does the thread wait. So a
+slower machine is slower at all of it, and `--warm 1`, which starts an instance
+before the first call comes, takes away the start.
 
 `gooey serve` itself was ready 0.3 s after its start with these five packs, and
 7.7 s the first time, when it compiled them.
@@ -156,9 +163,21 @@ collector cannot be reached, `gooey` says so once and goes on answering.
 
 **A trace of each call.** A request with a `traceparent` joins its caller's
 trace. The call is one span, `PACKAGE/FUNCTION`, with `faas.coldstart` true
-when an instance was started for it. Below it are `wait` (when it had to wait
-for its turn), `start` (when an instance was started) and one `call package` for
-each call a pack makes to another.
+when an instance was started for it. Below it are its parts:
+
+| Span | What it is |
+|---|---|
+| `wait` | the time until its turn, when it had to wait |
+| `hand over` | until a thread has it |
+| `start` | an instance is started, when none was idle |
+| `check` | the pack checks the arguments. The first one runs the pack's code for the first time |
+| `run` | the function, with a `call package` below it for each call to another pack |
+
+On Linux, `start`, `check` and `run` say what their thread used:
+`gooey.cpu_time_us` is processor time, in microseconds, and `gooey.page_faults`
+the pages of memory it touched that were not there yet. A part that took much
+longer than its processor time was waiting for the machine or for the network.
+<!-- symbols: not-go gooey.cpu_time_us gooey.page_faults -->
 
 | Metric | What it counts |
 |---|---|

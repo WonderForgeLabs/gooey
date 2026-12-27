@@ -24,16 +24,20 @@ need() {
   done
 }
 
-# Starts a component, runs one of its functions, and writes it back as it then
-# is: its first call does not start the language's runtime again. What that
+# Starts a component, runs the functions named after it, and writes it back as it
+# then is: its first call does not start the language's runtime again. What that
 # start worked out is then the same in every instance (../../docs/functions.md),
 # and no two builds make the same bytes. It sees none of this machine's
 # environment or files. Rust has no runtime to start, and
 # componentize-qjs and componentize-py do this themselves.
 save_started() {
   need wasmtime
-  wasmtime wizer -S cli --init-func "$2" --keep-init-func=true -o "$1.started" "$1"
-  mv "$1.started" "$1"
+  pack=$1
+  shift
+  for call in "$@"; do
+    wasmtime wizer -S cli --init-func "$call" --keep-init-func=true -o "$pack.started" "$pack"
+    mv "$pack.started" "$pack"
+  done
 }
 
 build_rust() {
@@ -74,8 +78,9 @@ build_csharp() {
     exit 1
   }
   cp "$wasm" "$out/csharp.wasm"
-  # A whole call: Mono's interpreter prepares each method at its first use.
-  save_started "$out/csharp.wasm" 'call("Greet",[text("")])'
+  # All that a request does: Mono's interpreter prepares each method at its
+  # first use.
+  save_started "$out/csharp.wasm" 'check("Greet",[literal("")])' 'call("Greet",[text("")])'
 }
 
 # The one in ../packs, whose module has the Go bindings.

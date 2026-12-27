@@ -26,6 +26,10 @@ curl --json '["you"]' http://127.0.0.1:7373/functions/hello/python/Greet
 that their first call is quick. What that asks of a pack is in
 [docs/functions.md](../../docs/functions.md#a-pack-saved-already-started).
 
+`python3 first-calls.py GOOEY target/hello.gooey NEW_FOLDER` times each one's
+first call over 20 restarts, and says from gooey's own traces which part of the
+call the time went to. It runs on this machine only, and installs nothing.
+
 The contract they all keep is
 [pack.wit](../wit/deps/gooey-pack/pack.wit). .NET's WASI support is
 experimental, in Microsoft's own words.

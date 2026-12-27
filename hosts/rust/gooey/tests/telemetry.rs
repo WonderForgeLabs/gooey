@@ -264,9 +264,10 @@ fn a_collector_gets_the_trace_and_the_numbers_of_each_call() {
     assert_eq!(s.call("acme:a/made-up", "", "[]"), 404);
     assert_eq!(s.call("acme:made-up/F", "", "[]"), 404);
 
-    // Five calls, one more span for each start (a and t), and two calls of b.
-    let all = until("spans", || Some(spans(&came)).filter(|s| s.len() >= 9));
-    assert_eq!(all.len(), 9, "{all:#?}");
+    // Five calls, each handed over. Three reached a pack, which checked and
+    // ran them; a and t were started, and b was called twice.
+    let all = until("spans", || Some(spans(&came)).filter(|s| s.len() >= 20));
+    assert_eq!(all.len(), 20, "{all:#?}");
     let named = |name: &str| all.iter().filter(|s| s.name == name).collect::<Vec<_>>();
     let calls = named("acme:a/F");
     let cold = calls
@@ -295,8 +296,21 @@ fn a_collector_gets_the_trace_and_the_numbers_of_each_call() {
         names.sort();
         names
     };
-    assert_eq!(below(cold), ["call package", "start"]);
-    assert_eq!(below(warm), ["call package"]);
+    assert_eq!(below(cold), ["check", "hand over", "run", "start"]);
+    assert_eq!(below(warm), ["check", "hand over", "run"]);
+    let ran = named("run");
+    assert_eq!(
+        ran.iter().filter(|s| below(s) == ["call package"]).count(),
+        2
+    );
+    #[cfg(target_os = "linux")]
+    for part in [named("start"), named("check"), ran].concat() {
+        let used = shown(&part.attributes);
+        let long = (part.end_time_unix_nano - part.start_time_unix_nano) / 1_000;
+        let cpu: u64 = used["gooey.cpu_time_us"].parse().unwrap();
+        assert!(cpu <= long + 1_000, "{cpu} of {long} us");
+        assert!(used["gooey.page_faults"].parse::<u64>().is_ok());
+    }
     assert_eq!(
         shown(&named("call package")[0].attributes)["gooey.package"],
         "acme:b"

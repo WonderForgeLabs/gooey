@@ -1324,7 +1324,12 @@ fn pack_engine() -> wasmtime::Result<Engine> {
         // that scan.
         .wasm_component_model_async(false)
         .wasm_component_model_error_context(false)
-        .wasm_memory64(false);
+        .wasm_memory64(false)
+        // A memory image up to this size is mapped at each start, and a
+        // larger one that is mostly zeros is copied: C#'s, of a pack saved
+        // already started, is 24 MiB with 2 in use, and copying it took half
+        // of the first call. It is kept whole beside the code.
+        .memory_guaranteed_dense_image_size(32 << 20);
     Engine::new(&config)
 }
 
