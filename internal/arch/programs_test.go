@@ -15,7 +15,7 @@ import (
 )
 
 func init() {
-	generated["programs"] = func(string) (string, error) { return programTables(programs) }
+	generated["programs"] = programTables
 }
 
 // shows are the folders whose folders are programs that show something.
@@ -32,24 +32,23 @@ type program struct {
 	dir, says string
 }
 
-// programs are those in dir, each with the first sentence of its own comment.
+// programs are those below dir, each with the first sentence of its own comment.
 func programs(dir string) ([]program, error) {
-	files, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(dir), "*", "*.go"))
-	if err != nil {
-		return nil, err
-	}
 	says := map[string]string{} // by the program's name
-	for _, file := range files {
-		if strings.HasSuffix(file, "_test.go") {
-			continue
+	err := walkGo(os.DirFS(filepath.Join(root, filepath.FromSlash(dir))), func(p string, src []byte) error {
+		name := path.Dir(p)
+		other := slices.ContainsFunc(elsewhere, func(e string) bool { return strings.HasPrefix(path.Join(dir, name), e+"/") })
+		if other || strings.HasSuffix(p, "_test.go") {
+			return nil
 		}
-		f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ParseComments|parser.PackageClauseOnly)
-		if err != nil {
-			return nil, err
-		}
-		if name := filepath.Base(filepath.Dir(file)); f.Name.Name == "main" && says[name] == "" {
+		f, err := parser.ParseFile(token.NewFileSet(), p, src, parser.ParseComments|parser.PackageClauseOnly)
+		if err == nil && f.Name.Name == "main" && says[name] == "" {
 			says[name] = new(doc.Package).Synopsis(f.Doc.Text())
 		}
+		return err
+	})
+	if err != nil {
+		return nil, err
 	}
 	var all []program
 	for _, name := range slices.Sorted(maps.Keys(says)) {
@@ -62,10 +61,10 @@ func programs(dir string) ([]program, error) {
 	return all, nil
 }
 
-func programTables(in func(dir string) ([]program, error)) (string, error) {
+func programTables(string) (string, error) {
 	var b strings.Builder
 	for _, s := range shows {
-		all, err := in(s.dir)
+		all, err := programs(s.dir)
 		if err != nil {
 			return "", err
 		}

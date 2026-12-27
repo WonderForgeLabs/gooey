@@ -50,6 +50,10 @@ func Fill(page, doc string, parts []Part) (string, error) {
 			body = siteTable()
 		case "jobs":
 			body = jobTable()
+		case "crates":
+			body = crateTables()
+		case "folders":
+			body = folderTable()
 		case "pages":
 			body = pageTable(page)
 		case "card":

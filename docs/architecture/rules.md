@@ -6,7 +6,7 @@ one that CI keeps, in whichever module the test is. Where no test can see a
 break, the rule says so: that is where a reviewer has to look.
 
 What may import what is a page of its own, [the map](map.md). How the pieces
-work is in [the guide](../architecture.md).
+work is on their own pages, which [the overview](../architecture.md) lists.
 
 ## Rules
 

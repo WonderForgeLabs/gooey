@@ -26,7 +26,8 @@ var Pages = []Page{
 	{Name: "serving", Title: "Served pages", What: "the same page, drawn by a browser or a phone"},
 	{Name: "forms", Title: "Forms, settings and formatting", What: "validation, stored settings, and values as text"},
 	{Name: "imaging", Title: "Images and drawing", What: "image files, SVG, and 2D drawing"},
-	{Name: "wasm", Title: "WebAssembly packs and hosts", What: "code from outside, and the programs that run a page with it"},
+	{Name: "wasm", Title: "WebAssembly packs", What: "code from outside, how a page calls it, and who allows what"},
+	{Name: "hosts", Title: "The host program and its engines", What: "`gooey page.gooey`, in a terminal or a window, and the programs around it"},
 	{Name: "programs", Title: "Apps and demos", What: "the designer and the showcase apps, and what each proves"},
 	{Name: "building", Title: "How the repository is built", What: "modules, checks and releases"},
 }

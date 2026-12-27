@@ -122,7 +122,7 @@ What a pack computes is apart from how it is called:
   packs of pure functions.
 - **The WebAssembly pack** in `hosts/packs` builds the same core into a
   component. A tool that loads it asks the user for each permission.
-  [WebAssembly packs and hosts](../wasm.md) has that half.
+  [WASM in gooey](../wasm.md) has that half.
 
 A load error therefore reads the same from both. For `str` and `sets`, one
 file of cases (`testdata/parity.json`) is run through the native pack by the
