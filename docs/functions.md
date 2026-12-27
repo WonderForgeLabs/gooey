@@ -59,8 +59,8 @@ are warm and busy.
 
 Two headers of an answer say how the call went: `Gooey-Instance` is `warm` or
 `started`, and `Server-Timing` has the milliseconds it waited for its turn
-(`wait`), started an instance (`start`) and ran (`run`). All three are 0 for a
-call that did not get as far as that.
+(`wait`), started an instance (`start`) and ran (`run`, the check of its
+arguments included). All three are 0 for a call that did not get as far as that.
 
 A call has 30 seconds, or what its `Gooey-Timeout-Ms` header says, up to 60
 seconds, waiting included. A client that goes away does not stop its call.
@@ -174,10 +174,9 @@ when an instance was started for it. Below it are its parts:
 | `run` | the function, with a `call package` below it for each call to another pack |
 
 On Linux, `start`, `check` and `run` say what their thread used:
-`gooey.cpu_time_us` is processor time, in microseconds, and `gooey.page_faults`
-the pages of memory it touched that were not there yet. A part that took much
-longer than its processor time was waiting for the machine or for the network.
-<!-- symbols: not-go gooey.cpu_time_us gooey.page_faults -->
+
+- `gooey.cpu_time_us`: processor time, in microseconds. A part that took much longer was waiting. <!-- symbols: not-go gooey.cpu_time_us -->
+- `gooey.page_faults`: pages of memory that it touched and that were not there yet. <!-- symbols: not-go gooey.page_faults -->
 
 | Metric | What it counts |
 |---|---|
