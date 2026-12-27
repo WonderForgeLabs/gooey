@@ -64,7 +64,12 @@ func TestEachPageIsOnADiagram(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		level := c4Level.FindString(string(b)) // a page has one at most
+		level := "" // a page has one at most
+		for _, d := range mermaid.FindAllString(string(b), -1) {
+			if strings.Contains(d, "%% c4: ") {
+				level = d
+			}
+		}
 		for _, m := range clicked.FindAllStringSubmatch(level, -1) {
 			to, here := strings.CutPrefix(m[1], repo+"/blob/main/")
 			if !here {
@@ -76,12 +81,12 @@ func TestEachPageIsOnADiagram(t *testing.T) {
 	for _, p := range Pages {
 		// How the repository is built is no part of what runs.
 		if p.Name != "building" && !opened[p.File()] {
-			t.Errorf("no box of a C4 diagram opens %s. Add one with a click to the level that it belongs on", p.File())
+			t.Errorf("no box of a C4 diagram leads to %s. On the level that it belongs on, give one a click or a c4:doc", p.File())
 		}
 	}
 }
 
-var c4Level = regexp.MustCompile("(?s)```mermaid\n%% c4: .*?\n```")
+var mermaid = regexp.MustCompile("(?s)```mermaid\n.*?\n```")
 
 // clicked is a click of a C4 diagram, or the second link of a box.
 var clicked = regexp.MustCompile(`(?m)^\s*(?:click|%% c4:doc) \w+ "([^"#]+)`)

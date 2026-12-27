@@ -38,8 +38,7 @@ func programs(dir string) ([]program, error) {
 	err := walkGo(os.DirFS(filepath.Join(root, filepath.FromSlash(dir))), func(p string, src []byte) error {
 		name := path.Dir(p)
 		other := slices.ContainsFunc(elsewhere, func(e string) bool { return strings.HasPrefix(path.Join(dir, name), e+"/") })
-		inner := strings.Contains("/"+name+"/", "/internal/") // a tool of one program
-		if other || inner || strings.HasSuffix(p, "_test.go") {
+		if other || strings.HasSuffix(p, "_test.go") {
 			return nil
 		}
 		f, err := parser.ParseFile(token.NewFileSet(), p, src, parser.ParseComments|parser.PackageClauseOnly)
