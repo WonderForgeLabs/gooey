@@ -1086,7 +1086,7 @@ jobs:
   # The pack of hosts/functions in each language, for gooey/tests/functions.rs
   # in `rust` and `gooey-linux`: it calls each over HTTP after a restart, prints
   # what the calls took, and draws all of them on one page. The versions of
-  # what each language brings are in its own files there; those of the two
+  # what each language brings are in its own files there; those of the
   # tools that no such file can name are here.
   functions:
     # GitHub-hosted for the reason given at the first job.
@@ -1177,6 +1177,20 @@ jobs:
           cd hosts/functions/csharp
           dotnet --version
           dotnet workload install wasi-experimental-net10
+
+      # `wasmtime wizer` saves the C# and Go packs already started (build.sh).
+      - name: Install wasmtime v52.0.0
+        env:
+          WASMTIME_SHA256: 40b9eea23f28010d0de957433dd90bb55e00f985a130b96eb4c4255c8328dab7
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/wasmtime"
+          mkdir -p "$dir"
+          curl -fsSL -o "$dir/wasmtime.tar.xz" \
+            https://github.com/bytecodealliance/wasmtime/releases/download/v52.0.0/wasmtime-v52.0.0-x86_64-linux.tar.xz
+          echo "$WASMTIME_SHA256  $dir/wasmtime.tar.xz" | sha256sum -c -
+          tar -xJf "$dir/wasmtime.tar.xz" -C "$dir" --strip-components=1
+          echo "$dir" >> "$GITHUB_PATH"
 
       # `rust` does this for hosts/rust, and this crate is not in there.
       - name: Check the Rust pack
