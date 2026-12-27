@@ -5,8 +5,8 @@ dependency-property graph, XML markup with Go-template bindings,
 damage-tracked rendering.
 
 `README.md` is the tour and `docs/architecture.md` is the grounded
-walkthrough; `docs/specs/` holds the decision records, `docs/learn/` the
-tutorials and how-tos. This file carries only what those do not: the
+walkthrough; `docs/specs/` holds the decision records (what became of
+each is in its `README.md`), `docs/learn/` the tutorials and how-tos. This file carries only what those do not: the
 rules whose violation is *silent*, and the commands that catch it.
 
 ## Pull requests

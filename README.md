@@ -248,7 +248,7 @@ discovery in [CLAUDE.md](CLAUDE.md) and the generated block in
 - [docs/functions.md](docs/functions.md) — the same packs answering web requests, warm: `gooey serve`
 - [docs/learn/](docs/learn/index.md) — the tutorial series, how-to guides, and concepts, with runnable code under [docs/learn/examples/](docs/learn/examples)
 - [docs/demos.md](docs/demos.md) — what each demo exercises, with walkthroughs
-- [docs/specs/](docs/specs/) — decision records: [markup-declared properties](docs/specs/2026-08-10-markup-declared-properties.md), [reader design](docs/specs/2026-08-10-reader-design.md), [remote handlers](docs/specs/2026-08-10-remote-handlers-design.md), [container backgrounds](docs/specs/2026-08-10-container-backgrounds.md), [MCP server](docs/specs/2026-08-10-mcp-server.md)
+- [docs/specs/](docs/specs/README.md) — the design records, and what became of each
 
 ## POC limits, honestly
 

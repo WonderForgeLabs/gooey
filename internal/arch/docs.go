@@ -2,6 +2,8 @@ package arch
 
 import (
 	"fmt"
+	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -16,8 +18,9 @@ var block = regexp.MustCompile(`(?s)<!-- arch:([a-z]+) -->.*?<!-- /arch:([a-z]+)
 
 var openers = regexp.MustCompile(`<!-- /?arch:[a-z]+ -->`)
 
-// Fill writes each block of doc again from the map.
-func Fill(doc string, parts []Part) (string, error) {
+// Fill writes each block of doc again from the tables of this package. page is
+// the doc's path from the root.
+func Fill(page, doc string, parts []Part) (string, error) {
 	var err error
 	out := block.ReplaceAllStringFunc(doc, func(s string) string {
 		m := block.FindStringSubmatch(s)
@@ -39,6 +42,8 @@ func Fill(doc string, parts []Part) (string, error) {
 			body = siteTable()
 		case "jobs":
 			body = jobTable()
+		case "records":
+			body = recordTables(page)
 		default:
 			err = fmt.Errorf("there is no block arch:%s", m[1])
 			return s
@@ -221,6 +226,59 @@ func siteTable() string {
 	}
 	b.WriteString("\n")
 	return b.String()
+}
+
+// recordTables are the design records of one page of docs/architecture, or of
+// every page on any other.
+func recordTables(page string) string {
+	var b strings.Builder
+	dir, one := path.Dir(page), strings.TrimSuffix(path.Base(page), ".md")
+	alone := slices.ContainsFunc(PageTitles, func(t Topic) bool { return t.Page == one })
+	link := func(file string) string {
+		rel, err := filepath.Rel(dir, path.Join("docs", file))
+		if err != nil {
+			panic(err) // both are relative
+		}
+		return filepath.ToSlash(rel)
+	}
+	for _, t := range PageTitles {
+		if alone && t.Page != one {
+			continue
+		}
+		var rows strings.Builder
+		for _, r := range slices.Backward(Records) {
+			if r.Page != t.Page {
+				continue
+			}
+			var more []string
+			if r.Left != "" {
+				more = append(more, "Not built: "+linkIssues(r.Left)+".")
+			}
+			for _, l := range r.Later {
+				more = append(more, fmt.Sprintf("[Changed later](%s).", link(l)))
+			}
+			fmt.Fprintf(&rows, "| %s | [%s](%s) | %s | %s |\n", dated(r.File), upperFirst(r.Says), link(r.File),
+				r.Status, strings.Join(more, " "))
+		}
+		if rows.Len() == 0 {
+			continue
+		}
+		if !alone {
+			fmt.Fprintf(&b, "\n### %s\n", t.Title)
+		}
+		b.WriteString("\n| From | Decided | Status | |\n|---|---|---|---|\n" + rows.String())
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+// dated is the date that a record's name starts with, or an ADR's number.
+func dated(file string) string {
+	name := path.Base(file)
+	if strings.HasPrefix(file, "ADR/") {
+		return "ADR-" + name[:3]
+	}
+	return name[:len("2006-01-02")]
 }
 
 func jobTable() string {
