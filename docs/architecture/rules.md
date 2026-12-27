@@ -21,7 +21,7 @@ work is in [the guide](../architecture.md).
 **Heavy dependencies live in nested modules.** Put what needs an SDK or a protocol stack in a module of its own. An app that does not use it should not compile it.
 
 - Checked by `internal/arch.TestImportsFollowTheMap`, `gooey.TestNestedModulesRequireResolvableGooeyVersions`
-- Not seen by a test: The map names each part's dependencies. Whether a new one is heavy is for the reviewer of that line.
+- **Not seen by a test.** The map names each part's dependencies. Whether a new one is heavy is for the reviewer of that line.
 
 **No reflection.** Resolve bindings to typed handles as the page loads, through registries and type switches. It keeps a later compiler from markup to Go possible ([#59](https://github.com/WonderForgeLabs/gooey/issues/59)), and a wrong type is an error at load.
 
@@ -37,17 +37,17 @@ work is in [the guide](../architecture.md).
 **Only the UI goroutine touches a property.** From another goroutine, post a function with Dispatcher.Post, and read or set there. Properties have no lock, by design.
 
 - Checked by `gooey.TestDispatcherMarshalsSetsOntoTheLoopGoroutine`, `gooey.TestEveryPostsRatherThanCalls`
-- Not seen by a test: Nothing notices a Get or a Set on the wrong goroutine. CI runs some modules under the race detector, and that sees one only when a test makes it happen.
+- **Not seen by a test.** Nothing notices a Get or a Set on the wrong goroutine. CI runs some modules under the race detector, and that sees one only when a test makes it happen.
 
 **The Get that runs is the subscription.** Read every property before an early return, and before && or ||. A Get that did not run this time leaves the dependencies, and the component goes deaf to it.
 
 - Checked by `prop.TestConditionalDependenciesReRecord`
-- Not seen by a test: The test pins how prop works. A component that reads too late is found by a test that counts its repaints.
+- **Not seen by a test.** The test pins how prop works. A component that reads too late is found by a test that counts its repaints.
 
 **A stop closes and joins.** A stop waits for the goroutine that it ends. List each goroutine in Jobs, with what ends it. After Close nothing posts any more. A stop that only signals makes that true most of the time.
 
 - Checked by `internal/arch.TestTheSourceFollowsTheRules`, `gooey.TestEveryStopIsABarrierNotASignal`, `gooey.TestDelaysStopIsABarrierNotASignal`
-- Not seen by a test: The list says whether a goroutine is joined, and a reviewer reads it. gooey/leak fails a package's tests when one is left running. No test runs the signal handling of Windows.
+- **Not seen by a test.** The list says whether a goroutine is joined, and a reviewer reads it. gooey/leak fails a package's tests when one is left running. No test runs the signal handling of Windows.
 
 ### Layout and paint
 
@@ -71,7 +71,7 @@ work is in [the guide](../architecture.md).
 **Widths are columns.** Measure with render.StringWidth, cut with render.ClipCols, write with Buffer.SetString. A wide character is one rune and two cells.
 
 - Checked by `components.TestMeasureCountsColumnsNotRunes`, `gooey.TestNoLoopBuildsTextFromCellRunes`
-- Not seen by a test: A component that counts runes is found only by a test that gives it wide text.
+- **Not seen by a test.** A component that counts runes is found only by a test that gives it wide text.
 
 ### Input
 

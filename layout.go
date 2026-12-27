@@ -43,10 +43,10 @@ type Visibility uint8
 const (
 	Visible Visibility = iota
 	// Hidden's wording travels, so changing it is not a local edit:
-	// docs/architecture.md restates it, and apps/wysiwyg's dock.go
+	// docs/architecture/composition.md restates it, and apps/wysiwyg's dock.go
 	// quotes THAT file by name and in quotation marks. The prose this
 	// replaced said dock.go quotes this declaration; it does not — it
-	// cites docs/architecture.md, which is the sentence to keep in
+	// cites docs/architecture/composition.md, which is the sentence to keep in
 	// step.
 	//
 	// Hidden renders no content and is NOT HIT-TESTED, rather than

@@ -74,6 +74,9 @@ func (b *Box) ok() { b.Get("Fd"); r.Go(to, from) }
 			Except: []SiteException{{File: "core.go", Func: "MeasureChild", Why: "w"}}},
 		{Name: "events", Forbids: FuncEvent},
 		{Name: "walks", Forbids: TreeWalk, Where: outsideCore},
+		// Two rules may forbid one kind, each with its own exceptions.
+		{Name: "layout in the core", Forbids: ChildLayout, Where: func(p *Part) bool { return p.Layer == Core },
+			Except: []SiteException{{File: "core.go", Func: "MeasureChild", Why: "w"}}},
 	}
 	jobs := []Job{{File: "widgets/box.go", Func: "Box.Arrange", Does: "d", Ends: "e", Joined: "j"}}
 
@@ -104,6 +107,10 @@ func (b *Box) ok() { b.Get("Fd"); r.Go(to, from) }
 			want: "(Row.Click) has a func event",
 		},
 		"an event as a func, of a type in a function": {
+			file: "widgets/a.go", src: `func f() { type Row struct { Click func() } }`,
+			want: "(Row.Click) has a func event",
+		},
+		"what comes after a type in a function": {
 			file: "widgets/a.go", src: `func f() { type Row struct { Click func() }; go poll() }`,
 			want: "(f) starts a goroutine that is not in Jobs",
 		},

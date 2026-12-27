@@ -29,28 +29,6 @@ type Record struct {
 	Later  []string // later records that change a part of it
 }
 
-// Topic is a page of docs/architecture, or of docs for wasm.
-type Topic struct{ Page, Title string }
-
-// PageTitles are the pages, in reading order.
-var PageTitles = []Topic{
-	{"properties", "Properties"},
-	{"rendering", "Rendering"},
-	{"composition", "Components, layout and the Composer"},
-	{"input", "Terminal and input"},
-	{"runtime", "The runtime"},
-	{"components", "The built-in components"},
-	{"markup", "Markup"},
-	{"handlers", "Handlers and packs"},
-	{"control", "The control plane"},
-	{"serving", "Served pages"},
-	{"forms", "Forms, settings and formatting"},
-	{"imaging", "Images and drawing"},
-	{"wasm", "WebAssembly packs and hosts"},
-	{"programs", "Apps and demos"},
-	{"building", "How the repository is built"},
-}
-
 // Records are all of them, by file.
 var Records = []Record{
 	{File: "ADR/001-wasm-core-and-rust-host.md", Status: Partly, Page: "wasm",
@@ -278,7 +256,7 @@ func recordProblems(records []Record, files []string) []string {
 		if !slices.Contains(statuses, r.Status) {
 			add("%s has %q, no Status that this package has", r.File, r.Status)
 		}
-		if !slices.ContainsFunc(PageTitles, func(t Topic) bool { return t.Page == r.Page }) {
+		if !slices.ContainsFunc(Pages, func(p Page) bool { return p.Name == r.Page }) {
 			add("%s belongs to %q, and there is no page called %s", r.File, r.Page, r.Page)
 		}
 		if r.Says == "" {

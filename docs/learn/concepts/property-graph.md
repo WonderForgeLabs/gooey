@@ -40,4 +40,4 @@ Properties are confined to the UI goroutine and are unsynchronized by
 design. Background work hands results back over a channel or a
 `gooey.Dispatcher`; see [how-to: work off the UI goroutine](../howto/howto-async.md).
 
-Depth: [architecture.md — the property system](../../architecture.md#the-property-system).
+Depth: [how it works: the property system](../../architecture/properties.md).

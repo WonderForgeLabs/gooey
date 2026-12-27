@@ -304,4 +304,4 @@ plotted in block rows). All three are short and readable.
   graph node.
 - [How to draw images](howto-images.md) — the pixel protocols behind
   `f.Place`.
-- Depth: [architecture.md — the Composer](../../architecture.md#the-composer).
+- Depth: [how it works: the Composer](../../architecture/composition.md#the-composer).

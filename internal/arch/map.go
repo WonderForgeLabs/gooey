@@ -73,7 +73,7 @@ type Part struct {
 	// not have.
 	Only []Exception
 
-	// Page is the document that describes it.
+	// Page is the page that describes it, by its name in Pages.
 	Page string
 }
 
@@ -84,86 +84,81 @@ type Exception struct {
 	Why    string
 }
 
-const (
-	guide = "docs/architecture.md"
-	wasm  = "docs/wasm.md"
-)
-
 // Parts is the map.
 var Parts = []Part{
 	{
-		Name: "prop", Layer: Foundations, Page: guide,
+		Name: "prop", Layer: Foundations, Page: "properties",
 		What: "the property graph: lazy values that know who read them",
 		Dirs: []string{"prop"},
 	},
 	{
-		Name: "input", Layer: Foundations, Page: guide,
+		Name: "input", Layer: Foundations, Page: "input",
 		What: "key, mouse and paste events, and the decoder that makes them from bytes",
 		Dirs: []string{"input"},
 	},
 	{
-		Name: "render", Layer: Foundations, Page: guide,
+		Name: "render", Layer: Foundations, Page: "rendering",
 		What:       "the cell buffer, display width, and the ANSI that puts a frame on screen",
 		Dirs:       []string{"render", "internal/clusterseam"},
 		ThirdParty: []string{"github.com/rivo/uniseg"},
 	},
 	{
-		Name: "graphics", Layer: Foundations, Page: guide,
+		Name: "graphics", Layer: Foundations, Page: "rendering",
 		What:       "pictures on a terminal: kitty, sixel, iTerm2, and half blocks in cells",
 		Dirs:       []string{"graphics", "graphics/internal/encoderfixture"},
 		Uses:       []string{"render"},
 		ThirdParty: []string{"golang.org/x/image"},
 	},
 	{
-		Name: "term", Layer: Foundations, Page: guide,
+		Name: "term", Layer: Foundations, Page: "input",
 		What:       "the terminal: raw mode, its size and what it can do",
 		Dirs:       []string{"term"},
 		Uses:       []string{"input", "render"},
 		ThirdParty: []string{"golang.org/x/term"},
 	},
 	{
-		Name: "imaging", Layer: Foundations, Page: guide,
+		Name: "imaging", Layer: Foundations, Page: "imaging",
 		What:       "the registry of image file formats",
 		Dirs:       []string{"imaging"},
 		ThirdParty: []string{"golang.org/x/image"},
 	},
 	{
-		Name: "format", Layer: Foundations, Page: guide,
+		Name: "format", Layer: Foundations, Page: "forms",
 		What: "values as text: sizes, counts, durations, relative times",
 		Dirs: []string{"format"},
 		Uses: []string{"prop"},
 	},
 	{
-		Name: "validate", Layer: Foundations, Page: guide,
+		Name: "validate", Layer: Foundations, Page: "forms",
 		What: "form rules, as computed properties",
 		Dirs: []string{"validate"},
 		Uses: []string{"prop"},
 	},
 	{
-		Name: "settings", Layer: Foundations, Page: guide,
+		Name: "settings", Layer: Foundations, Page: "forms",
 		What: "one JSON document of settings, as bindable properties",
 		Dirs: []string{"settings"},
 		Uses: []string{"prop"},
 	},
 	{
-		Name: "host", Layer: Foundations, Page: wasm,
+		Name: "host", Layer: Foundations, Page: "wasm",
 		What:   "the calls gooey makes into the program that runs it",
 		Dirs:   []string{"host"},
 		Powers: []string{"os/exec"},
 	},
 	{
-		Name: "leak", Layer: Foundations, Page: guide,
+		Name: "leak", Layer: Foundations, Page: "building",
 		What: "a test helper that finds goroutines left running",
 		Dirs: []string{"leak"},
 	},
 	{
-		Name: "viewport", Layer: Foundations, Page: guide,
+		Name: "viewport", Layer: Foundations, Page: "control",
 		What: "the one hook the control plane needs to resize a running app",
 		Dirs: []string{"internal/viewport"},
 	},
 
 	{
-		Name: "core", Layer: Core, Page: guide,
+		Name: "core", Layer: Core, Page: "composition",
 		What:     "package gooey: components, layout, the Composer, input routing, App",
 		Dirs:     []string{"."},
 		Uses:     []string{"graphics", "input", "prop", "render", "term", "viewport"},
@@ -172,7 +167,7 @@ var Parts = []Part{
 	},
 
 	{
-		Name: "components", Layer: Components, Page: guide,
+		Name: "components", Layer: Components, Page: "components",
 		What:   "text, buttons, lists, grids, menus, tabs, toasts and the rest",
 		Dirs:   []string{"components"},
 		Uses:   []string{"core", "graphics", "imaging", "input", "prop", "render"},
@@ -180,7 +175,7 @@ var Parts = []Part{
 	},
 
 	{
-		Name: "markup", Layer: Markup, Page: guide,
+		Name: "markup", Layer: Markup, Page: "markup",
 		What:   "the loader, bindings, controls, declared properties, styles, and the two kinds of namespace",
 		Dirs:   []string{"markup", "markup/internal/catalogen"},
 		Uses:   []string{"components", "core", "imaging", "input", "prop", "render", "validate"},
@@ -188,7 +183,7 @@ var Parts = []Part{
 	},
 
 	{
-		Name: "pack logic", Layer: Services, Page: wasm,
+		Name: "pack logic", Layer: Services, Page: "handlers",
 		What: "what a pack computes, as functions on text. The native pack and the WASM pack share it",
 		Dirs: []string{
 			"handlers/pure", "handlers/env/envcore", "handlers/exec/execcore", "handlers/fs/fscore",
@@ -202,7 +197,7 @@ var Parts = []Part{
 		},
 	},
 	{
-		Name: "handlers", Layer: Services, Page: guide,
+		Name: "handlers", Layer: Services, Page: "handlers",
 		What: "the packs an app can register with no heavy dependency: net, fs, env, str, sets, prop",
 		Dirs: []string{
 			"handlers/env", "handlers/fs", "handlers/net", "handlers/prop", "handlers/sets",
@@ -214,7 +209,7 @@ var Parts = []Part{
 		},
 	},
 	{
-		Name: "handlers/exec", Layer: Services, Page: guide,
+		Name: "handlers/exec", Layer: Services, Page: "handlers",
 		What:       "commands from an allowlist, for a page to run",
 		Dirs:       []string{"handlers/exec"},
 		Uses:       []string{"core", "markup", "pack logic"},
@@ -222,7 +217,7 @@ var Parts = []Part{
 		Powers:     []string{"os/exec"},
 	},
 	{
-		Name: "handlers/temporal", Layer: Services, Page: guide,
+		Name: "handlers/temporal", Layer: Services, Page: "handlers",
 		What:       "Temporal workflows and activities, for a page to start",
 		Dirs:       []string{"handlers/temporal"},
 		Uses:       []string{"core", "markup"},
@@ -230,7 +225,7 @@ var Parts = []Part{
 		ForTests:   []string{"google.golang.org/grpc", "google.golang.org/protobuf"},
 	},
 	{
-		Name: "packs/temporal-*", Layer: Services, Page: guide,
+		Name: "packs/temporal-*", Layer: Services, Page: "handlers",
 		What: "activities over Temporal's own API, one module per domain. They know nothing of gooey",
 		Dirs: []string{
 			"packs/temporal-batch", "packs/temporal-history", "packs/temporal-namespace",
@@ -241,47 +236,47 @@ var Parts = []Part{
 		ForTests:   []string{"google.golang.org/grpc"},
 	},
 	{
-		Name: "imagefmt/svg", Layer: Services, Page: guide,
+		Name: "imagefmt/svg", Layer: Services, Page: "imaging",
 		What:       "SVG files, for apps that ask for them",
 		Dirs:       []string{"imagefmt/svg"},
 		Uses:       []string{"imaging"},
 		ThirdParty: []string{"github.com/srwiley"},
 	},
 	{
-		Name: "paint", Layer: Services, Page: guide,
+		Name: "paint", Layer: Services, Page: "imaging",
 		What:       "2D drawing into pictures",
 		Dirs:       []string{"paint"},
 		Uses:       []string{"render"},
 		ThirdParty: []string{"github.com/fogleman/gg"},
 	},
 	{
-		Name: "paint/shapes", Layer: Services, Page: guide,
+		Name: "paint/shapes", Layer: Services, Page: "imaging",
 		What:       "drawn shapes as markup elements",
 		Dirs:       []string{"paint/shapes"},
 		Uses:       []string{"core", "graphics", "markup", "paint", "render"},
 		ThirdParty: []string{"github.com/fogleman/gg"},
 	},
 	{
-		Name: "control", Layer: Services, Page: guide,
+		Name: "control", Layer: Services, Page: "control",
 		What: "every call a client may make on a running app, once",
 		Dirs: []string{"control"},
 		Uses: []string{"components", "core", "imaging", "input", "markup", "prop", "render", "viewport"},
 	},
 	{
-		Name: "serve", Layer: Services, Page: guide,
+		Name: "serve", Layer: Services, Page: "serving",
 		What: "a page as a tree of roles, and sessions that apply a client's acts",
 		Dirs: []string{"serve"},
 		Uses: []string{"components", "core", "markup", "prop", "render"},
 	},
 
 	{
-		Name: "contracts", Layer: Edges, Page: guide,
+		Name: "contracts", Layer: Edges, Page: "control",
 		What:       "Go code generated from proto/",
 		Dirs:       []string{"grpc/gen/..."},
 		ThirdParty: []string{"google.golang.org/grpc", "google.golang.org/protobuf"},
 	},
 	{
-		Name: "grpc", Layer: Edges, Page: guide,
+		Name: "grpc", Layer: Edges, Page: "control",
 		What:       "control and serve, over gRPC",
 		Dirs:       []string{"grpc"},
 		Uses:       []string{"contracts", "control", "core", "imaging", "input", "markup", "render", "serve"},
@@ -289,7 +284,7 @@ var Parts = []Part{
 		Powers:     []string{"net"},
 	},
 	{
-		Name: "grpc/web", Layer: Edges, Page: guide,
+		Name: "grpc/web", Layer: Edges, Page: "serving",
 		What:       "a served page over HTTP, and the page that draws it",
 		Dirs:       []string{"grpc/web"},
 		Uses:       []string{"contracts"},
@@ -297,7 +292,7 @@ var Parts = []Part{
 		Powers:     []string{"net/http"},
 	},
 	{
-		Name: "mcp", Layer: Edges, Page: guide,
+		Name: "mcp", Layer: Edges, Page: "control",
 		What:       "control, over the Model Context Protocol",
 		Dirs:       []string{"mcp"},
 		Uses:       []string{"control", "core", "imaging", "input", "markup", "render"},
@@ -305,14 +300,14 @@ var Parts = []Part{
 		Powers:     []string{"net"},
 	},
 	{
-		Name: "serve/browser", Layer: Edges, Page: guide,
+		Name: "serve/browser", Layer: Edges, Page: "serving",
 		What:   "serve, inside the web page itself",
 		Dirs:   []string{"serve/browser"},
 		Uses:   []string{"core", "serve"},
 		Powers: []string{"syscall/js"},
 	},
 	{
-		Name: "hosts/player", Layer: Edges, Page: wasm,
+		Name: "hosts/player", Layer: Edges, Page: "wasm",
 		What: "gooey as a WebAssembly component that plays a .gooey file",
 		Dirs: []string{"hosts/player/..."},
 		Uses: []string{
@@ -322,7 +317,7 @@ var Parts = []Part{
 		ThirdParty: []string{"go.bytecodealliance.org/pkg"},
 	},
 	{
-		Name: "hosts/packs", Layer: Edges, Page: wasm,
+		Name: "hosts/packs", Layer: Edges, Page: "wasm",
 		What:       "the packs a page can load as WebAssembly components",
 		Dirs:       []string{"hosts/packs/..."},
 		Uses:       []string{"pack logic"},
@@ -333,7 +328,7 @@ var Parts = []Part{
 		},
 	},
 	{
-		Name: "hosts/registry", Layer: Edges, Page: wasm,
+		Name: "hosts/registry", Layer: Edges, Page: "wasm",
 		What:       "a server that hands packs out by digest",
 		Dirs:       []string{"hosts/registry"},
 		ThirdParty: []string{"github.com/opencontainers", "oras.land/oras-go"},
@@ -341,7 +336,7 @@ var Parts = []Part{
 	},
 
 	{
-		Name: "programs", Layer: Programs, Page: "docs/demos.md",
+		Name: "programs", Layer: Programs, Page: "programs",
 		What: "everything with a main, and what only those share",
 		Dirs: []string{
 			"apps/...", "cmd/...", "docs/learn/examples/...", "tools",
@@ -352,7 +347,7 @@ var Parts = []Part{
 	},
 
 	{
-		Name: "arch", Layer: Foundations, Page: "docs/architecture/map.md",
+		Name: "arch", Layer: Foundations, Page: "building",
 		What: "this map, and the tests that hold the code to it",
 		Dirs: []string{"internal/arch"},
 	},
