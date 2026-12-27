@@ -100,8 +100,8 @@ type ServeServer struct {
 	perSurface int
 	now        func() time.Time
 
-	done chan struct{}
-	once sync.Once
+	done, stopped chan struct{} // of the janitor
+	once          sync.Once
 
 	// setMu puts SetValues calls in one order for every session. It is
 	// taken before mu.
@@ -194,7 +194,7 @@ func NewServeServer(
 	}
 	s := &ServeServer{resolve: resolve, authorize: authorize,
 		ttl: DefaultSessionTTL, max: DefaultMaxSessions, perSurface: DefaultMaxSessionsPerSurface,
-		now: time.Now, done: make(chan struct{}),
+		now: time.Now, done: make(chan struct{}), stopped: make(chan struct{}),
 		live: map[string]*serveEntry{}, byUse: list.New(), bySurface: map[string]*list.List{},
 		opening: map[*serveOpening]struct{}{}}
 	for _, o := range opts {
@@ -209,6 +209,7 @@ func NewServeServer(
 
 // janitor sweeps idle sessions on a ticker until Close.
 func (s *ServeServer) janitor() {
+	defer close(s.stopped)
 	every := min(s.ttl, time.Minute)
 	t := time.NewTicker(every)
 	defer t.Stop()
@@ -264,7 +265,8 @@ type serveEntry struct {
 	answered map[string]bool
 }
 
-// Close stops the janitor and ends every session.
+// Close stops the janitor and ends every session, and waits for both. Like
+// serve.Session.Close, it must not be called on a session's own goroutine.
 func (s *ServeServer) Close() {
 	s.once.Do(func() { close(s.done) })
 	s.mu.Lock()
@@ -277,6 +279,7 @@ func (s *ServeServer) Close() {
 	for _, e := range live {
 		e.sess.Close()
 	}
+	<-s.stopped
 }
 
 func (s *ServeServer) denied(ctx context.Context, surfaceID string) error {

@@ -13,16 +13,17 @@ import (
 // not signal-driven and there is no suspend-to-shell.
 
 type signalHandle struct {
-	ch   chan os.Signal
-	done chan struct{}
+	ch            chan os.Signal
+	done, stopped chan struct{}
 }
 
 func (a *App) startSignals() {
 	ch := make(chan os.Signal, 4)
 	signal.Notify(ch, os.Interrupt)
-	done := make(chan struct{})
-	a.sig = signalHandle{ch: ch, done: done}
+	done, stopped := make(chan struct{}), make(chan struct{})
+	a.sig = signalHandle{ch: ch, done: done, stopped: stopped}
 	go func() {
+		defer close(stopped)
 		for {
 			select {
 			case <-done:
@@ -38,12 +39,15 @@ func (a *App) startSignals() {
 	}()
 }
 
+// stopSignals returns when the goroutine has ended, so no signal is posted
+// after it. The wait is short: Post does not block.
 func (a *App) stopSignals() {
 	if a.sig.ch == nil {
 		return
 	}
 	signal.Stop(a.sig.ch)
 	close(a.sig.done)
+	<-a.sig.stopped
 	a.sig = signalHandle{}
 }
 

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -733,4 +734,22 @@ func TestTheMailboxNeverDeliversAnOlderCountThanOneWaiting(t *testing.T) {
 			"the trailing-lie the sequence number exists to prevent", gotN, gotSeq, gotN)
 	}
 	_ = seen
+}
+
+// A host that closes the server and then lets go of what OnSessions uses must
+// not find it called afterwards.
+func TestCloseWaitsForTheLastOnSessions(t *testing.T) {
+	var zero atomic.Bool
+	vm, values := newVM()
+	h := attachHarness(t, newTestApp(t, testMarkup, values, nil), vm, Options{
+		OnSessions: func(n int) { time.Sleep(20 * time.Millisecond); zero.Store(n == 0) },
+	})
+	h.srv.Close()
+	if !zero.Load() {
+		t.Error("Close returned before OnSessions(0) had run")
+	}
+	if h.srv.Serving() {
+		t.Error("Close returned and the server still says that it is serving")
+	}
+	h.srv.Close() // a second Close must not hang
 }

@@ -3,6 +3,7 @@ package mcp
 import (
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -175,4 +176,27 @@ func TestStatelessnessIsDeclaredWhereItIsRelied(t *testing.T) {
 			"server has no sessions to count is now unfounded, and Serving()/Requests() are " +
 			"the wrong surface")
 	}
+}
+
+// A host that closes the server and then lets go of what OnServeEnd uses must
+// not find it called afterwards.
+func TestCloseWaitsForOnServeEnd(t *testing.T) {
+	_, values := newVM()
+	app := newTestApp(t, testMarkup, values)
+	var ended atomic.Bool
+	s, err := Serve(app, Options{
+		Context: app.ctx, Timeout: 5 * time.Second,
+		OnServeEnd: func(error) { time.Sleep(20 * time.Millisecond); ended.Store(true) },
+	})
+	if err != nil {
+		t.Fatalf("Serve: %v", err)
+	}
+	s.Close()
+	if !ended.Load() {
+		t.Error("Close returned before OnServeEnd had run")
+	}
+	if s.Serving() {
+		t.Error("Close returned and the server still says that it is serving")
+	}
+	s.Close() // a second Close must not hang
 }

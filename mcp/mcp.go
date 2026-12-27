@@ -141,7 +141,10 @@ type Options struct {
 	//
 	// IT RUNS ON THE SERVE GOROUTINE, never the UI one, so an
 	// implementation that touches the property graph must marshal with
-	// Dispatcher.Post. There is deliberately no per-request callback:
+	// Dispatcher.Post. Close waits for it, so it must not call Close or
+	// wait for the goroutine that does.
+	//
+	// There is deliberately no per-request callback:
 	// this endpoint is stateless, so a request is not a connection, and
 	// a callback per request would invite exactly the live-client
 	// indicator that state.go explains cannot exist here.
@@ -162,6 +165,9 @@ type Server struct {
 	// the JSON-RPC framing, the handshake and tools/list. Our tools are
 	// mirrored onto it by register.
 	sdk *mcpsdk.Server
+
+	// served is closed when the accept loop has ended. Nil without Serve.
+	served chan struct{}
 
 	// tools is our own inventory, kept for Tools() and sorted by name.
 	// Lookup by name is the SDK's job now.
@@ -217,7 +223,9 @@ func Serve(host Host, opts Options) (*Server, error) {
 	// on — until this was captured, an app whose MCP endpoint had gone
 	// went on advertising a URL that would refuse every connection, with
 	// nothing anywhere to say so.
+	s.served = make(chan struct{})
 	go func() {
+		defer close(s.served)
 		err := s.http.Serve(ln)
 		if errors.Is(err, http.ErrServerClosed) {
 			err = nil
@@ -247,7 +255,8 @@ func (s *Server) URL() string {
 	return "http://" + s.Addr() + endpointPath
 }
 
-// Close stops the server and frees its port. It does not touch the app.
+// Close stops the server and frees its port. It does not touch the app. It
+// returns when the accept loop has ended and OnServeEnd has run.
 func (s *Server) Close() error {
 	if s.http == nil {
 		return nil
@@ -256,6 +265,7 @@ func (s *Server) Close() error {
 	// http.Server closes only a listener its accept loop has reached.
 	// Usually this is the second close, and its error says just that.
 	_ = s.ln.Close()
+	<-s.served
 	return err
 }
 

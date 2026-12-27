@@ -1082,3 +1082,19 @@ func TestServeHistoryTrimDropsWhatItTrims(t *testing.T) {
 		}
 	}
 }
+
+// Close means that nothing of the server runs any more, its janitor included.
+func TestServeCloseWaitsForTheJanitor(t *testing.T) {
+	for range 50 {
+		s := NewServeServer(func(context.Context, string) (serve.Surface, serve.Config, error) {
+			return serve.Surface{}, serve.Config{}, ErrSurfaceNotFound
+		}, allowAll)
+		s.Close()
+		select {
+		case <-s.stopped:
+		default:
+			t.Fatal("Close returned while the janitor was still running")
+		}
+		s.Close() // a second Close must not hang
+	}
+}
