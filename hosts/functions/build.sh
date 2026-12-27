@@ -7,7 +7,7 @@
 #   ./build.sh rust
 #
 # What each needs on PATH is in README.md; the versions are in the languages'
-# own files, and for wit-bindgen in .github/workflows/ci.yml.
+# own files, and for wit-bindgen and wasmtime in .github/workflows/ci.yml.
 set -eu
 cd "$(dirname "$0")"
 out=${OUT:-target}
@@ -27,7 +27,8 @@ need() {
 # Starts a component, runs one of its functions, and writes it back as it then
 # is: its first call does not start the language's runtime again. What that
 # start worked out is then the same in every instance (../../docs/functions.md),
-# and no two builds make the same bytes. Rust has no runtime to start, and
+# and no two builds make the same bytes. It sees none of this machine's
+# environment or files. Rust has no runtime to start, and
 # componentize-qjs and componentize-py do this themselves.
 save_started() {
   need wasmtime
