@@ -30,26 +30,27 @@ func TestEachDesignRecordHasAStatus(t *testing.T) {
 }
 
 func TestTheRecordCheckCatchesWhatIsMissing(t *testing.T) {
-	files := []string{"specs/a.md", "specs/b.md"}
+	files := []string{"specs/2026-01-01-a.md", "specs/2026-01-02-b.md"}
 	good := func() []Record {
 		return []Record{
-			{File: "specs/a.md", Status: Built, Page: "markup", Says: "s", Later: []string{"specs/b.md"}},
-			{File: "specs/b.md", Status: Partly, Page: "markup", Says: "s", Left: "l"},
+			{File: "specs/2026-01-01-a.md", Status: Built, Page: "markup", Says: "s", Later: []string{"specs/2026-01-02-b.md"}},
+			{File: "specs/2026-01-02-b.md", Status: Partly, Page: "markup", Says: "s", Left: "l"},
 		}
 	}
 	if got := recordProblems(good(), files); len(got) != 0 {
 		t.Errorf("two good records have problems: %q", got)
 	}
 	for want, edit := range map[string]func([]Record) []Record{
-		"specs/b.md has no line":              func(r []Record) []Record { r[0].Later = nil; return r[:1] },
-		"specs/c.md, and there is no such":    func(r []Record) []Record { r[0].File = "specs/c.md"; return r },
-		"specs/a.md twice":                    func(r []Record) []Record { return append(r, r[0]) },
-		"no Status that this package has":     func(r []Record) []Record { r[0].Status = "Done"; return r },
-		"no page called old":                  func(r []Record) []Record { r[0].Page = "old"; return r },
-		"specs/a.md needs a Says":             func(r []Record) []Record { r[0].Says = ""; return r },
-		"specs/b.md is not all built":         func(r []Record) []Record { r[1].Left = ""; return r },
-		"specs/a.md is built, and has a Left": func(r []Record) []Record { r[0].Left = "l"; return r },
-		"changed by specs/c.md":               func(r []Record) []Record { r[0].Later[0] = "specs/c.md"; return r },
+		"specs/2026-01-02-b.md has no line":              func(r []Record) []Record { r[0].Later = nil; return r[:1] },
+		"specs/2026-01-03-c.md, and there is no such":    func(r []Record) []Record { r[0].File = "specs/2026-01-03-c.md"; return r },
+		"specs/2026-01-01-a.md twice":                    func(r []Record) []Record { return append(r, r[0]) },
+		"does not start with its date":                   func(r []Record) []Record { r[0].File = "specs/a.md"; return r },
+		"no Status that this package has":                func(r []Record) []Record { r[0].Status = "Done"; return r },
+		"no page called old":                             func(r []Record) []Record { r[0].Page = "old"; return r },
+		"specs/2026-01-01-a.md needs a Says":             func(r []Record) []Record { r[0].Says = ""; return r },
+		"specs/2026-01-02-b.md is not all built":         func(r []Record) []Record { r[1].Left = ""; return r },
+		"specs/2026-01-01-a.md is built, and has a Left": func(r []Record) []Record { r[0].Left = "l"; return r },
+		"changed by specs/2026-01-03-c.md":               func(r []Record) []Record { r[0].Later[0] = "specs/2026-01-03-c.md"; return r },
 	} {
 		got := recordProblems(edit(good()), files)
 		if !slices.ContainsFunc(got, func(p string) bool { return strings.Contains(p, want) }) {

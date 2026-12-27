@@ -60,7 +60,7 @@ func TestEachRuleCatchesItsBreak(t *testing.T) {
 type Box struct{ Base; OnMove func(x int); Click Action; done func() }
 func (b *Box) Measure(s Size) Size { return MeasureChild(b.kid, s) }
 func (b *Box) Arrange(r Rect) { b.Base.Arrange(r); go b.poll() }
-func (b *Box) ok() { b.Get("Fd"); wg.Go(poll) }
+func (b *Box) ok() { b.Get("Fd"); r.Go(to, from) }
 `
 	parts := []Part{
 		{Name: "core", Layer: Core, Dirs: []string{"."}},
@@ -116,6 +116,9 @@ func (b *Box) ok() { b.Get("Fd"); wg.Go(poll) }
 		},
 		"a new goroutine by a WaitGroup": {
 			file: "a.go", src: `func f() { wg.Go(func() {}) }`, want: "(f) starts a goroutine that is not in Jobs",
+		},
+		"a new goroutine by a WaitGroup, of a named function": {
+			file: "a.go", src: `func f() { wg.Go(poll) }`, want: "(f) starts a goroutine that is not in Jobs",
 		},
 		"a goroutine of a program": {file: "cmd/a/a.go", src: `func f() { go poll() }`},
 		"an exception nobody needs": {

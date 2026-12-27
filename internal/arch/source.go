@@ -22,7 +22,7 @@ const (
 	ChildLayout Kind = "child layout" // x.Measure(…) or x.Arrange(…), but for x.Base's own
 	FuncEvent   Kind = "func event"   // an exported field of type func()
 	TreeWalk    Kind = "tree walk"    // a call x.ChildComponents()
-	Goroutine   Kind = "goroutine"    // a go statement, or x.Go(func)
+	Goroutine   Kind = "goroutine"    // a go statement, or x.Go(f)
 )
 
 // Site is one place in the source that has something of a kind.
@@ -135,8 +135,7 @@ func callKind(c *ast.CallExpr) (Kind, bool) {
 		base, ok := sel.X.(*ast.SelectorExpr)
 		return ChildLayout, !ok || base.Sel.Name != "Base"
 	case name == "Go" && len(c.Args) == 1:
-		_, lit := c.Args[0].(*ast.FuncLit)
-		return Goroutine, lit
+		return Goroutine, true // of a sync.WaitGroup, or an errgroup
 	}
 	return "", false
 }

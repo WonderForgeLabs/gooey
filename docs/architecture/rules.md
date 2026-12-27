@@ -2,8 +2,8 @@
 
 These hold everywhere in gooey, and most of its code is correct only because
 they do. Each names the test that fails when it is broken, so a rule here is
-one that `go test ./...` keeps. Where no test can see a break, the rule says
-so: that is where a reviewer has to look.
+one that CI keeps, in whichever module the test is. Where no test can see a
+break, the rule says so: that is where a reviewer has to look.
 
 What may import what is a page of its own, [the map](map.md). How the pieces
 work is in [the guide](../architecture.md).

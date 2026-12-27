@@ -462,10 +462,11 @@ touches one.
 test that keeps each one, what no test can see, and every exception. It is
 written from `internal/arch`, whose `arch.TestTheSourceFollowsTheRules` reads the
 source of every module for reflection, `Fd()`, a parent that lays out a child
-directly, an event field that is a `func()`, a walk over `ChildComponents()`
-outside the core, and a goroutine that `arch.Jobs` does not list. When it
-fails, change the code. Add an exception only with a reason, and with an issue
-when the code is what is wrong.
+directly, an event field that is a `func()` in the core or a component, a walk
+over `ChildComponents()` outside the core, and a goroutine that `arch.Jobs`
+does not list. Programs may start goroutines and walk the tree. When it fails,
+change the code. Add an exception only with a reason, and with an issue when
+the code is what is wrong.
 
 **Imports follow the map.** [docs/architecture/map.md](docs/architecture/map.md)
 gives every part of the tree a layer and names what it may import, inside

@@ -2,6 +2,7 @@ package arch
 
 import (
 	"fmt"
+	"regexp"
 	"slices"
 )
 
@@ -246,6 +247,10 @@ var Records = []Record{
 		Says: "the same page with the engine inside the browser"},
 }
 
+// recordName is how a record's file is called: with its date, or for an ADR
+// with its number.
+var recordName = regexp.MustCompile(`^(?:ADR/(\d{3})|(?:specs|plans)/(\d{4}-\d{2}-\d{2}))-.`)
+
 // recordProblems compares the table with the files, given from docs.
 func recordProblems(records []Record, files []string) []string {
 	var out []string
@@ -266,6 +271,9 @@ func recordProblems(records []Record, files []string) []string {
 	for _, r := range records {
 		if !slices.Contains(files, r.File) {
 			add("Records names docs/%s, and there is no such file", r.File)
+		}
+		if !recordName.MatchString(r.File) {
+			add("%s has a name that does not start with its date, or with a number when it is an ADR", r.File)
 		}
 		if !slices.Contains(statuses, r.Status) {
 			add("%s has %q, no Status that this package has", r.File, r.Status)

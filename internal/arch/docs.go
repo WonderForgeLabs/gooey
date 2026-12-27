@@ -229,7 +229,8 @@ func siteTable() string {
 }
 
 // recordTables are the design records of one page of docs/architecture, or of
-// every page on any other.
+// every page on any other, newest first. An ADR has a number for a date, and
+// comes last.
 func recordTables(page string) string {
 	var b strings.Builder
 	dir, one := path.Dir(page), strings.TrimSuffix(path.Base(page), ".md")
@@ -241,12 +242,23 @@ func recordTables(page string) string {
 		}
 		return filepath.ToSlash(rel)
 	}
+	records := slices.Clone(Records)
+	slices.Reverse(records)
+	slices.SortStableFunc(records, func(a, b Record) int {
+		if x, y := strings.HasPrefix(a.File, "ADR/"), strings.HasPrefix(b.File, "ADR/"); x != y {
+			if x {
+				return 1
+			}
+			return -1
+		}
+		return strings.Compare(dated(b.File), dated(a.File))
+	})
 	for _, t := range PageTitles {
 		if alone && t.Page != one {
 			continue
 		}
 		var rows strings.Builder
-		for _, r := range slices.Backward(Records) {
+		for _, r := range records {
 			if r.Page != t.Page {
 				continue
 			}
@@ -273,12 +285,16 @@ func recordTables(page string) string {
 }
 
 // dated is the date that a record's name starts with, or an ADR's number.
+// recordProblems has seen that there is one.
 func dated(file string) string {
-	name := path.Base(file)
-	if strings.HasPrefix(file, "ADR/") {
-		return "ADR-" + name[:3]
+	m := recordName.FindStringSubmatch(file)
+	switch {
+	case m == nil:
+		return ""
+	case m[1] != "":
+		return "ADR-" + m[1]
 	}
-	return name[:len("2006-01-02")]
+	return m[2]
 }
 
 func jobTable() string {
