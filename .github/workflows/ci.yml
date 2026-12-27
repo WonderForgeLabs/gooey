@@ -742,7 +742,7 @@ jobs:
       # main module and therefore through `vendor/`. Verified rather than
       # assumed: with an EMPTY GOMODCACHE and GOPROXY=off — the check
       # CLAUDE.md insists on, because GOPROXY=off alone still reads your
-      # warm cache — it builds and prints 1.72.0.
+      # warm cache — it builds and prints the version in tools/go.mod.
       #
       # The directive lives in `tools`, NOT the root module, and that is
       # load-bearing rather than tidiness: a `tool` directive drags the
