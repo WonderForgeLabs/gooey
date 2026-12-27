@@ -117,6 +117,9 @@ whole request from a program on the same machine, over 20 restarts.
 | Python | 1.43 ms | 1.78 ms | 0.17 ms |
 | C# | 18.40 ms | 19.67 ms | 0.20 ms |
 
+The same machine was slower later that day: C# then took 22 ms, the slowest 33,
+and each of the others under 5. On the machine of gooey's CI, C# took 15 ms.
+
 Nearly all of C#'s first call is its runtime's own work at the first call into
 an instance. With `--warm 1` it took 5 ms. `gooey serve` itself was ready 0.2 s
 after its start with these five packs, and 6.3 s the first time, when it
