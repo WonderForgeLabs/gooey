@@ -111,8 +111,10 @@ jobs:
                data races in the input stream; slice bounds in buffer and cell code.
             4. **Tests.** New components, properties and markup elements are covered, and
                the tests exercise dirty tracking, not only output.
-            5. **Docs.** `docs/architecture.md` quotes real code, so flag a quote that this
-               change makes wrong. New components or markup attributes are in
+            5. **Docs.** `docs/architecture.md` and the pages in `docs/architecture/`
+               quote real code, so flag a quote or a claim that this change makes wrong.
+               The tables between `arch:` comments are generated from `internal/arch`,
+               and a test compares them. New components or markup attributes are in
                `docs/markup-reference.md`, new demos in `docs/demos.md`.
 
   gate:
