@@ -113,6 +113,8 @@ the same file of cases, `hosts/testdata/escape-vectors.txt`.
   sends traces and metrics of those calls when OpenTelemetry's standard
   variables name a collector, and nothing otherwise
   (`gooey-host/src/telemetry.rs`).
+- **`hosts/functions`** is one small pack in Go, Rust, TypeScript, Python and
+  C#, to copy from. CI calls each over HTTP.
 - **`hosts/demo`** is a page whose results all come from packs, and a script
   that proves it.
 - **Package `host`** is how gooey's core starts a program: natively by the
