@@ -3,7 +3,9 @@ package arch
 import (
 	"flag"
 	"os"
+	"path"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -46,11 +48,40 @@ func TestEachPageExists(t *testing.T) {
 	// A page that nobody lists is one that nobody finds.
 	for _, file := range pages(t) {
 		name := strings.TrimSuffix(filepath.Base(file), ".md")
-		if filepath.Dir(file) == "docs/architecture" && name != "map" && name != "rules" && pageNamed(name) == nil {
+		if filepath.Dir(file) == "docs/architecture" && !slices.Contains(forAll, name) && pageNamed(name) == nil {
 			t.Errorf("%s is not in Pages (internal/arch/pages.go)", file)
 		}
 	}
 }
+
+// TestEachPageIsOnADiagram holds the C4 levels to Pages: somebody who starts at
+// docs/architecture.md and clicks can reach each subsystem. That a click leads
+// somewhere, and that a level is opened from above, is for .github/c4 to check.
+func TestEachPageIsOnADiagram(t *testing.T) {
+	opened := map[string]bool{}
+	for _, file := range pages(t) {
+		b, err := os.ReadFile(filepath.Join(root, file))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range clicked.FindAllStringSubmatch(string(b), -1) {
+			to, here := strings.CutPrefix(m[1], repo+"/blob/main/")
+			if !here {
+				to = path.Join(path.Dir(file), to) // of a c4:doc, which stays relative
+			}
+			opened[to] = true
+		}
+	}
+	for _, p := range Pages {
+		// How the repository is built is no part of what runs.
+		if p.Name != "building" && !opened[p.File()] {
+			t.Errorf("no box of a C4 diagram opens %s. Add one with a click to the level that it belongs on", p.File())
+		}
+	}
+}
+
+// clicked is a click of a C4 diagram, or the second link of a box.
+var clicked = regexp.MustCompile(`(?m)^\s*(?:click|%% c4:doc) \w+ "([^"#]+)`)
 
 // TestTheDocsMatchTheMap also writes them, with -update.
 func TestTheDocsMatchTheMap(t *testing.T) {

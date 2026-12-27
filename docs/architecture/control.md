@@ -17,16 +17,50 @@ do the same things, within the same limits.
 
 <!-- /arch:card -->
 
+<!-- c4:nav -->
+**C4 level 3, components**: [Architecture](../architecture.md) › [What runs](containers.md) › The control plane
+<!-- /c4:nav -->
+
 ```mermaid
-flowchart LR
-  agent["an agent"] -->|MCP over HTTP| mcp["mcp"]
-  tool["a test or a tool"] -->|gooey.control.v1| grpc["grpc"]
-  mcp --> bridge["control.Bridge<br/>runs the call on the UI goroutine,<br/>and waits for the frame after it"]
-  grpc --> bridge
-  bridge --> service["control.Service"]
-  grant["Grant: one subtree,<br/>one set of names"] --> service
-  service --> app["the live tree, its values,<br/>its input"]
+%% c4: component
+flowchart TB
+  agent["AI agent<br/>[Software System]"]:::external
+  tool["Tool or test<br/>[Software System]"]:::external
+
+  subgraph control["Control plane [Container: Go]"]
+    mcp["mcp<br/>[Component: module mcp]<br/>Each call as a tool"]:::component
+    grpc["grpc<br/>[Component: module grpc]<br/>Each call as an RPC of gooey.control.v1"]:::component
+    grant["Grant<br/>[Component: control.Grant]<br/>One subtree, one set of names"]:::component
+    bridge["Bridge<br/>[Component: control.Bridge]<br/>Runs the call on the UI goroutine, and waits for the frame after it"]:::component
+    service["Service<br/>[Component: control.Service]<br/>What each call does, once"]:::component
+  end
+
+  app["A gooey program<br/>[Container: Go]<br/>The live tree, its values, its input"]:::container
+
+  agent -->|"Calls tools [MCP over HTTP]"| mcp
+  tool -->|"Calls [gRPC]"| grpc
+  mcp -->|"Hands the call to"| bridge
+  grpc -->|"Hands the call to"| bridge
+  bridge -->|"Runs"| service
+  grant -->|"Limits"| service
+  service -->|"Reads, presses, sets, patches"| app
+
+  click mcp "https://github.com/WonderForgeLabs/gooey/tree/main/mcp"
+  click grpc "https://github.com/WonderForgeLabs/gooey/tree/main/grpc"
+  click grant "https://github.com/WonderForgeLabs/gooey/blob/main/control/grant.go"
+  click bridge "https://github.com/WonderForgeLabs/gooey/blob/main/control/bridge.go"
+  click service "https://github.com/WonderForgeLabs/gooey/blob/main/control/control.go"
+  click app "https://github.com/WonderForgeLabs/gooey/blob/main/docs/architecture/framework.md"
+  class control boundary
+  classDef external fill:#6b7280,stroke:#4b5563,color:#ffffff
+  classDef container fill:#2f7bbf,stroke:#1f5a8f,color:#ffffff
+  classDef component fill:#85bbf0,stroke:#4a8fd0,color:#000000
+  classDef boundary fill:none,stroke:#6b7280,stroke-dasharray:5 5
 ```
+
+<!-- c4:links -->
+Click an underlined box, or open it here: [mcp](../../mcp) · [grpc](../../grpc) · [Grant](../../control/grant.go) · [Bridge](../../control/bridge.go) · [Service](../../control/control.go) · [A gooey program](framework.md)
+<!-- /c4:links -->
 
 Serving a page to a browser or a phone is another thing, with a contract of
 its own: `gooey.serve.v1`, in packages `serve` and `grpc`.

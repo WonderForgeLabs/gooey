@@ -13,16 +13,50 @@ holds is decided one layer up, by [the Composer](composition.md#the-composer).
 
 <!-- /arch:card -->
 
+<!-- c4:nav -->
+**C4 level 4, code**: [Architecture](../architecture.md) › [What runs](containers.md) › [Inside a gooey program](framework.md) › Rendering
+<!-- /c4:nav -->
+
 ```mermaid
+%% c4: code
 flowchart LR
-  render["a component's Render"] -->|text, borders, colors| cells["render.Buffer<br/>the cell plane"]
-  render -->|Frame.Place, a picture| places["placements<br/>the pixel plane"]
-  render -->|no pixel protocol: half blocks| cells
-  cells --> flusher["render.Flusher<br/>sends the cells that differ"]
-  places --> encoder["graphics.Encoder<br/>kitty, sixel or iTerm2"]
-  flusher --> tty["the terminal"]
-  encoder --> tty
+  composition["Layout and the Composer<br/>[Component: package gooey]<br/>Calls each dirty component's Render"]:::component
+
+  subgraph rendering["Rendering [Component: render, graphics]"]
+    cells["render.Buffer<br/>[Type]<br/>The cell plane"]:::code
+    places["graphics.Placement<br/>[Type]<br/>The pixel plane: a picture, and where"]:::code
+    half["graphics.DrawHalfblock<br/>[Function]<br/>A picture in cells"]:::code
+    flusher["render.Flusher<br/>[Type]<br/>Sends the cells that differ"]:::code
+    encoder["graphics.Encoder<br/>[Interface]<br/>kitty, sixel or iTerm2"]:::code
+  end
+
+  tty["Terminal<br/>[Software System]"]:::external
+
+  composition -->|"Text, borders, colors"| cells
+  composition -->|"Frame.Place, a picture"| places
+  composition -->|"With no pixel protocol"| half
+  half -->|"Two pixels to a cell"| cells
+  cells -->|"The finished frame"| flusher
+  places -->|"New, moved or gone"| encoder
+  flusher -->|"Writes [ANSI]"| tty
+  encoder -->|"Writes [its protocol]"| tty
+
+  click composition "https://github.com/WonderForgeLabs/gooey/blob/main/docs/architecture/composition.md"
+  click cells "https://github.com/WonderForgeLabs/gooey/blob/main/render/cell.go"
+  click places "https://github.com/WonderForgeLabs/gooey/blob/main/graphics/graphics.go"
+  click half "https://github.com/WonderForgeLabs/gooey/blob/main/graphics/halfblock.go"
+  click flusher "https://github.com/WonderForgeLabs/gooey/blob/main/render/flush.go"
+  click encoder "https://github.com/WonderForgeLabs/gooey/blob/main/graphics/graphics.go"
+  class rendering boundary
+  classDef external fill:#6b7280,stroke:#4b5563,color:#ffffff
+  classDef component fill:#85bbf0,stroke:#4a8fd0,color:#000000
+  classDef code fill:#dbeafe,stroke:#85bbf0,color:#000000
+  classDef boundary fill:none,stroke:#6b7280,stroke-dasharray:5 5
 ```
+
+<!-- c4:links -->
+Click an underlined box, or open it here: [Layout and the Composer](composition.md) · [render.Buffer](../../render/cell.go) · [graphics.Placement](../../graphics/graphics.go) · [graphics.DrawHalfblock](../../graphics/halfblock.go) · [render.Flusher](../../render/flush.go) · [graphics.Encoder](../../graphics/graphics.go)
+<!-- /c4:links -->
 
 ## The two rendering planes
 

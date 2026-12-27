@@ -14,7 +14,9 @@ is *silent*, and the commands that catch it.
 
 Each folder below has a short `CLAUDE.md` of its own, which links to its page and says when to read
 what. Read the page before you change how something works, and change it in the same pull request.
-`go test ./internal/arch -update` writes those files and this table.
+`go test ./internal/arch -update` writes those files and this table. After a change to a diagram
+with a `%% c4:` line, run `npm ci --prefix .github/c4 --ignore-scripts` once and then
+`node .github/c4/c4.cjs fix`.
 
 <!-- arch:folders -->
 

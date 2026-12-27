@@ -32,6 +32,10 @@ var Pages = []Page{
 	{Name: "building", Title: "How the repository is built", What: "modules, checks and releases"},
 }
 
+// forAll are the pages in docs/architecture that are about all of them: the
+// C4 levels above the subsystems, and what internal/arch holds.
+var forAll = []string{"containers", "framework", "map", "rules"}
+
 // File is the page's path from the root.
 func (p Page) File() string {
 	if p.Name == "wasm" {

@@ -25,6 +25,50 @@ builds the same tree from XML, binding attributes to property handles.
 companions — and `control` exposes the running app to out-of-process
 clients through one settle-barriered door.
 
+## From outside
+
+<!-- c4:nav -->
+**C4 level 1, system context**: Architecture
+<!-- /c4:nav -->
+
+```mermaid
+%% c4: context
+flowchart TB
+  author(["Developer<br/>[Person]<br/>Writes pages, and Go or a pack where a page needs one"]):::person
+  user(["User<br/>[Person]<br/>Works an app in a terminal, a window or a browser"]):::person
+  agent["AI agent, tool or test<br/>[Software System]<br/>Looks at a running app and works it"]:::external
+
+  gooey["gooey<br/>[Software System]<br/>Turns a page into a running app, and draws it"]:::system
+
+  services["Services that a page calls<br/>[Software System]<br/>HTTP, Temporal, commands"]:::external
+  registry["Pack registry<br/>[Software System]<br/>Holds packs, by their digest"]:::external
+
+  author -->|"Writes .gooey files for"| gooey
+  user -->|"Presses, types and points at"| gooey
+  agent -->|"Reads and works an app through [gRPC, MCP]"| gooey
+  gooey -->|"Calls, where the app or a grant allows it"| services
+  gooey -->|"Fetches packs from [OCI]"| registry
+
+  click gooey "https://github.com/WonderForgeLabs/gooey/blob/main/docs/architecture/containers.md"
+  click author "https://github.com/WonderForgeLabs/gooey/blob/main/docs/getting-started.md"
+  click user "https://github.com/WonderForgeLabs/gooey/blob/main/docs/demos.md"
+  click services "https://github.com/WonderForgeLabs/gooey/blob/main/docs/architecture/handlers.md"
+  click registry "https://github.com/WonderForgeLabs/gooey/blob/main/docs/wasm.md"
+  classDef person fill:#08427b,stroke:#052e56,color:#ffffff
+  classDef system fill:#1168bd,stroke:#0b4884,color:#ffffff
+  classDef external fill:#6b7280,stroke:#4b5563,color:#ffffff
+```
+
+<!-- c4:links -->
+Click an underlined box, or open it here: [gooey](architecture/containers.md) · [Developer](getting-started.md) · [User](demos.md) · [Services that a page calls](architecture/handlers.md) · [Pack registry](wasm.md)
+<!-- /c4:links -->
+
+This is the first of four levels ([C4](https://c4model.com)). A click on a box
+opens the next one down, and a line above each diagram leads back up:
+[what runs](architecture/containers.md), then
+[the parts inside a program](architecture/framework.md), then a part's own page,
+which leads to the source.
+
 ## The pages
 
 <!-- arch:pages -->

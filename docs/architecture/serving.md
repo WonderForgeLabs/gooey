@@ -15,18 +15,54 @@ that tree and sends back what the person does.
 
 <!-- /arch:card -->
 
+<!-- c4:nav -->
+**C4 level 3, components**: [Architecture](../architecture.md) › [What runs](containers.md) › Served pages
+<!-- /c4:nav -->
+
 ```mermaid
-flowchart LR
-  subgraph host["where the app runs"]
-    store["the host's store:<br/>markup and values"] -->|resolve| session["serve.Session:<br/>the page, built with no terminal"]
-    session --> tree["a tree of roles"]
+%% c4: component
+flowchart TB
+  user(["User<br/>[Person]"]):::person
+
+  subgraph serving["Served pages [Container: Go, TypeScript]"]
+    react["gooey-react<br/>[Component: TypeScript, React]<br/>Draws the roles with a browser's own controls"]:::component
+    native["A native client<br/>[Component: any language]<br/>Draws them on a phone"]:::component
+    web["grpc/web<br/>[Component: module grpc]<br/>The page, and its session over HTTP"]:::component
+    wire["ServeServer<br/>[Component: module grpc]<br/>The session as gooey.serve.v1"]:::component
+    local["serve/browser<br/>[Component: WebAssembly]<br/>The session inside the web page itself"]:::component
+    session["Session<br/>[Component: serve.Session]<br/>The page, built with no terminal, as a tree of roles"]:::component
   end
-  tree -->|"gRPC (grpc.ServeServer)"| native["a native client"]
-  tree -->|"HTTP (grpc/web)"| react["gooey-react in a browser"]
-  tree -->|"a function call (serve/browser)"| react
-  react -->|an act: invoke or set| session
-  session -->|the diff| react
+
+  store[("The app's store<br/>[Container: the host's own]<br/>Markup and values")]:::container
+  program["A gooey program<br/>[Container: Go]<br/>Markup, components, properties"]:::container
+
+  user -->|"Clicks and types"| react
+  user -->|"Taps"| native
+  react -->|"Acts, and gets what changed [HTTP]"| web
+  react -->|"The same [a function call]"| local
+  native -->|"The same [gRPC]"| wire
+  web -->|"Hands both on [same process]"| wire
+  wire -->|"invoke, set"| session
+  local -->|"invoke, set"| session
+  session -->|"Resolves a page from"| store
+  session -->|"Builds it with"| program
+
+  click react "https://github.com/WonderForgeLabs/gooey/tree/main/clients/web/gooey-react"
+  click web "https://github.com/WonderForgeLabs/gooey/blob/main/grpc/web/web.go"
+  click wire "https://github.com/WonderForgeLabs/gooey/blob/main/grpc/serve.go"
+  click local "https://github.com/WonderForgeLabs/gooey/tree/main/serve/browser"
+  click session "https://github.com/WonderForgeLabs/gooey/blob/main/serve/session.go"
+  click program "https://github.com/WonderForgeLabs/gooey/blob/main/docs/architecture/framework.md"
+  class serving boundary
+  classDef person fill:#08427b,stroke:#052e56,color:#ffffff
+  classDef container fill:#2f7bbf,stroke:#1f5a8f,color:#ffffff
+  classDef component fill:#85bbf0,stroke:#4a8fd0,color:#000000
+  classDef boundary fill:none,stroke:#6b7280,stroke-dasharray:5 5
 ```
+
+<!-- c4:links -->
+Click an underlined box, or open it here: [gooey-react](../../clients/web/gooey-react) · [grpc/web](../../grpc/web/web.go) · [ServeServer](../../grpc/serve.go) · [serve/browser](../../serve/browser) · [Session](../../serve/session.go) · [A gooey program](framework.md)
+<!-- /c4:links -->
 
 ## Two ways to look at a running page
 
