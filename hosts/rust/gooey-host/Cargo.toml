@@ -21,6 +21,10 @@ http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
 oci-client.workspace = true
+opentelemetry.workspace = true
+opentelemetry-http.workspace = true
+opentelemetry-otlp.workspace = true
+opentelemetry_sdk.workspace = true
 reqwest.workspace = true
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
@@ -43,6 +47,8 @@ libc.workspace = true
 signal-hook.workspace = true
 
 [dev-dependencies]
+# Keeps what the telemetry's tests would send.
+opentelemetry_sdk = { workspace = true, features = ["testing"] }
 # The self-signed certificate of the https test (tests/remote.rs).
 rcgen.workspace = true
 # Hand-written components for the pack tests (tests/packs.rs).

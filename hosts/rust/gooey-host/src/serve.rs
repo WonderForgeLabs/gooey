@@ -30,6 +30,7 @@ use tokio::sync::Semaphore;
 use crate::packs::node::{Call, Done, Failed, Instance, Node, Offered, STACK};
 use crate::player::gooey::host::packs::{CallError, CallFailure, Value};
 use crate::player::gooey::pack::types::{Color, Kind};
+use crate::telemetry::{self, Span};
 
 /// Who a request comes from, as the grant policy is asked: `http=pack:ID`
 /// lets the programs of this machine call the package `ID`.
@@ -41,6 +42,9 @@ pub const TIMEOUT: HeaderName = HeaderName::from_static("gooey-timeout-ms");
 /// `started`.
 pub const INSTANCE: HeaderName = HeaderName::from_static("gooey-instance");
 const SERVER_TIMING: HeaderName = HeaderName::from_static("server-timing");
+
+/// Where a function is, as a trace names it.
+const ROUTE: &str = "/functions/{package}/{function}";
 
 /// What a call has when its request does not say.
 const TIME: Duration = Duration::from_secs(30);
@@ -91,7 +95,7 @@ pub fn serve(
     let programs = Programs(node.clone());
     let served = runtime.block_on(async {
         let listener = tokio::net::TcpListener::from_std(listener)?;
-        accept(node, listener, stop).await;
+        accept(node, listener, stop, THREADS).await;
         Ok(())
     });
     // A call that still runs holds the node, and this process ends without it.
@@ -139,10 +143,11 @@ async fn accept(
     node: Arc<Node>,
     listener: tokio::net::TcpListener,
     stop: impl Future<Output = ()>,
+    threads: usize,
 ) {
     let door = Arc::new(Door {
         node,
-        threads: Arc::new(Semaphore::new(THREADS)),
+        threads: Arc::new(Semaphore::new(threads)),
     });
     let connections = Arc::new(Semaphore::new(CONNECTIONS));
     let open = GracefulShutdown::new();
@@ -225,10 +230,46 @@ impl Door {
         if method != Method::POST {
             return only("POST");
         }
-        match self.call(rest, request).await {
-            Ok(done) => reply(done),
-            Err(refused) => refused,
-        }
+        let telemetry = self.node.telemetry();
+        let caller = telemetry.caller(request.headers());
+        let kind = opentelemetry::trace::SpanKind::Server;
+        // Renamed when the function is known: a caller's words name no span.
+        let span = telemetry.span(&caller, kind, format!("POST {ROUTE}"), Vec::new());
+        span.is("http.request.method", "POST");
+        span.is("http.route", ROUTE);
+        span.is("url.scheme", "http");
+        span.is("faas.trigger", "http");
+        let reply = match self.call(rest, request, &span).await {
+            Ok(done) => {
+                if let Some(instance) = done.instance {
+                    span.is("faas.coldstart", instance == Instance::Started);
+                }
+                if let Some(fuel) = done.fuel {
+                    span.is("gooey.fuel", i64::try_from(fuel).unwrap_or(i64::MAX));
+                }
+                if let Err(e) = &done.answer {
+                    let what = telemetry::outcome(e);
+                    // A server's span has not failed when its caller did.
+                    if telemetry::by_caller(e) {
+                        span.is("error.type", what);
+                    } else {
+                        span.failed(what);
+                    }
+                }
+                reply(done)
+            }
+            Err(refused) => {
+                match refused.status() {
+                    StatusCode::GATEWAY_TIMEOUT => span.failed("timed_out"),
+                    s if s.is_server_error() => span.failed("failed"),
+                    _ => span.is("error.type", "not_called"),
+                }
+                refused
+            }
+        };
+        let status = i64::from(reply.status().as_u16());
+        span.is("http.response.status_code", status);
+        reply
     }
 
     /// What there is, and what each package is doing.
@@ -263,7 +304,12 @@ impl Door {
 
     /// Runs the call that `request` is for. The error is its answer when it
     /// is none.
-    async fn call(&self, path: &str, request: Request<Incoming>) -> Result<Done, Reply> {
+    async fn call(
+        &self,
+        path: &str,
+        request: Request<Incoming>,
+        span: &Span,
+    ) -> Result<Done, Reply> {
         let bad = |detail: &str| problem(StatusCode::BAD_REQUEST, "bad request", detail);
         // An Id has slashes in it, as they are or as %2F; a function's name
         // has none.
@@ -317,13 +363,21 @@ impl Door {
         }
         let args = match self.node.offer(&package) {
             Some(offer) if offer.functions.iter().any(|f| f.name == function) => {
-                arguments(offer, &function, &body).map_err(|e| {
-                    // Who may not call it is told that, and not what it takes.
-                    match self.node.refuses(CALLER, &package) {
-                        Some(refused) => failed(&refused),
-                        None => bad(&e),
+                let name = format!("{package}/{function}");
+                span.name(name.clone());
+                span.is("faas.name", name);
+                span.is("gooey.package", package.clone());
+                span.is("gooey.package.digest", offer.digest.clone());
+                match arguments(offer, &function, &body) {
+                    Ok(args) => args,
+                    Err(e) => {
+                        // Who may not call it is told that, and not what it
+                        // takes.
+                        let bad = Failed::Ran(CallFailure::Pack(CallError::BadArguments(e)));
+                        let why = self.node.refuses(CALLER, &package).unwrap_or(bad);
+                        return Ok(self.node.turn_away(&package, &function, why));
                     }
-                })?
+                }
             }
             // The node says what is not there.
             _ => Vec::new(),
@@ -334,10 +388,11 @@ impl Door {
             function,
             args,
             time,
+            within: span.context().clone(),
         };
         let Ok(thread) = self.threads.clone().try_acquire_owned() else {
-            let done = Failed::Busy("too many calls are running".into());
-            return Err(failed(&done));
+            let busy = Failed::Busy("too many calls are running".into());
+            return Ok(self.node.turn_away(&call.package, &call.function, busy));
         };
         let node = self.node.clone();
         let running = tokio::task::spawn_blocking(move || {
@@ -353,6 +408,7 @@ impl Door {
                 "failed",
                 "gooey failed while it ran the function",
             )),
+            // The node counts it when its thread comes back.
             Err(_) => Err(failed(&Failed::Ran(CallFailure::TimedOut))),
         }
     }
@@ -635,8 +691,116 @@ fn typed(status: StatusCode, kind: &'static str, body: impl Into<Bytes>) -> Repl
 }
 
 #[cfg(test)]
+#[path = "../tests/support/mini.rs"]
+#[allow(dead_code)]
+mod mini;
+
+#[cfg(test)]
 mod tests {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
     use super::*;
+    use crate::packs::node::{Deployed, Keep, NodeLimits};
+    use crate::packs::{PackHost, PackPolicy};
+    use crate::telemetry::Telemetry;
+
+    struct Folder(std::path::PathBuf);
+
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A call that is turned away before the node has it is in the metrics
+    /// and the traces too.
+    #[test]
+    fn what_never_gets_to_the_node_is_counted() {
+        let dir = std::env::temp_dir().join(format!("gooey-door-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let _folder = Folder(dir.clone());
+        let wasm = mini::pack("w", &[]).wasm();
+        std::fs::write(dir.join("w.wasm"), &wasm).unwrap();
+        let (telemetry, kept) = Telemetry::kept();
+        let policy = PackPolicy {
+            grants: vec![crate::Grant::parse("http=pack:acme:w").unwrap()],
+            telemetry,
+            ..PackPolicy::default()
+        };
+        let packages = vec![Deployed {
+            id: "acme:w".into(),
+            source: "w.wasm".into(),
+            digest: mini::digest(&wasm),
+            keep: Keep::default(),
+        }];
+        let host = PackHost::new(dir, policy).unwrap();
+        let node = Arc::new(Node::new(host, packages, NodeLimits::default()).unwrap());
+        let listener = listen("127.0.0.1:0".parse().unwrap()).unwrap();
+        let address = listener.local_addr().unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
+        let serving = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build();
+            runtime.unwrap().block_on(async {
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                let stop = async { drop(stopped.await) };
+                // There is a thread for no call.
+                accept(node, listener, stop, 0).await;
+            });
+        });
+        let send = |function: &str, body: &str| {
+            let mut stream = TcpStream::connect(address).unwrap();
+            let length = body.len();
+            write!(
+                stream,
+                "POST /functions/acme:w/{function} HTTP/1.1\r\nHost: localhost\r\n\
+                 Connection: close\r\nContent-Type: application/json\r\n\
+                 Content-Length: {length}\r\n\r\n{body}"
+            )
+            .unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).unwrap();
+            answer[9..12].to_owned()
+        };
+        assert_eq!(send("F", "[1]"), "503");
+        assert_eq!(send("F", "{}"), "400");
+        assert_eq!(send("made-up", "[1]"), "503");
+        let refused = |of: &[&str]| (of.iter().map(|s| s.to_string()).collect::<Vec<_>>(), 1);
+        assert_eq!(
+            kept.counted("gooey.function.refused"),
+            [
+                refused(&["acme:w/F", "bad_arguments"]),
+                refused(&["acme:w/F", "busy"]),
+                // Its name is the caller's own.
+                refused(&["busy"]),
+            ]
+        );
+        let spans = kept.spans.get_finished_spans().unwrap();
+        let said: Vec<_> = (spans.iter())
+            .map(|s| {
+                let mut why = s
+                    .attributes
+                    .iter()
+                    .filter(|a| a.key.as_str() == "error.type");
+                let failed = matches!(s.status, opentelemetry::trace::Status::Error { .. });
+                (why.next().map(|a| a.value.to_string()), failed)
+            })
+            .collect();
+        let why = |s: &str, failed: bool| (Some(s.to_owned()), failed);
+        assert_eq!(
+            said,
+            [
+                why("busy", true),
+                why("bad_arguments", false),
+                why("busy", true)
+            ]
+        );
+        drop(stop);
+        serving.join().unwrap();
+    }
 
     fn headers(of: &[(HeaderName, &str)]) -> HeaderMap {
         let pairs = of.iter().map(|(n, v)| (n.clone(), v.parse().unwrap()));
