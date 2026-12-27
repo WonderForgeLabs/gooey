@@ -195,9 +195,9 @@ updates:
       interval: weekly
     open-pull-requests-limit: 1
 
-  # The SDK in global.json. The WASI workload is installed for the one it
-  # names, and asks for a wasi-sdk of its own: a new major version needs
-  # ci.yml's `functions` job to install that one.
+  # The SDK in global.json. ci.yml's `functions` job installs the WASI
+  # workload of hello.csproj's target, which can be an older .NET than the
+  # SDK, and the wasi-sdk that workload asks for: a new target needs both.
   - package-ecosystem: dotnet-sdk
     directory: '/hosts/functions/csharp'
     schedule:
