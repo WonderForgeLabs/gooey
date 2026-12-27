@@ -727,7 +727,7 @@ func TestAStrippedCitationBannerIsTrue(t *testing.T) {
 // hitContractProblems at once, which makes it the widest instance yet of
 // the class this file has recorded three times (the \blifted\b
 // self-exemption, the whose/containing widening). Measured — the guard
-// reported found=0 for docs/architecture.md, whose frozen-retarget bullet
+// reported found=0 for docs/architecture/input.md, whose frozen-retarget bullet
 // states the retired hit contract in exactly that shape.
 // TestAWrappedRuleStatementIsStillCaught and
 // TestAWrappedQualifierStillExempts both used UNINDENTED fixtures, so
@@ -1702,7 +1702,7 @@ func qualifiedIn(lines []string, first, last int, res []*regexp.Regexp) bool {
 // because the input-plane caller genuinely needs a longer reach below:
 // its second obligation reads the ENUMERATION half of the sentence ("...
 // are not hit"), which trails the claim by up to three wrapped lines in
-// docs/architecture.md. Narrowing it to two to make the call look tidy
+// docs/architecture/input.md. Narrowing it to two to make the call look tidy
 // would drop the enumeration out of the window and take that whole
 // obligation with it. Asymmetry that is argued for is not the defect;
 // asymmetry nobody chose is.
@@ -2105,7 +2105,7 @@ func TestTheRetiredRuleGuardCanActuallyFire(t *testing.T) {
 // qualification within the same few lines.
 //
 // It covers the three sites that use this phrasing (mouse.go,
-// docs/architecture.md and CLAUDE.md) and NOT the two that paraphrase it
+// docs/architecture/input.md and CLAUDE.md) and NOT the two that paraphrase it
 // — components/popup.go and components/menu.go say it in their own
 // words, and a pattern loose enough to catch those would catch every
 // sentence about painting order in the repo. Those two are named here so
@@ -2161,7 +2161,7 @@ func hitContractProblems(t testing.TB, files []string) (problems []string, found
 		// between the two words carries "among\nthose" and the file is
 		// skipped ENTIRELY — not the statement, the file.
 		//
-		// docs/architecture.md is that file, and it is the architecture
+		// docs/architecture/input.md is that file, and it is the architecture
 		// document: "returns **the component that paints last** among /
 		// those whose arranged `Bounds()`". It survived this filter only
 		// because it says "deepest" somewhere else, and then failed the
@@ -2398,7 +2398,7 @@ func hitContractWant(span string) (string, *regexp.Regexp) {
 	// token: the patterns are already hard to read, and a guard whose
 	// pattern is harder to check than the prose it guards is the shape
 	// that goes quietly wrong. Raised in review of #478, measured on
-	// docs/architecture.md and docs/learn/concepts/input-routing.md.
+	// docs/architecture/input.md and docs/learn/concepts/input-routing.md.
 	//
 	// unemphasize, not a hand-rolled strip of `*` alone: this file
 	// already owns the normaliser every other pattern list is matched
@@ -2705,7 +2705,7 @@ func TestAWrappedRuleStatementIsStillCaught(t *testing.T) {
 // with three spaces where every pattern in this file writes one. That is
 // not one pattern's blind spot: retiredRule, retiredInputRule and
 // hitContractProblems are all built from literal phrases, so all three
-// went blind at once, and docs/architecture.md's frozen-retarget bullet
+// went blind at once, and docs/architecture/input.md's frozen-retarget bullet
 // sat in the tree stating the retired hit contract with the guard
 // reporting found=0 for the file.
 //
@@ -2805,7 +2805,7 @@ func TestAWrappedQualifierStillExempts(t *testing.T) {
 // ranks therefore keep document order STRUCTURALLY — by never being
 // reordered — and "the sort is stable" describes a different program:
 // one whose correctness rests on the standard library's guarantee, which
-// no mutation of this repo could falsify. docs/architecture.md draws
+// no mutation of this repo could falsify. docs/architecture/composition.md draws
 // that distinction at length; docs/learn/concepts/overlays.md contradicted
 // it in the same change.
 //
@@ -2918,7 +2918,7 @@ func stableSortProblems(f, body string) []string {
 				"appendByRank is a bucket pass — it appends into a bucket "+
 				"per rank and never reorders — so equal ranks keep document "+
 				"order structurally rather than on a comparator's promise. "+
-				"docs/architecture.md draws the distinction; say it the same "+
+				"docs/architecture/composition.md draws the distinction; say it the same "+
 				"way or bury the sentence as history.", f, i+1,
 			strings.TrimSpace(joinWrapped(lines, i))))
 	}
@@ -3211,7 +3211,7 @@ func TestNamingTheHitWalkNoLongerExemptsALine(t *testing.T) {
 //
 // #465 made Hidden a user-visible INPUT change and #508 made "paints
 // nothing" measurably false of the cell plane, and this PR states both in
-// docs/architecture.md, docs/markup-reference.md and CLAUDE.md. Nothing
+// docs/architecture/input.md, docs/markup-reference.md and CLAUDE.md. Nothing
 // checked the rest of the tree, and the rest of the tree was still
 // teaching the old contract in four places — including layout.go's own
 // const block, which is the declaration every other site quotes, and
@@ -3283,7 +3283,7 @@ var visibilityRule = rulePlane{
 		"visible children still paint, and since #465 the hit walk skips a " +
 		"hidden NODE, so a press lands on whatever is beneath it. " +
 		"Say \"renders no content\" and say the node is not " +
-		"hit-tested, the way layout.go, docs/architecture.md and " +
+		"hit-tested, the way layout.go, docs/architecture/composition.md and " +
 		"docs/markup-reference.md do; or mark the sentence as " +
 		"history with one of the markers in historyEpitaphRes.",
 }
@@ -3653,7 +3653,7 @@ func TestEveryRulePlaneIsScannedExactlyOnce(t *testing.T) {
 // lands on for an uncaptured move, it changed how often the walk runs at
 // all. So "HitTest runs on every motion report" stayed true-looking and
 // unreachable by every guard in this file, and it was corrected BY HAND
-// in four separate rounds — mouse.go's godoc and docs/architecture.md in
+// in four separate rounds — mouse.go's godoc and docs/architecture/input.md in
 // round 9, CLAUDE.md in the same round, and then component.go,
 // overlayrank_test.go, components/hostalloc_test.go and
 // overlayhit_test.go here. A claim corrected by hand four times is one

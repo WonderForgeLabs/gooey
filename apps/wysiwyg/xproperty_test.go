@@ -1508,7 +1508,7 @@ func TestEnvelopePartsNeverHandsBackTheEditorsOwnMap(t *testing.T) {
 // preview cannot come from AbsentValue — a Declaration does not know
 // its consumer — so it is a separate decision; when it is made, this
 // test goes red and every page that describes the fourth case goes with
-// it: docs/architecture.md, docs/markup-reference.md, seedDeclared's own
+// it: docs/architecture/markup.md, docs/markup-reference.md, seedDeclared's own
 // doc and docs/specs/2026-08-10-markup-declared-properties.md. A count in
 // prose is a sample taken once, so this names them instead.
 func TestAnAnyDeclarationSeedsAHandleItsConsumersRefuse(t *testing.T) {
@@ -1529,7 +1529,7 @@ func TestAnAnyDeclarationSeedsAHandleItsConsumersRefuse(t *testing.T) {
 	if !strings.Contains(got, "*prop.Property[interface {}]") {
 		t.Errorf("the status reads %q. If this now BUILDS, the preview has "+
 			"gained an answer for Type=\"any\" — update seedDeclared's doc, "+
-			"docs/architecture.md, docs/markup-reference.md and "+
+			"docs/architecture/markup.md, docs/markup-reference.md and "+
 			"docs/specs/2026-08-10-markup-declared-properties.md, which "+
 			"describe the fourth case, and then delete this test", got)
 	}

@@ -332,6 +332,6 @@ func (p *myPanel) Render(f *gooey.Frame) {} // paint only your OWN chrome
 - How-to: [testing your app](howto/howto-testing.md) — verify components
   under a pty.
 - Concept: [damage tracking](concepts/damage.md)
-- Depth: [architecture.md — the Composer](../architecture.md#the-composer).
+- Depth: [how it works: the Composer](../architecture/composition.md#the-composer).
 - The demos in `cmd/` are the larger worked examples;
   [demos.md](../demos.md) catalogs what each one exercises.

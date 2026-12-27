@@ -384,4 +384,4 @@ complete tour; [Tutorial 6](06-custom-components.md) builds up to it.
   subscription.
 - Reference: [markup-reference.md](../markup-reference.md) has the full
   element and attribute catalog.
-- Depth: [architecture.md — the component model](../architecture.md#the-component-model).
+- Depth: [how it works: the component model](../architecture/composition.md#the-component-model).

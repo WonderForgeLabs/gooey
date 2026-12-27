@@ -153,4 +153,4 @@ design, because reads are refused by most terminals
 Clicks count to three: `gooey.MaxClickCount` is the ceiling and a fourth
 rapid click starts a new sequence.
 
-Depth: [architecture.md — the input system](../../architecture.md#the-input-system).
+Depth: [how it works: the input system](../../architecture/input.md#the-input-system).

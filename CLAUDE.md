@@ -4,10 +4,41 @@ A XAML-like TUI framework for Go: retained visual tree, lazy
 dependency-property graph, XML markup with Go-template bindings,
 damage-tracked rendering.
 
-`README.md` is the tour and `docs/architecture.md` is the grounded
-walkthrough; `docs/specs/` holds the decision records (what became of
-each is in its `README.md`), `docs/learn/` the tutorials and how-tos. This file carries only what those do not: the
-rules whose violation is *silent*, and the commands that catch it.
+`README.md` is the tour, and `docs/architecture.md` leads to one page per
+subsystem on how it works. `docs/specs/` holds the decision records (what
+became of each is in its `README.md`), `docs/learn/` the tutorials and
+how-tos. This file carries only what those do not: the rules whose violation
+is *silent*, and the commands that catch it.
+
+## Where each folder is described
+
+Each folder below has a short `CLAUDE.md` of its own, which links to its page and says when to read
+what. Read the page before you change how something works, and change it in the same pull request.
+`go test ./internal/arch -update` writes those files and this table. After a change to a diagram
+with a `%% c4:` line, run `npm ci --prefix .github/c4 --ignore-scripts` once and then
+`node .github/c4/c4.cjs fix`.
+
+<!-- arch:folders -->
+
+| Folder | Its page |
+|---|---|
+| the root package | [Components, layout and the Composer](docs/architecture/composition.md) |
+| [`prop`](prop/CLAUDE.md) | [Properties](docs/architecture/properties.md) |
+| [`render`](render/CLAUDE.md), [`graphics`](graphics/CLAUDE.md), [`internal/clusterseam`](internal/clusterseam/CLAUDE.md) | [Rendering](docs/architecture/rendering.md) |
+| [`input`](input/CLAUDE.md), [`term`](term/CLAUDE.md) | [Terminal and input](docs/architecture/input.md) |
+| [`components`](components/CLAUDE.md) | [The built-in components](docs/architecture/components.md) |
+| [`markup`](markup/CLAUDE.md) | [Markup](docs/architecture/markup.md) |
+| [`handlers`](handlers/CLAUDE.md), [`packs`](packs/CLAUDE.md) | [Handlers and packs](docs/architecture/handlers.md) |
+| [`control`](control/CLAUDE.md), [`internal/viewport`](internal/viewport/CLAUDE.md), [`grpc`](grpc/CLAUDE.md), [`mcp`](mcp/CLAUDE.md), [`proto`](proto/CLAUDE.md) | [The control plane](docs/architecture/control.md) |
+| [`clients`](clients/CLAUDE.md), [`serve`](serve/CLAUDE.md), [`grpc/web`](grpc/web/CLAUDE.md), [`conformance`](conformance/CLAUDE.md) | [Served pages](docs/architecture/serving.md) |
+| [`validate`](validate/CLAUDE.md), [`settings`](settings/CLAUDE.md), [`format`](format/CLAUDE.md) | [Forms, settings and formatting](docs/architecture/forms.md) |
+| [`imaging`](imaging/CLAUDE.md), [`imagefmt`](imagefmt/CLAUDE.md), [`paint`](paint/CLAUDE.md) | [Images and drawing](docs/architecture/imaging.md) |
+| [`hosts/packs`](hosts/packs/CLAUDE.md) | [WebAssembly packs](docs/wasm.md) |
+| [`host`](host/CLAUDE.md), [`hosts`](hosts/CLAUDE.md) | [The host program and its engines](docs/architecture/hosts.md) |
+| [`apps`](apps/CLAUDE.md), [`cmd`](cmd/CLAUDE.md) | [Apps and demos](docs/architecture/programs.md) |
+| [`leak`](leak/CLAUDE.md), [`internal/arch`](internal/arch/CLAUDE.md), [`tools`](tools/CLAUDE.md), [`docs`](docs/CLAUDE.md) | [How the repository is built](docs/architecture/building.md) |
+
+<!-- /arch:folders -->
 
 ## Pull requests
 

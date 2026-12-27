@@ -20,6 +20,17 @@ That is normal mode. In **strict mode** no pack calls another. The person who
 runs the page turns it on (`gooey --strict`), or the page does, and a page
 cannot turn it off.
 
+The program around the packs, its engines and its crates are on
+[a page of their own](architecture/hosts.md).
+
+<!-- arch:card -->
+
+| Part | Layer | Folders | May import | May be imported by |
+|---|---|---|---|---|
+| **hosts/packs** | Edges | `hosts/packs/...` | pack logic, `go.bytecodealliance.org/pkg` | programs |
+
+<!-- /arch:card -->
+
 ## The parts
 
 ```mermaid
@@ -197,7 +208,7 @@ when a page is better served from a host.
 | Fetching packs from a server, packs that ship with a machine, the cache, offline | [registry spec](specs/2026-12-22-gooey-pack-registry.md) |
 | How big a pack is, and what makes it smaller | [pack sizes](specs/2026-12-24-pack-sizes.md) |
 | A served page that runs in the browser itself | [serve in the page](specs/2026-12-25-serve-in-the-page.md) |
-| The runner and its engines | [runner design](specs/2026-12-21-gooey-runner-design.md), [Web engine](specs/2026-12-21-gooey-web-engine.md) |
+| The runner and its engines | [the host program](architecture/hosts.md), [runner design](specs/2026-12-21-gooey-runner-design.md), [Web engine](specs/2026-12-21-gooey-web-engine.md) |
 | Building and running all of it | [hosts/README.md](../hosts/README.md) |
 
 ## Later, not built
@@ -227,3 +238,18 @@ so that it is not mistaken for the parts above.
   packs by discovery ([#640](https://github.com/WonderForgeLabs/gooey/issues/640)).
   Today a pack is a file beside the page or comes from a registry, and its
   digest is what vouches for it.
+
+## Design records
+
+<!-- arch:records -->
+
+| From | Decided | Status | |
+|---|---|---|---|
+| 2026-12-24 | [What fills a pack, measured. Nothing was changed for it](specs/2026-12-24-pack-sizes.md) | Kept |  |
+| 2026-12-24 | [A pack reaches nothing until the person who starts the host allows it](specs/2026-12-24-gooey-pack-grants.md) | Built |  |
+| 2026-12-24 | [A function starts on a request and stays warm](specs/2026-12-24-functions-runtime.md) | Partly built | Not built: all but the first step, which runs on one machine ([#785](https://github.com/WonderForgeLabs/gooey/issues/785)). |
+| 2026-12-21 | [The document is the app, and it names the packs that it needs](specs/2026-12-21-packages-and-wasm-functions.md) | Partly built | Not built: discovery, signatures, and calls to other places ([#637](https://github.com/WonderForgeLabs/gooey/issues/637)). [Changed later](specs/2026-12-21-gooey-packs-wasm.md). [Changed later](specs/2026-12-24-gooey-pack-grants.md). |
+| 2026-12-21 | [The contract between a page, its packs and the host](specs/2026-12-21-gooey-packs-wasm.md) | Built | [Changed later](specs/2026-12-24-gooey-pack-grants.md). |
+| 2026-12-21 | [The steps to the first packs, str and sets](plans/2026-12-21-gooey-packs-wasm.md) | Built |  |
+
+<!-- /arch:records -->

@@ -95,7 +95,7 @@ items with reasons, and tests_run ('' if none).`
 
 const UNITS = [
   { key: 'readme', model: 'opus', files: 'README.md and docs/getting-started.md' },
-  { key: 'architecture', model: 'opus', files: 'docs/architecture.md' },
+  { key: 'architecture', model: 'opus', files: 'docs/architecture.md and every file in docs/architecture/' },
   { key: 'claudemd', model: 'opus', files: 'CLAUDE.md', extra: `
 EXTRA CARE — CLAUDE.md is pinned by tests. Before editing, read
 claudemd_test.go and ciworkflow_test.go to learn exactly what is derived:
