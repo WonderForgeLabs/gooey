@@ -232,7 +232,7 @@ func renderResult(v any) (string, error) {
 // The SDK does two things here and neither is this. It rejects a
 // loopback-served request whose Host header is not loopback (its DNS
 // rebinding guard, on by default, and kept), and it has an optional
-// CrossOriginProtection hook that is nil by default in v1.7.0 — so out of
+// CrossOriginProtection hook that is nil by default in v1.9.1 — so out of
 // the box NO Origin checking happens at all. Its own documentation says
 // to wrap the handler, which is what this does.
 //
