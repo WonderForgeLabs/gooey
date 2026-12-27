@@ -87,8 +87,9 @@ the spec via `gooey-epic-decompose`, the build in `components/` (markup
 builder + load-error cases + damage pins + an explicit invariant
 checklist in the result), and then the reconciliation fan-out that is
 the point: parallel agents, each in **its own git worktree** with a
-disjoint write set, update every stale doc claim (`docs/markup-reference.md`, `docs/learn/**`, README matrix,
-`docs/architecture.md`, other specs' `## Executed`), adopt the component
+disjoint write set, update every stale doc claim
+(`docs/markup-reference.md`, `docs/learn/**`, README matrix,
+`docs/architecture/`, other specs' `## Executed`), adopt the component
 wherever shipped code hand-rolls it (the Tabs/kanban model — the
 hand-rolled version is deleted in the same change), audit/update
 `docs-and-demos.js` itself, and offer the user the full GIF/doc regen.
@@ -121,9 +122,10 @@ workflow). Cost: ~3 agents plus one gh-driven filing pass.
 
 ## docs-and-demos.js
 
-Re-records every demo GIF and regenerates the documentation set
-(`docs/architecture.md`, `docs/getting-started.md`,
-`docs/markup-reference.md`, `docs/demos.md`, `README.md`), then
+Re-records every demo GIF, brings `docs/architecture.md` and the pages in
+`docs/architecture/` up to date, and regenerates the rest of the
+documentation set (`docs/getting-started.md`, `docs/markup-reference.md`,
+`docs/demos.md`, `README.md`), then
 verifies the result — links resolve, documented identifiers exist in
 the source, the getting-started program compiles, `go build ./...` and
 `go test ./...` are green.

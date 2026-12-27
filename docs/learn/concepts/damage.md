@@ -48,4 +48,4 @@ whole screen — damage-rect flushing,
 [#23](https://github.com/WonderForgeLabs/gooey/issues/23), landed in
 [PR #85](https://github.com/WonderForgeLabs/gooey/pull/85).
 
-Depth: [architecture.md — the Composer](../../architecture.md#the-composer).
+Depth: [how it works: the Composer](../../architecture/composition.md#the-composer).

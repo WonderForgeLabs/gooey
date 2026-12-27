@@ -327,6 +327,7 @@ Deliverables, per the spec:
 - components/<name>.go (+ siblings as the idiom brief dictates), moved/adapted from the prototype.
 - The markup builder in markup/ (a buildComponent case, factored to a topic file like markup/toolkit.go's buildTabs when non-trivial), and a LOAD ERROR for every malformed use the spec's markup contract lists — with tests mirroring markup/tabs_test.go's TestTabsMarkupLoadErrors.
 - Damage-count pins asserting the exact counts the spec promises (idle, hover, focus, state change, the money interaction): through-markup pins in markup/<name>_test.go, component-level pins in components/<name>_test.go.
+- The component's entry in \`builtins\` in internal/arch/builtins_test.go, which TestTheTableNamesEachBuiltin asks for. Do NOT run \`go test ./internal/arch -update\`: Verify does, once every edit is in. Until then TestTheDocsMatchTheMap fails on docs/architecture/components.md, and that is expected.
 - Re-point the scratch harness at the REAL component (drop the local prototype package, import components) and drive the whole surface over MCP once more as a live smoke; capture screen_text into your notes.
 - The invariantChecklist in your result must cover EVERY rule below with where/how it is honored — an empty or partial checklist fails the phase.
 ${INVARIANTS}
@@ -340,7 +341,7 @@ phase('Reconcile')
 // should adopt it.
 const survey = await parallel([
   () => agent(
-    `Read-only survey in ${REPO}. The new "${interview.name}" component just landed in the working tree (files: ${JSON.stringify(build.files)}; spec ${specPath}). Find every DOC whose claims are now stale — under- OR over-claiming: docs/markup-reference.md (missing element entry), docs/learn/** tutorials/how-tos/concepts (statements like "gooey has no X", lists of components, embedded code samples), README.md (capability matrix rows, status claims), docs/architecture.md, and every docs/specs/*.md whose "## Executed"/"Not here" sections this change touches (a spec that said "no X exists" or deferred X now under-claims). Read the actual claims; kind=doc-stale; \`what\` quotes the stale sentence. Use command grep for sweeps. Do NOT edit anything.${GIT_RULES}`,
+    `Read-only survey in ${REPO}. The new "${interview.name}" component just landed in the working tree (files: ${JSON.stringify(build.files)}; spec ${specPath}). Find every DOC whose claims are now stale — under- OR over-claiming: docs/markup-reference.md (missing element entry), docs/learn/** tutorials/how-tos/concepts (statements like "gooey has no X", lists of components, embedded code samples), README.md (capability matrix rows, status claims), docs/architecture.md and the pages in docs/architecture/ (components.md above all), and every docs/specs/*.md whose "## Executed"/"Not here" sections this change touches (a spec that said "no X exists" or deferred X now under-claims). Read the actual claims; kind=doc-stale; \`what\` quotes the stale sentence. Use command grep for sweeps. Do NOT edit anything.${GIT_RULES}`,
     { label: 'survey:stale-docs', phase: 'Reconcile', schema: SURVEY_SCHEMA },
   ),
   () => agent(
@@ -384,6 +385,7 @@ log(`reconcile survey: ${staleDocs.length} stale doc claims, ${adoptFindings.len
 // reopened one layer down, and it reopens again the moment these are
 // separate expressions. Deriving all three from the same function is what
 // makes the divergence unrepresentable rather than merely fixed.
+const CORE_DOCS = ['docs/markup-reference.md', 'docs/architecture/components.md', 'README.md']
 const coreDocsPred = p => p.startsWith('docs/markup-reference') || p.startsWith('docs/architecture') || p.startsWith('README')
 const learnDocsPred = p => p.startsWith('docs/learn/') && !p.startsWith('docs/learn/examples/')
 const specDocsPred = p => p.startsWith('docs/specs/') && p !== specPath
@@ -445,13 +447,19 @@ YOU ARE IN YOUR OWN GIT WORKTREE — not the shared checkout:
 // own tree with the built files first. Seeded paths belong to nobody's
 // write set and are never collected back — they already exist in the
 // shared checkout, which is where the coordinator will stage them from.
+//
+// The component's row in docs/architecture/components.md is written from
+// a table, by Verify and by nobody before it. Written earlier, the shared
+// copy would differ from every worktree's base, and the collection would
+// refuse the core-docs updater's edits to that page as STALE.
 const SEED_FILES = [...new Set([...build.files.map(norm), specPath])]
 const SEED_RULES = `
 SEED YOUR WORKTREE BEFORE YOU READ A FINDING OR EDIT ANYTHING:
 - The component and its decision record were written into the SHARED checkout and are still uncommitted, so your worktree — branched from a commit — does not have them. Copy them in yourself: for each path P below, \`mkdir -p $(dirname P)\` then \`cp ${REPO}/P P\` relative to YOUR worktree root. Paths: ${JSON.stringify(SEED_FILES)}
 - Re-derive that list, do not trust it blindly: run \`git -C ${REPO} status --porcelain -uall\` and bring across anything else under components/ or markup/ that belongs to this component. A half-seeded tree compiles into confusing errors that look like your own mistake.
 - Seeded files are NOT in your write set: do not edit them, do not delete them, and never list them in changed[]. They are here so your tree resolves the component, nothing more.
-- Prove the seed took before you edit: \`go vet ./components/... ./markup/...\` from your worktree root must resolve the component (\`go build ./...\` at the root stays banned — it drops executables next to tracked ones). If it does not resolve, STOP and report that instead of editing around it: a green report from a tree that cannot see the component is worthless.`
+- Prove the seed took before you edit: \`go vet ./components/... ./markup/...\` from your worktree root must resolve the component (\`go build ./...\` at the root stays banned — it drops executables next to tracked ones). If it does not resolve, STOP and report that instead of editing around it: a green report from a tree that cannot see the component is worthless.
+- In your tree TestTheDocsMatchTheMap in internal/arch fails on docs/architecture/components.md until Verify writes the component's row there. That is expected: leave it.`
 
 const updaterBrief = (owned, assigned, extra) => `Reconciliation updater for ${REPO}. The new "${interview.name}" component landed (spec: ${specPath}; files: ${JSON.stringify(build.files)}; design summary: ${design.designSummary}).
 YOUR WRITE SET — you may edit ONLY these paths, other agents own everything else, and the survey findings assigned to you are: ${JSON.stringify(assigned)}
@@ -460,7 +468,7 @@ For each finding: re-read the file NOW (concurrent sessions; the finding's quote
 List any assigned finding you judged wrong under skipped, with the reason. changed[] must stay inside your write set.${SEED_RULES}${ISOLATION_RULES}${GIT_RULES}`
 
 const updaters = []
-// The write set is the canonical targets UNION every path actually
+// The write set is the canonical targets (CORE_DOCS) UNION every path actually
 // assigned to this updater. Listing only the canonical three was the other
 // half of the same bug: the bucket predicate takes any `docs/architecture*`
 // or `README*`, not those three literals, so it can hand this agent a path
@@ -468,8 +476,8 @@ const updaters = []
 // may not edit has no legal move. Deduped so the common case
 // still reads as exactly the three names.
 if (coreDocs.length) updaters.push(() => agent(
-  updaterBrief([...new Set(['docs/markup-reference.md', 'docs/architecture.md', 'README.md', ...coreDocs.map(f => f.path)])], coreDocs,
-    `markup-reference gets the component's full element entry (attributes, binding, load errors) matching the existing entries' shape; README's capability matrix/status rows must match what the spec says shipped.`),
+  updaterBrief([...new Set([...CORE_DOCS, ...coreDocs.map(f => f.path)])], coreDocs,
+    `markup-reference gets the component's full element entry (attributes, binding, load errors) matching the existing entries' shape; README's capability matrix/status rows must match what the spec says shipped. In docs/architecture/, never edit between two arch: comments, and do not run \`go test ./internal/arch -update\`: Verify writes those parts once the edits are collected.`),
   { label: 'update:core-docs', phase: 'Reconcile', schema: RECONCILE_SCHEMA, isolation: 'worktree' },
 ))
 if (learnDocs.length) updaters.push(() => agent(
@@ -525,7 +533,7 @@ for (const d of Object.keys(adoptByDir).sort((a, b) => depth(a) - depth(b))) {
 const reserved = [
   { label: specPath, under: specPath },
   ...docAgents.flatMap(a => a.assigned.map(f => ({ label: f.path, under: f.path }))),
-  ...(coreDocs.length ? ['docs/markup-reference.md', 'docs/architecture.md', 'README.md'].map(p => ({ label: p, under: p })) : []),
+  ...(coreDocs.length ? CORE_DOCS.map(p => ({ label: p, under: p })) : []),
   ...(learnDocs.length ? [{ label: 'docs/learn/**.md (except docs/learn/examples/)', under: 'docs/learn' }] : []),
   ...(specDocs.length ? [{ label: 'docs/specs/*.md', under: 'docs/specs' }] : []),
 ]
@@ -610,7 +618,7 @@ for (let attempt = 1; attempt <= 3; attempt++) {
     `Verification pass ${attempt} for the "${interview.name}" component work in ${REPO}. ${attempt > 1 ? `Previous problems (fix them in the files this workflow touched, then re-check; report anything needing a human): ${JSON.stringify(verify?.problems)}` : ''}
 Touched so far — component: ${JSON.stringify(build.files)}; spec: ${specPath}; reconciled: ${JSON.stringify(reconciled.map(r => ({ owned: r.owned, changed: r.changed })))}
 Run and report each:
-1. Root module: go vet ./... && go test ./... (NEVER go build ./... at the root — it drops executables next to tracked ones).
+1. First \`go test ./internal/arch -update\`, which writes the component's row into docs/architecture/components.md, then the root module: go vet ./... && go test ./... (NEVER go build ./... at the root — it drops executables next to tracked ones).
 2. Every nested module: cd mcp && go test -race ./...; cd grpc && go test -race ./...; every other dir with its own go.mod (discover: command find ${REPO} -name go.mod -not -path '*/.claude/*') gets go vet + go test — INCLUDING every apps/ and docs/learn/examples/ module: each must vet.
 3. gofmt -l over every touched .go file — must be empty.
 4. Damage pins: run the component's tests verbosely and confirm each count the spec promises.

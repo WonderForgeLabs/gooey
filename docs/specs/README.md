@@ -136,22 +136,27 @@ record that replaced a part of this one.
 |---|---|---|---|
 | 2026-08-10 | [Formats register by their first bytes, and SVG is a module of its own](2026-08-10-image-formats.md) | Built |  |
 
-### WebAssembly packs and hosts
+### WebAssembly packs
 
 | From | Decided | Status | |
 |---|---|---|---|
 | 2026-12-24 | [What fills a pack, measured. Nothing was changed for it](2026-12-24-pack-sizes.md) | Kept |  |
 | 2026-12-24 | [A pack reaches nothing until the person who starts the host allows it](2026-12-24-gooey-pack-grants.md) | Built |  |
 | 2026-12-24 | [A function starts on a request and stays warm](2026-12-24-functions-runtime.md) | Partly built | Not built: all but the first step, which runs on one machine ([#785](https://github.com/WonderForgeLabs/gooey/issues/785)). |
+| 2026-12-21 | [The document is the app, and it names the packs that it needs](2026-12-21-packages-and-wasm-functions.md) | Partly built | Not built: discovery, signatures, and calls to other places ([#637](https://github.com/WonderForgeLabs/gooey/issues/637)). [Changed later](2026-12-21-gooey-packs-wasm.md). [Changed later](2026-12-24-gooey-pack-grants.md). |
+| 2026-12-21 | [The contract between a page, its packs and the host](2026-12-21-gooey-packs-wasm.md) | Built | [Changed later](2026-12-24-gooey-pack-grants.md). |
+| 2026-12-21 | [The steps to the first packs, str and sets](../plans/2026-12-21-gooey-packs-wasm.md) | Built |  |
+
+### The host program and its engines
+
+| From | Decided | Status | |
+|---|---|---|---|
 | 2026-12-22 | [A page can name a pack on a server, and its digest is what vouches for it](2026-12-22-gooey-pack-registry.md) | Built |  |
 | 2026-12-22 | [The steps to packs from a registry](../plans/2026-12-22-gooey-pack-registry.md) | Built |  |
-| 2026-12-21 | [The document is the app, and it names the packs that it needs](2026-12-21-packages-and-wasm-functions.md) | Partly built | Not built: discovery, signatures, and calls to other places ([#637](https://github.com/WonderForgeLabs/gooey/issues/637)). [Changed later](2026-12-21-gooey-packs-wasm.md). [Changed later](2026-12-24-gooey-pack-grants.md). |
 | 2026-12-21 | [The same page in a desktop window, and the picker between the two](2026-12-21-gooey-web-engine.md) | Built |  |
 | 2026-12-21 | [One program opens a .gooey file and runs it](2026-12-21-gooey-runner-design.md) | Partly built | Not built: a page served to a client far away, and the .NET MAUI window. [Changed later](2026-12-21-gooey-web-engine.md). |
-| 2026-12-21 | [The contract between a page, its packs and the host](2026-12-21-gooey-packs-wasm.md) | Built | [Changed later](2026-12-24-gooey-pack-grants.md). |
 | 2026-12-21 | [The steps to a page in a desktop window](../plans/2026-12-21-gooey-web-engine.md) | Built |  |
 | 2026-12-21 | [The steps to `gooey app.gooey`](../plans/2026-12-21-gooey-runner-m1.md) | Built |  |
-| 2026-12-21 | [The steps to the first packs, str and sets](../plans/2026-12-21-gooey-packs-wasm.md) | Built |  |
 | ADR-001 | [Code from outside runs as WebAssembly, under a Rust host that keeps every rule](../ADR/001-wasm-core-and-rust-host.md) | Partly built | Not built: signatures, a policy for each call, sending a call elsewhere ([#637](https://github.com/WonderForgeLabs/gooey/issues/637)). |
 
 ### Apps and demos

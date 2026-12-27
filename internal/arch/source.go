@@ -166,7 +166,7 @@ func Broken(parts []Part, rules []Rule, jobs []Job, sites []Site) []string {
 	add := func(format string, args ...any) { out = append(out, fmt.Sprintf(format, args...)) }
 
 	type place struct {
-		kind     Kind
+		rule     string // or Goroutine, for a job
 		file, fn string
 	}
 	used := map[place]int{}
@@ -175,12 +175,11 @@ func Broken(parts []Part, rules []Rule, jobs []Job, sites []Site) []string {
 		if p == nil {
 			continue // Problems reports it
 		}
-		at := place{s.Kind, s.File, s.Func}
 		if s.Kind == Goroutine {
 			if p.Layer == Programs {
 				continue
 			}
-			used[at]++
+			used[place{string(Goroutine), s.File, s.Func}]++
 			if !slices.ContainsFunc(jobs, func(j Job) bool { return j.File == s.File && j.Func == s.Func }) {
 				add("%s starts a goroutine that is not in Jobs (internal/arch/jobs.go). "+
 					"Say there what it does and what ends it, and join it when its owner stops", s)
@@ -191,7 +190,7 @@ func Broken(parts []Part, rules []Rule, jobs []Job, sites []Site) []string {
 			if r.Forbids != s.Kind || r.Where != nil && !r.Where(p) {
 				continue
 			}
-			used[at]++
+			used[place{r.Name, s.File, s.Func}]++
 			if !slices.ContainsFunc(r.Except, func(e SiteException) bool { return e.File == s.File && e.Func == s.Func }) {
 				add("%s has a %s. %s", s, s.Kind, r.Says)
 			}
@@ -199,7 +198,7 @@ func Broken(parts []Part, rules []Rule, jobs []Job, sites []Site) []string {
 	}
 	for _, r := range rules {
 		for _, e := range r.Except {
-			switch n := used[place{r.Forbids, e.File, e.Func}]; {
+			switch n := used[place{r.Name, e.File, e.Func}]; {
 			case n == 0:
 				add("the rule %q makes an exception for %s in %s, and there is no %s there. Remove it",
 					r.Name, e.Func, e.File, r.Forbids)
@@ -213,7 +212,7 @@ func Broken(parts []Part, rules []Rule, jobs []Job, sites []Site) []string {
 		}
 	}
 	for _, j := range jobs {
-		switch n := used[place{Goroutine, j.File, j.Func}]; {
+		switch n := used[place{string(Goroutine), j.File, j.Func}]; {
 		case n == 0:
 			add("Jobs describes a goroutine in %s, %s, and there is none. Remove it", j.File, j.Func)
 		case n != max(1, j.Times):

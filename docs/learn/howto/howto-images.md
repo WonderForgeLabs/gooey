@@ -223,4 +223,4 @@ catalogs what each demo exercises.
 
 - [Tutorial 6: Write a custom component](../06-custom-components.md)
 - [How to test a gooey app](howto-testing.md)
-- Depth: [architecture.md — the two rendering planes](../../architecture.md#the-two-rendering-planes)
+- Depth: [how it works: the two rendering planes](../../architecture/rendering.md#the-two-rendering-planes)

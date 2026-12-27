@@ -72,4 +72,4 @@ surfaces) is designed but not implemented
   host-type-defined). See the
   [`x:Property` spec](../../specs/2026-08-10-markup-declared-properties.md).
 
-Depth: [architecture.md — markup](../../architecture.md#markup).
+Depth: [how it works: markup](../../architecture/markup.md).

@@ -26,7 +26,7 @@ package main
 //   - HIDDEN — the pane is not showing AND KEEPS ITS SLOT SPACE. This is
 //     the user's explicit rule, and it maps exactly onto gooey.Hidden,
 //     which the framework defines as "occupies space, renders no content
-//     and is not hit-tested" (docs/architecture.md). This quoted the
+//     and is not hit-tested" (docs/architecture/composition.md). This quoted the
 //     older "occupies space, does not paint", which is now wrong on both
 //     halves, and it is in quotation marks and attributed to the
 //     framework, so it reads as the authority. Raised in review of #458.

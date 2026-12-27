@@ -847,7 +847,7 @@ func TestAPasteThatOutlastsTheGraceLeavesTheEscapeTimerArmable(t *testing.T) {
 // `d := drainLive` leaves term, input and the root suite green while
 // every Esc, and every other truncated sequence, takes
 // PasteMarkerGrace*EscTimeout to arrive instead of EscTimeout: the 40ms
-// docs/architecture.md attributes to EscTimeout, silently doubled, on
+// docs/architecture/input.md attributes to EscTimeout, silently doubled, on
 // every keypress. Raised in review of #445.
 //
 // This one does need a window, so it takes closedTtyAttempt's

@@ -17,7 +17,7 @@ import (
 // two accessors, and the damage filter that the runtime's paint path uses.
 var helpers = []string{"Bind", "Grant", "VisibleDamage"}
 
-// TestTheArchitectureDocListsEveryRemoteMethod holds docs/architecture.md to
+// TestTheArchitectureDocListsEveryRemoteMethod holds docs/architecture/control.md to
 // its claim that the methods it names are the whole remote surface.
 //
 // What makes a method remote is that it RETURNS AN ERROR: the app may have no
@@ -41,7 +41,7 @@ func TestTheArchitectureDocListsEveryRemoteMethod(t *testing.T) {
 		}
 		maps.Copy(methods, serviceMethods(f))
 	}
-	doc, err := os.ReadFile("../docs/architecture.md")
+	doc, err := os.ReadFile("../docs/architecture/control.md")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -82,14 +82,14 @@ func surfaceProblems(methods map[string]bool, helpers []string, doc string) []st
 	_, list, ok := strings.Cut(doc, from)
 	list, _, ok2 := strings.Cut(list, to)
 	if !ok || !ok2 {
-		return []string{"docs/architecture.md has no list between " + from + " and " + to +
+		return []string{"docs/architecture/control.md has no list between " + from + " and " + to +
 			". Point this test at the new wording"}
 	}
 	var listed, problems []string
 	for _, m := range regexp.MustCompile("`([A-Z][A-Za-z0-9_]*)`").FindAllStringSubmatch(list, -1) {
 		listed = append(listed, m[1])
 		if !methods[m[1]] {
-			problems = append(problems, "docs/architecture.md lists "+m[1]+
+			problems = append(problems, "docs/architecture/control.md lists "+m[1]+
 				" as remote, and Service has no such method that returns an error")
 		}
 	}
@@ -98,7 +98,7 @@ func surfaceProblems(methods map[string]bool, helpers []string, doc string) []st
 		switch {
 		case methods[name] && !slices.Contains(listed, name):
 			problems = append(problems, "Service."+name+" returns an error, so a transport "+
-				"can offer it, and docs/architecture.md does not list it")
+				"can offer it, and docs/architecture/control.md does not list it")
 		case !methods[name] && !helper:
 			problems = append(problems, "Service."+name+" returns no error. If a remote "+
 				"client calls it, it needs one; if not, add it to helpers")
@@ -136,13 +136,13 @@ func Open() error                                { return nil }
 		{"a method without an error", src + "func (s *Service) Count() int { return 0 }\n", doc,
 			"Service.Count returns no error"},
 		{"a listed method that is gone", src, strings.Replace(doc, "`Focus`", "`Focus`/`Blur`", 1),
-			"docs/architecture.md lists Blur"},
+			"docs/architecture/control.md lists Blur"},
 		{"a listed helper", src, strings.Replace(doc, "`Focus`", "`Focus`/`Bind`", 1),
-			"docs/architecture.md lists Bind"},
+			"docs/architecture/control.md lists Bind"},
 		{"a helper that is gone", strings.Replace(src, ") Bind(", ") bind(", 1), doc,
 			"helpers names Bind"},
 		{"another wording", src, strings.Replace(doc, "whole", "full", 1),
-			"docs/architecture.md has no list"},
+			"docs/architecture/control.md has no list"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			f, err := parser.ParseFile(token.NewFileSet(), "fixture.go", tc.src, 0)
