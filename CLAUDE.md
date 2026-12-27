@@ -31,7 +31,8 @@ what. Read the page before you change how something works, and change it in the 
 | [`clients`](clients/CLAUDE.md), [`serve`](serve/CLAUDE.md), [`grpc/web`](grpc/web/CLAUDE.md), [`conformance`](conformance/CLAUDE.md) | [Served pages](docs/architecture/serving.md) |
 | [`validate`](validate/CLAUDE.md), [`settings`](settings/CLAUDE.md), [`format`](format/CLAUDE.md) | [Forms, settings and formatting](docs/architecture/forms.md) |
 | [`imaging`](imaging/CLAUDE.md), [`imagefmt`](imagefmt/CLAUDE.md), [`paint`](paint/CLAUDE.md) | [Images and drawing](docs/architecture/imaging.md) |
-| [`host`](host/CLAUDE.md), [`hosts`](hosts/CLAUDE.md) | [WebAssembly packs and hosts](docs/wasm.md) |
+| [`hosts/packs`](hosts/packs/CLAUDE.md) | [WebAssembly packs](docs/wasm.md) |
+| [`host`](host/CLAUDE.md), [`hosts`](hosts/CLAUDE.md) | [The host program and its engines](docs/architecture/hosts.md) |
 | [`apps`](apps/CLAUDE.md), [`cmd`](cmd/CLAUDE.md) | [Apps and demos](docs/architecture/programs.md) |
 | [`leak`](leak/CLAUDE.md), [`internal/arch`](internal/arch/CLAUDE.md), [`tools`](tools/CLAUDE.md), [`docs`](docs/CLAUDE.md) | [How the repository is built](docs/architecture/building.md) |
 

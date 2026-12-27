@@ -43,7 +43,8 @@ clients through one settle-barriered door.
 | [Served pages](architecture/serving.md) | The same page, drawn by a browser or a phone |
 | [Forms, settings and formatting](architecture/forms.md) | Validation, stored settings, and values as text |
 | [Images and drawing](architecture/imaging.md) | Image files, SVG, and 2D drawing |
-| [WebAssembly packs and hosts](wasm.md) | Code from outside, and the programs that run a page with it |
+| [WebAssembly packs](wasm.md) | Code from outside, how a page calls it, and who allows what |
+| [The host program and its engines](architecture/hosts.md) | `gooey page.gooey`, in a terminal or a window, and the programs around it |
 | [Apps and demos](architecture/programs.md) | The designer and the showcase apps, and what each proves |
 | [How the repository is built](architecture/building.md) | Modules, checks and releases |
 

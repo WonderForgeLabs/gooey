@@ -141,7 +141,7 @@ var Parts = []Part{
 		Uses: []string{"prop"},
 	},
 	{
-		Name: "host", Layer: Foundations, Page: "wasm",
+		Name: "host", Layer: Foundations, Page: "hosts",
 		What:   "the calls gooey makes into the program that runs it",
 		Dirs:   []string{"host"},
 		Powers: []string{"os/exec"},
@@ -307,7 +307,7 @@ var Parts = []Part{
 		Powers: []string{"syscall/js"},
 	},
 	{
-		Name: "hosts/player", Layer: Edges, Page: "wasm",
+		Name: "hosts/player", Layer: Edges, Page: "hosts",
 		What: "gooey as a WebAssembly component that plays a .gooey file",
 		Dirs: []string{"hosts/player/..."},
 		Uses: []string{
@@ -328,7 +328,7 @@ var Parts = []Part{
 		},
 	},
 	{
-		Name: "hosts/registry", Layer: Edges, Page: "wasm",
+		Name: "hosts/registry", Layer: Edges, Page: "hosts",
 		What:       "a server that hands packs out by digest",
 		Dirs:       []string{"hosts/registry"},
 		ThirdParty: []string{"github.com/opencontainers", "oras.land/oras-go"},
