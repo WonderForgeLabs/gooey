@@ -1,24 +1,24 @@
 ## workspace
-# buf.build/gen/go/bufbuild/bufplugin/protocolbuffers/go v1.36.11-20260626152828-968bf0468096.1
+# buf.build/gen/go/bufbuild/bufplugin/protocolbuffers/go v1.36.12-20261002170247-538130002972.2
 ## explicit; go 1.23
 buf.build/gen/go/bufbuild/bufplugin/protocolbuffers/go/buf/plugin/check/v1
 buf.build/gen/go/bufbuild/bufplugin/protocolbuffers/go/buf/plugin/descriptor/v1
 buf.build/gen/go/bufbuild/bufplugin/protocolbuffers/go/buf/plugin/info/v1
 buf.build/gen/go/bufbuild/bufplugin/protocolbuffers/go/buf/plugin/option/v1
-# buf.build/gen/go/bufbuild/protodescriptor/protocolbuffers/go v1.36.11-20250109164928-1da0de137947.1
+# buf.build/gen/go/bufbuild/protodescriptor/protocolbuffers/go v1.36.12-20261012172039-ff528c23443f.2
 ## explicit; go 1.23
 buf.build/gen/go/bufbuild/protodescriptor/protocolbuffers/go/buf/descriptor/v1
-# buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.11-20260709200747-435963d16310.1
+# buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go v1.36.12-20260825204119-511051f7f437.2
 ## explicit; go 1.23
 buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate
-# buf.build/gen/go/bufbuild/registry/connectrpc/go v1.20.0-20260713175918-10d915f5b43b.1
-## explicit; go 1.25
-buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/module/v1/modulev1connect
-buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/module/v1beta1/modulev1beta1connect
-buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/owner/v1/ownerv1connect
-buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/plugin/v1beta1/pluginv1beta1connect
-buf.build/gen/go/bufbuild/registry/connectrpc/go/buf/registry/policy/v1beta1/policyv1beta1connect
-# buf.build/gen/go/bufbuild/registry/protocolbuffers/go v1.36.11-20260713175918-10d915f5b43b.1
+# buf.build/gen/go/bufbuild/registry/connectrpc/go/v2 v2.0.2-20261111181020-2b3683116fcf.1
+## explicit; go 1.26
+buf.build/gen/go/bufbuild/registry/connectrpc/go/v2/buf/registry/module/v1/modulev1connect
+buf.build/gen/go/bufbuild/registry/connectrpc/go/v2/buf/registry/module/v1beta1/modulev1beta1connect
+buf.build/gen/go/bufbuild/registry/connectrpc/go/v2/buf/registry/owner/v1/ownerv1connect
+buf.build/gen/go/bufbuild/registry/connectrpc/go/v2/buf/registry/plugin/v1beta1/pluginv1beta1connect
+buf.build/gen/go/bufbuild/registry/connectrpc/go/v2/buf/registry/policy/v1beta1/policyv1beta1connect
+# buf.build/gen/go/bufbuild/registry/protocolbuffers/go v1.36.12-20261111181020-2b3683116fcf.2
 ## explicit; go 1.23
 buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/module/v1
 buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/module/v1beta1
@@ -26,23 +26,24 @@ buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/owner/v1
 buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/plugin/v1beta1
 buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/policy/v1beta1
 buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/priv/extension/v1beta1
-# buf.build/gen/go/pluginrpc/pluginrpc/protocolbuffers/go v1.36.11-20241007202033-cf42259fcbfc.1
+buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/priv/validate/v1beta1
+buf.build/gen/go/bufbuild/registry/protocolbuffers/go/buf/registry/resource/v1
+# buf.build/gen/go/pluginrpc/pluginrpc/protocolbuffers/go v1.36.12-20241007202033-cf42259fcbfc.2
 ## explicit; go 1.23
 buf.build/gen/go/pluginrpc/pluginrpc/protocolbuffers/go/pluginrpc/v1
-# buf.build/go/app v0.2.1-0.20260626143626-be153867abea
-## explicit; go 1.25.0
+# buf.build/go/app v0.3.0
+## explicit; go 1.26.0
 buf.build/go/app
 buf.build/go/app/appcmd
 buf.build/go/app/appext
-# buf.build/go/bufplugin v0.10.0
-## explicit; go 1.25.0
+# buf.build/go/bufplugin v0.11.1
+## explicit; go 1.26.0
 buf.build/go/bufplugin/check
 buf.build/go/bufplugin/descriptor
 buf.build/go/bufplugin/info
 buf.build/go/bufplugin/internal/gen/buf/plugin/check/v1/v1pluginrpc
 buf.build/go/bufplugin/internal/gen/buf/plugin/info/v1/v1pluginrpc
 buf.build/go/bufplugin/internal/pkg/cache
-buf.build/go/bufplugin/internal/pkg/compare
 buf.build/go/bufplugin/internal/pkg/thread
 buf.build/go/bufplugin/internal/pkg/xslices
 buf.build/go/bufplugin/option
@@ -52,17 +53,18 @@ buf.build/go/bufprivateusage
 # buf.build/go/interrupt v1.1.0
 ## explicit; go 1.23.0
 buf.build/go/interrupt
-# buf.build/go/protovalidate v1.2.0
-## explicit; go 1.24.0
+# buf.build/go/protovalidate v1.4.1
+## explicit; go 1.26.0
 buf.build/go/protovalidate
 buf.build/go/protovalidate/cel
-# buf.build/go/protoyaml v0.7.0
-## explicit; go 1.25.0
+buf.build/go/protovalidate/internal/rules
+# buf.build/go/protoyaml v0.8.0
+## explicit; go 1.26.0
 buf.build/go/protoyaml
-# buf.build/go/spdx v0.2.0
+# buf.build/go/spdx v0.3.0
 ## explicit; go 1.21
 buf.build/go/spdx
-# buf.build/go/standard v0.1.1-0.20260325175353-2b287e071df5
+# buf.build/go/standard v0.1.1-0.20261123142522-61705666d6b1
 ## explicit; go 1.25.0
 buf.build/go/standard/xio
 buf.build/go/standard/xlog/xslog
@@ -70,20 +72,51 @@ buf.build/go/standard/xos/xexec
 buf.build/go/standard/xpath/xfilepath
 buf.build/go/standard/xslices
 buf.build/go/standard/xstrings
-# cel.dev/expr v0.25.2
+# cel.dev/cel-go v0.33.4
 ## explicit; go 1.23.0
-# cel.dev/expr v0.25.3
-## go 1.23.0
+cel.dev/cel-go/cel
+cel.dev/cel-go/cel/async
+cel.dev/cel-go/checker
+cel.dev/cel-go/checker/decls
+cel.dev/cel-go/common
+cel.dev/cel-go/common/ast
+cel.dev/cel-go/common/containers
+cel.dev/cel-go/common/cost
+cel.dev/cel-go/common/debug
+cel.dev/cel-go/common/decls
+cel.dev/cel-go/common/env
+cel.dev/cel-go/common/functions
+cel.dev/cel-go/common/operators
+cel.dev/cel-go/common/overloads
+cel.dev/cel-go/common/runes
+cel.dev/cel-go/common/stdlib
+cel.dev/cel-go/common/types
+cel.dev/cel-go/common/types/pb
+cel.dev/cel-go/common/types/ref
+cel.dev/cel-go/common/types/traits
+cel.dev/cel-go/ext
+cel.dev/cel-go/interpreter
+cel.dev/cel-go/parser
+cel.dev/cel-go/parser/gen
+# cel.dev/expr v0.26.0
+## explicit; go 1.23.0
 cel.dev/expr
 # connectrpc.com/connect v1.21.1
 ## explicit; go 1.26.0
 connectrpc.com/connect
 connectrpc.com/connect/internal/gen/connectext/grpc/status/v1
-# connectrpc.com/otelconnect v0.9.0
-## explicit; go 1.24
+# connectrpc.com/connect/v2 v2.0.2
+## explicit; go 1.26.0
+connectrpc.com/connect/v2
+connectrpc.com/connect/v2/connectgzip
+connectrpc.com/connect/v2/connecthttp
+connectrpc.com/connect/v2/connectproto
+connectrpc.com/connect/v2/internal/bufferpool
+# connectrpc.com/otelconnect v0.11.0
+## explicit; go 1.26.0
 connectrpc.com/otelconnect
-# github.com/Microsoft/go-winio v0.6.2
-## explicit; go 1.21
+# github.com/Microsoft/go-winio v0.6.4
+## explicit; go 1.26.0
 github.com/Microsoft/go-winio
 github.com/Microsoft/go-winio/internal/fs
 github.com/Microsoft/go-winio/internal/socket
@@ -110,8 +143,8 @@ github.com/Microsoft/go-winio/pkg/guid
 # github.com/antlr4-go/antlr/v4 v4.13.1
 ## explicit; go 1.22
 github.com/antlr4-go/antlr/v4
-# github.com/bufbuild/buf v1.72.0
-## explicit; go 1.25.10
+# github.com/bufbuild/buf v1.76.0
+## explicit; go 1.26.7
 github.com/bufbuild/buf/cmd/buf
 github.com/bufbuild/buf/cmd/buf/internal/command/alpha/protoc
 github.com/bufbuild/buf/cmd/buf/internal/command/alpha/registry/token/tokendelete
@@ -321,8 +354,8 @@ github.com/bufbuild/buf/private/pkg/transport/http/httpserver
 github.com/bufbuild/buf/private/pkg/uuidutil
 github.com/bufbuild/buf/private/pkg/verbose
 github.com/bufbuild/buf/private/pkg/wasm
-# github.com/bufbuild/protocompile v0.14.2-0.20260716165721-bb5762d29672
-## explicit; go 1.25.6
+# github.com/bufbuild/protocompile v0.14.2-0.20261126171244-e0dc630fbef2
+## explicit; go 1.26.0
 github.com/bufbuild/protocompile
 github.com/bufbuild/protocompile/ast
 github.com/bufbuild/protocompile/experimental/ast
@@ -386,7 +419,7 @@ github.com/bufbuild/protocompile/reporter
 github.com/bufbuild/protocompile/sourceinfo
 github.com/bufbuild/protocompile/walk
 github.com/bufbuild/protocompile/wellknownimports
-# github.com/bufbuild/protoplugin v0.0.0-20260414125817-25d1d281b46b
+# github.com/bufbuild/protoplugin v0.0.0-20261123142728-952b4b12a941
 ## explicit; go 1.21
 github.com/bufbuild/protoplugin
 github.com/bufbuild/protoplugin/protopluginutil
@@ -411,18 +444,18 @@ github.com/cpuguy83/go-md2man/v2/md2man
 # github.com/distribution/reference v0.6.0
 ## explicit; go 1.20
 github.com/distribution/reference
-# github.com/docker/cli v29.6.1+incompatible
+# github.com/docker/cli v29.10.1+incompatible
 ## explicit
 github.com/docker/cli/cli/config
 github.com/docker/cli/cli/config/configfile
 github.com/docker/cli/cli/config/credentials
 github.com/docker/cli/cli/config/memorystore
 github.com/docker/cli/cli/config/types
-# github.com/docker/docker-credential-helpers v0.9.8
+# github.com/docker/docker-credential-helpers v0.9.13
 ## explicit; go 1.21
 github.com/docker/docker-credential-helpers/client
 github.com/docker/docker-credential-helpers/credentials
-# github.com/docker/go-connections v0.7.0
+# github.com/docker/go-connections v0.8.2
 ## explicit; go 1.23
 github.com/docker/go-connections/sockets
 github.com/docker/go-connections/tlsconfig
@@ -438,6 +471,14 @@ github.com/felixge/httpsnoop
 # github.com/fogleman/gg v1.3.0
 ## explicit
 github.com/fogleman/gg
+# github.com/go-json-experiment/json v1.27.2
+## explicit; go 1.26
+github.com/go-json-experiment/json
+github.com/go-json-experiment/json/internal
+github.com/go-json-experiment/json/internal/jsonflags
+github.com/go-json-experiment/json/internal/jsonopts
+github.com/go-json-experiment/json/internal/jsonwire
+github.com/go-json-experiment/json/jsontext
 # github.com/go-logr/logr v1.4.4
 ## explicit; go 1.18
 github.com/go-logr/logr
@@ -445,8 +486,8 @@ github.com/go-logr/logr/funcr
 # github.com/go-logr/stdr v1.2.2
 ## explicit; go 1.16
 github.com/go-logr/stdr
-# github.com/gofrs/flock v0.13.0
-## explicit; go 1.24.0
+# github.com/gofrs/flock v0.13.2
+## explicit; go 1.26.0
 github.com/gofrs/flock
 # github.com/gogo/protobuf v1.3.2
 ## explicit; go 1.15
@@ -461,35 +502,12 @@ github.com/golang/freetype/truetype
 # github.com/golang/mock v1.6.0
 ## explicit; go 1.11
 github.com/golang/mock/gomock
-# github.com/google/cel-go v0.29.2
-## explicit; go 1.23.0
-github.com/google/cel-go/cel
-github.com/google/cel-go/checker
-github.com/google/cel-go/checker/decls
-github.com/google/cel-go/common
-github.com/google/cel-go/common/ast
-github.com/google/cel-go/common/containers
-github.com/google/cel-go/common/debug
-github.com/google/cel-go/common/decls
-github.com/google/cel-go/common/env
-github.com/google/cel-go/common/functions
-github.com/google/cel-go/common/operators
-github.com/google/cel-go/common/overloads
-github.com/google/cel-go/common/runes
-github.com/google/cel-go/common/stdlib
-github.com/google/cel-go/common/types
-github.com/google/cel-go/common/types/pb
-github.com/google/cel-go/common/types/ref
-github.com/google/cel-go/common/types/traits
-github.com/google/cel-go/ext
-github.com/google/cel-go/interpreter
-github.com/google/cel-go/parser
-github.com/google/cel-go/parser/gen
-# github.com/google/go-containerregistry v0.21.7
+# github.com/google/go-containerregistry v0.22.1
 ## explicit; go 1.25.0
 github.com/google/go-containerregistry/internal/and
 github.com/google/go-containerregistry/internal/compression
 github.com/google/go-containerregistry/internal/gzip
+github.com/google/go-containerregistry/internal/ipaddr
 github.com/google/go-containerregistry/internal/limit
 github.com/google/go-containerregistry/internal/redact
 github.com/google/go-containerregistry/internal/retry
@@ -537,7 +555,7 @@ github.com/itchyny/timefmt-go
 # github.com/jdx/go-netrc v1.0.0
 ## explicit; go 1.20
 github.com/jdx/go-netrc
-# github.com/klauspost/compress v1.20.2
+# github.com/klauspost/compress v1.20.5
 ## explicit; go 1.25
 github.com/klauspost/compress
 github.com/klauspost/compress/flate
@@ -551,21 +569,21 @@ github.com/klauspost/compress/internal/snapref
 github.com/klauspost/compress/zip
 github.com/klauspost/compress/zstd
 github.com/klauspost/compress/zstd/internal/xxhash
-# github.com/klauspost/pgzip v1.2.6
-## explicit
+# github.com/klauspost/pgzip v1.3.0
+## explicit; go 1.25
 github.com/klauspost/pgzip
-# github.com/mattn/go-colorable v0.1.15
+# github.com/kr/text v0.2.0
+## explicit
+# github.com/mattn/go-colorable v0.1.16
 ## explicit; go 1.18
 github.com/mattn/go-colorable
-# github.com/mattn/go-isatty v0.0.23
-## explicit; go 1.20
 # github.com/mattn/go-isatty v0.0.24
-## go 1.20
+## explicit; go 1.20
 github.com/mattn/go-isatty
 # github.com/moby/docker-image-spec v1.3.1
 ## explicit; go 1.18
 github.com/moby/docker-image-spec/specs-go/v1
-# github.com/moby/moby/api v1.55.0
+# github.com/moby/moby/api v1.57.0
 ## explicit; go 1.24
 github.com/moby/moby/api/types
 github.com/moby/moby/api/types/blkiodev
@@ -584,10 +602,11 @@ github.com/moby/moby/api/types/storage
 github.com/moby/moby/api/types/swarm
 github.com/moby/moby/api/types/system
 github.com/moby/moby/api/types/volume
-# github.com/moby/moby/client v0.5.0
+# github.com/moby/moby/client v0.6.3
 ## explicit; go 1.24
 github.com/moby/moby/client
 github.com/moby/moby/client/internal
+github.com/moby/moby/client/internal/httperror
 github.com/moby/moby/client/internal/mod
 github.com/moby/moby/client/internal/timestamp
 github.com/moby/moby/client/pkg/stringid
@@ -617,7 +636,7 @@ github.com/opencontainers/go-digest
 ## explicit; go 1.18
 github.com/opencontainers/image-spec/specs-go
 github.com/opencontainers/image-spec/specs-go/v1
-# github.com/petermattis/goid v0.0.0-20260716134002-a9b348f0a2b9
+# github.com/petermattis/goid v0.0.0-20261125140513-578663ba5663
 ## explicit; go 1.17
 github.com/petermattis/goid
 # github.com/pmezard/go-difflib v1.0.0
@@ -625,20 +644,21 @@ github.com/petermattis/goid
 # github.com/quic-go/qpack v0.6.0
 ## explicit; go 1.24
 github.com/quic-go/qpack
-# github.com/quic-go/quic-go v0.60.0
-## explicit; go 1.25.0
+# github.com/quic-go/quic-go v0.66.0
+## explicit; go 1.26.0
 github.com/quic-go/quic-go
 github.com/quic-go/quic-go/http3
 github.com/quic-go/quic-go/http3/qlog
 github.com/quic-go/quic-go/internal/ackhandler
 github.com/quic-go/quic-go/internal/congestion
-github.com/quic-go/quic-go/internal/flowcontrol
 github.com/quic-go/quic-go/internal/handshake
 github.com/quic-go/quic-go/internal/monotime
 github.com/quic-go/quic-go/internal/protocol
 github.com/quic-go/quic-go/internal/qerr
+github.com/quic-go/quic-go/internal/udp
 github.com/quic-go/quic-go/internal/utils
 github.com/quic-go/quic-go/internal/utils/linkedlist
+github.com/quic-go/quic-go/internal/utils/minheap
 github.com/quic-go/quic-go/internal/utils/ringbuffer
 github.com/quic-go/quic-go/internal/wire
 github.com/quic-go/quic-go/qlog
@@ -659,9 +679,7 @@ github.com/rs/cors/internal
 ## explicit
 github.com/russross/blackfriday/v2
 # github.com/segmentio/asm v1.1.3
-## explicit; go 1.18
-# github.com/segmentio/asm v1.2.1
-## explicit; go 1.18
+## explicit; go 1.17
 github.com/segmentio/asm/ascii
 github.com/segmentio/asm/base64
 github.com/segmentio/asm/cpu
@@ -676,14 +694,14 @@ github.com/segmentio/asm/keyset
 github.com/segmentio/encoding/ascii
 github.com/segmentio/encoding/iso8601
 github.com/segmentio/encoding/json
-# github.com/sirupsen/logrus v1.9.4
-## explicit; go 1.17
+# github.com/sirupsen/logrus v1.10.2
+## explicit; go 1.23
 github.com/sirupsen/logrus
 # github.com/spf13/cobra v1.10.2
 ## explicit; go 1.15
 github.com/spf13/cobra
 github.com/spf13/cobra/doc
-# github.com/spf13/pflag v1.0.10
+# github.com/spf13/pflag v1.1.0
 ## explicit; go 1.12
 github.com/spf13/pflag
 # github.com/srwiley/oksvg v0.1.0
@@ -743,7 +761,7 @@ github.com/tetratelabs/wazero/internal/wasm/binary
 github.com/tetratelabs/wazero/internal/wasmdebug
 github.com/tetratelabs/wazero/internal/wasmruntime
 github.com/tetratelabs/wazero/sys
-# github.com/tidwall/btree v1.8.1
+# github.com/tidwall/btree v1.8.2
 ## explicit; go 1.20
 github.com/tidwall/btree
 # github.com/yosida95/uritemplate/v3 v3.0.2
@@ -754,24 +772,21 @@ github.com/yosida95/uritemplate/v3
 go.bytecodealliance.org/pkg/wit/async
 go.bytecodealliance.org/pkg/wit/runtime
 go.bytecodealliance.org/pkg/wit/types
-# go.lsp.dev/jsonrpc2 v0.10.0
-## explicit; go 1.17
+# go.lsp.dev/jsonrpc2 v1.0.2-0.20261027084609-29989bb0cb15
+## explicit; go 1.26
 go.lsp.dev/jsonrpc2
-# go.lsp.dev/pkg v0.0.0-20210717090340-384b27a52fb2
-## explicit; go 1.15
-go.lsp.dev/pkg/xcontext
-# go.lsp.dev/protocol v0.12.0
-## explicit; go 1.17
+# go.lsp.dev/protocol v1.0.1
+## explicit; go 1.26
 go.lsp.dev/protocol
-# go.lsp.dev/uri v0.3.0
-## explicit; go 1.13
+# go.lsp.dev/uri v1.0.1
+## explicit; go 1.26
 go.lsp.dev/uri
-# go.opentelemetry.io/auto/sdk v1.2.1
-## explicit; go 1.24.0
+# go.opentelemetry.io/auto/sdk v1.2.2
+## explicit; go 1.25.0
 go.opentelemetry.io/auto/sdk
 go.opentelemetry.io/auto/sdk/internal/telemetry
-# go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.69.0
-## explicit; go 1.25.0
+# go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp v0.72.0
+## explicit; go 1.26.0
 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp
 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp/internal/request
 go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp/internal/semconv
@@ -789,11 +804,10 @@ go.opentelemetry.io/otel/internal/global
 go.opentelemetry.io/otel/propagation
 go.opentelemetry.io/otel/propagation/internal/hextable
 go.opentelemetry.io/otel/semconv/internal/metricpool
-go.opentelemetry.io/otel/semconv/v1.21.0
 go.opentelemetry.io/otel/semconv/v1.37.0
-go.opentelemetry.io/otel/semconv/v1.41.0
-go.opentelemetry.io/otel/semconv/v1.41.0/httpconv
 go.opentelemetry.io/otel/semconv/v1.43.0
+go.opentelemetry.io/otel/semconv/v1.43.0/httpconv
+go.opentelemetry.io/otel/semconv/v1.43.0/rpcconv
 # go.opentelemetry.io/otel/log v1.47.0
 ## explicit; go 1.26.0
 go.opentelemetry.io/otel/log
@@ -882,33 +896,17 @@ go.temporal.io/sdk/temporal
 go.temporal.io/sdk/testsuite
 go.temporal.io/sdk/worker
 go.temporal.io/sdk/workflow
-# go.uber.org/multierr v1.11.0
-## explicit; go 1.19
-go.uber.org/multierr
-# go.uber.org/zap v1.28.0
-## explicit; go 1.19
-go.uber.org/zap
-go.uber.org/zap/buffer
-go.uber.org/zap/internal
-go.uber.org/zap/internal/bufferpool
-go.uber.org/zap/internal/color
-go.uber.org/zap/internal/exit
-go.uber.org/zap/internal/pool
-go.uber.org/zap/internal/stacktrace
-go.uber.org/zap/zapcore
-# go.yaml.in/yaml/v3 v3.0.5
+# go.yaml.in/yaml/v3 v3.0.6
 ## explicit; go 1.16
 go.yaml.in/yaml/v3
-# golang.org/x/crypto v0.54.0
+# golang.org/x/crypto v0.59.0
 ## explicit; go 1.26.0
-# golang.org/x/crypto v0.58.0
-## go 1.26.0
 golang.org/x/crypto/chacha20
 golang.org/x/crypto/chacha20poly1305
 golang.org/x/crypto/internal/alias
 golang.org/x/crypto/internal/poly1305
-# golang.org/x/exp v0.0.0-20260709172345-9ea1abe57597
-## explicit; go 1.25.0
+# golang.org/x/exp v0.0.0-20261128033645-f63ec7c7eed0
+## explicit; go 1.26.0
 golang.org/x/exp/constraints
 golang.org/x/exp/slices
 # golang.org/x/image v0.44.0
@@ -922,20 +920,16 @@ golang.org/x/image/internal/safemath
 golang.org/x/image/math/f64
 golang.org/x/image/math/fixed
 golang.org/x/image/vector
-# golang.org/x/mod v0.38.0
+# golang.org/x/mod v0.43.0
 ## explicit; go 1.26.0
-# golang.org/x/mod v0.42.0
-## go 1.26.0
 golang.org/x/mod/internal/lazyregexp
 golang.org/x/mod/modfile
 golang.org/x/mod/module
 golang.org/x/mod/semver
-# golang.org/x/net v0.57.0
-## explicit; go 1.26.0
 # golang.org/x/net v0.60.0
 ## explicit; go 1.26.0
-# golang.org/x/net v0.61.0
-## go 1.26.0
+# golang.org/x/net v0.63.0
+## explicit; go 1.26.0
 golang.org/x/net/bpf
 golang.org/x/net/http/httpguts
 golang.org/x/net/http2
@@ -957,8 +951,6 @@ golang.org/x/oauth2
 golang.org/x/oauth2/internal
 # golang.org/x/sync v0.20.0
 ## explicit; go 1.26.0
-# golang.org/x/sync v0.22.0
-## explicit; go 1.26.0
 # golang.org/x/sync v0.23.0
 ## explicit; go 1.26.0
 # golang.org/x/sync v0.25.0
@@ -969,8 +961,8 @@ golang.org/x/sync/semaphore
 ## explicit; go 1.26.0
 # golang.org/x/sys v0.48.0
 ## explicit; go 1.26.0
-# golang.org/x/sys v0.49.0
-## go 1.26.0
+# golang.org/x/sys v0.50.0
+## explicit; go 1.26.0
 golang.org/x/sys/cpu
 golang.org/x/sys/plan9
 golang.org/x/sys/unix
@@ -979,11 +971,9 @@ golang.org/x/sys/windows
 ## explicit; go 1.26.0
 # golang.org/x/term v0.46.0
 ## explicit; go 1.26.0
-# golang.org/x/term v0.47.0
-## go 1.26.0
-golang.org/x/term
-# golang.org/x/text v0.40.0
+# golang.org/x/term v0.48.0
 ## explicit; go 1.26.0
+golang.org/x/term
 # golang.org/x/text v0.42.0
 ## explicit; go 1.26.0
 # golang.org/x/text v0.44.0
@@ -1021,17 +1011,17 @@ golang.org/x/text/unicode/norm
 # golang.org/x/time v0.15.0
 ## explicit; go 1.25.0
 golang.org/x/time/rate
-# google.golang.org/genproto/googleapis/api v0.0.0-20260715232425-e75dac1f907d
-## explicit; go 1.26.0
 # google.golang.org/genproto/googleapis/api v0.0.0-20260921155816-b14227669459
+## explicit; go 1.26.0
+# google.golang.org/genproto/googleapis/api v0.0.0-20261123191846-1e707ab9fbc2
 ## explicit; go 1.26.0
 google.golang.org/genproto/googleapis/api
 google.golang.org/genproto/googleapis/api/annotations
 google.golang.org/genproto/googleapis/api/expr/v1alpha1
 google.golang.org/genproto/googleapis/api/httpbody
-# google.golang.org/genproto/googleapis/rpc v0.0.0-20260715232425-e75dac1f907d
-## explicit; go 1.26.0
 # google.golang.org/genproto/googleapis/rpc v0.0.0-20260921155816-b14227669459
+## explicit; go 1.26.0
+# google.golang.org/genproto/googleapis/rpc v0.0.0-20261123191846-1e707ab9fbc2
 ## explicit; go 1.26.0
 google.golang.org/genproto/googleapis/rpc/errdetails
 google.golang.org/genproto/googleapis/rpc/status
@@ -1104,10 +1094,10 @@ google.golang.org/grpc/stats
 google.golang.org/grpc/status
 google.golang.org/grpc/tap
 google.golang.org/grpc/test/bufconn
-# google.golang.org/protobuf v1.36.11
-## explicit; go 1.23
 # google.golang.org/protobuf v1.36.12
-## explicit; go 1.23
+## explicit; go 1.26
+# google.golang.org/protobuf v1.37.0-rc.1
+## explicit; go 1.26
 google.golang.org/protobuf/encoding/protojson
 google.golang.org/protobuf/encoding/prototext
 google.golang.org/protobuf/encoding/protowire
@@ -1143,6 +1133,7 @@ google.golang.org/protobuf/runtime/protoimpl
 google.golang.org/protobuf/types/descriptorpb
 google.golang.org/protobuf/types/dynamicpb
 google.golang.org/protobuf/types/gofeaturespb
+google.golang.org/protobuf/types/jsonenumvalueoptionspb
 google.golang.org/protobuf/types/known/anypb
 google.golang.org/protobuf/types/known/apipb
 google.golang.org/protobuf/types/known/durationpb
@@ -1190,6 +1181,6 @@ oras.land/oras-go/v2/registry/remote/auth
 oras.land/oras-go/v2/registry/remote/errcode
 oras.land/oras-go/v2/registry/remote/internal/errutil
 oras.land/oras-go/v2/registry/remote/retry
-# pluginrpc.com/pluginrpc v0.5.0
-## explicit; go 1.21
+# pluginrpc.com/pluginrpc v0.6.0
+## explicit; go 1.26
 pluginrpc.com/pluginrpc

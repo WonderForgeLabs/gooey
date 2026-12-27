@@ -16,7 +16,6 @@ package protovalidate
 
 import (
 	"buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -42,14 +41,14 @@ type definedEnum struct {
 	ValueDescriptors protoreflect.EnumValueDescriptors
 }
 
-func (d definedEnum) Evaluate(_ protoreflect.Message, val protoreflect.Value, _ *validationConfig) error {
+func (d *definedEnum) Evaluate(_ protoreflect.Message, val protoreflect.Value, _ *validationConfig) error {
 	if d.ValueDescriptors.ByNumber(val.Enum()) == nil {
 		return &ValidationError{Violations: []*Violation{{
 			Proto: validate.Violation_builder{
 				Field:   d.fieldPath(),
 				Rule:    d.rulePath(enumDefinedOnlyRulePath),
-				RuleId:  proto.String("enum.defined_only"),
-				Message: proto.String("value must be one of the defined enum values"),
+				RuleId:  new("enum.defined_only"),
+				Message: new("value must be one of the defined enum values"),
 			}.Build(),
 			FieldValue:      val,
 			FieldDescriptor: d.Descriptor,
@@ -60,8 +59,8 @@ func (d definedEnum) Evaluate(_ protoreflect.Message, val protoreflect.Value, _ 
 	return nil
 }
 
-func (d definedEnum) Tautology() bool {
+func (d *definedEnum) Tautology() bool {
 	return false
 }
 
-var _ evaluator = definedEnum{}
+var _ evaluator = (*definedEnum)(nil)

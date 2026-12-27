@@ -217,6 +217,7 @@ type controller struct {
 	fileAnnotationErrorFormat string
 	fileAnnotationsToStdout   bool
 	copyToInMemory            bool
+	readerFetchCacheEnabled   bool
 
 	storageosProvider           storageos.Provider
 	buffetchRefParser           buffetch.RefParser
@@ -263,6 +264,10 @@ func newController(
 	}
 	controller.storageosProvider = newStorageosProvider(controller.disableSymlinks)
 	controller.buffetchRefParser = buffetch.NewRefParser(logger)
+	var buffetchReaderOptions []buffetch.ReaderOption
+	if controller.readerFetchCacheEnabled {
+		buffetchReaderOptions = append(buffetchReaderOptions, buffetch.WithReaderFetchCache())
+	}
 	controller.buffetchReader = buffetch.NewReader(
 		logger,
 		controller.storageosProvider,
@@ -274,6 +279,7 @@ func newController(
 			gitClonerOptions,
 		),
 		moduleKeyProvider,
+		buffetchReaderOptions...,
 	)
 	controller.buffetchWriter = buffetch.NewWriter(logger)
 	controller.workspaceProvider = bufworkspace.NewWorkspaceProvider(
@@ -1335,7 +1341,8 @@ func (c *controller) warnUnconfiguredTransitiveImports(
 		if imageFile.IsImport() {
 			continue
 		}
-		for _, importPath := range imageFile.FileDescriptorProto().GetDependency() {
+		fileDescriptorProto := imageFile.FileDescriptorProto()
+		for _, importPath := range slices.Concat(fileDescriptorProto.GetDependency(), fileDescriptorProto.GetOptionDependency()) {
 			moduleFullNameString, ok := pathToFullNameString[importPath]
 			if !ok {
 				// The import was from a local unnamed Module in the Workspace.
@@ -1364,8 +1371,7 @@ func (c *controller) handleFileAnnotationSetRetError(retErrAddr *error) {
 	if *retErrAddr == nil {
 		return
 	}
-	var fileAnnotationSet bufanalysis.FileAnnotationSet
-	if errors.As(*retErrAddr, &fileAnnotationSet) {
+	if fileAnnotationSet, ok := errors.AsType[bufanalysis.FileAnnotationSet](*retErrAddr); ok {
 		writer := c.container.Stderr()
 		if c.fileAnnotationsToStdout {
 			writer = c.container.Stdout()
@@ -1429,22 +1435,14 @@ func filterImage(
 ) (bufimage.Image, error) {
 	newImage := image
 	var err error
-	if functionOptions.imageExcludeImports {
-		newImage = bufimage.ImageWithoutImports(newImage)
-	}
-	includeTypes := functionOptions.imageIncludeTypes
-	excludeTypes := functionOptions.imageExcludeTypes
-	if len(includeTypes) > 0 || len(excludeTypes) > 0 {
-		newImage, err = bufimageutil.FilterImage(
-			newImage,
-			bufimageutil.WithIncludeTypes(includeTypes...),
-			bufimageutil.WithExcludeTypes(excludeTypes...),
-			bufimageutil.WithMutateInPlace(),
-		)
-		if err != nil {
-			return nil, err
-		}
-	}
+	// Filter by path before filtering by type.
+	//  - For a workspace input, the target paths were applied when the workspace
+	//    was read, so the type filter already runs after them.
+	//  - For a non-workspace input, we need to apply the path filters first too to
+	//    stay consistent.
+	// The order matters because the type filter marks files that contain no
+	// included type as imports, and the path filter resets the import flag of every
+	// file that matches --path.
 	if !imageCameFromAWorkspace {
 		if len(functionOptions.targetPaths) > 0 || len(functionOptions.targetExcludePaths) > 0 {
 			// bufimage expects normalized paths, so we need to normalize the paths
@@ -1467,6 +1465,24 @@ func filterImage(
 				return nil, err
 			}
 		}
+	}
+	includeTypes := functionOptions.imageIncludeTypes
+	excludeTypes := functionOptions.imageExcludeTypes
+	if len(includeTypes) > 0 || len(excludeTypes) > 0 {
+		newImage, err = bufimageutil.FilterImage(
+			newImage,
+			bufimageutil.WithIncludeTypes(includeTypes...),
+			bufimageutil.WithExcludeTypes(excludeTypes...),
+			bufimageutil.WithMutateInPlace(),
+		)
+		if err != nil {
+			return nil, err
+		}
+	}
+	// Exclude imports last because the type filter (--type) and the path filter (--path) above can
+	// keep or re-add files as imports.
+	if functionOptions.imageExcludeImports {
+		newImage = bufimage.ImageWithoutImports(newImage)
 	}
 	return newImage, nil
 }

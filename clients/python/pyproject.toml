@@ -4,7 +4,7 @@
 # proto/buf.gen.yaml) and committed; do not edit it. Regenerate from
 # the repo root:
 #
-#   go run github.com/bufbuild/buf/cmd/buf@v1.72.0 generate --template proto/buf.gen.yaml
+#   go run github.com/bufbuild/buf/cmd/buf@v1.76.0 generate --template proto/buf.gen.yaml
 #
 # Import package is gooey.control.v1 (protoc emits absolute imports
 # from the proto package path, so the directory layout is fixed).
