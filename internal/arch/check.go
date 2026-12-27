@@ -291,7 +291,8 @@ func (c *checker) unused() {
 		check("dir", p.Dirs, "part %q names the folder %s, which holds no Go package")
 		known := slices.DeleteFunc(slices.Clone(p.Uses), func(u string) bool { return c.part(u) == nil })
 		check("part", known, "part %q may use %q and does not. Remove it from the map")
-		check("third party", p.ThirdParty, "part %q may import %s and does not. Remove it from the map")
+		check("third party", p.ThirdParty, "part %q may import %s and does not. Remove it from the map, "+
+			"or move it to ForTests if a test does")
 		check("test", p.ForTests, "the tests of %q may import %s and do not. Remove it from the map")
 		check("power", p.Powers, "part %q may import %s and does not. Remove it from the map")
 		for _, e := range p.Only {

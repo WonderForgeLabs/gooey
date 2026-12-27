@@ -12,7 +12,7 @@ import (
 //	<!-- arch:parts -->
 //	(written by go test ./internal/arch -update)
 //	<!-- /arch:parts -->
-var block = regexp.MustCompile(`(?s)<!-- arch:([a-z]+) -->\n.*?<!-- /arch:([a-z]+) -->`)
+var block = regexp.MustCompile(`(?s)<!-- arch:([a-z]+) -->.*?<!-- /arch:([a-z]+) -->`)
 
 var openers = regexp.MustCompile(`<!-- /?arch:[a-z]+ -->`)
 

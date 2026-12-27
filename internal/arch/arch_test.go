@@ -267,6 +267,9 @@ func TestFillWritesABlockAndRefusesABrokenOne(t *testing.T) {
 		strings.Contains(got, "old") || !strings.HasPrefix(got, "before\n") || !strings.HasSuffix(got, "\nafter") {
 		t.Errorf("got %q", got)
 	}
+	if got, err := Fill("<!-- arch:parts --><!-- /arch:parts -->", small()); err != nil || !strings.Contains(got, "**base**") {
+		t.Errorf("a new block on one line became %q, %v", got, err)
+	}
 	for _, bad := range []string{
 		"<!-- arch:parts -->\nno end",
 		"<!-- arch:parts -->\n<!-- /arch:map -->",

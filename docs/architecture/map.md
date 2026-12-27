@@ -111,8 +111,9 @@ listed at the end.
    who uses the core compiles it
    ([record](../specs/2026-08-10-pack-distribution.md)). One that only the
    tests need is marked so, since it is in the module's `go.mod` all the same.
-4. **Reaching the machine is named.** Only the parts in the last column open
-   a socket, start a process or call JavaScript. The rest compute and draw.
+4. **Reaching the machine is named.** Only the parts in the last column, and
+   the packages in the exceptions table below, open a socket, start a process
+   or call JavaScript. The rest compute and draw.
 5. **Nothing imports a program.** A test may reach up into other parts, since
    the core's own tests drive real components. Not even a test may import
    something with a `main`.
