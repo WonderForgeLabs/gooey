@@ -520,7 +520,7 @@ impl Inner {
             Some(idle) => Ok(idle.live),
             None => {
                 let began = Instant::now();
-                let span = self.telemetry.part(&call.within, "start", Vec::new);
+                let span = self.telemetry.work(&call.within, "start");
                 let live = self.start(served, due);
                 done.started = began.elapsed();
                 if let (Some(span), Err(_)) = (&span, &live) {
@@ -540,13 +540,26 @@ impl Inner {
 
         let began = Instant::now();
         let limits = &self.limits;
-        let out = live.renew(limits, due, call.within).and_then(|()| {
+        let part = |live: &mut Live, name| {
+            let part = self.telemetry.work(&call.within, name);
+            if let Some(part) = &part {
+                live.store.data_mut().span = part.context().clone();
+            }
+            part
+        };
+        let out = live.renew(limits, due, call.within.clone()).and_then(|()| {
             // A request is written once, like a call in a page, so it gets
             // the check that one gets when the page loads.
             let shapes = call.args.iter().enumerate().map(shape).collect();
-            let check = (live.check).call(&mut live.store, (call.function.clone(), shapes))?;
+            let check = {
+                let _check = part(&mut live, "check");
+                (live.check).call(&mut live.store, (call.function.clone(), shapes))?
+            };
             match check {
-                (Ok(()),) => live.call(call.function, call.args, limits),
+                (Ok(()),) => {
+                    let _run = part(&mut live, "run");
+                    live.call(call.function, call.args, limits)
+                }
                 (Err(e),) => Ok(Err(CallFailure::Pack(call_error(e, limits)))),
             }
         });

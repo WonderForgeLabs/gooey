@@ -232,6 +232,15 @@ impl Telemetry {
         in_trace.then(|| self.span(of, SpanKind::Internal, name, attributes()))
     }
 
+    /// A [`Telemetry::part`] that this thread works on until it drops.
+    pub(crate) fn work(&self, of: &Context, name: &'static str) -> Option<Work> {
+        let span = self.part(of, name, Vec::new)?;
+        Some(Work {
+            span,
+            before: Used::now(),
+        })
+    }
+
     /// Counts a call of `function`, `PACKAGE/FUNCTION`, or `None` for one
     /// that is not here: a caller must not be able to make names of metrics.
     pub(crate) fn count(&self, function: Option<&str>, done: &Done) {
@@ -331,6 +340,73 @@ impl Span {
 impl Drop for Span {
     fn drop(&mut self) {
         self.0.span().end();
+    }
+}
+
+/// A span that says what its thread used while it was open. Time without
+/// processor time is time this thread did not run.
+pub(crate) struct Work {
+    span: Span,
+    before: Option<Used>,
+}
+
+impl Work {
+    pub fn context(&self) -> &Context {
+        self.span.context()
+    }
+
+    pub fn failed(&self, what: &'static str) {
+        self.span.failed(what);
+    }
+}
+
+impl Drop for Work {
+    fn drop(&mut self) {
+        if let (Some(before), Some(now)) = (&self.before, Used::now()) {
+            self.span.is("gooey.cpu_time_us", now.cpu - before.cpu);
+            self.span
+                .is("gooey.page_faults", now.faults - before.faults);
+        }
+    }
+}
+
+/// What this thread has used so far.
+struct Used {
+    /// Processor time, in microseconds.
+    cpu: i64,
+    /// Pages of memory it touched that were not there yet.
+    faults: i64,
+}
+
+impl Used {
+    #[cfg(target_os = "linux")]
+    fn now() -> Option<Used> {
+        let mut time = libc::timespec {
+            tv_sec: 0,
+            tv_nsec: 0,
+        };
+        // SAFETY: both only write to the struct they are given, which is
+        // valid and as large as they take it to be; a `rusage` of zeros is
+        // one.
+        let usage = unsafe {
+            let mut usage: libc::rusage = std::mem::zeroed();
+            if libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) != 0
+                || libc::getrusage(libc::RUSAGE_THREAD, &mut usage) != 0
+            {
+                return None;
+            }
+            usage
+        };
+        Some(Used {
+            cpu: time.tv_sec * 1_000_000 + time.tv_nsec / 1_000,
+            faults: usage.ru_minflt + usage.ru_majflt,
+        })
+    }
+
+    /// Other systems count these for the whole process only.
+    #[cfg(not(target_os = "linux"))]
+    fn now() -> Option<Used> {
+        None
     }
 }
 

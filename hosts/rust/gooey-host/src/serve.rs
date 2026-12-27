@@ -395,7 +395,10 @@ impl Door {
             return Ok(self.node.turn_away(&call.package, &call.function, busy));
         };
         let node = self.node.clone();
+        // Until a thread has the call: the first ones start theirs.
+        let handed = (self.node.telemetry()).part(span.context(), "hand over", Vec::new);
         let running = tokio::task::spawn_blocking(move || {
+            drop(handed);
             let _thread = thread;
             node.call(call)
         });

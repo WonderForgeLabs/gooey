@@ -129,6 +129,11 @@ impl CompiledPacks {
 fn entry(engine: &Engine, digest: &str) -> String {
     let mut hasher = DefaultHasher::new();
     engine.precompile_compatibility_hash().hash(&mut hasher);
+    // Not in wasmtime's own hash, because code made with another one runs; its
+    // memory is then copied at each start.
+    engine
+        .get_memory_guaranteed_dense_image_size()
+        .hash(&mut hasher);
     let hex = digest.strip_prefix("sha256:").unwrap_or(digest);
     format!("{hex}-{:016x}", hasher.finish())
 }
@@ -188,8 +193,13 @@ mod tests {
         assert_eq!(entry(&engine, "sha256:aa"), name);
         let packs = CompiledPacks::open(&dir.0).unwrap();
         assert!(packs.load(&engine, &name).is_some());
-        let other = Engine::new(wasmtime::Config::new().consume_fuel(true)).unwrap();
-        assert_ne!(entry(&other, "sha256:aa"), name);
+        for other in [
+            wasmtime::Config::new().consume_fuel(true),
+            wasmtime::Config::new().memory_guaranteed_dense_image_size(1),
+        ] {
+            let other = Engine::new(other).unwrap();
+            assert_ne!(entry(&other, "sha256:aa"), name);
+        }
     }
 
     #[test]
