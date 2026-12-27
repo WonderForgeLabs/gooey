@@ -5,6 +5,7 @@ import (
 	"go/doc"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path"
 	"path/filepath"
@@ -14,7 +15,7 @@ import (
 )
 
 func init() {
-	generated["programs"] = func(string) string { return programTables(programs) }
+	generated["programs"] = func(string) (string, error) { return programTables(programs) }
 }
 
 // shows are the folders whose folders are programs that show something.
@@ -33,33 +34,40 @@ type program struct {
 
 // programs are those in dir, each with the first sentence of its own comment.
 func programs(dir string) ([]program, error) {
-	mains, err := filepath.Glob(filepath.Join("../..", filepath.FromSlash(dir), "*", "main.go"))
+	files, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(dir), "*", "*.go"))
 	if err != nil {
 		return nil, err
 	}
-	var all []program
-	for _, file := range mains {
+	says := map[string]string{} // by the program's name
+	for _, file := range files {
+		if strings.HasSuffix(file, "_test.go") {
+			continue
+		}
 		f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.ParseComments|parser.PackageClauseOnly)
 		if err != nil {
 			return nil, err
 		}
-		name := filepath.Base(filepath.Dir(file))
-		says := new(doc.Package).Synopsis(f.Doc.Text())
-		if says == "" {
+		if name := filepath.Base(filepath.Dir(file)); f.Name.Name == "main" && says[name] == "" {
+			says[name] = new(doc.Package).Synopsis(f.Doc.Text())
+		}
+	}
+	var all []program
+	for _, name := range slices.Sorted(maps.Keys(says)) {
+		if says[name] == "" {
 			return nil, fmt.Errorf("%s/%s says nothing about itself above its package clause", dir, name)
 		}
-		says = strings.TrimPrefix(strings.TrimPrefix(says, name+": "), name+" is ")
-		all = append(all, program{path.Join(dir, name), upperFirst(says)})
+		s := strings.TrimPrefix(strings.TrimPrefix(says[name], name+": "), name+" is ")
+		all = append(all, program{path.Join(dir, name), upperFirst(s)})
 	}
 	return all, nil
 }
 
-func programTables(in func(dir string) ([]program, error)) string {
+func programTables(in func(dir string) ([]program, error)) (string, error) {
 	var b strings.Builder
 	for _, s := range shows {
 		all, err := in(s.dir)
 		if err != nil {
-			panic(err) // TestEachProgramSaysWhatItIs reports it
+			return "", err
 		}
 		fmt.Fprintf(&b, "\n**`%s`**, %s\n\n| Program | What it says of itself |\n|---|---|\n", s.dir, s.what)
 		for _, p := range all {
@@ -68,7 +76,7 @@ func programTables(in func(dir string) ([]program, error)) string {
 		}
 	}
 	b.WriteString("\n")
-	return b.String()
+	return b.String(), nil
 }
 
 func TestEachProgramSaysWhatItIs(t *testing.T) {
@@ -83,28 +91,25 @@ func TestEachProgramSaysWhatItIs(t *testing.T) {
 		}
 		n += len(all)
 	}
-	// A new */cmd folder must be in shows too.
-	cmds, err := filepath.Glob("../../*/cmd")
+	// A new cmd folder must be in shows too.
+	pkgs, err := Scan(os.DirFS(root))
 	if err != nil {
 		t.Fatal(err)
 	}
-	deep, err := filepath.Glob("../../*/*/cmd")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, c := range append(cmds, deep...) {
-		rel, err := filepath.Rel("../..", c)
-		if err != nil {
-			t.Fatal(err)
+	cmds := map[string]bool{}
+	for dir := range pkgs {
+		if up := path.Dir(dir); path.Base(up) == "cmd" {
+			cmds[up] = true
 		}
-		rel = filepath.ToSlash(rel)
+	}
+	for rel := range cmds {
 		known := slices.ContainsFunc(shows, func(s struct{ dir, what string }) bool { return s.dir == rel })
 		if !known && !slices.Contains(elsewhere, rel) {
 			t.Errorf("%s holds programs that docs/architecture/programs.md does not list", rel)
 		}
 	}
-	if _, err := os.Stat("../../cmd"); err != nil || n < 20 {
-		t.Errorf("found only %d programs (%v)", n, err)
+	if n < 20 || !cmds["cmd"] {
+		t.Errorf("found only %d programs, and folders %v", n, cmds)
 	}
 }
 

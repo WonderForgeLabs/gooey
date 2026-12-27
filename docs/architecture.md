@@ -56,8 +56,9 @@ Two more pages hold for all of them:
   that keeps each rule, and every exception.
 
 Both are written from tables in `internal/arch`, which tests compare with the
-code. So are the box at the top of each page and its list of design records.
-All the records, with what became of each, are in
+code. So are the box at the top of a page, which says what its parts may
+import and who may import them, tests aside, and its list of design records,
+where it has any. All the records, with what became of each, are in
 [docs/specs](specs/README.md).
 
 The most important arrow on the map: **`components` imports the root, and the
@@ -98,13 +99,14 @@ the loader refuses both as "not implemented yet".
 
 This list used to be longer. The remote-handler design
 ([specs/2026-08-10-remote-handlers-design.md](specs/2026-08-10-remote-handlers-design.md))
-shipped as the handler namespaces above; the control plane it gestured
-at shipped as `control/` and its two transports — and neither changed
-the foundations. The declared-properties design works *because* every
-property is already a graph node ("the graph is the callback system");
-the handler design works *because* bindings are already handles, not
-values; the settle barrier works *because* a frame already sits between
-two drains. That is the architecture doing its job.
+shipped as [the handler namespaces](architecture/handlers.md); the
+control plane it gestured at shipped as `control/` and its two
+transports — and neither changed the foundations. The
+declared-properties design works *because* every property is already a
+graph node ("the graph is the callback system"); the handler design
+works *because* bindings are already handles, not values; the settle
+barrier works *because* a frame already sits between two drains. That is
+the architecture doing its job.
 
 Back to the [README](../README.md) for the short version, or on to
 [demos.md](demos.md) to see all of this moving.

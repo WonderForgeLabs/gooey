@@ -64,7 +64,7 @@ var builtins = []struct {
 	{&components.TypeAhead{}, "typing moves the selection of the list that holds it"},
 }
 
-func builtinTable(string) string {
+func builtinTable(string) (string, error) {
 	is := func(yes bool) string {
 		if yes {
 			return "yes"
@@ -92,7 +92,7 @@ func builtinTable(string) string {
 			is(focus), is(keys || preview), pointer, is(starts), is(over), is(sets), string(gooey.SemanticsOf(x.c).Role))
 	}
 	b.WriteString("\n")
-	return b.String()
+	return b.String(), nil
 }
 
 // TestTheTableNamesEachBuiltin: a component is an exported struct that embeds

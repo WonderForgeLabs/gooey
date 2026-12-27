@@ -9,7 +9,7 @@ import (
 )
 
 func init() {
-	generated["ci"] = func(string) string {
+	generated["ci"] = func(string) (string, error) {
 		var b strings.Builder
 		b.WriteString("\n| Job | What it proves |\n|---|---|\n")
 		for _, j := range ciJobs {
@@ -20,7 +20,7 @@ func init() {
 			fmt.Fprintf(&b, "| %s | %s |\n", name, upperFirst(j.proves))
 		}
 		b.WriteString("\n")
-		return b.String()
+		return b.String(), nil
 	}
 }
 

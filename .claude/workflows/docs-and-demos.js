@@ -58,8 +58,8 @@ const DOC_SCHEMA = {
   type: 'object', additionalProperties: false,
   required: ['file', 'sections'],
   properties: {
-    file: { type: 'string', description: 'repo-relative path of the doc written' },
-    sections: { type: 'array', items: { type: 'string' }, description: 'H2 section titles in order' },
+    file: { type: 'string', description: 'repo-relative path of the doc written, or of its folder when it is several pages' },
+    sections: { type: 'array', items: { type: 'string' }, description: 'H2 section titles in order, or for a folder the pages changed' },
   },
 }
 

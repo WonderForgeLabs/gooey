@@ -20,7 +20,7 @@ var openers = regexp.MustCompile(`<!-- /?arch:[a-z]+ -->`)
 
 // generated are the blocks whose tables come from the program and not from this
 // package, which imports nothing of it. The tests, which may, add them.
-var generated = map[string]func(page string) string{}
+var generated = map[string]func(page string) (string, error){}
 
 // Fill writes each block of doc again from the tables of this package. page is
 // the doc's path from the root. Only a test of this package can fill all of
@@ -58,7 +58,7 @@ func Fill(page, doc string, parts []Part) (string, error) {
 			body = recordTables(page)
 		default:
 			if write := generated[m[1]]; write != nil {
-				body = write(page)
+				body, err = write(page)
 				break
 			}
 			err = fmt.Errorf("there is no block arch:%s", m[1])

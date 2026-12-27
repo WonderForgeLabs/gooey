@@ -1000,7 +1000,7 @@ func TestPartitionRunSideIndexesOneStringOnly(t *testing.T) {
 //
 // EVERY ENUMERATING PARAGRAPH, NOT THE FIRST ONE ON THE PAGE. This set
 // `cited` and broke at the first match, and docs/architecture/markup.md has two
-// answering paragraphs (:1264 and :1388) — so deleting the citation from
+// answering paragraphs — so deleting the citation from
 // the second was invisible here, and invisible to the forbid guard too
 // because that one stands down on a paragraph naming no fields. A
 // per-page flag for a per-paragraph defect. Raised in review of #490.
