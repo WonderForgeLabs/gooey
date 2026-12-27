@@ -16,7 +16,6 @@ package protovalidate
 
 import (
 	"buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -28,12 +27,12 @@ type oneof struct {
 	Required bool
 }
 
-func (o oneof) Evaluate(_ protoreflect.Message, val protoreflect.Value, cfg *validationConfig) error {
+func (o *oneof) Evaluate(_ protoreflect.Message, val protoreflect.Value, cfg *validationConfig) error {
 	return o.EvaluateMessage(val.Message(), cfg)
 }
 
-func (o oneof) EvaluateMessage(msg protoreflect.Message, cfg *validationConfig) error {
-	if !cfg.filter.ShouldValidate(msg, o.Descriptor) ||
+func (o *oneof) EvaluateMessage(msg protoreflect.Message, cfg *validationConfig) error {
+	if !cfg.shouldValidate(msg, o.Descriptor) ||
 		!o.Required || msg.WhichOneof(o.Descriptor) != nil {
 		return nil
 	}
@@ -42,18 +41,18 @@ func (o oneof) EvaluateMessage(msg protoreflect.Message, cfg *validationConfig) 
 			Field: validate.FieldPath_builder{
 				Elements: []*validate.FieldPathElement{
 					validate.FieldPathElement_builder{
-						FieldName: proto.String(string(o.Descriptor.Name())),
+						FieldName: new(string(o.Descriptor.Name())),
 					}.Build(),
 				},
 			}.Build(),
-			RuleId:  proto.String("required"),
-			Message: proto.String("exactly one field is required in oneof"),
+			RuleId:  new("required"),
+			Message: new("exactly one field is required in oneof"),
 		}.Build(),
 	}}}
 }
 
-func (o oneof) Tautology() bool {
+func (o *oneof) Tautology() bool {
 	return !o.Required
 }
 
-var _ messageEvaluator = oneof{}
+var _ messageEvaluator = (*oneof)(nil)

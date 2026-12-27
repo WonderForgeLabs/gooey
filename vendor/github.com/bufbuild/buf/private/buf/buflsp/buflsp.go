@@ -28,6 +28,8 @@ import (
 	"buf.build/go/standard/xlog/xslog"
 	"github.com/bufbuild/buf/private/buf/bufctl"
 	"github.com/bufbuild/buf/private/bufpkg/bufmodule"
+	"github.com/bufbuild/buf/private/pkg/normalpath"
+	"github.com/bufbuild/buf/private/pkg/osext"
 	"github.com/bufbuild/buf/private/pkg/storage"
 	"github.com/bufbuild/buf/private/pkg/wasm"
 	"github.com/bufbuild/protocompile/experimental/incremental"
@@ -35,7 +37,7 @@ import (
 	"github.com/bufbuild/protocompile/experimental/source"
 	"go.lsp.dev/jsonrpc2"
 	"go.lsp.dev/protocol"
-	"go.uber.org/zap"
+	"go.lsp.dev/uri"
 )
 
 // CuratedPluginVersionProvider checks for the latest version of a BSR-hosted curated plugin.
@@ -43,6 +45,21 @@ type CuratedPluginVersionProvider interface {
 	// GetLatestVersion returns the latest semver version string for the plugin,
 	// or an empty string if the plugin is unknown or has no published versions.
 	GetLatestVersion(ctx context.Context, registry, owner, plugin string) (string, error)
+}
+
+// ServeOption is an option for Serve.
+type ServeOption func(*lsp)
+
+// WithConfigOverride sets the buf.yaml file or data used to configure every
+// workspace, in place of any buf.yaml found on disk.
+//
+// When set, workspaces are resolved from the client's workspace root folder
+// containing the file, matching the behavior of the --config flag on other
+// commands run from that folder.
+func WithConfigOverride(configOverride string) ServeOption {
+	return func(lsp *lsp) {
+		lsp.configOverride = configOverride
+	}
 }
 
 // Serve spawns a new LSP server, listening on the given stream.
@@ -60,29 +77,31 @@ func Serve(
 	moduleKeyProvider bufmodule.ModuleKeyProvider,
 	graphProvider bufmodule.GraphProvider,
 	curatedPluginVersionProvider CuratedPluginVersionProvider,
+	options ...ServeOption,
 ) (jsonrpc2.Conn, error) {
 	logger := container.Logger()
 	logger = logger.With(slog.String("buf_version", bufVersion))
 	logger.Info("starting LSP server")
 
-	conn := jsonrpc2.NewConn(stream)
+	// readCtx is cancelled when reading from the stream fails.
+	readCtx, readCancel := context.WithCancel(ctx)
+	conn := jsonrpc2.NewConn(newReadCancelStream(stream, readCancel), jsonrpc2.WithCodec(lspCodec{}))
 	// connCtx is a context scoped to the connection's lifetime. It is cancelled
-	// when the connection is done (or when ctx is cancelled), so that background
-	// goroutines (e.g. RunChecks) do not outlive the connection.
+	// when the connection is done (or when readCtx is cancelled), so that
+	// background goroutines (e.g. RunChecks) do not outlive the connection.
 	connCtx, connCancel := context.WithCancel(context.Background())
 	go func() {
 		select {
-		case <-ctx.Done():
+		case <-readCtx.Done():
 		case <-conn.Done():
 		}
 		connCancel()
 	}()
 	lsp := &lsp{
 		conn: conn,
-		client: protocol.ClientDispatcher(
-			&connWrapper{Conn: conn, logger: logger},
-			zap.NewNop(), // The logging from protocol itself isn't very good, we've replaced it with connAdapter here.
-		),
+		// The ClientDispatcher does not log calls, so we wrap the connection to
+		// log them ourselves.
+		client:                       protocol.ClientDispatcher(&connWrapper{Conn: conn, logger: logger}),
 		container:                    container,
 		logger:                       logger,
 		bufVersion:                   bufVersion,
@@ -98,20 +117,24 @@ func Serve(
 		graphProvider:                graphProvider,
 		curatedPluginVersionProvider: curatedPluginVersionProvider,
 	}
+	for _, option := range options {
+		option(lsp)
+	}
 	lsp.fileManager = newFileManager(lsp)
 	lsp.workspaceManager = newWorkspaceManager(lsp)
+	lsp.referenceIndex = newReferenceIndex()
 	lsp.bufYAMLManager = newBufYAMLManager(lsp)
 	lsp.bufGenYAMLManager = newBufGenYAMLManager(lsp)
 	lsp.bufPolicyYAMLManager = newBufPolicyYAMLManager()
 	lsp.bufLockManager = newBufLockManager()
-	off := protocol.TraceOff
+	off := protocol.TraceValueOff
 	lsp.traceValue.Store(&off)
 
 	handler, err := lsp.newHandler()
 	if err != nil {
 		return nil, err
 	}
-	conn.Go(ctx, handler)
+	conn.Go(readCtx, handler)
 	return conn, nil
 }
 
@@ -137,6 +160,7 @@ type lsp struct {
 	wasmRuntime          wasm.Runtime
 	fileManager          *fileManager
 	workspaceManager     *workspaceManager
+	referenceIndex       *referenceIndex
 	bufYAMLManager       *bufYAMLManager
 	bufGenYAMLManager    *bufGenYAMLManager
 	bufPolicyYAMLManager *bufPolicyYAMLManager
@@ -153,6 +177,9 @@ type lsp struct {
 	graphProvider bufmodule.GraphProvider
 	// curatedPluginVersionProvider checks for the latest version of curated plugins (BSR).
 	curatedPluginVersionProvider CuratedPluginVersionProvider
+	// configOverride is the buf.yaml file or data to use for all workspaces.
+	// If empty, the buf.yaml is discovered from disk.
+	configOverride string
 
 	lock sync.Mutex
 
@@ -180,6 +207,43 @@ func (l *lsp) init(_ context.Context, params *protocol.InitializeParams) error {
 	return nil
 }
 
+// rootDirPathForFile returns the client's root folder that contains fileName.
+//
+// The deepest matching workspace folder is used, falling back to the root URI
+// and then the current working directory. Paths are normalized like file URIs
+// so they share a prefix with fileName.
+func (l *lsp) rootDirPathForFile(fileName string) (string, error) {
+	var rootURIs []uri.URI
+	if params := l.initParams.Load(); params != nil {
+		workspaceFolders, _ := params.WorkspaceFolders.Get()
+		for _, workspaceFolder := range workspaceFolders {
+			rootURIs = append(rootURIs, workspaceFolder.URI)
+		}
+		if params.RootURI != nil && *params.RootURI != "" {
+			rootURIs = append(rootURIs, *params.RootURI)
+		}
+	}
+	var rootDirPath string
+	for _, rootURI := range rootURIs {
+		dirPath := normalizeURI(rootURI).FsPath()
+		if len(dirPath) > len(rootDirPath) && normalpath.EqualsOrContainsPath(
+			normalpath.Normalize(dirPath),
+			normalpath.Normalize(fileName),
+			normalpath.Absolute,
+		) {
+			rootDirPath = dirPath
+		}
+	}
+	if rootDirPath != "" {
+		return rootDirPath, nil
+	}
+	workingDirPath, err := osext.Getwd()
+	if err != nil {
+		return "", err
+	}
+	return FilePathToURI(workingDirPath).FsPath(), nil
+}
+
 // newHandler constructs an RPC handler that wraps the default one from jsonrpc2. This allows us
 // to inject debug logging, tracing, and timeouts to requests.
 func (l *lsp) newHandler() (jsonrpc2.Handler, error) {
@@ -187,40 +251,49 @@ func (l *lsp) newHandler() (jsonrpc2.Handler, error) {
 	if err != nil {
 		return nil, err
 	}
-	actual := protocol.ServerHandler(server, nil)
+	actual := protocol.ServerHandler(server, jsonrpc2.MethodNotFoundHandler)
 	// [protocol.CancelHandler] intercepts $/cancelRequest notifications from the client and
-	// cancels the context of the matching in-flight request. It must wrap AsyncHandler so
-	// that the cancellable context is the one running inside each spawned goroutine.
-	return protocol.CancelHandler(jsonrpc2.AsyncHandler(func(ctx context.Context, reply jsonrpc2.Replier, req jsonrpc2.Request) error {
+	// cancels the context of the matching in-flight request. It must wrap orderedAsyncHandler
+	// so that cancellation is processed on the read loop, even while other messages are
+	// queued, and the cancellable context is the one running inside each spawned goroutine.
+	handler := protocol.CancelHandler(orderedAsyncHandler(func(ctx context.Context, req *jsonrpc2.Request) (any, error) {
+		method := req.Method()
 		l.logger.Debug(
 			"handling request",
-			slog.String("method", req.Method()),
+			slog.String("method", method),
 		)
 		defer xslog.DebugProfile(
 			l.logger,
-			slog.String("method", req.Method()),
+			slog.String("method", method),
 		)()
 
-		replier := l.wrapReplier(reply, req)
-
-		var err error
-		if req.Method() != protocol.MethodInitialize && l.initParams.Load() == nil {
+		var (
+			result any
+			err    error
+		)
+		if method != protocol.MethodInitialize && l.initParams.Load() == nil {
 			// Verify that the server has been initialized if this isn't the initialization
 			// request.
-			err = replier(ctx, nil, fmt.Errorf("the first call to the server must be the %q method", protocol.MethodInitialize))
+			err = fmt.Errorf("the first call to the server must be the %q method", protocol.MethodInitialize)
 		} else {
 			l.lock.Lock()
-			err = actual(ctx, replier, req)
+			result, err = actual(ctx, req)
 			l.lock.Unlock()
 		}
-
-		if err != nil {
-			l.logger.Error(
-				"error while replying to request",
-				slog.String("method", req.Method()),
-				xslog.ErrorAttr(err),
-			)
+		return result, err
+	}))
+	return func(ctx context.Context, req *jsonrpc2.Request) (any, error) {
+		result, err := handler(ctx, req)
+		// req.Method may borrow the read buffer until the request is released
+		// with jsonrpc2.Async, so read it after the handler returns.
+		l.logResponse(req.Method(), err)
+		if !req.IsCall() {
+			// jsonrpc2 closes the connection if a notification handler
+			// returns an error. That includes the error protocol.CancelHandler
+			// returns for a bad $/cancelRequest. The error is logged, so drop
+			// it.
+			return nil, nil
 		}
-		return nil
-	})), nil
+		return result, err
+	}, nil
 }
