@@ -121,19 +121,19 @@ principle. This is what has been built and run:
 
 | Language | State |
 |---|---|
-| **Go**, with componentize-go | Every pack in the repo, all covered by CI. `hosts/packs/packrt` is the shared part, and `math`, `chart`, `dates` and `cipher` are examples to copy |
-| **Rust**, for `wasm32-wasip2` | Tried by hand on 2026-12-24: a pack of five functions loads and answers |
-| **TypeScript and JavaScript**, with componentize-js | Tried by hand on 2026-12-24, on its QuickJS engine (1.5 MB) and on StarlingMonkey (11.4 MB): both load and answer |
-| **Python**, with componentize-py | Tried by hand on 2026-12-24: loads and answers. 17.3 MB, and 4 to 9 s to compile when it is not kept yet |
-| **C#**, with .NET 10's experimental WASI workload | Tried by hand on 2026-12-24: loads and answers. 2.7 MB, and 50 of the 64 MiB of memory a pack may have |
+| **Go**, with componentize-go | Every pack in the repo. `hosts/packs/packrt` is the shared part, and `math`, `chart`, `dates` and `cipher` are examples to copy |
+| **Rust**, for `wasm32-wasip2` | [An example](../hosts/functions/rust/src/lib.rs), 56 KB |
+| **TypeScript and JavaScript**, with componentize-qjs | [An example](../hosts/functions/typescript/pack.ts), 1.0 MB with its QuickJS engine. componentize-js's other engine, StarlingMonkey (11.4 MB), was tried by hand on 2026-12-24 |
+| **Python**, with componentize-py | [An example](../hosts/functions/python/pack.py), 17.2 MB, and seconds to compile when it is not kept yet |
+| **C#**, with .NET 10's experimental WASI workload | [An example](../hosts/functions/csharp/Hello.cs), 2.7 MB, and 50 of the 64 MiB of memory a pack may have |
 | C, others | Not tried |
 
+CI builds the five examples, which are [one pack in each
+language](../hosts/functions/README.md), calls each over HTTP and draws them on
+one page. How fast each answers is in [functions.md](functions.md#how-fast).
+
 Strict mode keeps the short list of imports it had before, so there Python, C# and
-a Rust pack that uses a `HashMap` do not load. Only the Go packs have CI behind them. Example packs in Rust and
-JavaScript with CI are
-[#635](https://github.com/WonderForgeLabs/gooey/issues/635), and .NET,
-TypeScript and Python are
-[#787](https://github.com/WonderForgeLabs/gooey/issues/787).
+a Rust pack that uses a `HashMap` do not load.
 
 What a pack must be, whatever the language:
 

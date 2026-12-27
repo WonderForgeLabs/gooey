@@ -1,0 +1,5 @@
+# What build.sh and the languages' own tools write.
+target/
+bin/
+obj/
+gen/

@@ -1,0 +1,12 @@
+{
+  "name": "gooey-functions-hello",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc && componentize-qjs --sync --opt-size --wit ../../wit/deps/gooey-pack --world pack --js target/pack.js"
+  },
+  "devDependencies": {
+    "componentize-qjs": "0.7.0",
+    "typescript": "7.1.2"
+  }
+}

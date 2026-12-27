@@ -1,0 +1,91 @@
+#!/bin/sh
+# Builds the pack `hello` in each language, $OUT/LANGUAGE.wasm, and a page of
+# all of them, $OUT/hello.gooey (OUT defaults to target, relative to this
+# directory). With arguments, only those languages, and no page.
+#
+#   ./build.sh                 # rust typescript python csharp go
+#   ./build.sh rust
+#
+# What each needs on PATH is in README.md; the versions are in the languages'
+# own files, and for wit-bindgen in .github/workflows/ci.yml.
+set -eu
+cd "$(dirname "$0")"
+out=${OUT:-target}
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
+all="rust typescript python csharp go"
+
+need() {
+  for t in "$@"; do
+    command -v "$t" >/dev/null || {
+      echo "build.sh: $t is not on PATH (see README.md)" >&2
+      exit 1
+    }
+  done
+}
+
+build_rust() {
+  need cargo
+  # The Rust that builds gooey.
+  RUSTUP_TOOLCHAIN=$(sed -n 's/^channel = "\(.*\)"$/\1/p' ../rust/rust-toolchain.toml)
+  export RUSTUP_TOOLCHAIN
+  cd rust
+  cargo build --locked --release --target wasm32-wasip2 --target-dir target
+  cp target/wasm32-wasip2/release/hello.wasm "$out/rust.wasm"
+}
+
+build_typescript() {
+  need npm
+  cd typescript
+  npm ci --no-audit --no-fund
+  npm run build -- --output "$out/typescript.wasm"
+}
+
+build_python() {
+  need componentize-py
+  cd python
+  componentize-py --wit-path ../../wit/deps/gooey-pack --world pack \
+    componentize pack -o "$out/python.wasm"
+}
+
+build_csharp() {
+  need dotnet wit-bindgen
+  cd csharp
+  rm -rf gen
+  wit-bindgen csharp --runtime mono --out-dir gen ../../wit/deps/gooey-pack --world pack
+  dotnet publish --configuration Release
+  cp bin/Release/net10.0/wasi-wasm/AppBundle/hello.wasm "$out/csharp.wasm"
+}
+
+# The one in ../packs, whose module has the Go bindings.
+build_go() {
+  need go componentize-go
+  cd ../packs/hello
+  GOFLAGS="${GOFLAGS:+$GOFLAGS }-trimpath -buildvcs=false" \
+    componentize-go --ignore-toml-files -d ../../wit -w gooey:pack/pack@0.1.0 \
+    build -o "$out/go.wasm"
+}
+
+wanted=$*
+for language in ${wanted:-$all}; do
+  case " $all " in
+    *" $language "*) ;;
+    *) echo "build.sh: no language $language; there are: $all" >&2; exit 2 ;;
+  esac
+  echo "== $language"
+  (build_"$language")
+done
+[ -z "$wanted" ] || exit 0
+
+# sha256sum on Linux; macOS has only shasum.
+if command -v sha256sum >/dev/null; then
+  sha256() { sha256sum "$1"; }
+else
+  sha256() { shasum -a 256 "$1"; }
+fi
+fill=
+for language in $all; do
+  digest=sha256:$(cd "$out" && sha256 "$language.wasm" | cut -d' ' -f1)
+  fill="$fill;s/@$language@/$digest/"
+done
+sed "${fill#;}" hello.gooey > "$out/hello.gooey"
