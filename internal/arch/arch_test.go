@@ -64,7 +64,8 @@ func TestEachPageIsOnADiagram(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, m := range clicked.FindAllStringSubmatch(string(b), -1) {
+		level := c4Level.FindString(string(b)) // a page has one at most
+		for _, m := range clicked.FindAllStringSubmatch(level, -1) {
 			to, here := strings.CutPrefix(m[1], repo+"/blob/main/")
 			if !here {
 				to = path.Join(path.Dir(file), to) // of a c4:doc, which stays relative
@@ -79,6 +80,8 @@ func TestEachPageIsOnADiagram(t *testing.T) {
 		}
 	}
 }
+
+var c4Level = regexp.MustCompile("(?s)```mermaid\n%% c4: .*?\n```")
 
 // clicked is a click of a C4 diagram, or the second link of a box.
 var clicked = regexp.MustCompile(`(?m)^\s*(?:click|%% c4:doc) \w+ "([^"#]+)`)

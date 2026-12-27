@@ -41,6 +41,7 @@ func TestTheCrateCheckCatchesDrift(t *testing.T) {
 		"an arrow that is not allowed": {"gooey-host", right["gooey-host"] + "[dependencies]\ngooey-web = \"1\"\n", "gooey-host depends on gooey-web"},
 		"a window outside gooey-web":   {"gooey-demo", right["gooey-demo"] + "wry = \"1\"\n", "gooey-demo depends on wry"},
 		"a window by another name":     {"gooey-demo", right["gooey-demo"] + "w = { package = \"wry\", version = \"1\" }\n", "gooey-demo depends on wry"},
+		"the same in the long form":    {"gooey-demo", right["gooey-demo"] + "[dependencies.w]\nversion = \"1\"\npackage = \"wry\"\n", "gooey-demo depends on wry"},
 		"the network elsewhere":        {"gooey", right["gooey"] + "[target.'cfg(windows)'.dependencies]\nreqwest = \"1\"\n", "gooey depends on reqwest"},
 		"an arrow that is gone":        {"gooey-demo", "[dependencies]\n", "Crates allows gooey-demo to depend on gooey-host"},
 		"a crate nobody listed":        {"gooey-new", "", "the crate gooey-new is not in Crates"},

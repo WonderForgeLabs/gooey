@@ -39,17 +39,21 @@ var renamed = regexp.MustCompile(`\bpackage\s*=\s*"([^"]+)"`)
 // into the crate: those for tests and build scripts do not.
 func cargoDeps(toml string) []string {
 	var deps []string
-	in := false
+	in, long := false, false
 	for line := range strings.Lines(toml) {
 		line = strings.TrimSpace(line)
 		if head, ok := strings.CutPrefix(line, "["); ok {
+			long = false
 			head = strings.TrimRight(head, "]")
 			in = head == "dependencies" || strings.HasSuffix(head, ".dependencies") && !strings.HasPrefix(head, "workspace")
 			// [dependencies.name] is the long form of one entry.
 			if table, name, ok := strings.Cut(head, "dependencies."); ok && !strings.HasSuffix(table, "dev-") && !strings.HasSuffix(table, "build-") {
-				deps = append(deps, name)
+				deps, long = append(deps, name), true
 			}
 			continue
+		}
+		if m := renamed.FindStringSubmatch(line); long && m != nil {
+			deps[len(deps)-1] = m[1]
 		}
 		if name, _, ok := strings.Cut(line, "="); in && ok && !strings.HasPrefix(line, "#") {
 			name, _, _ = strings.Cut(strings.Trim(strings.TrimSpace(name), `"`), ".")

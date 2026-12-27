@@ -65,8 +65,9 @@ levels that open each other. After you change one, run
 links around it. CI fails when Mermaid can't read a diagram in `docs`, when a
 click leads nowhere, or when nothing above a level opens it. A new subsystem
 needs a box too: `internal/arch` asks for a level that opens its page. The
-check is a copy of one that several repositories share, so change
-`.github/c4/config.json` here and nothing else in that folder.
+check is a copy of one that several repositories share. In that folder only
+`config.json` and `package.json` with its lock are this repository's own, and
+Dependabot moves the Mermaid in the last two.
 
 `leak` is the helper for one of the rules: a test that starts something asks
 it whether the stop really waited.
