@@ -348,7 +348,7 @@ func TestNoDocSaysASelfMarkedHostStaysInDocumentOrder(t *testing.T) {
 			"../docs/specs/2026-08-10-zzfixture.md",
 			"`ToastHost` has no such lift yet, so for it document order is " +
 				"still the whole rule."},
-		{"architecture.md — the negation is a dropdown's position", zzFixturePath,
+		{"docs/architecture/composition.md — the negation is a dropdown's position", zzFixturePath,
 			"Z-order is document order **in two layers**: the ordinary tree, " +
 				"and then every component implementing `gooey.Overlay` — a popup " +
 				"surface, a `ToastHost`, an `AdornmentLayer` — lifted to the end " +
@@ -426,7 +426,7 @@ const negSpellings = `(?:do not|does not|don't|doesn't|no such|` +
 // prose the sweep above it adds, and against the stack tip that rule
 // flags two sentences that are entirely CORRECT:
 //
-//	docs/architecture.md — "… a `ToastHost`, an `AdornmentLayer` —
+//	docs/architecture/composition.md — "… a `ToastHost`, an `AdornmentLayer` —
 //	lifted to the end with its subtree, because a dropdown IS NOT at a
 //	position in the document, it is on top of it."
 //

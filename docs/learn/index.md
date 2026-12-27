@@ -144,14 +144,12 @@ Short framings, each linking into the deep guide.
   walkthrough, including building a tree in pure Go with no markup.
 - [markup-reference.md](../markup-reference.md) — the complete catalog of
   elements, attributes, gestures, and binding rules.
-- [architecture.md](../architecture.md) — the deep guide: rendering
-  planes, the property system, the Composer, input, markup.
+- [architecture.md](../architecture.md) — how gooey works inside, one page
+  per subsystem.
 - [demos.md](../demos.md) — every demo, and what each one proves.
-- [specs/](../specs/) — decision records. Most of them describe work that
-  has **shipped**: each carries a status line, and the ones marked
-  *Executed* record what was actually built and which decisions were
-  argued with along the way. Read them as the ground truth behind a
-  feature, not as a roadmap.
+- [specs/](../specs/README.md) — the design records: what was decided and
+  why, and what became of each. Read them for the reason behind a feature,
+  not as a roadmap.
 
 ## What gooey is not, yet
 

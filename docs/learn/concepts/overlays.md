@@ -103,7 +103,7 @@ There is no sort. `appendByRank` is a **bucket pass** — it walks the
 lifted nodes once and appends each into its rank's bucket — so equal
 ranks keep document order *structurally*, by never being reordered,
 rather than on a comparator's promise to be stable. A plain `Overlay`
-that names no rank lands in the popup bucket. `docs/architecture.md`
+that names no rank lands in the popup bucket. `docs/architecture/composition.md`
 carries the same distinction and the reason it is worth drawing: a claim
 about the standard library's guarantee is one no mutation of this repo
 could falsify. The rank is asked of the
@@ -338,7 +338,7 @@ pins the guarantee — it composes the shipped page and byte-compares the
 screen before and after, so esc on an open menu restores the exact
 screen, and a toast leaves no scar.
 
-Depth: [architecture.md — the Composer](../../architecture.md#the-composer);
+Depth: [how it works: the Composer](../../architecture/composition.md#the-composer);
 decision records in
 [specs/2026-08-10-toolkit-wave2.md](../../specs/2026-08-10-toolkit-wave2.md)
 and [specs/2026-08-10-popup.md](../../specs/2026-08-10-popup.md). To

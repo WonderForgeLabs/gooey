@@ -60,9 +60,9 @@ func servedEditor(t *testing.T) (*editor, *editor) {
 	return host, client
 }
 
-// TestTheEmptyPageIsPatchable — claim 1. The page has to name something
+// TestThePageIsPatchable — claim 1. The page has to name something
 // the control plane can address, or the rebuild has nowhere to land.
-func TestTheEmptyPageIsPatchable(t *testing.T) {
+func TestThePageIsPatchable(t *testing.T) {
 	_, client := servedEditor(t)
 	if client.remote == nil {
 		t.Fatal("attach left no remote target")
@@ -80,7 +80,7 @@ func TestTheEmptyPageIsPatchable(t *testing.T) {
 }
 
 // TestTheEditorCanBeBuiltThroughItsOwnControlPlane — claim 2, and the
-// whole workflow in one test: patch a real layout into the empty page and
+// whole workflow in one test: patch another layout into the page and
 // require it to take.
 //
 // It patches REGISTERED COMPONENTS, not a lone <Text>, because that is

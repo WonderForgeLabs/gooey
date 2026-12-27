@@ -135,6 +135,8 @@ func (c *checker) table() {
 		names[p.Name] = true
 		if p.What == "" || p.Page == "" {
 			c.add("part %q needs a What and a Page", p.Name)
+		} else if pageNamed(p.Page) == nil {
+			c.add("part %q names the page %q, which is not in Pages", p.Name, p.Page)
 		}
 		for _, d := range p.Dirs {
 			if other, ok := dirs[d]; ok {

@@ -256,6 +256,6 @@ command grep -n -A10 '^require' go.mod
 - [ ] Nothing touches the property graph off the UI goroutine
 - [ ] New markup surface fails at **load** time, with a test asserting the
       error's shape rather than its existence
-- [ ] `docs/architecture.md` and `docs/markup-reference.md` still quote code
+- [ ] `docs/architecture/` and `docs/markup-reference.md` still quote code
       that exists — the review gate checks this, and a quoted guard that has
       drifted teaches the bug

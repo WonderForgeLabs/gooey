@@ -165,6 +165,18 @@ updates:
           - '*'
     open-pull-requests-limit: 3
 
+  # The Mermaid that reads the diagrams in CI. Keep it close to the one that
+  # GitHub draws them with: a Mermaid block of the one line `info` shows it.
+  - package-ecosystem: npm
+    directory: '/.github/c4'
+    schedule:
+      interval: weekly
+    groups:
+      c4:
+        patterns:
+          - '*'
+    open-pull-requests-limit: 1
+
   # What the packs of hosts/functions are built with. wit-bindgen's command
   # and wasi-sdk are in ci.yml, where nothing moves them.
   - package-ecosystem: npm

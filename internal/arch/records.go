@@ -29,40 +29,18 @@ type Record struct {
 	Later  []string // later records that change a part of it
 }
 
-// Topic is a page of docs/architecture, or of docs for wasm.
-type Topic struct{ Page, Title string }
-
-// PageTitles are the pages, in reading order.
-var PageTitles = []Topic{
-	{"properties", "Properties"},
-	{"rendering", "Rendering"},
-	{"composition", "Components, layout and the Composer"},
-	{"input", "Terminal and input"},
-	{"runtime", "The runtime"},
-	{"components", "The built-in components"},
-	{"markup", "Markup"},
-	{"handlers", "Handlers and packs"},
-	{"control", "The control plane"},
-	{"serving", "Served pages"},
-	{"forms", "Forms, settings and formatting"},
-	{"imaging", "Images and drawing"},
-	{"wasm", "WebAssembly packs and hosts"},
-	{"programs", "Apps and demos"},
-	{"building", "How the repository is built"},
-}
-
 // Records are all of them, by file.
 var Records = []Record{
-	{File: "ADR/001-wasm-core-and-rust-host.md", Status: Partly, Page: "wasm",
+	{File: "ADR/001-wasm-core-and-rust-host.md", Status: Partly, Page: "hosts",
 		Says: "code from outside runs as WebAssembly, under a Rust host that keeps every rule",
 		Left: "signatures, a policy for each call, sending a call elsewhere (#637)"},
 	{File: "plans/2026-12-21-gooey-packs-wasm.md", Status: Built, Page: "wasm",
 		Says: "the steps to the first packs, str and sets"},
-	{File: "plans/2026-12-21-gooey-runner-m1.md", Status: Built, Page: "wasm",
+	{File: "plans/2026-12-21-gooey-runner-m1.md", Status: Built, Page: "hosts",
 		Says: "the steps to `gooey app.gooey`"},
-	{File: "plans/2026-12-21-gooey-web-engine.md", Status: Built, Page: "wasm",
+	{File: "plans/2026-12-21-gooey-web-engine.md", Status: Built, Page: "hosts",
 		Says: "the steps to a page in a desktop window"},
-	{File: "plans/2026-12-22-gooey-pack-registry.md", Status: Built, Page: "wasm",
+	{File: "plans/2026-12-22-gooey-pack-registry.md", Status: Built, Page: "hosts",
 		Says: "the steps to packs from a registry"},
 
 	{File: "specs/2026-08-10-activity-islands.md", Status: NotBuilt, Page: "handlers",
@@ -218,17 +196,17 @@ var Records = []Record{
 	{File: "specs/2026-12-21-gooey-packs-wasm.md", Status: Built, Page: "wasm",
 		Says:  "the contract between a page, its packs and the host",
 		Later: []string{"specs/2026-12-24-gooey-pack-grants.md"}},
-	{File: "specs/2026-12-21-gooey-runner-design.md", Status: Partly, Page: "wasm",
+	{File: "specs/2026-12-21-gooey-runner-design.md", Status: Partly, Page: "hosts",
 		Says:  "one program opens a .gooey file and runs it",
 		Left:  "a page served to a client far away, and the .NET MAUI window",
 		Later: []string{"specs/2026-12-21-gooey-web-engine.md"}},
-	{File: "specs/2026-12-21-gooey-web-engine.md", Status: Built, Page: "wasm",
+	{File: "specs/2026-12-21-gooey-web-engine.md", Status: Built, Page: "hosts",
 		Says: "the same page in a desktop window, and the picker between the two"},
 	{File: "specs/2026-12-21-packages-and-wasm-functions.md", Status: Partly, Page: "wasm",
 		Says:  "the document is the app, and it names the packs that it needs",
 		Left:  "discovery, signatures, and calls to other places (#637)",
 		Later: []string{"specs/2026-12-21-gooey-packs-wasm.md", "specs/2026-12-24-gooey-pack-grants.md"}},
-	{File: "specs/2026-12-22-gooey-pack-registry.md", Status: Built, Page: "wasm",
+	{File: "specs/2026-12-22-gooey-pack-registry.md", Status: Built, Page: "hosts",
 		Says: "a page can name a pack on a server, and its digest is what vouches for it"},
 	{File: "specs/2026-12-24-cluster-windowing.md", Status: Built, Page: "rendering",
 		Says: "cutting text between whole characters is one place's job"},
@@ -278,7 +256,7 @@ func recordProblems(records []Record, files []string) []string {
 		if !slices.Contains(statuses, r.Status) {
 			add("%s has %q, no Status that this package has", r.File, r.Status)
 		}
-		if !slices.ContainsFunc(PageTitles, func(t Topic) bool { return t.Page == r.Page }) {
+		if !slices.ContainsFunc(Pages, func(p Page) bool { return p.Name == r.Page }) {
 			add("%s belongs to %q, and there is no page called %s", r.File, r.Page, r.Page)
 		}
 		if r.Says == "" {

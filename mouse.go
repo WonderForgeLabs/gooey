@@ -162,7 +162,7 @@ type PointerFollower interface{ FollowsPointer() bool }
 // motion event" and "costs one allocation per motion event for as long
 // as it is up" — false during a drag, which is the case the capture
 // skip was added for, and this godoc is the only statement of that cost
-// a downstream reader sees. docs/architecture.md retires the same
+// a downstream reader sees. docs/architecture/input.md retires the same
 // wording in this change. Raised in review of #458.
 //
 // THE ANCESTOR CLAUSE IS THE ONE PLACE THE TWO PLANES STILL DIVERGE, and

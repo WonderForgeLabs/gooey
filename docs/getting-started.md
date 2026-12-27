@@ -770,7 +770,7 @@ markup a binding came from.
 - **How it works** — [architecture.md](architecture.md): the property
   graph, the composer's damage model, the input tree, and the two
   rendering planes (protocol choice is
-  [a handshake](architecture.md#capability-detection-is-a-handshake-not-config)).
+  [a handshake](architecture/input.md#capability-detection-is-a-handshake-not-config)).
 - **Markup catalog** — [markup-reference.md](markup-reference.md):
   every element, attribute, and layout property
   (`Width`/`Margin`/`HAlign`/`Visibility`/`Grid.*`), gesture syntax,

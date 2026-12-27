@@ -922,6 +922,10 @@ jobs:
           path: ${{ runner.temp }}/web-page
           if-no-files-found: ignore
 
+      # Every Mermaid diagram in docs parses, and the C4 levels lead to each
+      # other. It is here because this job has Node and every merge needs it.
+      - uses: ./.github/c4
+
   # What the jobs that build gooey read and Cargo does not build: the player,
   # the packs, the sample pictures and the Web engine's page (hosts/web/build.sh,
   # `GOOEY_WEB_PAGE`), each built once here, with the checks that belong to

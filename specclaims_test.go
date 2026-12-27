@@ -1021,7 +1021,7 @@ func TestTheCitationGuardCatchesWhatItIsFor(t *testing.T) {
 //
 // The whole stated reason for naming the helper (`component.go`) is that
 // "naming it is what makes the two chains GREPPABLE as one rule". A grep
-// for `isContainer` landed on docs/architecture.md's quoted
+// for `isContainer` landed on docs/architecture/composition.md's quoted
 // `Composer.build` block showing the spelling that had just been
 // retired, and on docs/specs/2026-08-23-layout-grants.md telling an
 // implementer of a chrome-only container that the branch turns on
@@ -1077,7 +1077,7 @@ func TestNoDocTeachesTheRetiredContainerTest(t *testing.T) {
 // because the sibling above did not catch the second retired spelling in
 // the SAME code block it polices.
 //
-// docs/architecture.md quotes Composer.build, and four lines below the
+// docs/architecture/composition.md quotes Composer.build, and four lines below the
 // `if !isContainer(w) {` the guard above made it update, it went on
 // showing `n.places = n.places[:0]` — the reset clearToCap exists to
 // replace, presented as current source. Nothing saw it:
