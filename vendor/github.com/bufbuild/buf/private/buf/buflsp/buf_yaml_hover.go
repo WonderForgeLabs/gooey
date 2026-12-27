@@ -16,10 +16,11 @@ package buflsp
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"go.lsp.dev/protocol"
-	"gopkg.in/yaml.v3"
+	"go.yaml.in/yaml/v3"
 )
 
 const (
@@ -161,6 +162,7 @@ var bufYAMLBreakingRuleDocs = map[string]bufYAMLDoc{
 	"ENUM_VALUE_NO_DELETE":                        {summary: "Checks that no enum value is deleted.", url: bufYAMLBreakingRulesURL + "#enum_value_no_delete"},
 	"ENUM_VALUE_NO_DELETE_UNLESS_NAME_RESERVED":   {summary: "Checks that deleted enum values have their name reserved before deletion.", url: bufYAMLBreakingRulesURL + "#enum_value_no_delete_unless_name_reserved"},
 	"ENUM_VALUE_NO_DELETE_UNLESS_NUMBER_RESERVED": {summary: "Checks that deleted enum values have their number reserved before deletion.", url: bufYAMLBreakingRulesURL + "#enum_value_no_delete_unless_number_reserved"},
+	"ENUM_VALUE_SAME_JSON_NAME":                   {summary: "Checks that enum value JSON names do not change for a given numeric value.", url: bufYAMLBreakingRulesURL + "#enum_value_same_json_name"},
 	"ENUM_VALUE_SAME_NAME":                        {summary: "Checks that enum value names do not change for a given numeric value.", url: bufYAMLBreakingRulesURL + "#enum_value_same_name"},
 	// Extension rules
 	"EXTENSION_MESSAGE_NO_DELETE": {summary: "Checks that no extension range is deleted from a message.", url: bufYAMLBreakingRulesURL + "#extension_message_no_delete"},
@@ -253,7 +255,7 @@ func searchMappingForHover(node *yaml.Node, pos protocol.Position, parentPath []
 
 		// Build the path for this key, ensuring a new backing array each iteration
 		// to avoid mutating parentPath across loop iterations.
-		currentPath := append(parentPath[:len(parentPath):len(parentPath)], keyNode.Value)
+		currentPath := append(slices.Clip(parentPath), keyNode.Value)
 
 		if yamlNodeContainsPosition(keyNode, pos) {
 			return hoverForKeyPath(currentPath, yamlNodeRange(keyNode))
@@ -392,8 +394,8 @@ func makeBufYAMLHover(displayName string, doc bufYAMLDoc, nodeRange protocol.Ran
 		body += fmt.Sprintf("\n\n[Documentation](%s)", doc.url)
 	}
 	return &protocol.Hover{
-		Contents: protocol.MarkupContent{
-			Kind:  protocol.Markdown,
+		Contents: &protocol.MarkupContent{
+			Kind:  protocol.MarkupKindMarkdown,
 			Value: body,
 		},
 		Range: &nodeRange,
@@ -421,6 +423,9 @@ type bsrRef struct {
 	ref string
 	// refRange is the range spanning this value in the file.
 	refRange protocol.Range
+	// remotePlugin reports whether ref is a buf.gen.yaml plugins[*].remote
+	// value, whose BSR page takes its version as a query parameter.
+	remotePlugin bool
 }
 
 // yamlNodeRange returns the LSP protocol Range for a scalar YAML node.

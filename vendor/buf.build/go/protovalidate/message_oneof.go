@@ -19,7 +19,6 @@ import (
 	"strings"
 
 	"buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
-	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )
 
@@ -31,7 +30,7 @@ type messageOneof struct {
 	Required bool
 }
 
-func (o messageOneof) formatFields() string {
+func (o *messageOneof) formatFields() string {
 	names := make([]string, len(o.Fields))
 	for idx, fdesc := range o.Fields {
 		names[idx] = string(fdesc.Name())
@@ -39,12 +38,12 @@ func (o messageOneof) formatFields() string {
 	return strings.Join(names, ", ")
 }
 
-func (o messageOneof) Evaluate(_ protoreflect.Message, val protoreflect.Value, cfg *validationConfig) error {
+func (o *messageOneof) Evaluate(_ protoreflect.Message, val protoreflect.Value, cfg *validationConfig) error {
 	return o.EvaluateMessage(val.Message(), cfg)
 }
 
-func (o messageOneof) EvaluateMessage(msg protoreflect.Message, cfg *validationConfig) error {
-	if !cfg.filter.ShouldValidate(msg, msg.Descriptor()) {
+func (o *messageOneof) EvaluateMessage(msg protoreflect.Message, cfg *validationConfig) error {
+	if cfg.filter != nil && !cfg.filter.ShouldValidate(msg, msg.Descriptor()) {
 		return nil
 	}
 	err := &ValidationError{}
@@ -58,8 +57,8 @@ func (o messageOneof) EvaluateMessage(msg protoreflect.Message, cfg *validationC
 		if count > 1 {
 			err.Violations = append(err.Violations, &Violation{
 				Proto: validate.Violation_builder{
-					RuleId:  proto.String("message.oneof"),
-					Message: proto.String(fmt.Sprintf("only one of %s can be set", o.formatFields())),
+					RuleId:  new("message.oneof"),
+					Message: new(fmt.Sprintf("only one of %s can be set", o.formatFields())),
 				}.Build(),
 			})
 			return err
@@ -67,8 +66,8 @@ func (o messageOneof) EvaluateMessage(msg protoreflect.Message, cfg *validationC
 		if o.Required && count != 1 {
 			err.Violations = append(err.Violations, &Violation{
 				Proto: validate.Violation_builder{
-					RuleId:  proto.String("message.oneof"),
-					Message: proto.String(fmt.Sprintf("one of %s must be set", o.formatFields())),
+					RuleId:  new("message.oneof"),
+					Message: new(fmt.Sprintf("one of %s must be set", o.formatFields())),
 				}.Build(),
 			})
 			return err
@@ -77,8 +76,8 @@ func (o messageOneof) EvaluateMessage(msg protoreflect.Message, cfg *validationC
 	return nil
 }
 
-func (o messageOneof) Tautology() bool {
+func (o *messageOneof) Tautology() bool {
 	return false
 }
 
-var _ messageEvaluator = messageOneof{}
+var _ messageEvaluator = (*messageOneof)(nil)

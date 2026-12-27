@@ -24,7 +24,7 @@ import (
 
 	"buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
 	pvcel "buf.build/go/protovalidate/cel"
-	"github.com/google/cel-go/cel"
+	"cel.dev/cel-go/cel"
 	"google.golang.org/protobuf/proto"
 	"google.golang.org/protobuf/reflect/protoreflect"
 	"google.golang.org/protobuf/reflect/protoregistry"
@@ -49,6 +49,7 @@ type builder struct {
 	extensionTypeResolver protoregistry.ExtensionTypeResolver
 	allowUnknownFields    bool
 	Load                  func(desc protoreflect.MessageDescriptor) messageEvaluator
+	disableNativeRules    bool
 }
 
 // newBuilder initializes a new Builder.
@@ -57,6 +58,7 @@ func newBuilder(
 	disableLazy bool,
 	extensionTypeResolver protoregistry.ExtensionTypeResolver,
 	allowUnknownFields bool,
+	disableNativeRules bool,
 	seedDesc ...protoreflect.MessageDescriptor,
 ) *builder {
 	bldr := &builder{
@@ -64,6 +66,7 @@ func newBuilder(
 		rules:                 newCache(),
 		extensionTypeResolver: extensionTypeResolver,
 		allowUnknownFields:    allowUnknownFields,
+		disableNativeRules:    disableNativeRules,
 	}
 
 	if disableLazy {
@@ -165,7 +168,7 @@ func (bldr *builder) processMessageExpressions(
 		return
 	}
 
-	msgEval.Append(celPrograms{programSet: compiledExprs})
+	msgEval.Append(&celPrograms{programSet: compiledExprs})
 }
 
 func (bldr *builder) processMessageOneofRules(
@@ -220,7 +223,7 @@ func (bldr *builder) processOneofRules(
 	for i := range oneofs.Len() {
 		oneofDesc := oneofs.Get(i)
 		oneofRules, _ := ResolveOneofRules(oneofDesc)
-		oneofEval := oneof{
+		oneofEval := &oneof{
 			Descriptor: oneofDesc,
 			Required:   oneofRules.GetRequired(),
 		}
@@ -251,12 +254,12 @@ func (bldr *builder) buildField(
 	fieldRules *validate.FieldRules,
 	msgRules *validate.MessageRules,
 	cache messageCache,
-) (field, error) {
+) (*field, error) {
 	if fieldRules != nil && !fieldRules.HasIgnore() && isPartOfMessageOneof(msgRules, fieldDescriptor) {
 		fieldRules = proto.CloneOf(fieldRules)
 		fieldRules.SetIgnore(validate.Ignore_IGNORE_IF_ZERO_VALUE)
 	}
-	fld := field{
+	fld := &field{
 		Value: value{
 			Descriptor: fieldDescriptor,
 		},
@@ -290,7 +293,6 @@ func (bldr *builder) buildValue(
 		bldr.processWrapperRules,
 		bldr.processStandardRules,
 		bldr.processAnyRules,
-		bldr.processEnumRules,
 		bldr.processMapRules,
 		bldr.processRepeatedRules,
 	}
@@ -337,10 +339,10 @@ func (bldr *builder) processFieldExpressions(
 		for i := range set.programs {
 			set.programs[i].Path = []*validate.FieldPathElement{
 				validate.FieldPathElement_builder{
-					FieldNumber: proto.Int32(fieldPathElement.GetFieldNumber()),
+					FieldNumber: new(fieldPathElement.GetFieldNumber()),
 					FieldType:   fieldPathElement.GetFieldType().Enum(),
-					FieldName:   proto.String(fieldPathElement.GetFieldName()),
-					Index:       proto.Uint64(uint64(i)), //nolint:gosec // indices are guaranteed to be non-negative
+					FieldName:   new(fieldPathElement.GetFieldName()),
+					Index:       new(uint64(i)),
 				}.Build(),
 			}
 			set.programs[i].Descriptor = descriptor
@@ -373,7 +375,7 @@ func (bldr *builder) processFieldExpressions(
 	if len(compiledExpressions.programs) > 0 {
 		compiledExpressions.env = cmp.Or(compiledExpressions.env, celRuleCompiledExpressions.env, bldr.env)
 		eval.Rules = append(eval.Rules,
-			celPrograms{
+			&celPrograms{
 				base:       newBase(eval),
 				programSet: compiledExpressions,
 			},
@@ -442,7 +444,11 @@ func (bldr *builder) processWrapperRules(
 		Descriptor: valEval.Descriptor,
 		NestedRule: valEval.NestedRule,
 	}
-	err := bldr.buildValue(fdesc.Message().Fields().ByName("value"), rules, &unwrapped, cache)
+	// Only the type rules apply to the inner value; the outer pipeline already
+	// handled the rest (cel, cel_expression, ...), which would otherwise run twice.
+	innerRules := &validate.FieldRules{}
+	innerRules.ProtoReflect().Set(setOneof, refRules.Get(setOneof))
+	err := bldr.buildValue(fdesc.Message().Fields().ByName("value"), innerRules, &unwrapped, cache)
 	if err != nil {
 		return err
 	}
@@ -458,16 +464,68 @@ func (bldr *builder) processStandardRules(
 ) error {
 	// If this is a wrapper field, just return. Wrapper fields are handled by
 	// processWrapperRules and their wrapped values are passed through the process gauntlet.
-	if isMessageField(fdesc) {
+	// A list of wrappers still needs its list-level rules (min_items, unique).
+	if isMessageField(fdesc) && (!fdesc.IsList() || valEval.NestedRule != nil) {
 		if _, ok := expectedWrapperRules(fdesc.Message().FullName()); ok {
 			return nil
+		}
+	}
+
+	// Enums are an interesting case, because checking defined_only requires its own evaluator outside of CEL
+	// (the names are stripped when they reach CEL). For consistency, we want to always process rules in the
+	// same order, whether it's CEL or Native (and across all languages). For enums, that order is const,
+	// defined_only, in, not_in. If we are running with native rules disabled, or the native enum builder can't
+	// handle the rules, and there's an enum rule, we need to check if there's a defined_only rule. If there is and there is an enum const rule as well, then
+	// we need to add an evaluator for the const rule, make a copy of the rules without const rule, then add
+	// the defined only rule. This leads to an extra call to proto.CloneOf in this case, but really, it's
+	// pretty rare.
+	allRules := rules
+	enumRules := rules.GetEnum()
+	if fdesc.Kind() == protoreflect.EnumKind && enumRules.GetDefinedOnly() &&
+		(bldr.disableNativeRules || !canBuildNativeEnumRules(enumRules)) {
+		if enumRules.HasConst() {
+			constRules := validate.FieldRules_builder{
+				Enum: validate.EnumRules_builder{Const: new(enumRules.GetConst())}.Build(),
+			}.Build()
+			if err := bldr.appendStandardRules(fdesc, constRules, allRules, valEval); err != nil {
+				return err
+			}
+			// make a copy of the rules without const so const isn't evaluated twice
+			rules = proto.CloneOf(rules)
+			rules.GetEnum().ClearConst()
+		}
+		valEval.Append(&definedEnum{
+			base:             newBase(valEval),
+			ValueDescriptors: fdesc.Enum().Values(),
+		})
+	}
+	return bldr.appendStandardRules(fdesc, rules, allRules, valEval)
+}
+
+func (bldr *builder) appendStandardRules(
+	fdesc protoreflect.FieldDescriptor,
+	rules *validate.FieldRules,
+	allRules *validate.FieldRules,
+	valEval *value,
+) error {
+	// Native builders clear the rules they handle so CEL skips them. They get
+	// a copy, because a builder can bail out after clearing some rules.
+	// Without a native evaluator, CEL compiles every rule. cache.Build doesn't
+	// modify rules, so it can be the field's shared options.
+	celRules := rules
+	if !bldr.disableNativeRules {
+		nativeRules := proto.CloneOf(rules)
+		if native := bldr.tryNativeStandardRules(fdesc, nativeRules, valEval); native != nil {
+			valEval.Append(native)
+			celRules = nativeRules
 		}
 	}
 
 	stdRules, err := bldr.rules.Build(
 		bldr.env,
 		fdesc,
-		rules,
+		celRules,
+		allRules,
 		bldr.extensionTypeResolver,
 		bldr.allowUnknownFields,
 		valEval.NestedRule != nil,
@@ -475,11 +533,91 @@ func (bldr *builder) processStandardRules(
 	if err != nil {
 		return err
 	}
-	valEval.Append(celPrograms{
+	valEval.Append(&celPrograms{
 		base:       newBase(valEval),
 		programSet: stdRules,
 	})
 	return nil
+}
+
+func (bldr *builder) tryNativeStandardRules(
+	fdesc protoreflect.FieldDescriptor,
+	rules *validate.FieldRules,
+	valEval *value,
+) evaluator {
+	switch {
+	case fdesc.IsList() && valEval.NestedRule == nil:
+		// List-level rules (min_items, max_items, unique).
+		return tryNativeRepeatedRules(newBase(valEval), rules.GetRepeated())
+	case fdesc.IsMap():
+		// Map-level rules (min_pairs, max_pairs).
+		return tryNativeMapRules(newBase(valEval), rules.GetMap())
+	default:
+		// Scalar rules for plain fields, map keys/values, and repeated
+		// items. A non-nil NestedRule means we're compiling rules for an
+		// individual item, not the list itself.
+		return bldr.tryNativeRules(fdesc, rules, valEval)
+	}
+}
+
+func (bldr *builder) tryNativeRules(
+	fdesc protoreflect.FieldDescriptor,
+	rules *validate.FieldRules,
+	valEval *value,
+) evaluator {
+	if rules == nil {
+		return nil
+	}
+	base := newBase(valEval)
+	var native evaluator
+	switch fdesc.Kind() {
+	case protoreflect.Int32Kind:
+		native = tryBuildNativeInt32Rules(base, rules.GetInt32())
+	case protoreflect.Sint32Kind:
+		native = tryBuildNativeSint32Rules(base, rules.GetSint32())
+	case protoreflect.Sfixed32Kind:
+		native = tryBuildNativeSfixed32Rules(base, rules.GetSfixed32())
+	case protoreflect.Int64Kind:
+		native = tryBuildNativeInt64Rules(base, rules.GetInt64())
+	case protoreflect.Sint64Kind:
+		native = tryBuildNativeSint64Rules(base, rules.GetSint64())
+	case protoreflect.Sfixed64Kind:
+		native = tryBuildNativeSfixed64Rules(base, rules.GetSfixed64())
+	case protoreflect.Uint32Kind:
+		native = tryBuildNativeUint32Rules(base, rules.GetUint32())
+	case protoreflect.Fixed32Kind:
+		native = tryBuildNativeFixed32Rules(base, rules.GetFixed32())
+	case protoreflect.Uint64Kind:
+		native = tryBuildNativeUint64Rules(base, rules.GetUint64())
+	case protoreflect.Fixed64Kind:
+		native = tryBuildNativeFixed64Rules(base, rules.GetFixed64())
+	case protoreflect.FloatKind:
+		native = tryBuildNativeFloatRules(base, rules.GetFloat())
+	case protoreflect.DoubleKind:
+		native = tryBuildNativeDoubleRules(base, rules.GetDouble())
+	case protoreflect.StringKind:
+		native = tryBuildNativeStringRules(base, rules.GetString())
+	case protoreflect.BoolKind:
+		native = tryBuildNativeBoolRules(base, rules.GetBool())
+	case protoreflect.EnumKind:
+		native = tryBuildNativeEnumRules(base, rules.GetEnum(), fdesc.Enum().Values())
+	case protoreflect.BytesKind:
+		native = tryBuildNativeBytesRules(base, rules.GetBytes())
+	default:
+		return nil
+	}
+	if native == nil {
+		return nil
+	}
+	// For wrapper WKTs, fdesc is the inner "value" field but the runtime value is
+	// the wrapper message. valEval.Descriptor is nil for list items/map values.
+	if _, isWrapper := expectedWrapperRules(fdesc.ContainingMessage().FullName()); isWrapper {
+		native = &wrappedValueEval{
+			innerField: fdesc,
+			inner:      native,
+		}
+	}
+	return native
 }
 
 func (bldr *builder) processAnyRules(
@@ -498,7 +636,7 @@ func (bldr *builder) processAnyRules(
 	anyPbDesc := (&validate.AnyRules{}).ProtoReflect().Descriptor()
 	inField := anyPbDesc.Fields().ByName("in")
 	notInField := anyPbDesc.Fields().ByName("not_in")
-	anyEval := anyPB{
+	anyEval := &anyPB{
 		base:              newBase(valEval),
 		TypeURLDescriptor: typeURLDesc,
 		In:                stringsToSet(fieldRules.GetAny().GetIn()),
@@ -507,24 +645,6 @@ func (bldr *builder) processAnyRules(
 		NotInValue:        fieldRules.GetAny().ProtoReflect().Get(notInField),
 	}
 	valEval.Append(anyEval)
-	return nil
-}
-
-func (bldr *builder) processEnumRules(
-	fdesc protoreflect.FieldDescriptor,
-	fieldRules *validate.FieldRules,
-	valEval *value,
-	_ messageCache,
-) error {
-	if fdesc.Kind() != protoreflect.EnumKind {
-		return nil
-	}
-	if fieldRules.GetEnum().GetDefinedOnly() {
-		valEval.Append(definedEnum{
-			base:             newBase(valEval),
-			ValueDescriptors: fdesc.Enum().Values(),
-		})
-	}
 	return nil
 }
 
@@ -642,8 +762,8 @@ func expressionsToRules(expressions []string) []*validate.Rule {
 	rules := make([]*validate.Rule, 0, len(expressions))
 	for _, expr := range expressions {
 		rules = append(rules, validate.Rule_builder{
-			Id:         proto.String(expr),
-			Expression: proto.String(expr),
+			Id:         new(expr),
+			Expression: new(expr),
 		}.Build())
 	}
 	return rules

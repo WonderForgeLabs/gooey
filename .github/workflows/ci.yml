@@ -742,7 +742,7 @@ jobs:
       # main module and therefore through `vendor/`. Verified rather than
       # assumed: with an EMPTY GOMODCACHE and GOPROXY=off — the check
       # CLAUDE.md insists on, because GOPROXY=off alone still reads your
-      # warm cache — it builds and prints 1.72.0.
+      # warm cache — it builds and prints the version in tools/go.mod.
       #
       # The directive lives in `tools`, NOT the root module, and that is
       # load-bearing rather than tidiness: a `tool` directive drags the
@@ -1141,7 +1141,7 @@ jobs:
         with:
           node-version: 24
 
-      - uses: actions/setup-dotnet@26b0ec14cb23fa6904739307f278c14f94c95bf1 # v5.4.0
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
         with:
           global-json-file: hosts/functions/csharp/global.json
 
