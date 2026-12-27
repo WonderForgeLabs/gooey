@@ -23,7 +23,8 @@ var openers = regexp.MustCompile(`<!-- /?arch:[a-z]+ -->`)
 var generated = map[string]func(page string) string{}
 
 // Fill writes each block of doc again from the tables of this package. page is
-// the doc's path from the root.
+// the doc's path from the root. Only a test of this package can fill all of
+// them, because its tests add those in generated.
 func Fill(page, doc string, parts []Part) (string, error) {
 	var err error
 	out := block.ReplaceAllStringFunc(doc, func(s string) string {
@@ -267,7 +268,7 @@ func pageTable(page string) string {
 // may import and who imports them.
 func cardTable(page string, parts []Part) (string, error) {
 	var b strings.Builder
-	b.WriteString("\n| Part | Layer | Folders | Imports | Imported by |\n|---|---|---|---|---|\n")
+	b.WriteString("\n| Part | Layer | Folders | May import | May be imported by |\n|---|---|---|---|---|\n")
 	n := 0
 	for _, p := range parts {
 		pg := pageNamed(p.Page)
@@ -290,7 +291,7 @@ func cardTable(page string, parts []Part) (string, error) {
 			imports = strings.TrimPrefix(imports+", "+out, ", ")
 		}
 		if imports == "" {
-			imports = "nothing outside the standard library"
+			imports = "only the standard library"
 		}
 		if p.Layer == Programs {
 			imports = "everything"

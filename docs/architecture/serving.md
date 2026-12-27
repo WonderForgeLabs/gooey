@@ -7,7 +7,7 @@ that tree and sends back what the person does.
 
 <!-- arch:card -->
 
-| Part | Layer | Folders | Imports | Imported by |
+| Part | Layer | Folders | May import | May be imported by |
 |---|---|---|---|---|
 | **serve** | Services | `serve` | components, core, markup, prop, render | grpc, serve/browser, programs |
 | **grpc/web** | Edges | `grpc/web` | contracts, `connectrpc.com/connect`, `google.golang.org/grpc` | programs |

@@ -7,9 +7,9 @@ permission.
 
 <!-- arch:card -->
 
-| Part | Layer | Folders | Imports | Imported by |
+| Part | Layer | Folders | May import | May be imported by |
 |---|---|---|---|---|
-| **pack logic** | Services | `handlers/pure`, `handlers/env/envcore`, `handlers/exec/execcore`, `handlers/fs/fscore`, `handlers/net/netcore`, `handlers/sets/setscore`, `handlers/str/strcore` | nothing outside the standard library | handlers, handlers/exec, hosts/packs, programs |
+| **pack logic** | Services | `handlers/pure`, `handlers/env/envcore`, `handlers/exec/execcore`, `handlers/fs/fscore`, `handlers/net/netcore`, `handlers/sets/setscore`, `handlers/str/strcore` | only the standard library | handlers, handlers/exec, hosts/packs, programs |
 | **handlers** | Services | `handlers/env`, `handlers/fs`, `handlers/net`, `handlers/prop`, `handlers/sets`, `handlers/str`, `handlers/pure/purenative` | core, markup, pack logic, prop | hosts/player, programs |
 | **handlers/exec** | Services | `handlers/exec` | core, markup, pack logic, `github.com/itchyny/gojq` | programs |
 | **handlers/temporal** | Services | `handlers/temporal` | core, markup, `go.temporal.io` | programs |

@@ -137,7 +137,7 @@ func TestTheTableNamesEachBuiltin(t *testing.T) {
 		t.Errorf("found only %d components, so this no longer reads the package", len(want))
 	}
 	if !slices.Equal(want, got) {
-		t.Errorf("package components has\n%v\nand the table has\n%v", want, got)
+		t.Errorf("package components has\n%v\nand the table has\n%v\nChange builtins in internal/arch/builtins_test.go, then run go test ./internal/arch -update", want, got)
 	}
 }
 

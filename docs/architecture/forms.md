@@ -8,7 +8,7 @@ rule.
 
 <!-- arch:card -->
 
-| Part | Layer | Folders | Imports | Imported by |
+| Part | Layer | Folders | May import | May be imported by |
 |---|---|---|---|---|
 | **format** | Foundations | `format` | prop | programs |
 | **validate** | Foundations | `validate` | prop | markup, programs |

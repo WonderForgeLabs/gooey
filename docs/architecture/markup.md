@@ -7,7 +7,7 @@ What each element and attribute means is in the
 
 <!-- arch:card -->
 
-| Part | Layer | Folders | Imports | Imported by |
+| Part | Layer | Folders | May import | May be imported by |
 |---|---|---|---|---|
 | **markup** | Markup | `markup`, `markup/internal/catalogen` | components, core, imaging, input, prop, render, validate | handlers, handlers/exec, handlers/temporal, paint/shapes, control, serve, grpc, mcp, hosts/player, programs |
 

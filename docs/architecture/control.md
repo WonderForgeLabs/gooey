@@ -7,9 +7,9 @@ do the same things, within the same limits.
 
 <!-- arch:card -->
 
-| Part | Layer | Folders | Imports | Imported by |
+| Part | Layer | Folders | May import | May be imported by |
 |---|---|---|---|---|
-| **viewport** | Foundations | `internal/viewport` | nothing outside the standard library | core, control, programs |
+| **viewport** | Foundations | `internal/viewport` | only the standard library | core, control, programs |
 | **control** | Services | `control` | components, core, imaging, input, markup, prop, render, viewport | grpc, mcp, hosts/player, programs |
 | **contracts** | Edges | `grpc/gen/...` | `google.golang.org/grpc`, `google.golang.org/protobuf` | grpc, grpc/web, programs |
 | **grpc** | Edges | `grpc` | contracts, control, core, imaging, input, markup, render, serve, `google.golang.org/grpc`, `google.golang.org/protobuf` | programs |

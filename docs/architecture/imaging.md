@@ -6,7 +6,7 @@ and shapes that a page draws. How pixels reach a terminal is on
 
 <!-- arch:card -->
 
-| Part | Layer | Folders | Imports | Imported by |
+| Part | Layer | Folders | May import | May be imported by |
 |---|---|---|---|---|
 | **imaging** | Foundations | `imaging` | `golang.org/x/image` | components, markup, imagefmt/svg, control, grpc, mcp, hosts/player, programs |
 | **imagefmt/svg** | Services | `imagefmt/svg` | imaging, `github.com/srwiley` | programs |

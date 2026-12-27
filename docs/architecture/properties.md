@@ -8,9 +8,9 @@ dependencies.
 
 <!-- arch:card -->
 
-| Part | Layer | Folders | Imports | Imported by |
+| Part | Layer | Folders | May import | May be imported by |
 |---|---|---|---|---|
-| **prop** | Foundations | `prop` | nothing outside the standard library | format, validate, settings, core, components, markup, handlers, control, serve, hosts/player, programs |
+| **prop** | Foundations | `prop` | only the standard library | format, validate, settings, core, components, markup, handlers, control, serve, hosts/player, programs |
 
 <!-- /arch:card -->
 

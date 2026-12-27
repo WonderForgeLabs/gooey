@@ -6,9 +6,9 @@ which component gets each event.
 
 <!-- arch:card -->
 
-| Part | Layer | Folders | Imports | Imported by |
+| Part | Layer | Folders | May import | May be imported by |
 |---|---|---|---|---|
-| **input** | Foundations | `input` | nothing outside the standard library | term, core, components, markup, control, grpc, mcp, hosts/player, programs |
+| **input** | Foundations | `input` | only the standard library | term, core, components, markup, control, grpc, mcp, hosts/player, programs |
 | **term** | Foundations | `term` | input, render, `golang.org/x/term` | core, hosts/player, programs |
 
 <!-- /arch:card -->

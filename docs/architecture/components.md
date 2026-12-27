@@ -12,7 +12,7 @@ every element is in the [markup reference](../markup-reference.md).
 
 <!-- arch:card -->
 
-| Part | Layer | Folders | Imports | Imported by |
+| Part | Layer | Folders | May import | May be imported by |
 |---|---|---|---|---|
 | **components** | Components | `components` | core, graphics, imaging, input, prop, render | markup, control, serve, hosts/player, programs |
 
@@ -197,7 +197,8 @@ laid out alike in both. [Rendering](rendering.md) has the two planes.
 3. Give it an element in `markup`, which puts it in the reference.
 4. Give it `Semantics()`, or an agent and a served page can't tell what it
    is ([Served pages](serving.md)).
-5. Add it to `builtins` in `internal/arch`. A test fails until you do.
+5. Add it to `builtins` in `internal/arch/builtins_test.go`, and run
+   `go test ./internal/arch -update`. A test fails until you do.
 
 ## Design records
 

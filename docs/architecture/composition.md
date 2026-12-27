@@ -7,7 +7,7 @@ component has the same rights as `Button`.
 
 <!-- arch:card -->
 
-| Part | Layer | Folders | Imports | Imported by |
+| Part | Layer | Folders | May import | May be imported by |
 |---|---|---|---|---|
 | **core** | Core | `.` | graphics, input, prop, render, term, viewport | components, markup, pack logic, handlers, handlers/exec, handlers/temporal, paint/shapes, control, serve, grpc, mcp, serve/browser, hosts/player, programs |
 

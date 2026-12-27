@@ -7,10 +7,10 @@ checks them. The commands to check a change yourself are in
 
 <!-- arch:card -->
 
-| Part | Layer | Folders | Imports | Imported by |
+| Part | Layer | Folders | May import | May be imported by |
 |---|---|---|---|---|
-| **leak** | Foundations | `leak` | nothing outside the standard library | programs |
-| **arch** | Foundations | `internal/arch` | nothing outside the standard library | programs |
+| **leak** | Foundations | `leak` | only the standard library | programs |
+| **arch** | Foundations | `internal/arch` | only the standard library | programs |
 
 <!-- /arch:card -->
 
@@ -62,7 +62,8 @@ the root says most of what CI will.
 `leak` is the helper for one of the rules: a test that starts something asks
 it whether the stop really waited.
 
-`ci.yml` runs on each pull request. A merge needs those in bold.
+`ci.yml` runs on each pull request. A merge needs those in bold. GitHub's
+settings say so, and no test reads them.
 
 <!-- arch:ci -->
 

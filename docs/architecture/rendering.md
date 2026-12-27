@@ -6,7 +6,7 @@ holds is decided one layer up, by [the Composer](composition.md#the-composer).
 
 <!-- arch:card -->
 
-| Part | Layer | Folders | Imports | Imported by |
+| Part | Layer | Folders | May import | May be imported by |
 |---|---|---|---|---|
 | **render** | Foundations | `render`, `internal/clusterseam` | `github.com/rivo/uniseg` | graphics, term, core, components, markup, pack logic, paint, paint/shapes, control, serve, grpc, mcp, hosts/player, programs |
 | **graphics** | Foundations | `graphics`, `graphics/internal/encoderfixture` | render, `golang.org/x/image` | core, components, paint/shapes, hosts/player, programs |
