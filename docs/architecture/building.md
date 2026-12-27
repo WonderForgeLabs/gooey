@@ -74,7 +74,8 @@ settings say so, and no test reads them.
 | **`modules`** | `discover` and `test` passed, and not over an empty list |
 | **`contract`** | `proto/` is sound and breaks no client, the generated code and `grpc/web/page` match their sources, and the page works in Chrome |
 | `rust-inputs` | The WebAssembly player and packs build, and so does the page for the desktop window |
-| `rust` | The host runs them: its tests, the grant policy, and a pack pulled from a registry |
+| `functions` | The same pack builds in Go, Rust, TypeScript, Python and C#. `rust` and `gooey-linux` call each one |
+| `rust` | The host runs them: its tests, the grant policy, a pack pulled from a registry, and functions called over HTTP |
 | `gooey-linux` | The desktop program builds and passes its tests in real windows on Linux |
 | `gooey-binaries` | The console program for Linux and the one for Windows build, from one machine |
 | `gooey-windows` | That program runs on Windows, and a window shows what the console shows |
