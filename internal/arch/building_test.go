@@ -62,6 +62,9 @@ func TestTheTableNamesEachCIJob(t *testing.T) {
 	for _, m := range ciJob.FindAllStringSubmatch(jobs, -1) {
 		in[m[1]] = true
 	}
+	if len(in) < 5 {
+		t.Fatalf("found only the jobs %v, so this no longer reads ci.yml", in)
+	}
 	for _, j := range ciJobs {
 		if !in[j.name] {
 			t.Errorf("ci.yml has no job %s", j.name)
