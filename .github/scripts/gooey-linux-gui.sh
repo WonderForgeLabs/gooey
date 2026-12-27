@@ -2,7 +2,8 @@
 # gooey-linux-gui.sh IMAGE: inside the image gooey-linux-image.sh builds, checks
 # the whole hosts/rust workspace with the Web engine (fmt, clippy, tests) and
 # builds the Linux desktop gooey. Run from the repository root. GOOEY_PLAYER_WASM
-# and GOOEY_WEB_PAGE name the files gooey embeds, and GOOEY_PACKS_DIR the built
+# and GOOEY_WEB_PAGE name the files gooey embeds, and GOOEY_PACKS_DIR and
+# GOOEY_FUNCTIONS_DIR the built
 # packs the tests run (absolute paths, as for a cargo build); the build lands in hosts/rust/target/, which the mounted
 # checkout keeps. The container runs as the caller, so the checkout stays
 # deletable by the runner. --shm-size=1g: WebKitGTK needs more than Docker's
@@ -15,7 +16,7 @@
 set -euo pipefail
 
 image="${1:?usage: gooey-linux-gui.sh IMAGE}"
-: "${GOOEY_PLAYER_WASM:?}" "${GOOEY_WEB_PAGE:?}" "${GOOEY_PACKS_DIR:?}"
+: "${GOOEY_PLAYER_WASM:?}" "${GOOEY_WEB_PAGE:?}" "${GOOEY_PACKS_DIR:?}" "${GOOEY_FUNCTIONS_DIR:?}"
 
 work="$(pwd)"
 player_dir="$(dirname "$GOOEY_PLAYER_WASM")"
@@ -51,6 +52,7 @@ docker run --rm \
   --volume "$player_dir:/inputs/player:ro" \
   --volume "$page_dir:/inputs/page:ro" \
   --volume "$GOOEY_PACKS_DIR:/inputs/packs:ro" \
+  --volume "$GOOEY_FUNCTIONS_DIR:/inputs/functions:ro" \
   --volume "$cargo_home:/ci-cargo" \
   --workdir /work/hosts/rust \
   --env HOME=/tmp \
@@ -59,6 +61,7 @@ docker run --rm \
   --env "GOOEY_PLAYER_WASM=/inputs/player/$(basename "$GOOEY_PLAYER_WASM")" \
   --env "GOOEY_WEB_PAGE=/inputs/page/$(basename "$GOOEY_WEB_PAGE")" \
   --env GOOEY_PACKS_DIR=/inputs/packs \
+  --env GOOEY_FUNCTIONS_DIR=/inputs/functions \
   "$image" bash -euxo pipefail -c '
     pkg-config --modversion webkit2gtk-4.1
     cargo fmt --all --check
