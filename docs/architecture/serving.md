@@ -100,7 +100,8 @@ conformance cases are run on both sides.
 1. It checks the client's role set and the namespaces the page declares.
 2. It builds the page in a **sealed** context. The page reaches
    `serve:Command`, which calls the host, and the device functions that this
-   client offers. What the process registered for its own pages is out of
+   client offers, and the value namespaces that the host grants it
+   (`Config.Values`). What the process registered for its own pages is out of
    reach ([Handlers and packs](handlers.md)).
 3. It sends the whole tree once, as revision N.
 4. Each act runs, and the answer is the difference from what the client has.
@@ -148,7 +149,8 @@ does not push.
 page: the servers that a person adds, and `.gooey` files on the phone. A
 server's page opens as the server sends it. A file runs in the app, on
 `serve/browser`, so it may use what a served page may, and its declared
-properties are its values.
+properties are its values, and it is granted the namespaces that only
+compute.
 
 ## Changing it
 

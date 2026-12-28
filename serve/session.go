@@ -49,9 +49,15 @@ type Hello struct {
 // the Session. It must not read prop properties: it runs outside the
 // graph lock (see the package doc). The first error it returns is
 // Apply's error. Styles resolves Style="name" attributes.
+//
+// Values grants value namespaces, by URI, to this surface's markup, which
+// has none otherwise. A provider's functions run in the session, and what
+// they give goes to the client, so one that reads the host, as env does,
+// gives the markup's author what it reads.
 type Config struct {
 	OnCommand func(surfaceID, name string, args []string) error
 	Styles    map[string]render.Style
+	Values    map[string]markup.ValueProvider
 }
 
 // The namespace URIs a served document may declare. ServeURI grants
@@ -173,7 +179,8 @@ func newSession(id string, cfg Config) *Session {
 //
 // It refuses a client whose role set is older than RoleSetVersion, a
 // document that declares a namespace other than the default Gooey
-// namespace, ServeURI and CapabilityURIPrefix plus a capability in h,
+// namespace, ServeURI, CapabilityURIPrefix plus a capability in h and those
+// of cfg.Values,
 // markup that Validate refuses, and a value of a type Surface does not
 // list. The session is sealed: the namespaces it grants are its own, and
 // it reaches no namespace registered process-wide (markup.Context
@@ -182,7 +189,7 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 	if h.RoleSetVersion < RoleSetVersion {
 		return nil, refuse("serve: client %q draws role set v%d; this server needs role set v%d", h.Client, h.RoleSetVersion, RoleSetVersion)
 	}
-	if err := checkNamespaces(s.Markup, h); err != nil {
+	if err := checkNamespaces(s.Markup, h, cfg); err != nil {
 		return nil, err
 	}
 	ss := newSession(s.ID, cfg)
@@ -213,8 +220,11 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 
 // checkNamespaces refuses a document that declares, on any element, a
 // namespace the session does not grant.
-func checkNamespaces(src []byte, h Hello) error {
+func checkNamespaces(src []byte, h Hello, cfg Config) error {
 	granted := map[string]bool{ServeURI: true}
+	for uri := range cfg.Values {
+		granted[uri] = true
+	}
 	for _, c := range h.Capabilities {
 		if c != "" {
 			granted[CapabilityURIPrefix+c] = true
@@ -282,7 +292,7 @@ func (s *Session) context(vals map[string]any) (*markup.Context, map[string]any,
 			providers[CapabilityURIPrefix+c] = capabilityNamespace{s, c}
 		}
 	}
-	return &markup.Context{Values: values, Styles: s.cfg.Styles, Providers: providers, Dispatcher: s.async, Sealed: true}, handles, nil
+	return &markup.Context{Values: values, Styles: s.cfg.Styles, Providers: providers, ValueProviders: s.cfg.Values, Dispatcher: s.async, Sealed: true}, handles, nil
 }
 
 // copyRecords copies a records slice and each of its rows.

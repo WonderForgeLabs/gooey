@@ -24,11 +24,12 @@ server of its own, no account and no address in it.
 
 ## What a file may use
 
-What a served page may: the [role set](../../docs/architecture/serving.md).
-Its `<x:Property>` declarations are its state, as they are for the runner.
-A file that uses more, such as a `Canvas` or a handler namespace, shows a
-page that says what. Namespaces are
-[#931](https://github.com/WonderForgeLabs/gooey/issues/931).
+The elements that a served page may: the
+[role set](../../docs/architecture/serving.md). Its `<x:Property>`
+declarations are its state, as they are for the runner. It may compute what
+it shows with `str` and `sets`. Nothing else is granted, `net` and `fs`
+included: a file is somebody else's. One that uses more, or a `Canvas`, shows
+a page that says what.
 
 ## Who is trusted
 

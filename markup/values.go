@@ -3,6 +3,8 @@ package markup
 import (
 	"fmt"
 	"image"
+	"maps"
+	"slices"
 	"sort"
 	"sync"
 
@@ -112,6 +114,19 @@ func lookupValueProvider(uri string) (ValueProvider, bool) {
 	return p, ok
 }
 
+// valueProviderFor resolves a namespace URI as providerFor does: the
+// context's own grant first, then the process-global registry unless the
+// context is Sealed.
+func (ctx *Context) valueProviderFor(uri string) (ValueProvider, bool) {
+	if p := ctx.ValueProviders[uri]; p != nil {
+		return p, true
+	}
+	if ctx.Sealed {
+		return nil, false
+	}
+	return lookupValueProvider(uri)
+}
+
 // valueHandle resolves a parsed expression in a VALUE position against
 // the document's namespace table and the value registry, then asks the
 // provider for its handle. Every failure here is a load-time failure.
@@ -167,10 +182,7 @@ func (ctx *Context) valueCall(x *handlerExpr) (ValueProvider, *Call, error) {
 		// of #501.
 		return nil, nil, fmt.Errorf("markup: undeclared namespace prefix %q — add xmlns:%s=\"…\" to an element of this document", x.Prefix, x.Prefix)
 	}
-	p, ok := lookupValueProvider(uri)
-	if ctx.Sealed {
-		p, ok = nil, false
-	}
+	p, ok := ctx.valueProviderFor(uri)
 	if !ok {
 		// The most common way to get here is reaching for a namespace
 		// that exists but is event-only, so say which half is missing
@@ -180,7 +192,7 @@ func (ctx *Context) valueCall(x *handlerExpr) (ValueProvider, *Call, error) {
 				x.Prefix, x.Fn, uri, x.Prefix, x.Fn)
 		}
 		if ctx.Sealed {
-			return nil, nil, fmt.Errorf("markup: namespace %q (prefix %q) is a value namespace, and this context is sealed: it grants none", uri, x.Prefix)
+			return nil, nil, fmt.Errorf("markup: namespace %q (prefix %q) is not a value namespace that this sealed context grants. Granted: %v", uri, x.Prefix, slices.Sorted(maps.Keys(ctx.ValueProviders)))
 		}
 		return nil, nil, fmt.Errorf("markup: namespace %q (prefix %q) has no registered value provider; the host app must call markup.RegisterValues(%q, …). Granted: %v",
 			uri, x.Prefix, uri, RegisteredValues())

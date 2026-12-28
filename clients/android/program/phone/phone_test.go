@@ -1,8 +1,10 @@
 package phone
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -163,9 +165,13 @@ func (p page) enter(end, value string) {
 func TestSeveralServersAreAddedOpenedAndRemoved(t *testing.T) {
 	f := &fake{}
 	p := home(t, f)
-	if n, _ := p.sess.Snapshot(); strings.Contains(mustJSON(t, n), "fault") {
-		t.Error("a page with nothing wrong shows a fault")
+	fault := func(want bool) {
+		t.Helper()
+		if n, _ := p.sess.Snapshot(); strings.Contains(mustJSON(t, n), "fault") != want {
+			t.Errorf("the page shows a fault: %v, want %v", !want, want)
+		}
 	}
+	fault(false)
 	if !strings.Contains(p.text(), "None yet. Add the address") {
 		t.Fatalf("an empty list says nothing:\n%s", p.text())
 	}
@@ -176,8 +182,11 @@ func TestSeveralServersAreAddedOpenedAndRemoved(t *testing.T) {
 		t.Fatalf("a refused address: saved %q\n%s", f.servers, p.text())
 	}
 
+	fault(true)
+
 	p.enter("n:Address", "gooey.example/status")
 	p.press("n:Add")
+	fault(false)
 	p.enter("n:Address", "http://192.168.1.20:8080")
 	p.enter("n:ServerName", "Workshop")
 	p.press("n:Add")
@@ -256,20 +265,45 @@ func TestAFileThatCannotRunSaysWhy(t *testing.T) {
 		"a command":  {`<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:serve="wonderforge.io/gooey/serve"><Button Content="x" Click="{{serve:Command ` + "`x`" + `}}"/></Gooey>`, "serve:Command"},
 		"a type":     {`<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:x="wonderforge.io/gooey/x"><x:Property Name="C" Type="color"/><Text>x</Text></Gooey>`, "C is of the type color"},
 	} {
-		if got := show(t, FilePage([]byte(c.src)), serve.Config{}).text(); !strings.Contains(got, c.says) {
+		if got := show(t, FilePage([]byte(c.src)), FileConfig()).text(); !strings.Contains(got, c.says) {
 			t.Errorf("%s: %q does not say %q", name, got, c.says)
 		}
 	}
 }
 
-// Of the runner's sample documents, this is what the app runs. A change to
-// one side shows here.
-func TestTheRunnersSamples(t *testing.T) {
+// The runner's own sample works here, less the one thing that reads a file
+// beside it (fs:Read), which the app does not grant.
+func TestTheRunnersHello(t *testing.T) {
 	src, err := os.ReadFile("../../../../hosts/player/samples/hello.gooey")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := show(t, FilePage(src), serve.Config{}).text(); !strings.Contains(got, "xmlns:") {
-		t.Errorf("hello.gooey uses namespaces the app does not grant yet (#931), and it says %q", got)
+	if got := show(t, FilePage(src), FileConfig()).text(); !strings.Contains(got, "handlers/fs") {
+		t.Errorf("a file that reads files says %q", got)
+	}
+	less := regexp.MustCompile(`(?m)^.*(handlers/fs|fs:Read).*\n`).ReplaceAllFunc(src, func(line []byte) []byte {
+		if bytes.HasSuffix(line, []byte(">\n")) && bytes.Contains(line, []byte("xmlns")) {
+			return []byte(">\n") // it ended the root's tag
+		}
+		return nil
+	})
+	p := show(t, FilePage(less), FileConfig())
+	if got := p.text(); !strings.Contains(got, "hello, WORLD") {
+		t.Fatalf("it opens with %q", got)
+	}
+}
+
+func TestAFileComputesWhatItShows(t *testing.T) {
+	p := show(t, FilePage([]byte(`<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:x="wonderforge.io/gooey/x"
+    xmlns:str="gooey.dev/handlers/str" xmlns:sets="gooey.dev/handlers/sets">
+  <x:Property Name="Who" Type="string" Default="ada"/>
+  <VStack>
+    <Text>{{str:Upper .Who}}</Text>
+    <TextBox Name="Who" Text="{{.Who}}"/>
+  </VStack>
+</Gooey>`)), FileConfig())
+	p.enter("n:Who", "bo")
+	if got := p.text(); got != "BO" {
+		t.Errorf("after typing: %q", got)
 	}
 }

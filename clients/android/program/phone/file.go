@@ -10,6 +10,8 @@ import (
 	"slices"
 	"strings"
 
+	sethandlers "github.com/WonderForgeLabs/gooey/handlers/sets"
+	strhandlers "github.com/WonderForgeLabs/gooey/handlers/str"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
 	"github.com/WonderForgeLabs/gooey/serve"
@@ -17,8 +19,8 @@ import (
 
 // FilePage is the page of the .gooey file src, or a page that says why it
 // has none. The file's <x:Property> declarations are its state, as they are
-// for the runner (hosts/player/load). Everything else it may use is what a
-// served page may, because package serve seals it the same.
+// for the runner (hosts/player/load). Its elements are those of a served
+// page, and FileConfig is what else it may use.
 func FilePage(src []byte) serve.Surface {
 	s, err := filePage(src)
 	if err != nil {
@@ -26,6 +28,15 @@ func FilePage(src []byte) serve.Surface {
 			Values: map[string]any{"Why": strings.ReplaceAll(err.Error(), "serve: ", "")}}
 	}
 	return s
+}
+
+// FileConfig grants a file the namespaces that only compute: a file is
+// somebody else's, and these reach nothing on the phone or on a network.
+func FileConfig() serve.Config {
+	return serve.Config{Values: map[string]markup.ValueProvider{
+		strhandlers.URI: strhandlers.New(),
+		sethandlers.URI: sethandlers.New(),
+	}}
 }
 
 var refusal = []byte(`<Gooey xmlns="wonderforge.io/gooey/2026"><VStack Gap="1">
@@ -50,7 +61,7 @@ func filePage(src []byte) (serve.Surface, error) {
 	}
 	s := serve.Surface{ID: "file", Kind: serve.KindPage, Version: 1, Markup: page, Values: vals}
 	// What this finds, the page itself can only call "could not be opened".
-	sess, err := serve.Open(s, serve.Hello{Client: "gooey-android", RoleSetVersion: serve.RoleSetVersion}, serve.Config{})
+	sess, err := serve.Open(s, serve.Hello{Client: "gooey-android", RoleSetVersion: serve.RoleSetVersion}, FileConfig())
 	if err != nil {
 		return serve.Surface{}, err
 	}
