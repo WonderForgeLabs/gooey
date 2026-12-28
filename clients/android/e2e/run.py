@@ -115,6 +115,10 @@ def main():
     adb("install", apk)
     # The keyboard of this machine, so that no other covers the page.
     shell("settings put secure show_ime_with_hard_keyboard 0")
+    # A phone that has just started has no shared storage for a while.
+    end = time.monotonic() + 60
+    while "Download" not in shell("ls /sdcard/", check=False) and time.monotonic() < end:
+        time.sleep(1)
     adb("push", str(HERE / "hello.gooey"), "/sdcard/Download/hello.gooey")
 
     shell(f"am start -W -n {APP}/io.wonderforge.gooey.HomeActivity")
