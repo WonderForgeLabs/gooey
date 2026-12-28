@@ -113,7 +113,7 @@ homelab's `forge-runners-*` pools, so when the homelab ARC listener is down they
 forever rather than failing. A job of theirs that is pending a long time with no log is
 that, not your PR.
 
-The jobs of `ci.yml`, `vendor-freshness.yml` and `vendor-autofix.yml` are
+The jobs of `ci.yml` and `vendor-freshness.yml` are
 GitHub-hosted (`ubuntu-latest`), so a pending `race (N modules)` is never the ARC listener.
 Look at GitHub's status page or the account's limit on concurrent hosted jobs.
 

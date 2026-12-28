@@ -136,20 +136,16 @@ updates:
 # "inconsistent vendoring" on the next command — surfacing in whichever job
 # runs Go first, which for #449/#450/#451 was a protobuf step.
 #
-# PR #452 proposes the two workflows that check and repair that
-# (vendor-freshness.yml, vendor-autofix.yml). They are NOT on main as this is
-# written, and this file must not read as though they are.
+# vendor-freshness.yml says so by name. Nothing repairs it: on each of these
+# PRs somebody runs `go work vendor` on the branch and pushes the result, and
+# until then the PR is red. Dependabot will not open a fourth while three are
+# open, so three that nobody repairs stop every later bump.
 #
-# WHAT TO EXPECT IF THIS LANDS FIRST is a JAM, not a queue, and the two
-# halves of this file only produce it together. Every grouped PR arrives
-# with a stale vendor/ and is therefore RED until somebody runs
-# `go work vendor` on it; and Dependabot will not open a fourth while three
-# are open. So the steady state is three permanently-red PRs occupying every
-# slot until a human intervenes on each, weekly, forever. A reader who has
-# not joined those two facts will read the red as this config being broken.
-#
-# Land #452 first. If it cannot go first, `interval: monthly` here keeps the
-# jam from re-forming weekly. Raised in review of #453.
+# A workflow did the repair until December 2026. It needed a token that can
+# write on Dependabot's PRs, so it ran on pull_request_target, and it stopped
+# starting (#907): GitHub now blocks that event in public repositories unless
+# a policy allows it. Its commit did not start CI either, so somebody had to
+# come by anyway.
 
   # The Rust host's workspace (hosts/rust). Its Cargo.lock is committed, and
   # CI builds --locked.
