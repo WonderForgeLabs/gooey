@@ -63,7 +63,7 @@ junk drawer.
 So the files are not "unorganized." They are one cohesive package whose
 directory happens to be the module root — which is the dominant Go
 convention for a library whose primary import path is the module path
-(`net/http`, cobra, zap, lipgloss, bubbletea all look like this). The
+(`net/http`, cobra, zap all look like this). The
 thing that *looks* messy is `ls` interleaving 23 files with 20
 directories. That is a listing problem, not a layering problem.
 

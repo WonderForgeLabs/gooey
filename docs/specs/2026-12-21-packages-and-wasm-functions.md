@@ -133,7 +133,7 @@ How today's packs split:
 
 ### Worked example: tier0 as WASM
 
-Compiled with `GOOS=wasip1 GOARCH=wasm` on 2026-12-21 (eh-homelab/clusters `tier0/bootstrap`): the whole binary does not build, only because its terminal UI (Bubble Tea and a clipboard library) has no WASM implementation. Every other package builds, including `wf`, `activities`, `codec`, `execx`, `opclient`, `config`, `events` and the Temporal SDK. At run time it would fail where it touches the host: launching terraform, ansible and `op`; the network (Temporal's gRPC, SSH, HTTP); and the terminal. In this design those become `gooey:host/process` (through a WASM build of `execx`), network imports granted by the host, a Temporal client import, and a Gooey document in place of the TUI: tier0's logic runs as a WASM package and every command it starts passes the host first.
+Compiled with `GOOS=wasip1 GOARCH=wasm` on 2026-12-21 (eh-homelab/clusters `tier0/bootstrap`): the whole binary does not build, only because its terminal UI (the toolkit it used that day and a clipboard library) has no WASM implementation. Every other package builds, including `wf`, `activities`, `codec`, `execx`, `opclient`, `config`, `events` and the Temporal SDK. At run time it would fail where it touches the host: launching terraform, ansible and `op`; the network (Temporal's gRPC, SSH, HTTP); and the terminal. In this design those become `gooey:host/process` (through a WASM build of `execx`), network imports granted by the host, a Temporal client import, and a Gooey document in place of the TUI: tier0's logic runs as a WASM package and every command it starts passes the host first.
 
 ## 7. The interceptor and policy
 
