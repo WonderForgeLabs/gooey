@@ -33,7 +33,7 @@ workflow) instead.
 
 ## Setting it up, once
 
-1. The key: `clients/android/release-key.sh <1Password vault>`, on a machine of
+1. The key: `.github/scripts/android-release-key.sh <1Password vault>`, on a machine of
    the owner's. On Play it is the
    [upload key](https://support.google.com/googleplay/android-developer/answer/9842756):
    Google signs what a phone installs with a key of its own.

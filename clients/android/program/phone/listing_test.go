@@ -27,10 +27,14 @@ func TestTheListingFitsGooglePlay(t *testing.T) {
 	}
 }
 
-func TestThePrivacyPolicyNamesEveryPermission(t *testing.T) {
+func TestThePrivacyPolicyIsTheManifests(t *testing.T) {
 	policy := read(t, "play/privacy-policy.md")
+	manifest := read(t, "app/src/main/AndroidManifest.xml")
+	if !regexp.MustCompile(`android:name="android\.webkit\.WebView\.MetricsOptOut"\s+android:value="true"`).MatchString(manifest) {
+		t.Error("the policy says that the web view sends Google no statistics, and the manifest does not turn them off")
+	}
 	asked := regexp.MustCompile(`<uses-permission[^>]*android:name="android\.permission\.(\w+)"`).
-		FindAllStringSubmatch(read(t, "app/src/main/AndroidManifest.xml"), -1)
+		FindAllStringSubmatch(manifest, -1)
 	named := regexp.MustCompile("(?m)^\\| `(\\w+)` \\|").FindAllStringSubmatch(policy, -1)
 	if len(asked) == 0 || len(asked) != len(named) {
 		t.Fatalf("the manifest asks for %d permissions and the policy names %d", len(asked), len(named))

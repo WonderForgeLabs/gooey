@@ -162,14 +162,15 @@ jobs:
           done
 
       # The same for .github/scripts: rust-toolchain-pin.yml and
-      # build-outside.yml run their scripts weekly, and android.yml its two on
-      # main alone, so the scripts' own suites run here.
+      # build-outside.yml run their scripts weekly, android.yml its two on main
+      # alone, and a person android-release-key.sh once, so the scripts' own
+      # suites run here.
       - name: Run workflow script shell tests
         run: |
           shopt -s nullglob
           tests=(.github/scripts/*.test.sh)
           # EXACT, as above: bump when a script gains or loses a suite.
-          expected=4
+          expected=5
           if [ ${#tests[@]} -ne "$expected" ]; then
             echo "::error::Expected ${expected} workflow script shell test suite(s), found ${#tests[@]}: ${tests[*]:-none}. A suite was added, renamed or removed without updating this guard."
             exit 1
