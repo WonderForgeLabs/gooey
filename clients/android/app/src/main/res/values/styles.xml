@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Light and dark follow the phone, and so do the pages. -->
+    <style name="App" parent="@android:style/Theme.DeviceDefault.DayNight">
+        <item name="android:windowActionBar">false</item>
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/paper</item>
+    </style>
+    <!-- Whether the clock and the system's buttons are dark, to read on paper. -->
+    <bool name="light">true</bool>
+    <!-- gooey-react's page color, light and dark. -->
+    <color name="paper">#F5F7F8</color>
+    <color name="icon_back">#0A6A8F</color>
+</resources>

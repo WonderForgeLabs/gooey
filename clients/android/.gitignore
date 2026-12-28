@@ -1,0 +1,5 @@
+.gradle/
+build/
+local.properties
+# build-web.sh writes them.
+app/src/main/assets/web/

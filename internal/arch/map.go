@@ -342,7 +342,7 @@ var Parts = []Part{
 			"apps/...", "cmd/...", "docs/learn/examples/...", "tools",
 			"grpc/cmd/...", "handlers/temporal/cmd/...", "handlers/temporal/internal/...",
 			"handlers/temporal/workers/...", "hosts/player/samples/...", "hosts/registry/cmd/...",
-			"mcp/cmd/...", "paint/cmd/...", "serve/browser/sample",
+			"mcp/cmd/...", "paint/cmd/...", "serve/browser/sample", "clients/android/...",
 		},
 	},
 

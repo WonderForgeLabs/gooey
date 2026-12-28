@@ -6,6 +6,8 @@
 //   node build.mjs test   the tests, to dist/test.
 //   node build.mjs sample the page of serve/browser/sample, to dist/sample.
 //                         It needs Go: the page's engine is in the page.
+//   node build.mjs android the pages of the Gooey app, to its assets
+//                         (clients/android). It needs Go too.
 //   node build.mjs package the package that a release holds, to dist/package:
 //                         JavaScript and types, with the generated client
 //                         inside, so that nothing it needs is on a registry
@@ -81,27 +83,35 @@ const targets = {
       sourcemap: "inline",
     });
   },
-  sample: async () => {
-    rmSync("dist/sample", { recursive: true, force: true });
-    await build({
-      entryPoints: ["sample/main.tsx"],
-      outdir: "dist/sample",
-      bundle: true,
-      format: "esm",
-      minify: true,
-      target: ["es2022", "chrome123", "firefox120", "safari17.5"],
-      define: { "process.env.NODE_ENV": '"production"' },
-    });
-    for (const f of ["index.html", "note.txt"]) cpSync(join("sample", f), join("dist/sample", f));
-    const go = (args, env) => execFileSync("go", args, {
-      cwd: "../../..", encoding: "utf8", env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "inherit"],
-    });
-    go(["build", "-trimpath", "-ldflags=-s -w", "-o", join(here, "dist/sample/sample.wasm"), "./serve/browser/sample"], { GOOS: "js", GOARCH: "wasm" });
-    // It has to be of the toolchain that built the program. It is text, and
-    // Go's own copy may be read-only.
-    cpSync(join(go(["env", "GOROOT"]).trim(), "lib/wasm/wasm_exec.js"), join("dist/sample/wasm_exec.js"));
-  },
+  sample: () => program({
+    page: "sample", files: ["index.html", "note.txt"], out: "dist/sample", wasm: "sample.wasm", main: "./serve/browser/sample",
+  }),
+  android: () => program({
+    page: "android", files: ["index.html"], out: "../../android/app/src/main/assets/web", wasm: "program.wasm", main: "./clients/android/program",
+  }),
 };
+
+/** Builds a page whose engine is in the page: files, and the Go program main as WebAssembly. */
+async function program({ page, files, out, wasm, main }) {
+  rmSync(out, { recursive: true, force: true });
+  await build({
+    entryPoints: [`${page}/main.tsx`],
+    outdir: out,
+    bundle: true,
+    format: "esm",
+    minify: true,
+    target: ["es2022", "chrome123", "firefox120", "safari17.5"],
+    define: { "process.env.NODE_ENV": '"production"' },
+  });
+  for (const f of files) cpSync(join(page, f), join(out, f));
+  const go = (args, env) => execFileSync("go", args, {
+    cwd: "../../..", encoding: "utf8", env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "inherit"],
+  });
+  go(["build", "-trimpath", "-ldflags=-s -w", "-o", join(here, out, wasm), main], { GOOS: "js", GOARCH: "wasm" });
+  // It has to be of the toolchain that built the program. It is text, and
+  // Go's own copy may be read-only.
+  cpSync(join(go(["env", "GOROOT"]).trim(), "lib/wasm/wasm_exec.js"), join(out, "wasm_exec.js"));
+}
 
 /** The package.json of the package that is built: this one's, less what only this directory needs. */
 function manifest() {

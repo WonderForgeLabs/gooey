@@ -12,5 +12,5 @@
     "skipLibCheck": true,
     "noEmit": true
   },
-  "include": ["src", "page", "sample", "test"]
+  "include": ["src", "page", "sample", "android", "test"]
 }

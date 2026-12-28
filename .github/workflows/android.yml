@@ -1,0 +1,185 @@
+# The Gooey app for Android (clients/android): its tests, a test build that
+# installs on a phone, and that build used on an emulator.
+name: Android app
+
+on:
+  pull_request:
+    # What the app is made of: gooey itself runs in it.
+    paths:
+      - clients/android/**
+      - clients/web/gooey-react/**
+      - clients/ts/connect/**
+      - serve/**
+      - markup/**
+      - components/**
+      - graphics/**
+      - imaging/**
+      - input/**
+      - internal/clusterseam/**
+      - internal/viewport/**
+      - prop/**
+      - render/**
+      - term/**
+      - validate/**
+      - "*.go"
+      - go.work
+      - grpc/*.go
+      - grpc/web/**
+      - grpc/cmd/webdemo/**
+      - .github/workflows/android.yml
+  push:
+    branches: [main]
+    paths:
+      - clients/android/**
+      - clients/web/gooey-react/**
+      - clients/ts/connect/**
+      - serve/**
+      - markup/**
+      - components/**
+      - graphics/**
+      - imaging/**
+      - input/**
+      - internal/clusterseam/**
+      - internal/viewport/**
+      - prop/**
+      - render/**
+      - term/**
+      - validate/**
+      - "*.go"
+      - go.work
+      - grpc/*.go
+      - grpc/web/**
+      - grpc/cmd/webdemo/**
+      - .github/workflows/android.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          persist-credentials: false
+
+      # The Go that go.work names, as in ci.yml.
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.work
+          cache: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Build the app's pages
+        run: clients/android/build-web.sh
+
+      # gradle-wrapper.jar is a program that the repository holds: this checks
+      # that it is one of Gradle's own.
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
+      # The image has the Android SDK and this JDK.
+      - name: Test and build the app
+        working-directory: clients/android
+        env:
+          VERSION_CODE: ${{ github.run_number }}
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          ./gradlew --no-daemon --console=plain "-PversionCode=$VERSION_CODE" testDebugUnitTest lintDebug assembleDebug
+
+      # The bare file and no zip, so that a phone can install it from the
+      # run's page. This runner's own debug key signs it, so a later build
+      # needs this one uninstalled first.
+      - name: Name the test build
+        run: mv clients/android/app/build/outputs/apk/debug/app-debug.apk "$RUNNER_TEMP/gooey-test.apk"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: gooey-test.apk
+          path: ${{ runner.temp }}/gooey-test.apk
+          archive: false
+          if-no-files-found: error
+
+      - name: Build the server that the emulator opens
+        run: go -C grpc build -o "$RUNNER_TEMP/webdemo" ./cmd/webdemo
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: webdemo
+          path: ${{ runner.temp }}/webdemo
+          retention-days: 1
+
+  emulator:
+    name: Use it on an emulator
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      IMAGE: system-images;android-36;google_apis;x86_64
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/built
+
+      - name: Start an emulator
+        run: |
+          set -euo pipefail
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          # Without it the two tools below look for a phone in different places.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          yes 2>/dev/null | "$tools/sdkmanager" --licenses >/dev/null || true
+          "$tools/sdkmanager" --install emulator platform-tools "$IMAGE" >/dev/null
+          echo no | "$tools/avdmanager" create avd --name phone --package "$IMAGE" --device pixel_7
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+          nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot \
+            -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          emulator=$!
+          for _ in $(seq 150); do
+            kill -0 "$emulator" || { echo "::error::the emulator ended"; exit 1; }
+            booted=$(timeout 10 "$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null || true)
+            [ "$booted" != 1 ] || exit 0
+            sleep 2
+          done
+          echo "::error::the emulator did not start in five minutes"
+          exit 1
+
+      - name: Use the app
+        run: |
+          set -euo pipefail
+          find "$RUNNER_TEMP/built" -type f
+          webdemo=$(find "$RUNNER_TEMP/built" -type f -name webdemo)
+          apk=$(find "$RUNNER_TEMP/built" -type f -name '*.apk')
+          chmod +x "$webdemo"
+          "$webdemo" >"$RUNNER_TEMP/webdemo.log" 2>&1 &
+          clients/android/e2e/run.py "$apk" "$RUNNER_TEMP/pictures"
+
+      - name: What the app said
+        if: ${{ failure() }}
+        run: |
+          tail -n 50 "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/webdemo.log" || true
+          timeout 30 adb logcat -d -t 400 '*:W' || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: pictures
+          path: ${{ runner.temp }}/pictures
+          if-no-files-found: ignore
