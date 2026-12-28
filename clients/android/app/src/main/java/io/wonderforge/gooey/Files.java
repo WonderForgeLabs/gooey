@@ -21,6 +21,8 @@ final class Files {
     /** The largest file taken. A page is text that somebody wrote. */
     static final int MAX_BYTES = 1 << 20;
 
+    private static final String PART = ".part";
+
     static final class TooLarge extends IOException {}
 
     static final class Entry {
@@ -65,9 +67,12 @@ final class Files {
                 return e;
             }
         }
+        File[] left = root.listFiles((dir, file) -> file.endsWith(PART));
+        for (File part : left == null ? new File[0] : left) part.delete(); // of an app that ended here
+
         String id = UUID.randomUUID().toString();
         // Written elsewhere first, so that no list shows half a file.
-        File part = new File(root, id + ".part");
+        File part = new File(root, id + PART);
         if (!root.isDirectory() && !root.mkdirs()) throw new IOException("no folder for the files");
         java.nio.file.Files.write(part.toPath(), bytes);
         File folder = new File(root, id);

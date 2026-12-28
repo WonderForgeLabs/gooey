@@ -5,7 +5,9 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"maps"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/WonderForgeLabs/gooey/markup"
@@ -85,16 +87,11 @@ func undeclared(src []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	var x string
-	for prefix, uri := range ns {
-		if uri == markup.XNamespace {
-			x = prefix
-		}
-	}
-	if x == "" {
+	maps.DeleteFunc(ns, func(_, uri string) bool { return uri != markup.XNamespace })
+	if len(ns) == 0 {
 		return src, nil
 	}
-	declares := regexp.MustCompile(`\s+xmlns:` + regexp.QuoteMeta(x) + `\s*=\s*("[^"]*"|'[^']*')`)
+	declares := regexp.MustCompile(`\s+xmlns:(` + strings.Join(slices.Sorted(maps.Keys(ns)), "|") + `)\s*=\s*("[^"]*"|'[^']*')`)
 	var out bytes.Buffer
 	dec := xml.NewDecoder(bytes.NewReader(src))
 	depth, kept, inside := 0, 0, false
@@ -110,7 +107,7 @@ func undeclared(src []byte) ([]byte, error) {
 		end := int(dec.InputOffset())
 		switch t := tok.(type) {
 		case xml.StartElement:
-			if depth == 1 && t.Name.Space == x && t.Name.Local == "Property" {
+			if depth == 1 && ns[t.Name.Space] != "" && t.Name.Local == "Property" {
 				out.Write(src[kept:start])
 				inside = true
 			}

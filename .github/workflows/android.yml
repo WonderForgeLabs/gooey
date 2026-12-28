@@ -23,6 +23,7 @@ on:
       - validate/**
       - "*.go"
       - go.work
+      - grpc/*.go
       - grpc/web/**
       - grpc/cmd/webdemo/**
       - .github/workflows/android.yml
@@ -46,6 +47,7 @@ on:
       - validate/**
       - "*.go"
       - go.work
+      - grpc/*.go
       - grpc/web/**
       - grpc/cmd/webdemo/**
       - .github/workflows/android.yml
@@ -135,6 +137,9 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           export JAVA_HOME="$JAVA_HOME_17_X64"
+          # Without it the two tools below look for a phone in different places.
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
           tools="$ANDROID_HOME/cmdline-tools/latest/bin"
           yes 2>/dev/null | "$tools/sdkmanager" --licenses >/dev/null || true
           "$tools/sdkmanager" --install emulator platform-tools "$IMAGE" >/dev/null
@@ -142,8 +147,15 @@ jobs:
           echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           nohup "$ANDROID_HOME/emulator/emulator" -avd phone -no-window -no-audio -no-boot-anim -no-snapshot \
             -gpu swiftshader_indirect >"$RUNNER_TEMP/emulator.log" 2>&1 &
-          timeout 300 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
-            'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done'
+          emulator=$!
+          for _ in $(seq 150); do
+            kill -0 "$emulator" || { echo "::error::the emulator ended"; exit 1; }
+            booted=$(timeout 10 "$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null || true)
+            [ "$booted" != 1 ] || exit 0
+            sleep 2
+          done
+          echo "::error::the emulator did not start in five minutes"
+          exit 1
 
       - name: Use the app
         run: |
@@ -158,8 +170,8 @@ jobs:
       - name: What the app said
         if: ${{ failure() }}
         run: |
-          adb logcat -d -t 400 '*:W' || true
-          tail -50 "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/webdemo.log" || true
+          tail -n 50 "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/webdemo.log" || true
+          timeout 30 adb logcat -d -t 400 '*:W' || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}

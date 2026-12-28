@@ -20,13 +20,16 @@ final class Rules {
 
     private Rules() {}
 
-    /** A page may lead to another site, as a login does, over https only. */
-    static Link link(String serverScheme, String serverHost, String scheme, String host) {
+    /**
+     * A page may lead to another site, as a login does, over https only.
+     * server and to are authorities: a host, and its port when it has one.
+     */
+    static Link link(String serverScheme, String server, String scheme, String to) {
         switch (scheme == null ? "" : scheme) {
             case "https":
                 return Link.OPEN;
             case "http":
-                return loads(serverScheme, serverHost, scheme, host) ? Link.OPEN : Link.NOT_HTTPS;
+                return loads(serverScheme, server, scheme, to) ? Link.OPEN : Link.NOT_HTTPS;
             case "mailto":
             case "tel":
                 return Link.HAND_OVER;
@@ -36,8 +39,8 @@ final class Rules {
     }
 
     /** What a server's page loads comes over https, or over http from the server that itself has only http. */
-    static boolean loads(String serverScheme, String serverHost, String scheme, String host) {
-        return !"http".equals(scheme) || "http".equals(serverScheme) && host != null && host.equals(serverHost);
+    static boolean loads(String serverScheme, String server, String scheme, String to) {
+        return !"http".equals(scheme) || "http".equals(serverScheme) && to != null && to.equals(server);
     }
 
     /**

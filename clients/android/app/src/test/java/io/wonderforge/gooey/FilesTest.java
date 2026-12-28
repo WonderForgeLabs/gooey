@@ -65,6 +65,15 @@ public final class FilesTest {
     }
 
     @Test
+    public void halfAFileOfAnAppThatEndedGoes() throws IOException {
+        assertTrue(root.mkdir());
+        Files.write(new File(root, "1.part").toPath(), new byte[] {1});
+        assertTrue(files.list().isEmpty());
+        files.add("a.gooey", text("1"));
+        assertEquals(1, root.list().length);
+    }
+
+    @Test
     public void anIdNamesNoFileOutsideTheFolder() throws IOException {
         File secret = new File(folder.getRoot(), "secret");
         assertTrue(secret.mkdir());

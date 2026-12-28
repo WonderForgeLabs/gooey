@@ -200,10 +200,10 @@ func TestFilesAreListedOpenedAndRemoved(t *testing.T) {
 func TestAFileRunsOnItsOwnProperties(t *testing.T) {
 	p := show(t, FilePage([]byte(`<!-- a page -->
 <Gooey xmlns="wonderforge.io/gooey/2026"
-       xmlns:x = 'wonderforge.io/gooey/x'>
+       xmlns:x = 'wonderforge.io/gooey/x' xmlns:also="wonderforge.io/gooey/x">
   <x:Property Name="Who" Type="string" Default="world"/>
   <x:Property Name="Rush" Type="bool"></x:Property>
-  <x:Property Name="Size" Type="int" Default="1"/>
+  <also:Property Name="Size" Type="int" Default="1"/>
   <VStack>
     <Text xmlns:x="wonderforge.io/gooey/x">Hello {{.Who}}</Text>
     <TextBox Name="Who" Text="{{.Who}}"/>

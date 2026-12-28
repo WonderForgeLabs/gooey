@@ -41,7 +41,8 @@ page that says what. Namespaces are
   site, for a login say, over https only.
 - **http** works for a server on a private network and for no other
   (`phone.Address`), because anyone on the way could change the page. Such a
-  page loads nothing over http from another host.
+  page loads nothing over http from another host or port. A WebSocket is
+  outside this: Android gives an app no say in one.
 - `Rules.java` holds these decisions, and `RulesTest` holds it to them.
 - A certificate that the person installed on the phone counts, as in a
   browser. One that is not trusted opens nothing.

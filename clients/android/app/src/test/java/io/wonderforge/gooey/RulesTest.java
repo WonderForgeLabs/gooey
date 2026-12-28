@@ -21,6 +21,7 @@ public final class RulesTest {
         assertEquals(Link.OPEN, Rules.link("http", "192.168.1.20", "http", "192.168.1.20"));
         assertEquals(Link.OPEN, Rules.link("http", "192.168.1.20", "https", "login.example"));
         assertEquals(Link.NOT_HTTPS, Rules.link("http", "192.168.1.20", "http", "192.168.1.21"));
+        assertEquals(Link.NOT_HTTPS, Rules.link("http", "192.168.1.20:80", "http", "192.168.1.20:81"));
         assertEquals(Link.NOT_HTTPS, Rules.link("http", "192.168.1.20", "http", null));
     }
 

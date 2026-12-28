@@ -108,7 +108,7 @@ public final class ServerActivity extends Activity {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri to = request.getUrl();
-            switch (Rules.link(server.getScheme(), server.getHost(), to.getScheme(), to.getHost())) {
+            switch (Rules.link(server.getScheme(), server.getAuthority(), to.getScheme(), to.getAuthority())) {
                 case OPEN:
                     return false;
                 case NOT_HTTPS:
@@ -133,7 +133,7 @@ public final class ServerActivity extends Activity {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri to = request.getUrl();
-            return Rules.loads(server.getScheme(), server.getHost(), to.getScheme(), to.getHost()) ? null : Web.nothing();
+            return Rules.loads(server.getScheme(), server.getAuthority(), to.getScheme(), to.getAuthority()) ? null : Web.nothing();
         }
 
         @Override
