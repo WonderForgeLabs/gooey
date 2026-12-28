@@ -21,8 +21,16 @@ import (
 // override, and returns what it publishes.
 func startRun(t *testing.T, src, override string) *running {
 	t.Helper()
+	r, _ := startEditable(t, src, override)
+	return r
+}
+
+// startEditable is startRun, and the path of the document.
+func startEditable(t *testing.T, src, override string) (*running, string) {
+	t.Helper()
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "p.gooey"), []byte(src), 0o644); err != nil {
+	file := filepath.Join(dir, "p.gooey")
+	if err := os.WriteFile(file, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	p := newPTY(t)
@@ -40,7 +48,7 @@ func startRun(t *testing.T, src, override string) *running {
 		r.send(`{"close":{}}`)
 		<-done
 	})
-	return r
+	return r, file
 }
 
 const twoLooks = `<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:x="wonderforge.io/gooey/x" %RENDER%>
