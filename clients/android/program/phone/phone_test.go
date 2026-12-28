@@ -1,6 +1,7 @@
 package phone
 
 import (
+	"encoding/json"
 	"os"
 	"slices"
 	"strings"
@@ -114,6 +115,15 @@ func (p page) text() string {
 	return strings.Join(out, "\n")
 }
 
+func mustJSON(t *testing.T, v any) string {
+	t.Helper()
+	b, err := json.Marshal(v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
 func (p page) act(a serve.Act) {
 	p.t.Helper()
 	a.SurfaceID = p.id
@@ -153,6 +163,9 @@ func (p page) enter(end, value string) {
 func TestSeveralServersAreAddedOpenedAndRemoved(t *testing.T) {
 	f := &fake{}
 	p := home(t, f)
+	if n, _ := p.sess.Snapshot(); strings.Contains(mustJSON(t, n), "fault") {
+		t.Error("a page with nothing wrong shows a fault")
+	}
 	if !strings.Contains(p.text(), "None yet. Add the address") {
 		t.Fatalf("an empty list says nothing:\n%s", p.text())
 	}

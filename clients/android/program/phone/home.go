@@ -8,6 +8,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -71,7 +72,8 @@ func (h *Home) Surface() (serve.Surface, serve.Config) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	vals := h.lists()
-	vals["Address"], vals["Name"], vals["Problem"] = "", "", ""
+	vals["Address"], vals["Name"] = "", ""
+	maps.Copy(vals, problem(""))
 	return serve.Surface{ID: "home", Kind: serve.KindPage, Version: 1, Markup: homePage, Values: vals},
 		serve.Config{OnCommand: h.command}
 }
@@ -106,11 +108,9 @@ func (h *Home) lists() map[string]any {
 }
 
 func (h *Home) command(_, name string, args []string) error {
-	if name != "add" {
-		// What was wrong with the last address is no news any more.
-		if err := h.set(map[string]any{"Problem": ""}); err != nil {
-			return err
-		}
+	// What was wrong with the last address is no news any more.
+	if err := h.set(problem("")); err != nil {
+		return err
 	}
 	switch {
 	case name == "add" && len(args) == 2:
@@ -148,7 +148,7 @@ func (h *Home) command(_, name string, args []string) error {
 func (h *Home) add(typed, name string) error {
 	address, err := Address(typed)
 	if err != nil {
-		return h.set(map[string]any{"Problem": err.Error()})
+		return h.set(problem(err.Error()))
 	}
 	if name = strings.TrimSpace(name); name == "" {
 		name = nameOf(address)
@@ -164,7 +164,17 @@ func (h *Home) add(typed, name string) error {
 	if err := h.save(); err != nil {
 		return err
 	}
-	return h.set(map[string]any{"Address": "", "Name": "", "Problem": ""})
+	return h.set(map[string]any{"Address": "", "Name": ""})
+}
+
+// problem are the values that say what is wrong with an address. A fault has
+// a sign beside it, so a page with nothing wrong has not the style either.
+func problem(text string) map[string]any {
+	style := "fault"
+	if text == "" {
+		style = ""
+	}
+	return map[string]any{"Problem": text, "ProblemStyle": style}
 }
 
 func (h *Home) save() error {

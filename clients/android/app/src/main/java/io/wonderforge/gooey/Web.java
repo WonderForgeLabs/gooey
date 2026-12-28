@@ -1,8 +1,10 @@
 package io.wonderforge.gooey;
 
 import android.app.Activity;
+import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
@@ -31,7 +33,7 @@ final class Web {
         web.getSettings().setAllowFileAccess(false);
         web.getSettings().setAllowContentAccess(false);
         web.setBackgroundColor(android.graphics.Color.TRANSPARENT);
-        FrameLayout frame = new FrameLayout(activity);
+        Frame frame = new Frame(activity);
         frame.addView(web);
         frame.setOnApplyWindowInsetsListener((view, insets) -> {
             Insets in = insets.getInsets(WindowInsets.Type.systemBars()
@@ -40,7 +42,36 @@ final class Web {
             return WindowInsets.CONSUMED;
         });
         activity.setContentView(frame);
+        frame.paint();
         return web;
+    }
+
+    /**
+     * What shows around the page: its paper, under the system's bars. The
+     * page itself turns dark with the phone while it is open, so this does.
+     */
+    private static final class Frame extends FrameLayout {
+        private static final int BARS = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+
+        private final Activity activity;
+
+        Frame(Activity activity) {
+            super(activity);
+            this.activity = activity;
+        }
+
+        void paint() {
+            setBackgroundColor(activity.getColor(R.color.paper));
+            WindowInsetsController bars = activity.getWindow().getInsetsController();
+            if (bars != null) bars.setSystemBarsAppearance(getResources().getBoolean(R.bool.light) ? BARS : 0, BARS);
+        }
+
+        @Override
+        protected void onConfigurationChanged(Configuration to) {
+            super.onConfigurationChanged(to);
+            paint();
+        }
     }
 
     /** The answer to a request that is refused. */

@@ -4,11 +4,9 @@
     <style name="App" parent="@android:style/Theme.DeviceDefault.DayNight">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
-        <!-- The clock and the buttons of the system, over the pages' paper. -->
-        <item name="android:windowLightStatusBar">@bool/light</item>
-        <item name="android:windowLightNavigationBar">@bool/light</item>
         <item name="android:windowBackground">@color/paper</item>
     </style>
+    <!-- Whether the clock and the system's buttons are dark, to read on paper. -->
     <bool name="light">true</bool>
     <!-- gooey-react's page color, light and dark. -->
     <color name="paper">#F5F7F8</color>
