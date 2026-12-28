@@ -62,7 +62,8 @@ final class Files {
         byte[] bytes = read(in);
         String clean = clean(name);
         for (Entry e : list()) {
-            if (e.name.equals(clean) && Arrays.equals(java.nio.file.Files.readAllBytes(file(e.id).toPath()), bytes)) {
+            if (e.name.equals(clean) && file(e.id).length() == bytes.length
+                    && Arrays.equals(java.nio.file.Files.readAllBytes(file(e.id).toPath()), bytes)) {
                 file(e.id).getParentFile().setLastModified(System.currentTimeMillis());
                 return e;
             }

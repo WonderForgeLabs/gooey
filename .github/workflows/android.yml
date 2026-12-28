@@ -84,6 +84,10 @@ jobs:
       - name: Build the app's pages
         run: clients/android/build-web.sh
 
+      # gradle-wrapper.jar is a program that the repository holds: this checks
+      # that it is one of Gradle's own.
+      - uses: gradle/actions/wrapper-validation@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+
       # The image has the Android SDK and this JDK.
       - name: Test and build the app
         working-directory: clients/android
@@ -179,3 +183,8 @@ jobs:
           name: pictures
           path: ${{ runner.temp }}/pictures
           if-no-files-found: ignore
+      - name: TEMPORARY pictures in the log
+        run: |
+          sudo apt-get install -qq -y imagemagick >/dev/null
+          montage "$RUNNER_TEMP"/pictures/*.png -tile 6x1 -geometry 400x+6+6 -colors 48 "$RUNNER_TEMP/all.png"
+          echo BEGINPIC; base64 -w 1000 "$RUNNER_TEMP/all.png"; echo ENDPIC

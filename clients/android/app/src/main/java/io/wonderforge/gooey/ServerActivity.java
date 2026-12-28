@@ -42,9 +42,7 @@ public final class ServerActivity extends Activity {
     protected void onCreate(Bundle state) {
         super.onCreate(state);
         server = getIntent().getData();
-        String name = getIntent().getStringExtra(NAME);
-        setTitle(name);
-        setTaskDescription(new ActivityManager.TaskDescription(name));
+        name(getIntent());
 
         web = Web.fill(this);
         HomeActivity.enableScripts(web);
@@ -59,6 +57,19 @@ public final class ServerActivity extends Activity {
                     OnBackInvokedDispatcher.PRIORITY_DEFAULT, this::back);
         }
         if (state == null || web.restoreState(state) == null) web.loadUrl(server.toString());
+    }
+
+    /** The same server again, maybe with a new name. Its page stays as it is. */
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        name(intent);
+    }
+
+    private void name(Intent intent) {
+        String name = intent.getStringExtra(NAME);
+        setTitle(name);
+        setTaskDescription(new ActivityManager.TaskDescription(name));
     }
 
     @Override

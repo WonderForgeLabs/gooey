@@ -106,6 +106,12 @@ func (h *Home) lists() map[string]any {
 }
 
 func (h *Home) command(_, name string, args []string) error {
+	if name != "add" {
+		// What was wrong with the last address is no news any more.
+		if err := h.set(map[string]any{"Problem": ""}); err != nil {
+			return err
+		}
+	}
 	switch {
 	case name == "add" && len(args) == 2:
 		return h.add(args[0], args[1])
