@@ -263,7 +263,7 @@ func checkNamespaces(src []byte, h Hello, cfg Config) error {
 					if !strings.HasPrefix(a.Value, CapabilityURIPrefix) {
 						return fmt.Errorf("serve: <%s> declares xmlns:%s=%q, which a served document may not declare", el.Name.Local, a.Name.Local, a.Value)
 					}
-					return refuse("serve: <%s> declares xmlns:%s=%q, which this session does not grant; a served document may declare %s, %s<capability> for a capability the client listed, and what the host grants in Config.Values", el.Name.Local, a.Name.Local, a.Value, ServeURI, CapabilityURIPrefix)
+					return refuse("serve: <%s> declares xmlns:%s=%q, which this session does not grant; a served document may declare %s and %s<capability> for a capability the client listed", el.Name.Local, a.Name.Local, a.Value, ServeURI, CapabilityURIPrefix)
 				}
 			}
 		}
