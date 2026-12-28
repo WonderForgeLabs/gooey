@@ -32,7 +32,7 @@ on:
       # is not matched by it. That is the one module whose stale vendor/
       # breaks every other module's build. Both forms are listed so this is
       # correct whichever way GitHub's globbing reads, and
-      # TestVendorWorkflowsCoverTheRootModule fails if either form is
+      # TestVendorWorkflowCoversTheRootModule fails if either form is
       # dropped. Raised in review of #452.
       - 'go.mod'
       - 'go.sum'

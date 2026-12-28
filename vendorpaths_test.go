@@ -43,7 +43,9 @@ type ghPathsWorkflow struct {
 	} `yaml:"on"`
 }
 
-func TestVendorWorkflowsCoverTheRootModule(t *testing.T) {
+func TestVendorWorkflowCoversTheRootModule(t *testing.T) {
+	// Named, not globbed: no other workflow is correct only through its filter.
+	// One that becomes so is added here.
 	const file, event = ".github/workflows/vendor-freshness.yml", "pull_request"
 	b, err := os.ReadFile(file)
 	if err != nil {

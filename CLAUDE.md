@@ -145,8 +145,8 @@ it edits a require and never vendors, so `go` refused with `inconsistent
 vendoring` in whichever job ran a Go command first — for all three, a
 *protobuf* step. On a Dependabot PR that is red for this, run `go work
 vendor` on its branch and push the result: no workflow does that.
-`TestVendorWorkflowsCoverTheRootModule` pins the one blind spot those
-filters can silently acquire: `**/go.mod` does not match the ROOT `go.mod`,
+`TestVendorWorkflowCoversTheRootModule` pins the one blind spot its filter
+can silently acquire: `**/go.mod` does not match the ROOT `go.mod`,
 whose stale `vendor/` breaks every other module's build.
 
 **`tool` directives go in `tools/`, never in a module somebody imports.** A

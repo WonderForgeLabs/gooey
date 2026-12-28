@@ -400,7 +400,13 @@ async function page(name, plan) {
   try {
     await web.open();
     opened = true;
-    for (let i = 0; i < 100 && !(await web.cell())[0]; i++) await sleep(150);
+    // Without a cell to measure, fit would make the window 20x5 cells, and the
+    // comparison would blame the page.
+    const slow = Date.now() + 60_000;
+    while (!(await web.cell())[0]) {
+      if (Date.now() > slow) throw new Error("the window drew no row in 60 s");
+      await sleep(150);
+    }
     for (let i = 0; i < 40 && !con.read().lines.some((l) => l.trim()); i++) await sleep(250);
     const { cols, rows } = con.read();
     await web.fit(cols, rows);
