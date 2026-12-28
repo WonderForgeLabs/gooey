@@ -1,7 +1,7 @@
 {
   "runs_on": {
     "gate": "forge-runners-small-vsphere",
-    "intake": "forge-runners-agent-vsphere"
+    "intake": "ubuntu-latest"
   },
   "timeout_minutes": 30,
   "lfs": true,
