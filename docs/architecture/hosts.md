@@ -96,6 +96,10 @@ looks as it does in a terminal, and lays the tree over them, unseen, for a
 screen reader. It keeps no state: each key goes to the player and the next
 message shows what it did.
 
+In both, the page follows its file. After an edit that does not load, the page
+stays as it was and says why at its foot, until an edit loads
+(`hosts/player/view`).
+
 This is not a [served page](serving.md). There a browser draws the roles
 with its own controls and never sees a cell.
 

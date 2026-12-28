@@ -660,7 +660,8 @@ type Link struct {
 // Run is the player's run of a document: it loads name from fsys
 // (load.Document) and runs it as an App until the App ends. With a link
 // the view loop (Loop) runs beside the App, titled with name's base name.
-// opts go to gooey.NewApp.
+// opts go to gooey.NewApp. An edit of the document that does not load
+// leaves the page as it was, over the reason (page).
 //
 // Run returns nil after a close event or the App's own quit, the ends
 // the player exits 0 after. A signal that ended the App is its
@@ -687,7 +688,9 @@ func Run(fsys fs.FS, name string, host packs.Host, link *Link, opts ...gooey.Opt
 		}
 		opts = append(opts, options(render)...)
 	}
-	app := gooey.NewApp(content, opts...)
+	shown := &page{Content: content}
+	app := gooey.NewApp(shown, opts...)
+	shown.app = app
 	// The App drains its own Dispatcher, so handler results go through
 	// that one. The content is built inside app.Run, after this.
 	mctx.Dispatcher = app.Dispatcher()
