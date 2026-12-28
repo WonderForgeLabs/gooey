@@ -2,6 +2,7 @@ package io.wonderforge.gooey;
 
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
@@ -22,10 +23,12 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.Toast;
 import android.window.OnBackInvokedDispatcher;
+import java.io.IOException;
 
 /**
  * The page of one server, as the server sends it, with its login. It is a web
- * page like any other: this web view has nothing of the app's in it.
+ * page like any other: this web view has nothing of the app's in it. One thing
+ * is the app's: a sign-in at Pomerium runs in the phone's browser (FrontDoor).
  */
 public final class ServerActivity extends Activity {
     private static final String NAME = "name";
@@ -34,6 +37,18 @@ public final class ServerActivity extends Activity {
     private WebView web;
     private Uri server;
     private ValueCallback<Uri[]> upload;
+
+    /** The page to show after the sign-in that the server asks for, or null when it asks for none. */
+    private String afterSignIn;
+    /** Where the browser comes back to, while it has the sign-in. */
+    private FrontDoor.Return signIn;
+    private AlertDialog question;
+    /** The person signs in on the page itself, as at any other login. */
+    private boolean signInHere;
+    /** They came back signed in, and no page has shown since. */
+    private boolean signedIn;
+    /** The server has shown a page. */
+    private boolean shown;
 
     static Intent intent(Context context, String address, String name) {
         return new Intent(context, ServerActivity.class).setData(Uri.parse(address)).putExtra(NAME, name);
@@ -73,6 +88,13 @@ public final class ServerActivity extends Activity {
         setTaskDescription(new ActivityManager.TaskDescription(name));
     }
 
+    /** Back from the browser with no sign-in: the question is still open. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (signIn != null) askToSignIn();
+    }
+
     @Override
     protected void onSaveInstanceState(Bundle state) {
         super.onSaveInstanceState(state);
@@ -89,6 +111,7 @@ public final class ServerActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        endSignIn();
         web.destroy();
         super.onDestroy();
     }
@@ -112,6 +135,88 @@ public final class ServerActivity extends Activity {
         }
     }
 
+    private void askToSignIn() {
+        if (question != null) question.dismiss();
+        question = new AlertDialog.Builder(this)
+                .setTitle(getString(R.string.sign_in_title, server.getHost()))
+                .setMessage(signedIn ? R.string.sign_in_again : R.string.sign_in_text)
+                .setPositiveButton(R.string.sign_in, (d, which) -> signIn())
+                .setNegativeButton(R.string.sign_in_here, (d, which) -> {
+                    signInHere = true;
+                    endSignIn();
+                    web.loadUrl(afterSignIn);
+                })
+                .setOnCancelListener(d -> {
+                    endSignIn();
+                    // Behind the question is the page that asked, or none yet.
+                    if (!shown) finish();
+                })
+                .show();
+    }
+
+    /** Opens the sign-in in the phone's browser. */
+    private void signIn() {
+        endSignIn();
+        FrontDoor.Return back;
+        try {
+            back = new FrontDoor.Return(session -> runOnUiThread(() -> keep(session)));
+        } catch (IOException e) {
+            signInFailed();
+            return;
+        }
+        signIn = back;
+        new Thread(() -> {
+            String address;
+            try {
+                address = FrontDoor.ask(server.toString(), back.address());
+            } catch (IOException e) {
+                address = null;
+            }
+            String to = address;
+            runOnUiThread(() -> {
+                if (signIn != back) return; // the person left, or tried again
+                if (to == null) {
+                    signInFailed();
+                    return;
+                }
+                try {
+                    startActivity(Web.tab(to));
+                } catch (ActivityNotFoundException e) {
+                    signInFailed();
+                }
+            });
+        }).start();
+    }
+
+    private void signInFailed() {
+        say(R.string.sign_in_failed);
+        endSignIn();
+        if (!isFinishing()) askToSignIn();
+    }
+
+    /** Gives the web view the session that the browser brought, and shows the page. */
+    private void keep(String session) {
+        if (signIn == null) return;
+        endSignIn();
+        CookieManager cookies = CookieManager.getInstance();
+        cookies.setCookie(server.toString(), FrontDoor.cookie(session), kept -> {
+            if (isDestroyed()) return;
+            cookies.flush();
+            signedIn = true;
+            web.loadUrl(afterSignIn);
+            // This page again, in place of the browser's tab over it.
+            startActivity(intent(this, server.toString(), getTitle().toString())
+                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP));
+        });
+    }
+
+    private void endSignIn() {
+        if (question != null) question.dismiss();
+        question = null;
+        if (signIn != null) signIn.close();
+        signIn = null;
+    }
+
     private void say(int text) {
         Toast.makeText(this, text, Toast.LENGTH_LONG).show();
     }
@@ -120,6 +225,12 @@ public final class ServerActivity extends Activity {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri to = request.getUrl();
+            if (request.isForMainFrame() && !signInHere && FrontDoor.asks(server.toString(), to.toString())) {
+                String page = FrontDoor.page(server.toString(), to.toString());
+                afterSignIn = page == null ? server.toString() : page;
+                askToSignIn();
+                return true;
+            }
             switch (Rules.link(server.getScheme(), server.getAuthority(), to.getScheme(), to.getAuthority())) {
                 case OPEN:
                     return false;
@@ -146,6 +257,12 @@ public final class ServerActivity extends Activity {
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri to = request.getUrl();
             return Rules.loads(server.getScheme(), server.getAuthority(), to.getScheme(), to.getAuthority()) ? null : Web.nothing();
+        }
+
+        @Override
+        public void onPageCommitVisible(WebView view, String url) {
+            signedIn = false;
+            shown = true;
         }
 
         @Override

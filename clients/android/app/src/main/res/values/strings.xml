@@ -10,4 +10,10 @@
     <string name="no_download">Downloads do not work here yet.</string>
     <string name="page_ended">That page stopped, so it was closed.</string>
     <string name="no_app">No app on this phone opens that.</string>
+    <string name="sign_in_title">Sign in to %1$s</string>
+    <string name="sign_in_text">Your browser opens for it, and then you come back here.</string>
+    <string name="sign_in_again">You signed in, but the server asks again. If it keeps asking, sign in here.</string>
+    <string name="sign_in">Sign in</string>
+    <string name="sign_in_here">Sign in here</string>
+    <string name="sign_in_failed">The sign-in did not start. Try again, or sign in here.</string>
 </resources>

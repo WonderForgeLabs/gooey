@@ -1,8 +1,11 @@
 package io.wonderforge.gooey;
 
 import android.app.Activity;
+import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Insets;
+import android.net.Uri;
+import android.os.Bundle;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.webkit.RenderProcessGoneDetail;
@@ -90,6 +93,15 @@ final class Web {
             activity.finish();
         }
         return true;
+    }
+
+    /** Opens address in a tab of the phone's browser, over the page that asks for it. */
+    static Intent tab(String address) {
+        Bundle extras = new Bundle();
+        // A browser that knows no such tab opens an ordinary one.
+        extras.putBinder("android.support.customtabs.extra.SESSION", null);
+        extras.putInt("android.support.customtabs.extra.TITLE_VISIBILITY", 1);
+        return new Intent(Intent.ACTION_VIEW, Uri.parse(address)).putExtras(extras);
     }
 
     /** The answer to a request that is refused. */

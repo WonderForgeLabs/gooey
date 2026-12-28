@@ -20,7 +20,8 @@ server of its own, no account and no address in it.
   addresses are taken, and what a file may be.
 - **The page** that loads the program is `clients/web/gooey-react`,
   `android/`. `build-web.sh` builds both into the app's assets.
-- **`e2e/`** uses the app on an emulator, as a person does.
+- **`e2e/`** uses the app on an emulator, as a person does. `sign_in.py`
+  does it with a real Pomerium in front of the server (`pomerium.sh`).
 
 ## What a file may use
 
@@ -50,8 +51,24 @@ a page that says what.
 - The lists are not backed up: a list of servers says where a person works
   and lives.
 
-A login page may refuse a web view. Google's does, so a server that signs in
-with Google alone does not open here yet.
+## Signing in through the browser
+
+A login page may refuse a web view. Google's does, and passkeys work in none.
+So where Pomerium stands in front of a server, the app offers the sign-in in a
+tab of the phone's browser (`FrontDoor.java`):
+
+1. The app asks the server for a sign-in address that ends at a port on this
+   phone (Pomerium's programmatic login).
+2. The browser signs the person in, and Pomerium sends it to that port with
+   the session. The port listens on the phone alone, and only while a sign-in
+   is open. Its path holds a random secret, so that no other app or page can
+   hand the app a session.
+3. The app keeps the session as the web view's cookie, for that server's host
+   and no other, and shows the page.
+
+**Sign in here** stays on the page, for a gateway that does not allow the way
+back. A server that signs in with Google alone, with no Pomerium in front of
+it, does not open here yet.
 
 ## Building it
 
