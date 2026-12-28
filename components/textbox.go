@@ -1074,8 +1074,9 @@ func class(r rune) runeClass {
 }
 
 // classAt is the class of runes[i] in its text. A combining mark, and a
-// joiner between two letters (Hindi, Persian), belongs to the rune it
-// follows: on its own it is no letter, and a word would end at it.
+// joiner (Hindi and Persian write them between two letters), belongs to the
+// rune it follows, whatever comes after: on its own it is no letter, and a
+// word would end at it.
 func classAt(runes []rune, i int) runeClass {
 	for i > 0 && (unicode.IsMark(runes[i]) || runes[i] == '\u200c' || runes[i] == '\u200d') {
 		i--

@@ -9,11 +9,11 @@ module github.com/WonderForgeLabs/gooey/apps/dynamic-activities
 go 1.27.5
 
 require (
-	github.com/WonderForgeLabs/gooey v0.0.0-20261226095040-282b473fc648
-	github.com/WonderForgeLabs/gooey/grpc v0.0.0-20261226095040-282b473fc648
-	github.com/WonderForgeLabs/gooey/handlers/temporal v0.0.0-20261226095040-282b473fc648
-	github.com/WonderForgeLabs/gooey/imagefmt/svg v0.0.0-20261226095040-282b473fc648
-	github.com/WonderForgeLabs/gooey/mcp v0.0.0-20261226095040-282b473fc648
+	github.com/WonderForgeLabs/gooey v0.0.0-20261228011444-5e578422161e
+	github.com/WonderForgeLabs/gooey/grpc v0.0.0-20261228011444-5e578422161e
+	github.com/WonderForgeLabs/gooey/handlers/temporal v0.0.0-20261228011444-5e578422161e
+	github.com/WonderForgeLabs/gooey/imagefmt/svg v0.0.0-20261228011444-5e578422161e
+	github.com/WonderForgeLabs/gooey/mcp v0.0.0-20261228011444-5e578422161e
 	go.temporal.io/sdk v1.53.0
 )
 
