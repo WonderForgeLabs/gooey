@@ -439,12 +439,13 @@ func templateFactory(row Element, ctx *Context) func(values map[string]any, wrap
 			//
 			// Raised in review of #490, twice — the second time against
 			// the first time's answer.
-			Elements:  ctx.Elements,
-			Rules:     ctx.Rules,
-			Providers: ctx.Providers,
-			Sealed:    ctx.Sealed,
-			Dir:       ctx.Dir,
-			Variant:   ctx.Variant,
+			Elements:       ctx.Elements,
+			Rules:          ctx.Rules,
+			Providers:      ctx.Providers,
+			ValueProviders: ctx.ValueProviders,
+			Sealed:         ctx.Sealed,
+			Dir:            ctx.Dir,
+			Variant:        ctx.Variant,
 			// THE ROW'S ARM SCOPE, CONSTRUCTED rather than inherited,
 			// and this is the only place in the package that does not
 			// simply copy the parent's. Every member diverges from what

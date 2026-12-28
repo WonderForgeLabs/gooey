@@ -11,6 +11,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.view.KeyEvent;
 import android.webkit.CookieManager;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
@@ -145,6 +146,11 @@ public final class ServerActivity extends Activity {
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
             Uri to = request.getUrl();
             return Rules.loads(server.getScheme(), server.getAuthority(), to.getScheme(), to.getAuthority()) ? null : Web.nothing();
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            return Web.ended(ServerActivity.this);
         }
 
         @Override

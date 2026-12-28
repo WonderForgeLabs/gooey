@@ -589,6 +589,17 @@ func TestASealedContextIgnoresTheGlobalRegistries(t *testing.T) {
 	if _, err := Build([]byte(docs["handler"]), granted); err != nil || len(r.calls) != 1 {
 		t.Errorf("a sealed context's own grant: err %v, %d calls", err, len(r.calls))
 	}
+	own := ValueFunc(func(c *Call) (*prop.Property[string], error) { return prop.NewSource("its own"), nil })
+	for _, sealed := range []bool{true, false} {
+		ctx := &Context{Values: map[string]any{}, Sealed: sealed, ValueProviders: map[string]ValueProvider{valueURI: own}}
+		root, err := Build([]byte(docs["value"]), ctx)
+		if err != nil {
+			t.Fatalf("sealed %v: the context's own value grant: %v", sealed, err)
+		}
+		if got := gooey.SemanticsOf(root).Name; got != "its own" {
+			t.Errorf("sealed %v: the text is %q, not the context's own grant's", sealed, got)
+		}
+	}
 }
 
 func TestExpressionHelpersMatchTheBuilders(t *testing.T) {

@@ -8,8 +8,14 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/WonderForgeLabs/gooey/handlers/pure"
+	"github.com/WonderForgeLabs/gooey/handlers/pure/purenative"
+	sethandlers "github.com/WonderForgeLabs/gooey/handlers/sets"
+	strhandlers "github.com/WonderForgeLabs/gooey/handlers/str"
+	"github.com/WonderForgeLabs/gooey/handlers/str/strcore"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
 	"github.com/WonderForgeLabs/gooey/serve"
@@ -17,8 +23,8 @@ import (
 
 // FilePage is the page of the .gooey file src, or a page that says why it
 // has none. The file's <x:Property> declarations are its state, as they are
-// for the runner (hosts/player/load). Everything else it may use is what a
-// served page may, because package serve seals it the same.
+// for the runner (hosts/player/load). Its elements are those of a served
+// page, and FileConfig is what else it may use.
 func FilePage(src []byte) serve.Surface {
 	s, err := filePage(src)
 	if err != nil {
@@ -26,6 +32,53 @@ func FilePage(src []byte) serve.Surface {
 			Values: map[string]any{"Why": strings.ReplaceAll(err.Error(), "serve: ", "")}}
 	}
 	return s
+}
+
+// maxText is the longest text that one call of str may make for a file, in
+// cells or in bytes, so that no single line of it asks for all the memory. A
+// file with thousands of long ones still can: then Android ends its page
+// (Web.ended).
+const maxText = 1 << 20
+
+// text is str, held to maxText.
+var text = pure.Pack{
+	Names: strcore.Pack.Names,
+	Check: func(fn string, args []pure.Arg) error {
+		if err := strcore.Pack.Check(fn, args); err != nil {
+			return err
+		}
+		if fn == strcore.NamePad {
+			// Check has read it as a number already.
+			if n, err := strconv.Atoi(strings.TrimSpace(args[1].Text)); err != nil || n > maxText {
+				return fmt.Errorf("Pad width %s is more than %d", args[1].Text, maxText)
+			}
+		}
+		return nil
+	},
+	Eval: func(fn string, args []string) (string, error) {
+		size := 0
+		switch fn {
+		case strcore.NameReplace:
+			size = strings.Count(args[0], args[1]) * len(args[2])
+		case strcore.NameJoin:
+			for _, a := range args[1:] {
+				size += len(args[0]) + len(a)
+			}
+		}
+		if size > maxText {
+			return "", fmt.Errorf("the text would be longer than %d bytes", maxText)
+		}
+		return strcore.Pack.Eval(fn, args)
+	},
+}
+
+// FileConfig grants a file the namespaces that only compute: a file is
+// somebody else's, and these reach nothing on the phone or on a network.
+func FileConfig() serve.Config {
+	return serve.Config{Values: map[string]markup.ValueProvider{
+		strhandlers.URI: purenative.Values(text),
+		sethandlers.URI: sethandlers.New(),
+	}}
 }
 
 var refusal = []byte(`<Gooey xmlns="wonderforge.io/gooey/2026"><VStack Gap="1">
@@ -50,7 +103,7 @@ func filePage(src []byte) (serve.Surface, error) {
 	}
 	s := serve.Surface{ID: "file", Kind: serve.KindPage, Version: 1, Markup: page, Values: vals}
 	// What this finds, the page itself can only call "could not be opened".
-	sess, err := serve.Open(s, serve.Hello{Client: "gooey-android", RoleSetVersion: serve.RoleSetVersion}, serve.Config{})
+	sess, err := serve.Open(s, serve.Hello{Client: "gooey-android", RoleSetVersion: serve.RoleSetVersion}, FileConfig())
 	if err != nil {
 		return serve.Surface{}, err
 	}

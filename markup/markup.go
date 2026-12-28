@@ -147,9 +147,13 @@ type Context struct {
 	// grant leaking to the others. A control loaded from this context
 	// inherits it.
 	Providers map[string]HandlerProvider
+	// ValueProviders does for value namespaces what Providers does for
+	// handler namespaces: a grant to this context alone, looked up before
+	// the process-global RegisterValues registry.
+	ValueProviders map[string]ValueProvider
 	// Sealed stops this context reaching the process-global registries:
-	// a handler namespace resolves from Providers only, and no value
-	// namespace resolves at all. A host serving markup it did not write
+	// a handler namespace resolves from Providers only, and a value
+	// namespace from ValueProviders only. A host serving markup it did not write
 	// seals the context, so a namespace registered for its own pages
 	// with RegisterHandlers or RegisterValues is not granted to that
 	// markup. A control or template row built from a sealed context is

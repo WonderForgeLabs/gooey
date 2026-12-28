@@ -29,7 +29,7 @@ Out of scope: running Gooey itself as WASM on devices; ScadBuddy flows.
 - **Activity packs** (`packs/temporal-*`): Go libraries of Temporal standalone activities with no gooey imports, reached from markup through `temporal:Activity`.
 - **Component libraries** (`gooey/components`): built-in controls; no grant.
 - **Protocols:** `gooey.control.v1` on main (read the tree, set properties, invoke commands, swap or patch markup); `gooey.serve.v1` in review (#611: snapshots, diffs and acts for thin clients).
-- **Served-markup gate** (in review, #605): an allowlist of role-set elements; sealed sessions (#608) reach only the namespaces a client's hello grants.
+- **Served-markup gate** (in review, #605): an allowlist of role-set elements; sealed sessions (#608) reach only the namespaces that a client's hello and the host grant.
 - **Planned seam:** #236, middleware around every action.
 
 ## 3. The document (first acceptance criterion)

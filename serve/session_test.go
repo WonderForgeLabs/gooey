@@ -947,3 +947,42 @@ func TestSnapshotHoldsALateResult(t *testing.T) {
 		t.Errorf("an empty result moved the revision from %d to %d", rev, now)
 	}
 }
+
+func TestAHostGrantsASurfaceItsValueNamespaces(t *testing.T) {
+	const uri = "urn:test:shout"
+	shout := markup.ValueFunc(func(c *markup.Call) (*prop.Property[string], error) { return prop.NewSource("HEY"), nil })
+	granted := Config{Values: map[string]markup.ValueProvider{uri: shout}}
+	page := func(body string) Surface {
+		return Surface{ID: "s1", Kind: KindPage, Markup: []byte(`<Gooey xmlns:v="` + uri + `">` + body + `</Gooey>`)}
+	}
+
+	s := open(t, page(`<Text>{{v:Shout}}</Text>`), hello(), granted)
+	if got, _ := snapshotDump(t, s); !strings.Contains(got, "HEY") {
+		t.Errorf("the page shows %s, not what the granted namespace gives", got)
+	}
+	if _, err := s.SwapMarkup(page(`<Text>{{v:Shout}} again</Text>`).Markup); err != nil {
+		t.Errorf("new markup lost the host's grant: %v", err)
+	}
+
+	for name, c := range map[string]struct {
+		sf   Surface
+		cfg  Config
+		want string
+	}{
+		"not granted":         {page(`<Text>{{v:Shout}}</Text>`), Config{}, "may not declare"},
+		"no such prefix":      {page(`<Text>{{w:Shout}}</Text>`), granted, `the prefix "w"`},
+		"as an event handler": {page(`<Button Content="go" Click="{{v:Shout}}"/>`), granted, "Click"},
+		"the package's own":   {page(`<Text>a</Text>`), Config{Values: map[string]markup.ValueProvider{ServeURI: shout}}, "own namespaces"},
+		"the language's":      {page(`<Text>a</Text>`), Config{Values: map[string]markup.ValueProvider{markup.XNamespace: shout}}, "own namespaces"},
+		"no provider":         {page(`<Text>a</Text>`), Config{Values: map[string]markup.ValueProvider{uri: nil}}, "no provider"},
+		"a capability's":      {page(`<Text>a</Text>`), Config{Values: map[string]markup.ValueProvider{CapabilityURIPrefix + "nfc": shout}}, "own namespaces"},
+	} {
+		s, err := Open(c.sf, hello(), c.cfg)
+		if err == nil {
+			s.Close()
+			t.Errorf("%s: it opened", name)
+		} else if !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: got %v, want an error with %q", name, err, c.want)
+		}
+	}
+}
