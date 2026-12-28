@@ -261,7 +261,7 @@ impl Door {
             Err(refused) => {
                 match refused.status() {
                     StatusCode::GATEWAY_TIMEOUT => span.failed("timed_out"),
-                    s if s.is_server_error() => span.failed("failed"),
+                    s if s.is_server_error() => span.failed(telemetry::CRASHED),
                     _ => span.is("error.type", "not_called"),
                 }
                 refused
@@ -702,11 +702,14 @@ mod mini;
 mod tests {
     use std::io::{Read, Write};
     use std::net::TcpStream;
+    use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+
+    use opentelemetry::trace::SpanKind;
 
     use super::*;
     use crate::packs::node::{Deployed, Keep, NodeLimits};
-    use crate::packs::{PackHost, PackPolicy};
-    use crate::telemetry::Telemetry;
+    use crate::packs::{PackHost, PackPolicy, PackTrace};
+    use crate::telemetry::{Kept, Telemetry};
 
     struct Folder(std::path::PathBuf);
 
@@ -716,11 +719,16 @@ mod tests {
         }
     }
 
-    /// A call that is turned away before the node has it is in the metrics
-    /// and the traces too.
-    #[test]
-    fn what_never_gets_to_the_node_is_counted() {
-        let dir = std::env::temp_dir().join(format!("gooey-door-{}", std::process::id()));
+    /// Serves the pack `acme:w` with that many threads for calls, and hands
+    /// `test` what calls a function and gives the status, and what was sent.
+    fn served(
+        threads: usize,
+        trace: Option<PackTrace>,
+        test: impl FnOnce(&dyn Fn(&str, &str) -> String, Kept),
+    ) {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let n = NEXT.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("gooey-door-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let _folder = Folder(dir.clone());
         let wasm = mini::pack("w", &[]).wasm();
@@ -729,6 +737,7 @@ mod tests {
         let policy = PackPolicy {
             grants: vec![crate::Grant::parse("http=pack:acme:w").unwrap()],
             telemetry,
+            trace,
             ..PackPolicy::default()
         };
         let packages = vec![Deployed {
@@ -750,8 +759,7 @@ mod tests {
             runtime.unwrap().block_on(async {
                 let listener = tokio::net::TcpListener::from_std(listener).unwrap();
                 let stop = async { drop(stopped.await) };
-                // There is a thread for no call.
-                accept(node, listener, stop, 0).await;
+                accept(node, listener, stop, threads).await;
             });
         });
         let send = |function: &str, body: &str| {
@@ -768,21 +776,15 @@ mod tests {
             stream.read_to_string(&mut answer).unwrap();
             answer[9..12].to_owned()
         };
-        assert_eq!(send("F", "[1]"), "503");
-        assert_eq!(send("F", "{}"), "400");
-        assert_eq!(send("made-up", "[1]"), "503");
-        let refused = |of: &[&str]| (of.iter().map(|s| s.to_string()).collect::<Vec<_>>(), 1);
-        assert_eq!(
-            kept.counted("gooey.function.refused"),
-            [
-                refused(&["acme:w/F", "bad_arguments"]),
-                refused(&["acme:w/F", "busy"]),
-                // Its name is the caller's own.
-                refused(&["busy"]),
-            ]
-        );
+        test(&send, kept);
+        drop(stop);
+        serving.join().unwrap();
+    }
+
+    /// `error.type` of each request's span, and whether the span failed.
+    fn said(kept: &Kept) -> Vec<(Option<String>, bool)> {
         let spans = kept.spans.get_finished_spans().unwrap();
-        let said: Vec<_> = (spans.iter())
+        (spans.iter().filter(|s| s.span_kind == SpanKind::Server))
             .map(|s| {
                 let mut why = s
                     .attributes
@@ -791,18 +793,67 @@ mod tests {
                 let failed = matches!(s.status, opentelemetry::trace::Status::Error { .. });
                 (why.next().map(|a| a.value.to_string()), failed)
             })
-            .collect();
-        let why = |s: &str, failed: bool| (Some(s.to_owned()), failed);
-        assert_eq!(
-            said,
-            [
-                why("busy", true),
-                why("bad_arguments", false),
-                why("busy", true)
-            ]
-        );
-        drop(stop);
-        serving.join().unwrap();
+            .collect()
+    }
+
+    fn counted(of: &[&str]) -> (Vec<String>, u64) {
+        (of.iter().map(|s| s.to_string()).collect(), 1)
+    }
+
+    /// A call that is turned away before the node has it is in the metrics
+    /// and the traces too.
+    #[test]
+    fn what_never_gets_to_the_node_is_counted() {
+        // There is a thread for no call.
+        served(0, None, |send, kept| {
+            assert_eq!(send("F", "[1]"), "503");
+            assert_eq!(send("F", "{}"), "400");
+            assert_eq!(send("made-up", "[1]"), "503");
+            assert_eq!(
+                kept.counted("gooey.function.refused"),
+                [
+                    counted(&["acme:w/F", "bad_arguments"]),
+                    counted(&["acme:w/F", "busy"]),
+                    // Its name is the caller's own.
+                    counted(&["busy"]),
+                ]
+            );
+            let why = |s: &str, failed: bool| (Some(s.to_owned()), failed);
+            assert_eq!(
+                said(&kept),
+                [
+                    why("busy", true),
+                    why("bad_arguments", false),
+                    why("busy", true)
+                ]
+            );
+        });
+    }
+
+    /// A panic of gooey in a call is counted, with a word of its own and as
+    /// nothing else, and the next call is answered.
+    #[test]
+    fn a_call_in_which_gooey_fails_is_counted() {
+        // The first and the last that a trace is told of a call.
+        for at in ["grant", "function"] {
+            let fails = Arc::new(AtomicBool::new(false));
+            let now = fails.clone();
+            let trace = PackTrace::new(move |event| {
+                let fails = event.op == at && now.swap(false, Ordering::Relaxed);
+                assert!(!fails, "gooey fails, for the test");
+            });
+            served(1, Some(trace), |send, kept| {
+                fails.store(true, Ordering::Relaxed);
+                assert_eq!(send("F", "[1]"), "500", "{at}");
+                let crashed = [counted(&["acme:w/F", "crashed"])];
+                assert_eq!(kept.counted("faas.errors"), crashed, "{at}");
+                assert_eq!(said(&kept), [(Some("crashed".to_owned()), true)], "{at}");
+                assert_eq!(send("F", "[1]"), "200", "{at}");
+                let answered = [counted(&["acme:w/F"])];
+                assert_eq!(kept.counted("faas.invocations"), answered, "{at}");
+                assert_eq!(kept.counted("faas.errors"), crashed, "{at}");
+            });
+        }
     }
 
     fn headers(of: &[(HeaderName, &str)]) -> HeaderMap {

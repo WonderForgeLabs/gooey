@@ -427,11 +427,11 @@ impl Node {
         let id = self.inner.trace.as_ref().map(|_| call.package.clone());
         // Only a function that is there gives its name to a metric.
         let on = self.inner.telemetry.is_on();
-        let counted = on.then(|| self.named(&call.package, &call.function));
+        let counted = on.then(|| Counted {
+            telemetry: &self.inner.telemetry,
+            function: self.named(&call.package, &call.function),
+        });
         let done = self.inner.call(call);
-        if let Some(function) = counted {
-            (self.inner.telemetry).count(function.as_deref(), &done);
-        }
         if let (Some(trace), Some(request), Some(id)) = (&self.inner.trace, request, id) {
             trace.tell(&PackEvent {
                 op: "function",
@@ -441,7 +441,26 @@ impl Node {
                 fuel: done.fuel,
             });
         }
+        // Last, so that a panic up to here is counted, and as nothing else.
+        if let Some(counted) = counted {
+            (counted.telemetry).count(counted.function.as_deref(), &done);
+        }
         done
+    }
+}
+
+/// A call to count. Nobody may be there for it when gooey panics in it, so
+/// that is counted here.
+struct Counted<'a> {
+    telemetry: &'a Telemetry,
+    function: Option<String>,
+}
+
+impl Drop for Counted<'_> {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            self.telemetry.count_crash(self.function.as_deref());
+        }
     }
 }
 

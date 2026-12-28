@@ -183,7 +183,7 @@ impl Telemetry {
 
     /// One that keeps what it would send.
     #[cfg(test)]
-    pub(crate) fn kept() -> (Telemetry, tests::Kept) {
+    pub(crate) fn kept() -> (Telemetry, Kept) {
         tests::kept()
     }
 
@@ -251,6 +251,18 @@ impl Telemetry {
         }
     }
 
+    /// Counts a call of `function`, as [`Telemetry::count`] has it, in which
+    /// gooey itself failed.
+    pub(crate) fn count_crash(&self, function: Option<&str>) {
+        if let Some(sending) = &self.0
+            && let Some((_, numbers)) = &sending.numbers
+        {
+            let name = function.map(|f| KeyValue::new("faas.name", f.to_owned()));
+            let of = [KeyValue::new("error.type", CRASHED)].into_iter();
+            numbers.errors.add(1, &of.chain(name).collect::<Vec<_>>());
+        }
+    }
+
     /// Has the metrics say what a node is doing, for as long as `node` is
     /// there.
     pub(crate) fn watch<N: Send + Sync + 'static>(
@@ -281,6 +293,9 @@ fn is_named(get: &impl Fn(&str) -> Option<String>) -> bool {
     let mut names = attributes.split(',').filter_map(|a| a.split_once('='));
     get("OTEL_SERVICE_NAME").is_some() || names.any(|(name, _)| name.trim() == "service.name")
 }
+
+/// The word for a call in which gooey itself failed, by a panic.
+pub(crate) const CRASHED: &str = "crashed";
 
 /// How a call ended, in one word. `None` is an answer.
 pub(crate) fn outcome(failed: &Failed) -> &'static str {
@@ -613,6 +628,9 @@ impl HttpClient for Client {
         })
     }
 }
+
+#[cfg(test)]
+pub(crate) use tests::Kept;
 
 #[cfg(test)]
 mod tests {
