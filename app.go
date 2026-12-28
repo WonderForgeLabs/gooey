@@ -478,8 +478,9 @@ func (a *App) fail(err error) {
 // the tree is built and before the terminal is touched, so a service
 // that cannot start reports it on a cooked screen and so a Build that
 // talks to one finds it up — and stopped last, after the terminal has
-// been handed back and the jobs of Dispatcher.Go have ended. A companion that dies while the app is running quits
-// the app, and Run returns a *CompanionError saying which one.
+// been handed back and the jobs of Dispatcher.Go have ended. A companion
+// that dies while the app is running quits the app, and Run returns a
+// *CompanionError saying which one.
 func (a *App) Run(ctx context.Context) error {
 	defer func() {
 		if r := recover(); r != nil {

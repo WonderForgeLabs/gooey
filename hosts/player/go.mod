@@ -11,7 +11,7 @@ module github.com/WonderForgeLabs/gooey/hosts/player
 go 1.27.5
 
 require (
-	github.com/WonderForgeLabs/gooey v0.0.0-20261226095040-282b473fc648
+	github.com/WonderForgeLabs/gooey v0.0.0-20261228011444-5e578422161e
 	go.bytecodealliance.org/pkg v0.4.1
 )
 
