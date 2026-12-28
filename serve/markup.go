@@ -34,7 +34,7 @@ func (s *Session) Markup() []byte {
 // ValidateMarkup reports why SwapMarkup would refuse src, or nil. It
 // changes nothing.
 func (s *Session) ValidateMarkup(src []byte) error {
-	err := checkNamespaces(src, s.hello)
+	err := checkNamespaces(src, s.hello, s.cfg)
 	if err != nil {
 		return err
 	}
@@ -74,7 +74,7 @@ func (s *Session) reshape(edit func(page []byte) ([]byte, error)) (Result, error
 		if src, err = edit(s.src); err != nil {
 			return
 		}
-		if err = checkNamespaces(src, s.hello); err != nil {
+		if err = checkNamespaces(src, s.hello, s.cfg); err != nil {
 			return
 		}
 		s.settle()

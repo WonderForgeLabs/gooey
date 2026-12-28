@@ -174,7 +174,8 @@ map onto these calls:
   document still loads (call). The network becomes a host import later
   (ADR-001).
 - `markup.Context.Providers` (on `main` since #604) grants handler
-  namespaces per context; value namespaces have no per-context form yet.
+  namespaces per context, and `markup.Context.ValueProviders` (#931)
+  grants value namespaces per context.
   The player does not use it: with one document per process the
   process-wide registries are enough.
 - `gooey-host` passes the player its arguments (`[player, "/<file>"]`,

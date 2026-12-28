@@ -29,7 +29,7 @@ func open(ctx context.Context, v *browser.View) (serve.Surface, serve.Config, er
 		if status != 200 {
 			return serve.Surface{}, serve.Config{}, fmt.Errorf("the file answered %d", status)
 		}
-		return phone.FilePage(src), serve.Config{}, nil
+		return phone.FilePage(src), phone.FileConfig(), nil
 	}
 	if v.Surface != "home" {
 		return serve.Surface{}, serve.Config{}, fmt.Errorf("there is no page %q", v.Surface)

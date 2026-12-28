@@ -373,6 +373,9 @@ func control(fsys fs.FS, name string, setup func(e Element, parent *Context) (*C
 		if child.Providers == nil {
 			child.Providers = parent.Providers
 		}
+		if child.ValueProviders == nil {
+			child.ValueProviders = parent.ValueProviders
+		}
 		// A control cannot unseal what its page sealed.
 		if parent.Sealed {
 			child.Sealed = true

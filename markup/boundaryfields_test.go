@@ -67,16 +67,17 @@ var boundaryPartition = map[string]struct {
 	inherit bool
 	why     string
 }{
-	"Styles":     {true, "a theme is ambient: a control paints in the app's style table"},
-	"Components": {true, "a host builder registration is app-wide"},
-	"Elements":   {true, "the declared form of the same registration, and it must not be weaker"},
-	"Handlers":   {true, "a code-behind name resolves the same everywhere"},
-	"Rules":      {true, "documented as a registration exactly like Components and Handlers"},
-	"Providers":  {true, "a handler grant is a registration like Handlers, and a control must not lose its host's capabilities"},
-	"Sealed":     {true, "a control must not reach the global registries its sealed page cannot"},
-	"Declared":   {true, "the declared-surface registry is page-wide by construction"},
-	"Includes":   {true, "a control may instantiate another control"},
-	"Dispatcher": {true, "there is one UI goroutine, so there is one dispatcher"},
+	"Styles":         {true, "a theme is ambient: a control paints in the app's style table"},
+	"Components":     {true, "a host builder registration is app-wide"},
+	"Elements":       {true, "the declared form of the same registration, and it must not be weaker"},
+	"Handlers":       {true, "a code-behind name resolves the same everywhere"},
+	"Rules":          {true, "documented as a registration exactly like Components and Handlers"},
+	"Providers":      {true, "a handler grant is a registration like Handlers, and a control must not lose its host's capabilities"},
+	"ValueProviders": {true, "a value grant is a registration too, and a control must not lose its host's namespaces"},
+	"Sealed":         {true, "a control must not reach the global registries its sealed page cannot"},
+	"Declared":       {true, "the declared-surface registry is page-wide by construction"},
+	"Includes":       {true, "a control may instantiate another control"},
+	"Dispatcher":     {true, "there is one UI goroutine, so there is one dispatcher"},
 	"Dir": {true, "the PAGE's directory <Companion> resolves Dir/Log against — " +
 		"the reference paragraph is derived from this row, so the wording " +
 		"corrected on Context.Dir had to reach here too"},
@@ -164,12 +165,13 @@ var rowPartition = map[string]struct {
 	"Components": {true, "a builder registration is app-wide"},
 	"Elements": {true, "the DECLARED vocabulary: without it <Meter> in a " +
 		"template was unknown while the undeclared spelling worked"},
-	"Handlers":   {true, "a code-behind name resolves the same in a row"},
-	"Rules":      {true, "a validation rule is a registration like the rest"},
-	"Providers":  {true, "a handler grant is a registration like the rest"},
-	"Sealed":     {true, "a row must not reach the global registries its sealed page cannot"},
-	"Includes":   {true, "a template may instantiate a control"},
-	"Dispatcher": {true, "one UI goroutine, one dispatcher"},
+	"Handlers":       {true, "a code-behind name resolves the same in a row"},
+	"Rules":          {true, "a validation rule is a registration like the rest"},
+	"Providers":      {true, "a handler grant is a registration like the rest"},
+	"ValueProviders": {true, "a value grant is a registration like the rest"},
+	"Sealed":         {true, "a row must not reach the global registries its sealed page cannot"},
+	"Includes":       {true, "a template may instantiate a control"},
+	"Dispatcher":     {true, "one UI goroutine, one dispatcher"},
 	"Dir": {true, "Dir is the PAGE's host-side anchor, and a row does not " +
 		"change which page it is in"},
 	"Variant": {true, "the pixel protocol is a property of the app"},
@@ -799,7 +801,8 @@ func TestEveryInheritedRegistrationReachesAControl(t *testing.T) {
 		Rules: map[string]RuleFunc{
 			"Zonk": func(string) (validate.Rule[string], error) { return nil, nil },
 		},
-		Providers: map[string]HandlerProvider{"urn:test:zonk": &recorder{}},
+		Providers:      map[string]HandlerProvider{"urn:test:zonk": &recorder{}},
+		ValueProviders: map[string]ValueProvider{"urn:test:zonk": ValueFunc(nil)},
 		Components: map[string]Builder{
 			"Probe": func(e Element, c *Context) (gooey.Component, error) {
 				child = c
@@ -842,6 +845,8 @@ func TestEveryInheritedRegistrationReachesAControl(t *testing.T) {
 			_, crossed = child.Rules["Zonk"]
 		case "Providers":
 			_, crossed = child.Providers["urn:test:zonk"]
+		case "ValueProviders":
+			_, crossed = child.ValueProviders["urn:test:zonk"]
 		case "Declared":
 			_, crossed = child.Declared[declSentinel]
 		case "declHome":
@@ -1312,7 +1317,8 @@ func TestEveryInheritedRegistrationReachesATemplateRow(t *testing.T) {
 		Rules: map[string]RuleFunc{
 			"Zonk": func(string) (validate.Rule[string], error) { return nil, nil },
 		},
-		Providers: map[string]HandlerProvider{"urn:test:zonk": &recorder{}},
+		Providers:      map[string]HandlerProvider{"urn:test:zonk": &recorder{}},
+		ValueProviders: map[string]ValueProvider{"urn:test:zonk": ValueFunc(nil)},
 		Values: map[string]any{
 			"PageOnly": prop.NewSource("page"),
 			"Items": components.Items(items,
@@ -1384,6 +1390,8 @@ func TestEveryInheritedRegistrationReachesATemplateRow(t *testing.T) {
 			_, crossed = row.Rules["Zonk"]
 		case "Providers":
 			_, crossed = row.Providers["urn:test:zonk"]
+		case "ValueProviders":
+			_, crossed = row.ValueProviders["urn:test:zonk"]
 		case "Declared":
 			_, crossed = row.Declared[declSentinel]
 		case "declHome":

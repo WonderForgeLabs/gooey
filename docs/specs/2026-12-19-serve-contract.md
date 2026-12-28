@@ -128,8 +128,9 @@ make one more is refused.
 ## The sealed-session rule
 
 A session is sealed. Served markup may declare only the default Gooey
-namespace, the serve namespace and `cap/<capability>` for a capability the
-client's hello lists. Any other `xmlns` is refused before the build, and a
+namespace, the serve namespace, `cap/<capability>` for a capability the
+client's hello lists, and the value namespaces that the host grants in
+`Config.Values`. Any other `xmlns` is refused before the build, and a
 capability the client did not list is not granted. A host cannot be
 tricked into running a namespace it registered process-wide. `Open` reports
 a refusal as `INVALID_ARGUMENT` with the message, and the message names the

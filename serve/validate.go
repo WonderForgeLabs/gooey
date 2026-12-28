@@ -94,13 +94,14 @@ func init() {
 // Served markup reaches only the capabilities ctx grants it:
 //
 //   - an xmlns:prefix declaration must name a handler namespace in
-//     ctx.Providers. The process-global registries (markup.RegisterHandlers,
+//     ctx.Providers or a value namespace in ctx.ValueProviders. The process-global registries (markup.RegisterHandlers,
 //     markup.RegisterValues) grant nothing here, and the language namespace
 //     markup.XNamespace is refused too: served markup declares no
 //     x:Property. serve.Open applies the same rule.
-//   - a {{prefix:Func …}} expression is allowed only as a whole event
-//     attribute, and its prefix must name a namespace in ctx.Providers. A
-//     value-namespace call in text or in any other attribute is refused.
+//   - in an event attribute, a {{prefix:Func …}} expression must be the
+//     whole attribute, and its prefix must name a namespace in
+//     ctx.Providers. In text or in any other attribute its prefix must name
+//     one in ctx.ValueProviders.
 //   - an event attribute is a handler expression or a {{.Path}} binding.
 //     A bare name (Click="Save") would resolve against ctx.Handlers, the
 //     host's code-behind, and is refused.
@@ -129,8 +130,8 @@ func Validate(src []byte, kind Kind, ctx *markup.Context) error {
 		return err
 	}
 	for _, prefix := range slices.Sorted(maps.Keys(ns)) {
-		if uri := ns[prefix]; !granted(ctx, uri) {
-			return refuse("serve: xmlns:%s=%q is not a handler namespace the context grants; served markup may declare only the namespaces in Context.Providers", prefix, uri)
+		if uri := ns[prefix]; !granted(ctx, uri) && !grantedValues(ctx, uri) {
+			return refuse("serve: xmlns:%s=%q is not a namespace the context grants; served markup may declare only those in Context.Providers and Context.ValueProviders", prefix, uri)
 		}
 	}
 	w := &walker{kind: kind, ctx: ctx, space: root.Space, ns: ns, counts: map[string]int{}, names: map[string]bool{}}
@@ -157,6 +158,11 @@ func Validate(src []byte, kind Kind, ctx *markup.Context) error {
 // granted reports whether ctx grants the handler namespace uri.
 func granted(ctx *markup.Context, uri string) bool {
 	return ctx != nil && ctx.Providers[uri] != nil
+}
+
+// grantedValues reports whether ctx grants the value namespace uri.
+func grantedValues(ctx *markup.Context, uri string) bool {
+	return ctx != nil && ctx.ValueProviders[uri] != nil
 }
 
 type walker struct {
@@ -217,7 +223,7 @@ func (w *walker) check(e markup.Element) error {
 	if e.Name == "Image" {
 		if src := strings.TrimSpace(e.Attrs["Src"]); src != "" && !markup.IsBinding(src) {
 			if markup.IsHandlerExpr(src) {
-				return refuse("serve: <Image> Src %q is a namespace's picture; a served page has no value namespaces, and a served image names its blob with Ref", src)
+				return refuse("serve: <Image> Src %q is a namespace's picture; a served image names its blob with Ref", src)
 			}
 			return refuse("serve: <Image> Src %q is a file path; a served image names its blob with Ref", src)
 		}
@@ -263,7 +269,7 @@ func (w *walker) expressions(e markup.Element) error {
 	for _, attr := range slices.Sorted(maps.Keys(e.Attrs)) {
 		v := e.Attrs[attr]
 		if !eventAttrs[e.Name][attr] {
-			if err := w.noCalls(v, fmt.Sprintf("<%s %s>", e.Name, attr)); err != nil {
+			if err := w.grantedCalls(v, fmt.Sprintf("<%s %s>", e.Name, attr)); err != nil {
 				return err
 			}
 			continue
@@ -281,14 +287,16 @@ func (w *walker) expressions(e markup.Element) error {
 			return refuse("serve: <%s %s=%q> names a code-behind handler; served markup binds an event through a granted namespace ({{ns:Func …}}) or a {{.Path}} value", e.Name, attr, v)
 		}
 	}
-	return w.noCalls(e.Text, fmt.Sprintf("the content of <%s>", e.Name))
+	return w.grantedCalls(e.Text, fmt.Sprintf("the content of <%s>", e.Name))
 }
 
-// noCalls refuses a value-namespace call in s, which is at where. Served
-// markup reads values only through {{.Path}}.
-func (w *walker) noCalls(s, where string) error {
-	if p := markup.ExpressionPrefixes(s); len(p) > 0 {
-		return refuse("serve: %s calls the prefix %q in a value position; served markup reads values only through {{.Path}}", where, p[0])
+// grantedCalls refuses a call in s, which is at where, of a value namespace that
+// the context does not grant.
+func (w *walker) grantedCalls(s, where string) error {
+	for _, p := range markup.ExpressionPrefixes(s) {
+		if uri, ok := w.ns[p]; !ok || !grantedValues(w.ctx, uri) {
+			return refuse("serve: %s calls the prefix %q in a value position, and it names no value namespace the context grants", where, p)
+		}
 	}
 	return nil
 }

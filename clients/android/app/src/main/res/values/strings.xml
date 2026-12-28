@@ -8,5 +8,6 @@
     <string name="not_https">That page has no https, so it was not opened.</string>
     <string name="not_trusted">This server\'s certificate is not trusted, so its page was not opened.</string>
     <string name="no_download">Downloads do not work here yet.</string>
+    <string name="page_ended">That page stopped, so it was closed.</string>
     <string name="no_app">No app on this phone opens that.</string>
 </resources>
