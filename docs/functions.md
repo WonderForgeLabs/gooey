@@ -64,8 +64,8 @@ arguments included). All three are 0 for a call that did not get as far as that.
 
 A call has 30 seconds, or what its `Gooey-Timeout-Ms` header says, up to 60
 seconds, waiting included. A client that goes away does not stop its call.
-When gooey is stopped, the calls that run have five seconds to end, and the
-programs they started end with it.
+When gooey is stopped, the calls that run have five seconds to end, those whose
+client went away among them, and the programs they started end with it.
 
 ### When there is no result
 
@@ -80,7 +80,7 @@ whose `detail` says what happened.
 | 405, 408, 413, 415 | it is no `POST`, came too slowly, is over 4 MiB, or is not JSON |
 | 422 | the function ran, and says that it failed; `detail` is its own words |
 | 500 | `gooey` itself failed; it says why on stderr |
-| 502 | the function broke: a trap, too much fuel or memory, a result too large |
+| 502 | the function broke: a trap, too much fuel or memory, a result too large, or a float that JSON does not have (NaN, infinity) |
 | 503 | too many calls wait already, or the package is paused; `Retry-After` says how long |
 | 504 | the time was over |
 
@@ -99,7 +99,9 @@ than 1 GiB. One that failed is not used again.
   With `--warm`, one is ready and waiting for it.
 
 A package that fails three times in a row is paused for a second, and for
-twice as long each time after that, up to a minute. An answer ends it.
+twice as long each time after that, up to a minute. An answer ends it. A call
+that runs out of its time counts as a failure only when it had 20 seconds or
+more: a caller in a hurry says nothing about the package.
 
 A pack's compiled code is kept on disk between runs
 (`gooey-host` `compiled`), so a restart does not compile it again.

@@ -44,7 +44,8 @@ rustls-platform-verifier = "0.7"
 # Test-only: the self-signed certificate of tests/remote.rs's TLS server,
 # made at test time on ring (no aws-lc-rs) and with no PEM.
 rcgen = { version = "0.14", default-features = false, features = ["ring"] }
-serde_json = { version = "1", features = ["raw_value"] }
+# float_roundtrip: without it a float can be read as its neighbour.
+serde_json = { version = "1", features = ["float_roundtrip", "raw_value"] }
 sha2 = "0.11"
 signal-hook = "0.4"
 tokio = { version = "1", features = ["sync", "rt", "time", "net", "signal"] }

@@ -54,6 +54,10 @@ pub struct NodeLimits {
     /// as long, up to `longest_pause`.
     pub pause: Duration,
     pub longest_pause: Duration,
+    /// The time from which on a call that runs out of it counts as a failure
+    /// of its package. One that had less, because its caller is in a hurry
+    /// or it waited long for its turn, says nothing about the package.
+    pub patience: Duration,
 }
 
 impl Default for NodeLimits {
@@ -66,6 +70,8 @@ impl Default for NodeLimits {
             failures: 3,
             pause: Duration::from_secs(1),
             longest_pause: Duration::from_secs(60),
+            // Of the 30 s that a call has when nobody says otherwise.
+            patience: Duration::from_secs(20),
         }
     }
 }
@@ -228,6 +234,8 @@ struct Pools {
     /// In the order they came.
     queue: VecDeque<Waiter>,
     next: u64,
+    /// [`Inner::fill`] may have something to start.
+    short: bool,
     closed: bool,
 }
 
@@ -523,6 +531,10 @@ impl Inner {
         let served = &self.packages[at];
 
         let warm = self.lock().of[at].idle.pop();
+        // The next one starts now, and not when this call ends.
+        if served.keep.clean && served.keep.least > 0 {
+            self.look();
+        }
         let mut done = Done {
             answer: Err(Failed::Waited),
             instance: Some(match warm {
@@ -604,8 +616,8 @@ impl Inner {
         drop(turn);
         // And now it is counted once.
         self.make_room();
-        if served.keep.least > 0 && (served.keep.clean || done.answer.is_err()) {
-            self.sweep.notify_all();
+        if served.keep.least > 0 && done.answer.is_err() {
+            self.look();
         }
         done
     }
@@ -765,9 +777,7 @@ impl Inner {
     fn failed(&self, at: usize, failure: &CallFailure, had: Duration) {
         let counts = match failure {
             CallFailure::Trapped(_) | CallFailure::OutOfFuel | CallFailure::OutOfMemory => true,
-            // A caller in a hurry, or a long wait, says nothing about the
-            // package.
-            CallFailure::TimedOut => had >= self.limits.call_deadline,
+            CallFailure::TimedOut => had >= self.node.patience,
             _ => false,
         };
         if !counts {
@@ -792,6 +802,12 @@ impl Inner {
             }
             w.at != at
         });
+    }
+
+    /// Has the sweeper look now, or again when it is at it.
+    fn look(&self) {
+        self.lock().short = true;
+        self.sweep.notify_all();
     }
 
     /// Starts what [`Keep::least`] asks for and is not there. One that does
@@ -824,7 +840,8 @@ impl Inner {
                         self.lock().of[at].idle.push(Idle { live, since });
                     }
                     Err(failure) => {
-                        self.failed(at, &failure, limits.call_deadline);
+                        // Nobody was in a hurry.
+                        self.failed(at, &failure, Duration::MAX);
                         break;
                     }
                 }
@@ -841,13 +858,14 @@ impl Inner {
                 if pools.closed {
                     return;
                 }
-                let (pools, _) = self
+                let (mut pools, _) = self
                     .sweep
-                    .wait_timeout(pools, look)
+                    .wait_timeout_while(pools, look, |p| !p.short && !p.closed)
                     .unwrap_or_else(|poisoned| poisoned.into_inner());
                 if pools.closed {
                     return;
                 }
+                pools.short = false;
             }
             drop(self.old());
             self.fill();
