@@ -134,6 +134,10 @@ def main():
     text("10.0.2.2:7790/board")
     text("hello.gooey")
     picture("6-started-again")
+    shell("cmd uimode night yes")
+    time.sleep(3)
+    picture("7-dark")
+    shell("cmd uimode night no")
     print("the app works")
 
 

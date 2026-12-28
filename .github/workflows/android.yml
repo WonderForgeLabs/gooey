@@ -183,8 +183,3 @@ jobs:
           name: pictures
           path: ${{ runner.temp }}/pictures
           if-no-files-found: ignore
-      - name: TEMPORARY pictures in the log
-        run: |
-          sudo apt-get install -qq -y imagemagick >/dev/null
-          montage "$RUNNER_TEMP"/pictures/*.png -tile 6x1 -geometry 400x+6+6 -colors 48 "$RUNNER_TEMP/all.png"
-          echo BEGINPIC; base64 -w 1000 "$RUNNER_TEMP/all.png"; echo ENDPIC
