@@ -1713,7 +1713,7 @@ func TestALiteralIntAcceptsSurroundingSpace(t *testing.T) {
 	t.Logf("checked %d literal ints for a trimmed spelling", checked)
 }
 
-// STILL UNSWEPT, ONE: a Kind WIDENED TO THE CATCH-ALL. Corrupting
+// STILL UNSWEPT: a Kind WIDENED TO THE CATCH-ALL. Corrupting
 // <Width> from KindInt to KindString is silent against every arm here —
 // measured, not assumed. The int arms stop iterating it, and no arm can
 // replace them, because KindString is what this vocabulary uses for a
@@ -1727,16 +1727,3 @@ func TestALiteralIntAcceptsSurroundingSpace(t *testing.T) {
 // cleverer sweep. Recorded rather than guessed at, so the next reader
 // does not take the arms below for total coverage.
 // Raised in review of #470.
-
-// STILL UNSWEPT, TWO: four BindsLiteral TEXT attributes
-// accept a binding expression as literal braces —
-//
-//	<ButtonBar Separator="{{.S}}">
-//	<StatusBar Left="{{.S}}">  Center=  Right=
-//
-// For a text attribute `{{.S}}` IS a valid literal, so this is not the
-// dropped-error bug above; it is a question about the DECLARATION. Either
-// those attributes should be BindsEither — a status bar's text is exactly
-// the thing an app wants bound — or the loader should refuse a
-// binding-shaped literal there. That is a design call, not a fix, so it
-// is filed rather than decided here.
