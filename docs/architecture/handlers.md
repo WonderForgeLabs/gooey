@@ -44,8 +44,8 @@ one. That is what makes handlers safe in a page the app did not write.
 - **For one page only.** `Context.Providers` grants a pack to one context
   and the controls it loads.
 - **For a page from outside.** A `Sealed` context has its own `Providers`
-  and nothing else: it can't reach what the app registered for its own
-  pages.
+  and `ValueProviders` and nothing else: it can't reach what the app
+  registered for its own pages.
 - **The constructor sets the limit.** `fs` takes the `fs.FS` it may read,
   `exec` the commands it may run, `env` the variables by name, `temporal`
   a task queue, and the workflow namespace one workflow. The pack decides

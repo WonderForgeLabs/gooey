@@ -55,8 +55,8 @@ type Hello struct {
 // they give goes to the client, so one that reads the host, as env does,
 // gives the markup's author what it reads. Sessions run side by side: a
 // provider given to more than one must be safe for concurrent use. Open
-// refuses a URI of the package's own, ServeURI or one under
-// CapabilityURIPrefix.
+// refuses a URI of gooey's own: ServeURI, one under CapabilityURIPrefix,
+// markup.XNamespace and the default namespace.
 type Config struct {
 	OnCommand func(surfaceID, name string, args []string) error
 	Styles    map[string]render.Style
@@ -192,8 +192,8 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 		return nil, refuse("serve: client %q draws role set v%d; this server needs role set v%d", h.Client, h.RoleSetVersion, RoleSetVersion)
 	}
 	for uri := range cfg.Values {
-		if uri == ServeURI || strings.HasPrefix(uri, CapabilityURIPrefix) {
-			return nil, fmt.Errorf("serve: Config.Values grants %q, which is this package's own namespace", uri)
+		if uri == ServeURI || uri == gooeyURI || uri == markup.XNamespace || strings.HasPrefix(uri, CapabilityURIPrefix) {
+			return nil, fmt.Errorf("serve: Config.Values grants %q, which is one of gooey's own namespaces", uri)
 		}
 	}
 	if err := checkNamespaces(s.Markup, h, cfg); err != nil {
@@ -260,7 +260,7 @@ func checkNamespaces(src []byte, h Hello, cfg Config) error {
 					if !strings.HasPrefix(a.Value, CapabilityURIPrefix) {
 						return fmt.Errorf("serve: <%s> declares xmlns:%s=%q, which a served document may not declare", el.Name.Local, a.Name.Local, a.Value)
 					}
-					return refuse("serve: <%s> declares xmlns:%s=%q, which this session does not grant; a served document may declare %s and %s<capability> for a capability the client listed", el.Name.Local, a.Name.Local, a.Value, ServeURI, CapabilityURIPrefix)
+					return refuse("serve: <%s> declares xmlns:%s=%q, which this session does not grant; a served document may declare %s, %s<capability> for a capability the client listed, and what the host grants in Config.Values", el.Name.Local, a.Name.Local, a.Value, ServeURI, CapabilityURIPrefix)
 				}
 			}
 		}

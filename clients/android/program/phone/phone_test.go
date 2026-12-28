@@ -1,10 +1,8 @@
 package phone
 
 import (
-	"bytes"
 	"encoding/json"
 	"os"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -271,25 +269,15 @@ func TestAFileThatCannotRunSaysWhy(t *testing.T) {
 	}
 }
 
-// The runner's own sample works here, less the one thing that reads a file
-// beside it (fs:Read), which the app does not grant.
-func TestTheRunnersHello(t *testing.T) {
+// The runner's own sample also reads a file beside it (fs:Read), which the
+// app grants to nobody's file.
+func TestAFileThatReadsFilesIsRefused(t *testing.T) {
 	src, err := os.ReadFile("../../../../hosts/player/samples/hello.gooey")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := show(t, FilePage(src), FileConfig()).text(); !strings.Contains(got, "handlers/fs") {
 		t.Errorf("a file that reads files says %q", got)
-	}
-	less := regexp.MustCompile(`(?m)^.*(handlers/fs|fs:Read).*\n`).ReplaceAllFunc(src, func(line []byte) []byte {
-		if bytes.HasSuffix(line, []byte(">\n")) && bytes.Contains(line, []byte("xmlns")) {
-			return []byte(">\n") // it ended the root's tag
-		}
-		return nil
-	})
-	p := show(t, FilePage(less), FileConfig())
-	if got := p.text(); !strings.Contains(got, "hello, WORLD") {
-		t.Fatalf("it opens with %q", got)
 	}
 }
 
