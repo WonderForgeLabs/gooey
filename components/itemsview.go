@@ -125,7 +125,7 @@ type ItemsView struct {
 const (
 	// SelectedKey is the row's selection state, a *prop.Property[bool].
 	SelectedKey = "_selected"
-	// HoveredKey is the row's hover state, a *prop.Property[bool].
+	// HoveredKey is whether the pointer is in the row, a *prop.Property[bool].
 	HoveredKey = "_hovered"
 )
 
@@ -570,7 +570,7 @@ func (v *ItemsView) measuredRowH(b gooey.Rect) int {
 }
 
 func (v *ItemsView) newRow(i int, vals map[string]any) (*itemRow, error) {
-	r := &itemRow{view: v, index: i, selected: prop.NewSource(false)}
+	r := &itemRow{view: v, index: i, selected: prop.NewSource(false), hovered: prop.NewSource(false)}
 	handles := make(map[string]any, len(vals)+2)
 	r.setters = make(map[string]func(any), len(vals))
 	r.keys = make(map[string]bool, len(vals))
@@ -589,7 +589,7 @@ func (v *ItemsView) newRow(i int, vals map[string]any) (*itemRow, error) {
 		}
 	}
 	handles[SelectedKey] = r.selected
-	handles[HoveredKey] = prop.NewComputed(func() bool { return r.IsHovered() })
+	handles[HoveredKey] = r.hovered
 
 	child, err := v.Template(handles)
 	if err != nil {
@@ -826,8 +826,14 @@ type itemRow struct {
 	setters  map[string]func(any)
 	touch    []func()
 	selected *prop.Property[bool]
+	hovered  *prop.Property[bool]
 	desiredH int
 }
+
+// SetHoverWithin: _hovered is of the whole row, also while the pointer is on
+// a button of the template. A button that is there only while _hovered would
+// otherwise go away under the pointer.
+func (r *itemRow) SetHoverWithin(v bool) { r.hovered.Set(v) }
 
 func (r *itemRow) ChildComponents() []gooey.Component { return r.kids }
 

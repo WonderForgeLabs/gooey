@@ -1220,3 +1220,56 @@ func TestEveryTemplateInstanceIsRetiredOnce(t *testing.T) {
 	c.Frame()
 	check("emptied", 6)
 }
+
+// TestAButtonShownOnHoverStaysUnderThePointer: _hovered is of the whole row,
+// so what a template shows by it is still there when the pointer gets to it,
+// and takes the click. Only the row that the pointer enters or leaves changes.
+func TestAButtonShownOnHoverStaysUnderThePointer(t *testing.T) {
+	src, sel := prop.NewSource(stories("a", "b", "c")), prop.NewSource(0)
+	pressed := ""
+	list := &ItemsView{Items: Items(src, projectStory), Selected: sel, Highlight: true,
+		Template: func(values map[string]any) (gooey.Component, error) {
+			title, hovered := values["Title"].(*prop.Property[string]), values[HoveredKey].(*prop.Property[bool])
+			b := &Button{Content: Str("go"), Click: gooey.Command(func() { pressed += title.Get() })}
+			b.LayoutProps().BindVisibilityFunc(func() gooey.Visibility {
+				if hovered.Get() {
+					return gooey.Visible
+				}
+				return gooey.Hidden
+			})
+			return &HStack{Children: []gooey.Component{&Text{Content: title}, b}}, nil
+		}}
+	c := gooey.NewComposer(list, 20, 3)
+	at := func(kind input.MouseKind, x, y int) string {
+		ev := input.MouseEvent{Kind: kind, X: x, Y: y}
+		if kind != input.MouseMove {
+			ev.Button = input.ButtonLeft
+		}
+		c.HandleMouse(ev)
+		f, _ := c.Frame()
+		return strings.Join(rowsOf(f.Cells, 3), "\n")
+	}
+	c.Frame()
+	for y, title := range []string{"a", "b"} {
+		shown := at(input.MouseMove, 0, y)
+		if strings.Count(shown, "go") != 1 || !strings.Contains(strings.Split(shown, "\n")[y], "go") {
+			t.Fatalf("the pointer is on row %d:\n%s", y, shown)
+		}
+		for x := 1; x < 6; x++ {
+			if now := at(input.MouseMove, x, y); now != shown {
+				t.Errorf("the pointer moved to column %d of row %d:\n%s\nand it was\n%s", x, y, now, shown)
+			}
+		}
+		pressed = ""
+		at(input.MousePress, 3, y)
+		if at(input.MouseRelease, 3, y); pressed != title {
+			t.Errorf("a click on the button of row %d pressed %q", y, pressed)
+		}
+	}
+	src.Set(stories("a")) // the row under the pointer is gone
+	c.Frame()
+	src.Set(stories("a", "b", "c"))
+	if f, _ := c.Frame(); strings.Contains(strings.Join(rowsOf(f.Cells, 3), "\n"), "go") {
+		t.Errorf("a row that is new is hovered:\n%s", strings.Join(rowsOf(f.Cells, 3), "\n"))
+	}
+}

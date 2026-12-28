@@ -1,6 +1,7 @@
 package gooey
 
 import (
+	"slices"
 	"time"
 
 	"github.com/WonderForgeLabs/gooey/input"
@@ -287,15 +288,17 @@ func (k *KeyBinding) NonVisual() bool   { return true }
 // KeyBindings attached along the way. It is built by the same walk the
 // Composer does and owned by it (Composer.Focus).
 type FocusManager struct {
-	root      Component
-	order     []Component
-	parent    map[Component]Component
-	bindings  map[Component][]*KeyBinding
-	watchers  []*hoverWatch
-	mnemonics []Component // MnemonicHandlers in tree order
-	stateWs   []InputStateWatcher
-	cur       int
-	prev      Component // what held focus before the last real move
+	root     Component
+	order    []Component
+	parent   map[Component]Component
+	bindings map[Component][]*KeyBinding
+	watchers []*hoverWatch
+	// hoverWithin is each HoverWithinTarget that the pointer is in.
+	hoverWithin []HoverWithinTarget
+	mnemonics   []Component // MnemonicHandlers in tree order
+	stateWs     []InputStateWatcher
+	cur         int
+	prev        Component // what held focus before the last real move
 
 	hover Component // current hover target, nil when the pointer is nowhere
 
@@ -425,6 +428,13 @@ func (m *FocusManager) Resync() {
 		}
 		m.hover = nil
 	}
+	m.hoverWithin = slices.DeleteFunc(m.hoverWithin, func(h HoverWithinTarget) bool {
+		_, live := m.parent[h.(Component)]
+		if !live {
+			h.SetHoverWithin(false)
+		}
+		return !live
+	})
 	if _, live := m.parent[captor]; !live {
 		m.captor, m.held = nil, false
 	}
