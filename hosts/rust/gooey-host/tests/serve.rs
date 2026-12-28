@@ -229,6 +229,8 @@ fn every_kind_goes_in_and_comes_out() {
         ("SameInt", r#""9007199254740993""#, "9007199254740993"),
         ("SameBoolean", "true", "true"),
         ("SameFloat", "2.5", "2.5"),
+        // Read in a hurry, it is ...432.
+        ("SameFloat", "923.2778212588431", "923.2778212588431"),
         ("SameDuration", "1500000000", "1500000000"),
         ("SameColor", r##""#3366FF""##, r##""#3366ff""##),
         ("SameColor", "null", "null"),

@@ -292,6 +292,31 @@ fn one_deadline_is_for_waiting_and_running() {
 }
 
 #[test]
+fn a_call_with_time_enough_that_runs_out_of_it_counts() {
+    let limits = NodeLimits {
+        patience: Duration::from_millis(500),
+        pause: Duration::from_secs(30),
+        ..NodeLimits::default()
+    };
+    let served = one(Keep::default(), limits);
+    let paused_after = |ms| {
+        for _ in 0..3 {
+            let done = served.node.call(Call {
+                time: Duration::from_millis(ms),
+                ..asks("w", 60_000)
+            });
+            assert!(
+                matches!(done.answer, Err(Failed::Ran(CallFailure::TimedOut))),
+                "{done:?}"
+            );
+        }
+        served.node.doing()[0].paused
+    };
+    assert!(!paused_after(400));
+    assert!(paused_after(700));
+}
+
+#[test]
 fn an_instance_that_fails_is_not_used_again() {
     let served = one(Keep::default(), NodeLimits::default());
     let node = &served.node;
@@ -357,6 +382,8 @@ fn a_pause_answers_those_that_wait() {
     };
     let limits = NodeLimits {
         failures: 1,
+        // Out of fuel or out of time, as fast as the machine is: both count.
+        patience: Duration::from_secs(1),
         ..NodeLimits::default()
     };
     let served = one(keep, limits);
@@ -480,6 +507,13 @@ fn a_clean_package_gives_each_call_a_new_instance() {
         wait(&served.node, |d| d.warm == 1);
         gives(&served.node.call(asks("w", 0)), Instance::Warm, 1);
     }
+    // While the call still runs.
+    wait(&served.node, |d| d.warm == 1);
+    let node = served.node.clone();
+    let runs = in_thread(move || node.call(asks("w", 1500)));
+    wait(&served.node, |d| d.busy == 1 && d.warm == 1);
+    gives(&runs.join().unwrap(), Instance::Warm, 1);
+
     let served = one(Keep { least: 0, ..keep }, NodeLimits::default());
     for _ in 0..2 {
         gives(&served.node.call(asks("w", 0)), Instance::Started, 1);

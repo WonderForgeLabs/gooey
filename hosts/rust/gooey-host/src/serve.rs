@@ -46,7 +46,9 @@ const SERVER_TIMING: HeaderName = HeaderName::from_static("server-timing");
 /// Where a function is, as a trace names it.
 const ROUTE: &str = "/functions/{package}/{function}";
 
-/// What a call has when its request does not say.
+/// What a call has when its request does not say. More than
+/// [`NodeLimits::patience`](crate::packs::node::NodeLimits::patience), or a
+/// function that hangs never pauses its package.
 const TIME: Duration = Duration::from_secs(30);
 /// What a call has when its request asks for more: the node gives none more
 /// than `PackLimits::event_time`.
@@ -85,12 +87,7 @@ pub fn serve(
     listener: TcpListener,
     stop: impl Future<Output = ()>,
 ) -> io::Result<()> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .thread_name("gooey-function")
-        .thread_stack_size(STACK)
-        .max_blocking_threads(THREADS)
-        .build()?;
+    let runtime = runtime(THREADS)?;
     listener.set_nonblocking(true)?;
     let programs = Programs(node.clone());
     let served = runtime.block_on(async {
@@ -102,6 +99,18 @@ pub fn serve(
     drop(programs);
     runtime.shutdown_timeout(Duration::from_millis(100));
     served
+}
+
+/// One with a thread for each of so many `calls`, and as many again: what a
+/// pack does with files runs on a second one while its call waits for it on
+/// the first. If calls could hold them all, none of them would ever end.
+fn runtime(calls: usize) -> io::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .thread_name("gooey-function")
+        .thread_stack_size(STACK)
+        .max_blocking_threads(2 * calls)
+        .build()
 }
 
 /// Ends the programs of a node's packs when it drops, however that comes.
@@ -187,7 +196,13 @@ async fn accept(
             drop(place);
         });
     }
-    let _ = tokio::time::timeout(STOPPING, open.shutdown()).await;
+    // The connections first, which can still bring a call. Then the calls that
+    // no connection waits for: a client that goes away does not stop its own.
+    let ended = async {
+        open.shutdown().await;
+        let _ = door.threads.acquire_many(threads as u32).await;
+    };
+    let _ = tokio::time::timeout(STOPPING, ended).await;
 }
 
 struct Door {
@@ -594,6 +609,13 @@ fn result(value: &Value) -> Reply {
         Value::Text(s) => json!(s),
         Value::Int(n) | Value::Duration(n) => json!(n),
         Value::Boolean(b) => json!(b),
+        Value::Float(f) if !f.is_finite() => {
+            return problem(
+                StatusCode::BAD_GATEWAY,
+                "failed",
+                &format!("the function's result is {f}, which JSON does not have"),
+            );
+        }
         Value::Float(f) => json!(f),
         Value::Color(c) if !c.set => json!(null),
         Value::Color(c) => json!(format!("#{:02x}{:02x}{:02x}", c.red, c.green, c.blue)),
@@ -724,7 +746,7 @@ mod tests {
     fn served(
         threads: usize,
         trace: Option<PackTrace>,
-        test: impl FnOnce(&dyn Fn(&str, &str) -> String, Kept),
+        test: impl FnOnce(&dyn Fn(&str, &str) -> String, Kept, SocketAddr),
     ) {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let n = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -753,32 +775,38 @@ mod tests {
         listener.set_nonblocking(true).unwrap();
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let serving = std::thread::spawn(move || {
-            let runtime = tokio::runtime::Builder::new_current_thread()
-                .enable_all()
-                .build();
-            runtime.unwrap().block_on(async {
+            let runtime = runtime(threads.max(1)).unwrap();
+            runtime.block_on(async {
                 let listener = tokio::net::TcpListener::from_std(listener).unwrap();
                 let stop = async { drop(stopped.await) };
                 accept(node, listener, stop, threads).await;
             });
+            // As the process does, which waits for nothing more.
+            runtime.shutdown_background();
         });
         let send = |function: &str, body: &str| {
-            let mut stream = TcpStream::connect(address).unwrap();
-            let length = body.len();
-            write!(
-                stream,
-                "POST /functions/acme:w/{function} HTTP/1.1\r\nHost: localhost\r\n\
-                 Connection: close\r\nContent-Type: application/json\r\n\
-                 Content-Length: {length}\r\n\r\n{body}"
-            )
-            .unwrap();
+            let mut stream = asked(address, function, body);
             let mut answer = String::new();
             stream.read_to_string(&mut answer).unwrap();
             answer[9..12].to_owned()
         };
-        test(&send, kept);
+        test(&send, kept, address);
         drop(stop);
         serving.join().unwrap();
+    }
+
+    /// A connection on which `function` was called.
+    fn asked(address: SocketAddr, function: &str, body: &str) -> TcpStream {
+        let mut stream = TcpStream::connect(address).unwrap();
+        let length = body.len();
+        write!(
+            stream,
+            "POST /functions/acme:w/{function} HTTP/1.1\r\nHost: localhost\r\n\
+             Connection: close\r\nContent-Type: application/json\r\n\
+             Content-Length: {length}\r\n\r\n{body}"
+        )
+        .unwrap();
+        stream
     }
 
     /// `error.type` of each request's span, and whether the span failed.
@@ -805,7 +833,7 @@ mod tests {
     #[test]
     fn what_never_gets_to_the_node_is_counted() {
         // There is a thread for no call.
-        served(0, None, |send, kept| {
+        served(0, None, |send, kept, _| {
             assert_eq!(send("F", "[1]"), "503");
             assert_eq!(send("F", "{}"), "400");
             assert_eq!(send("made-up", "[1]"), "503");
@@ -830,6 +858,67 @@ mod tests {
         });
     }
 
+    /// The server lets a call end when it stops, also one whose client went
+    /// away.
+    #[test]
+    fn a_call_ends_before_the_server_does() {
+        for stays in [true, false] {
+            let (began, runs) = std::sync::mpsc::channel();
+            let ended = Arc::new(AtomicBool::new(false));
+            let now = ended.clone();
+            let trace = PackTrace::new(move |event| match event.op {
+                "grant" => {
+                    let _ = began.send(());
+                    std::thread::sleep(Duration::from_millis(500));
+                }
+                "function" => now.store(true, Ordering::Relaxed),
+                _ => {}
+            });
+            let mut client = None;
+            served(1, Some(trace), |_, _, address| {
+                client = Some(asked(address, "F", "[1]"));
+                runs.recv().unwrap();
+                if !stays {
+                    client = None;
+                }
+                // The server has to see that it is gone.
+                std::thread::sleep(Duration::from_millis(100));
+            });
+            assert!(ended.load(Ordering::Relaxed), "the client stays: {stays}");
+        }
+    }
+
+    /// Calls that hold every thread they can have still get one for a file.
+    #[test]
+    fn a_call_gets_a_thread_for_a_file_however_many_run() {
+        const CALLS: usize = 4;
+        let runtime = runtime(CALLS).unwrap();
+        let all = Arc::new(std::sync::Barrier::new(CALLS));
+        let calls = [(); CALLS].map(|()| {
+            let all = all.clone();
+            runtime.spawn_blocking(move || {
+                all.wait();
+                // As wasmtime-wasi does it.
+                let file = tokio::task::spawn_blocking(|| ());
+                tokio::runtime::Handle::current()
+                    .block_on(async { tokio::time::timeout(SENDING, file).await })
+                    .is_ok()
+            })
+        });
+        for call in calls {
+            assert!(runtime.block_on(call).unwrap(), "it got no thread");
+        }
+    }
+
+    #[test]
+    fn a_result_that_json_does_not_have_is_no_answer() {
+        assert_eq!(result(&Value::Float(-0.5)).status(), StatusCode::OK);
+        for f in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let status = result(&Value::Float(f)).status();
+            assert_eq!(status, StatusCode::BAD_GATEWAY, "{f}");
+        }
+    }
+
     /// A panic of gooey in a call is counted, with a word of its own and as
     /// nothing else, and the next call is answered.
     #[test]
@@ -842,7 +931,7 @@ mod tests {
                 let fails = event.op == at && now.swap(false, Ordering::Relaxed);
                 assert!(!fails, "gooey fails, for the test");
             });
-            served(1, Some(trace), |send, kept| {
+            served(1, Some(trace), |send, kept, _| {
                 fails.store(true, Ordering::Relaxed);
                 assert_eq!(send("F", "[1]"), "500", "{at}");
                 let crashed = [counted(&["acme:w/F", "crashed"])];
