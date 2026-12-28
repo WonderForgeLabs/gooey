@@ -27,6 +27,8 @@ type piece struct {
 // the pairs of its components: each component, in the order c painted
 // them, claims its cells, and a control is covered where a later component
 // outside it holds one of its cells at the end.
+//
+// bounded: it goes down only where root has a node, and root is finite.
 func (d *drawer) covered(c *gooey.Composer, root *Node) {
 	pieces := make(map[gooey.Component]*piece)
 	at := 0

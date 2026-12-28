@@ -247,7 +247,7 @@ func (t *Tabs) Select(i int) bool {
 	if t.mgr != nil {
 		if fw := t.mgr.Focused(); fw != nil {
 			out := t.Items[prev].Content
-			if fw == out || contains(out, fw) {
+			if inTree(out, fw) {
 				t.mgr.SetFocus(t)
 			}
 		}

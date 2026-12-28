@@ -451,7 +451,7 @@ not a shortcut.
 Inside an evaluating node — a paint node's `Render`, a validator, a style
 computed — `Get` subscribes. Anywhere else — `Measure`/`Arrange`, an event
 handler, a Composer sweep — the identical call is a plain read. Layout runs
-deliberately outside any evaluation context (`composer.go:1105`, in
+deliberately outside any evaluation context (`composer.go:1107`, in
 `Composer.Frame`), which is why `MeasureChild` can sync `Layout.Visibility`
 from a bound source without creating a dependency; the Composer arms a
 separate observer for that (`Composer.armVisibility`, `composer.go:813`).
@@ -499,14 +499,18 @@ A control that includes itself is a **load** error naming the loop.
 Nothing panics: `Composer.LayoutFault()` / `App.LayoutFault()` record the
 breach.
 
-Four walks OUTSIDE this package are still unbounded — `components/adorn.go`,
-`components/buttonbar.go`, `control/markup.go`, `control/snapshot.go`. They
-are safe only because a cyclic tree can no longer *become* a live
-composition, and would still hang on one handed to them directly. That these
-were eleven sites of one missing idea — the framework has no single
-"walk the children" seam — is
-[#375](https://github.com/WonderForgeLabs/gooey/issues/375); the decision
-record is `docs/specs/2026-08-23-layout-cycle-bounds.md`.
+**A tree with a cycle can be LIVE**, so a walk outside this package needs a
+bound as well: the Composer records the fault and the app runs on. This
+section said the opposite, and one remote `Tree` call on such an app took
+the process down with a stack overflow
+([#375](https://github.com/WonderForgeLabs/gooey/issues/375)). To search a
+tree, range over `gooey.Subtree`, which enters each container once. A
+function that recurses over `ChildComponents` itself, because it builds
+something on the way, says what ends it in a comment line that starts with
+`bounded:`, and `TestEveryRecursiveWalkSaysWhatEndsIt` fails for one that
+does not. That test reads the comment and not the code: a wrong reason
+passes. The decision record is
+`docs/specs/2026-08-23-layout-cycle-bounds.md`.
 
 Pre-clearing is the subtle half, and it is no longer a two-case rule
 (`composer.go:720-760`; the design record is the container-backgrounds and
@@ -548,10 +552,9 @@ erased it). The lift is global rather than within the overlay's parent,
 because an owner three containers deep still drops its menu over a dock
 that is a sibling of its great-grandparent. `Overlay` is a MARKER with an
 empty method, not a predicate: a paint node's position is structural, and
-a bool would need the observer-and-re-sync machinery `Frozen` has. The
-four unbounded `ChildComponents` walks outside this package
-([#375](https://github.com/WonderForgeLabs/gooey/issues/375)) do not know
-about layers and never needed to — none of them paints.
+a bool would need the observer-and-re-sync machinery `Frozen` has.
+`gooey.Subtree` does not know about layers and never needed to: nothing
+that uses it paints.
 
 **Inside that second layer the order is a RANK, not the document**
 ([#439](https://github.com/WonderForgeLabs/gooey/issues/439);
@@ -681,7 +684,7 @@ on click. The `fs.FS` seam is what makes `os.DirFS` + watcher (dev) and
 interleaved on one wire and stay on one ordered stream — ONE channel,
 `evs` (`term/term.go:69`), fed by a single decoder — because two channels
 could reorder them. `FocusManager.Dispatch`
-(`input.go:841`) routes a key in phases, and it **tunnels before it
+(`input.go:843`) routes a key in phases, and it **tunnels before it
 bubbles**: every `PreviewKeyHandler` from the root *down* to the focused
 component is offered the event first, and the first that takes it ends
 dispatch. Then the bubble, focused → ancestors, **three steps per level**
@@ -691,8 +694,8 @@ middle step's position is load-bearing and silently breakable: swapping it
 past `HandleKey` still compiles and still passes most tests, and only
 `TestAttachmentKeysPrecedeHost` notices. After the bubble the mnemonics get
 the leftovers, in tree order; only then do tab/shift+tab and an unclaimed
-arrow fall through to focus navigation (`FocusDir`, `input.go:969`).
-`DispatchMouse` (`mouse.go:603`) bubbles the same way from the
+arrow fall through to focus navigation (`FocusDir`, `input.go:971`).
+`DispatchMouse` (`mouse.go:605`) bubbles the same way from the
 captor-or-hit component. KeyBindings are scoped by their host component, so
 one only fires while the focused chain passes through it. Focus and hover
 are ordinary source properties (`FocusState`, `input.go:155`; `HoverState`,

@@ -235,22 +235,9 @@ func (b *ButtonBar) indexOf(w gooey.Component) int {
 		return -1
 	}
 	for i, c := range b.Children {
-		if c == w || contains(c, w) {
+		if inTree(c, w) {
 			return i
 		}
 	}
 	return -1
-}
-
-func contains(parent, w gooey.Component) bool {
-	c, ok := parent.(gooey.Container)
-	if !ok {
-		return false
-	}
-	for _, ch := range c.ChildComponents() {
-		if ch == w || contains(ch, w) {
-			return true
-		}
-	}
-	return false
 }

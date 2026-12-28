@@ -60,7 +60,8 @@ type Node struct {
 	Props    map[string]Value
 	Attached []*Node
 	Children []*Node
-	// ChildrenElided is how many children a depth limit hid.
+	// ChildrenElided is how many children are not shown: a depth limit hid
+	// them, or this component is in the tree twice and its first node has them.
 	ChildrenElided int
 	// Declared is the markup-declared (<x:Property>) surface of the
 	// control instance rooted at this node, with current values.
@@ -104,10 +105,14 @@ func (s *Service) Tree(depth int) (*Node, error) {
 			return nil, s.islandGone()
 		}
 	}
-	return s.walk(root, treeNames(s.bind), c.Focus(), depth, 1), nil
+	return s.walk(root, treeNames(s.bind), c.Focus(), map[gooey.Component]bool{}, depth, 1), nil
 }
 
-func (s *Service) walk(w gooey.Component, names map[gooey.Component]string, fm *gooey.FocusManager, depth, level int) *Node {
+// walk is the node for w and what is below it.
+//
+// bounded: met holds each component that was gone into. An app whose tree has
+// a cycle runs on with a LayoutFault, and this is the tool to look at it with.
+func (s *Service) walk(w gooey.Component, names map[gooey.Component]string, fm *gooey.FocusManager, met map[gooey.Component]bool, depth, level int) *Node {
 	n := &Node{Type: fmt.Sprintf("%T", w), Name: names[w]}
 	if b, ok := w.(gooey.Bounded); ok {
 		r := b.Bounds()
@@ -137,15 +142,16 @@ func (s *Service) walk(w gooey.Component, names map[gooey.Component]string, fm *
 		}
 	}
 
-	if depth > 0 && level >= depth {
+	if met[w] || depth > 0 && level >= depth {
 		if c, ok := w.(gooey.Container); ok {
 			n.ChildrenElided = len(c.ChildComponents())
 		}
 		return n
 	}
+	met[w] = true
 	if a, ok := w.(gooey.Attacher); ok {
 		for _, x := range a.Attachments() {
-			n.Attached = append(n.Attached, s.walk(x, names, fm, depth, level+1))
+			n.Attached = append(n.Attached, s.walk(x, names, fm, met, depth, level+1))
 		}
 	}
 	if c, ok := w.(gooey.Container); ok {
@@ -153,7 +159,7 @@ func (s *Service) walk(w gooey.Component, names map[gooey.Component]string, fm *
 			if ch == nil {
 				continue
 			}
-			n.Children = append(n.Children, s.walk(ch, names, fm, depth, level+1))
+			n.Children = append(n.Children, s.walk(ch, names, fm, met, depth, level+1))
 		}
 	}
 	return n

@@ -734,6 +734,8 @@ type paintItem struct {
 // changes nothing on the retained path, which never had it.
 // TestBothPaintPathsAgreeOnAVisibleHiddenOrCollapsedRoot pins all six
 // cells.
+//
+// bounded: met holds each component that has an item.
 func collectPaint(w Component, met map[Component]bool, parentOverlay bool, parentRank int, parentClear render.Style, ordinary, lifted *[]paintItem) {
 	// One paint item per component, as Composer.build makes one node (#506).
 	if met[w] {

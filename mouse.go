@@ -387,6 +387,8 @@ func (h *hitCandidate) beatenBy(overlay bool, rank, order int) bool {
 // NOT a node budget: nothing here counts visits, and a tree that branches
 // under the cap is walked in full, however many nodes that is. Raised in
 // review of #458.
+//
+// bounded: a component below MaxLayoutDepth ends the whole walk.
 func hitTest(w Component, x, y, depth int, parentOverlay bool, parentRank int, sparse bool, st *hitWalk) {
 	// ONE CHECK, HERE, and the sibling loop below deliberately has no
 	// second one. A `if st.aborted { return }` after each recursive call
@@ -927,6 +929,8 @@ func (m *FocusManager) focusTargetFor(w Component) Component {
 // firstFocusable searches w's subtree in document order. met is what the
 // search has been through: a component met twice is a cycle or one instance
 // in two places, and there is nothing new to find in it (#506).
+//
+// bounded: by met.
 func firstFocusable(w Component, met map[Component]bool) Component {
 	if w == nil {
 		return nil

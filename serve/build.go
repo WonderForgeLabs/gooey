@@ -57,7 +57,7 @@ func Tree(root gooey.Component, names map[gooey.Component]string) *Node {
 // treeAndTargets is Tree, plus the component behind each node ID that
 // has an action.
 func treeAndTargets(root gooey.Component, names map[gooey.Component]string) (*Node, map[string]actTarget) {
-	w := &treeWalk{names: names, targets: map[string]actTarget{}}
+	w := &treeWalk{names: names, targets: map[string]actTarget{}, met: map[gooey.Component]bool{}}
 	if n := w.node(root, "r"); n != nil {
 		return n, w.targets
 	}
@@ -73,6 +73,8 @@ func groupNode(id string, children []*Node) *Node {
 type treeWalk struct {
 	names   map[gooey.Component]string
 	targets map[string]actTarget
+	// met holds the containers that have a node already.
+	met map[gooey.Component]bool
 	// inItem is set while the walk is inside an ItemsView row.
 	inItem bool
 }
@@ -102,10 +104,16 @@ func (w *treeWalk) node(c gooey.Component, id string) *Node {
 	return w.build(c, id)
 }
 
-// build is node without the visibility check.
+// build is node without the visibility check. A container that is in the tree
+// twice has one node, the first: the Composer paints it once, too.
+//
+// bounded: met holds each container that was gone into.
 func (w *treeWalk) build(c gooey.Component, id string) *Node {
-	if c == nil {
+	if c == nil || w.met[c] {
 		return nil
+	}
+	if _, ok := c.(gooey.Container); ok {
+		w.met[c] = true
 	}
 	s := gooey.SemanticsOf(c)
 	if s.Role == gooey.RoleNone {

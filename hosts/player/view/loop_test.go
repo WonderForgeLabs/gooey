@@ -104,22 +104,17 @@ func TestStyleOfEveryStyledComponent(t *testing.T) {
 	}
 }
 
-// cycle is a container that is its own child.
-type cycle struct{ *components.Text }
+// fork is a container that is its own child twice. A depth limit does not end
+// a walk of it, because there are 2^depth ways down.
+type fork struct{ *components.Text }
 
-func (c cycle) ChildComponents() []gooey.Component { return []gooey.Component{c} }
+func (c fork) ChildComponents() []gooey.Component { return []gooey.Component{c, c} }
 
-// A tree deeper than gooey.MaxLayoutDepth, a cycle in practice, is cut
-// there rather than walked for ever.
-func TestMirrorStopsAtMaxLayoutDepth(t *testing.T) {
+func TestMirrorEndsOnATreeWithACycle(t *testing.T) {
 	text := &components.Text{Content: prop.NewSource("x")}
-	n := mirror(cycle{text}, "r", nil, gooey.NewFocusManager(text), 0)
-	depth := 0
-	for ; len(n.Children) > 0; depth++ {
-		n = n.Children[0]
-	}
-	if depth != gooey.MaxLayoutDepth {
-		t.Fatalf("the mirror is %d deep, want %d", depth, gooey.MaxLayoutDepth)
+	n := mirror(fork{text}, "r", nil, gooey.NewFocusManager(text), map[gooey.Component]bool{})
+	if len(n.Children) != 2 || len(n.Children[0].Children) != 0 || len(n.Children[1].Children) != 0 {
+		t.Fatalf("mirror = %+v, want two children without children", n)
 	}
 }
 
@@ -272,7 +267,7 @@ func TestAHintJSONCannotHoldIsLeftOut(t *testing.T) {
 // A number JSON has no text for is left out of the tree, not in its way.
 func TestANumberJSONCannotHoldIsLeftOut(t *testing.T) {
 	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
-		n := mirror(&hinted{value: v}, "r", nil, gooey.NewFocusManager(&hinted{}), 0)
+		n := mirror(&hinted{value: v}, "r", nil, gooey.NewFocusManager(&hinted{}), map[gooey.Component]bool{})
 		if n.Value != nil {
 			t.Errorf("%v is in the tree as %v", v, n.Value)
 		}
@@ -280,7 +275,7 @@ func TestANumberJSONCannotHoldIsLeftOut(t *testing.T) {
 			t.Errorf("%v: %v", v, err)
 		}
 	}
-	if n := mirror(&hinted{value: 0.5}, "r", nil, gooey.NewFocusManager(&hinted{}), 0); n.Value != 0.5 {
+	if n := mirror(&hinted{value: 0.5}, "r", nil, gooey.NewFocusManager(&hinted{}), map[gooey.Component]bool{}); n.Value != 0.5 {
 		t.Errorf("0.5 is in the tree as %v", n.Value)
 	}
 }
@@ -335,7 +330,7 @@ func TestPasswordValueIsMasked(t *testing.T) {
 		t.Fatal(err)
 	}
 	tb.HandleKey(shiftLeft)
-	n := mirror(secret{tb}, "r", nil, gooey.NewFocusManager(tb), 0)
+	n := mirror(secret{tb}, "r", nil, gooey.NewFocusManager(tb), map[gooey.Component]bool{})
 	if n.Value != "••••••" {
 		t.Fatalf("value %q, want six bullets", n.Value)
 	}
@@ -361,7 +356,7 @@ func TestPasswordValueIsMasked(t *testing.T) {
 		t.Errorf("the message holds the clear text:\n%s", msg)
 	}
 	// A text field is not masked.
-	if n := mirror(tb, "r", nil, gooey.NewFocusManager(tb), 0); n.Value != "hé llo" {
+	if n := mirror(tb, "r", nil, gooey.NewFocusManager(tb), map[gooey.Component]bool{}); n.Value != "hé llo" {
 		t.Fatalf("a text field's value %q", n.Value)
 	}
 }

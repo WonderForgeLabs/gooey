@@ -178,6 +178,29 @@ children" seam; every walker calls `ChildComponents()` itself. A seam
 would have made this one change instead of eleven, and is the right
 follow-up.
 
+## Update, 2026-12-24: the walks outside the root package (#375)
+
+The argument above for leaving them alone was wrong. A tree with a cycle is
+refused at **load**, but a tree built in Go is not, and `Composer` keeps it as
+the root after it records the fault. So `control.Service.Tree`, called on such
+an app, overflowed the stack and ended the process. That is the call somebody
+makes to look at the fault.
+
+- **Searches** range over `gooey.Subtree(root, skip)`. It enters each container
+  once, by identity. The three in `components/adorn.go`, `contains`,
+  `hasFocusStop` and `findParent` use it.
+- **Walks that build something** on the way keep their own recursion, with a set
+  of the components they went into: `control`'s snapshot, `serve`'s tree and the
+  player's mirror. A repeat is one node without its children in the snapshot and
+  the mirror, and no node in `serve`.
+- **Every function that recurses over `ChildComponents`** states what ends it, in
+  a `bounded:` comment line, and a test finds the functions. It cannot check the
+  reason. The walks of the root package keep their own form, because they record
+  a fault or stop early in ways that `Subtree` does not know.
+
+Identity costs a map. A search through a page of 1,000 components takes tens of
+microseconds instead of five. That is once per adornment and layout pass.
+
 ## Related
 
 - #216 — the issue this answers.

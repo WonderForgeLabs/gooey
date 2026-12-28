@@ -666,15 +666,10 @@ func (h *ToastHost) anyFocusStop() bool {
 	return false
 }
 
-func hasFocusStop(w gooey.Component) bool {
-	if f, ok := w.(gooey.Focusable); ok && f.AcceptsFocus() {
-		return true
-	}
-	if c, ok := w.(gooey.Container); ok {
-		for _, k := range c.ChildComponents() {
-			if hasFocusStop(k) {
-				return true
-			}
+func hasFocusStop(root gooey.Component) bool {
+	for w := range gooey.Subtree(root, nil) {
+		if f, ok := w.(gooey.Focusable); ok && f.AcceptsFocus() {
+			return true
 		}
 	}
 	return false

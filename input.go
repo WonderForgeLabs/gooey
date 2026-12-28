@@ -513,6 +513,8 @@ func (m *FocusManager) evictFrozen() {
 // The frozen component itself is not frozen; its subtree is. So w's own
 // registrations use the INCOMING set, and children get it intersected
 // with w's own.
+//
+// bounded: a component that has a parent recorded already is refused.
 func (m *FocusManager) walk(w, parent Component, allow Allow) {
 	// Same guard, same reason, same freeness as Composer.build: this is a
 	// SECOND unbounded walk over ChildComponents, it runs in the same

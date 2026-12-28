@@ -526,9 +526,9 @@ reusing one for the other would make a change to either look safe for
 both. Nothing panics: read the report with
 `Composer.LayoutFault()`, `App.LayoutFault()`, or `Frame.LayoutFault()`
 on the one-shot path. The record is
-[`docs/specs/2026-08-23-layout-cycle-bounds.md`](specs/2026-08-23-layout-cycle-bounds.md),
-and the four walks outside the root package that remain unbounded are
-[#375](https://github.com/WonderForgeLabs/gooey/issues/375).
+[`docs/specs/2026-08-23-layout-cycle-bounds.md`](specs/2026-08-23-layout-cycle-bounds.md).
+An app with such a fault runs on, so code outside the root package can meet
+the cycle too: `gooey.Subtree` walks a tree and enters each container once.
 
 `Layout` itself is the FrameworkElement property set — margin
 (`Thickness`, in cells), explicit size, `HAlign`/`VAlign`, and

@@ -185,7 +185,7 @@ func TestCoveredFollowsThePaintOrder(t *testing.T) {
 	}}, 40, 10)
 	t.Cleanup(c.Close)
 	c.Frame()
-	root := mirror(c.Root(), "r", nil, c.Focus(), 0)
+	root := mirror(c.Root(), "r", nil, c.Focus(), map[gooey.Component]bool{})
 	(&drawer{desktop: true}).covered(c, root)
 	if got, want := covered(Message{Root: root}), "button low, group "; got != want {
 		t.Errorf("covered = %q, want %q", got, want)

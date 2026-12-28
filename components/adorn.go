@@ -468,25 +468,16 @@ func attachAdornment(host gooey.Component, mgr *gooey.FocusManager, pop Adornmen
 	return layer
 }
 
-// findAdornmentLayer walks the live tree for the page's layer,
-// searching later siblings first. That is a HEURISTIC and not a
-// requirement: it is where apps still put the layer, out of the habit
-// document-order z-order left behind, so looking there first usually
-// wins on the first probe. A layer declared anywhere is found just the
-// same, one subtree later.
-func findAdornmentLayer(w gooey.Component) *AdornmentLayer {
-	if l, ok := w.(*AdornmentLayer); ok {
-		return l
-	}
-	if c, ok := w.(gooey.Container); ok {
-		kids := c.ChildComponents()
-		for i := len(kids) - 1; i >= 0; i-- {
-			if l := findAdornmentLayer(kids[i]); l != nil {
-				return l
-			}
+// findAdornmentLayer is the page's layer, or nil. Of several, the last in
+// document order.
+func findAdornmentLayer(root gooey.Component) *AdornmentLayer {
+	var layer *AdornmentLayer
+	for w := range gooey.Subtree(root, nil) {
+		if l, ok := w.(*AdornmentLayer); ok {
+			layer = l
 		}
 	}
-	return nil
+	return layer
 }
 
 // anchorBounds is an anchor's arranged rectangle, and whether it has one
@@ -504,24 +495,10 @@ func anchorBounds(w gooey.Component) (gooey.Rect, bool) {
 	return r, r.W > 0 && r.H > 0
 }
 
-// inTree reports whether target is reachable from root at all,
-// visibility ignored — the "still exists" half of the persistent
-// adornment's keep-or-drop decision.
+// inTree reports whether target is root or below it, visibility ignored: the
+// "still exists" half of the persistent adornment's keep-or-drop decision.
 func inTree(root, target gooey.Component) bool {
-	if root == nil || target == nil {
-		return false
-	}
-	if root == target {
-		return true
-	}
-	if c, ok := root.(gooey.Container); ok {
-		for _, ch := range c.ChildComponents() {
-			if inTree(ch, target) {
-				return true
-			}
-		}
-	}
-	return false
+	return within(root, target, nil)
 }
 
 // visiblyReachable reports whether target is reachable from root through
@@ -529,20 +506,19 @@ func inTree(root, target gooey.Component) bool {
 // Dynamic container removed THIS frame is already unreachable even
 // before the input tree re-syncs.
 func visiblyReachable(root, target gooey.Component) bool {
-	if root == nil || target == nil {
+	return within(root, target, func(w gooey.Component) bool {
+		l := gooey.LayoutOf(w)
+		return l != nil && l.Visibility != gooey.Visible
+	})
+}
+
+func within(root, target gooey.Component, skip func(gooey.Component) bool) bool {
+	if target == nil {
 		return false
 	}
-	if l := gooey.LayoutOf(root); l != nil && l.Visibility != gooey.Visible {
-		return false
-	}
-	if root == target {
-		return true
-	}
-	if c, ok := root.(gooey.Container); ok {
-		for _, ch := range c.ChildComponents() {
-			if visiblyReachable(ch, target) {
-				return true
-			}
+	for w := range gooey.Subtree(root, skip) {
+		if w == target {
+			return true
 		}
 	}
 	return false

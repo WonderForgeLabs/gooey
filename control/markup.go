@@ -5,6 +5,7 @@ import (
 	"encoding/xml"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -397,20 +398,15 @@ func (s *Service) PatchMarkup(name, source string) ([]string, error) {
 // findParent walks the visual tree for the container that lays out
 // target, returning it and target's index in its child list. Components
 // are pointers, so identity comparison is the search.
-func findParent(w gooey.Component, target gooey.Component) (gooey.Component, int) {
-	ct, ok := w.(gooey.Container)
-	if !ok {
+func findParent(root, target gooey.Component) (gooey.Component, int) {
+	if target == nil {
 		return nil, 0
 	}
-	for i, ch := range ct.ChildComponents() {
-		if ch == nil {
-			continue
-		}
-		if ch == target {
-			return w, i
-		}
-		if p, idx := findParent(ch, target); p != nil {
-			return p, idx
+	for w := range gooey.Subtree(root, nil) {
+		if ct, ok := w.(gooey.Container); ok {
+			if i := slices.Index(ct.ChildComponents(), target); i >= 0 {
+				return w, i
+			}
 		}
 	}
 	return nil, 0
@@ -465,6 +461,8 @@ func childSlot(parent gooey.Component, i int) func(gooey.Component) bool {
 // collectSubtree marks target and everything reachable from it —
 // children and non-visual attachments both, because a departing
 // subtree's names and declared surfaces all leave together.
+//
+// bounded: out holds each component that was gone into.
 func collectSubtree(w gooey.Component, out map[gooey.Component]bool) {
 	if w == nil || out[w] {
 		return

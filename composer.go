@@ -905,6 +905,8 @@ func (c *Composer) armFrozen(n *paintNode) {
 // taking a new input, not a new mechanism. AllowStart is the one category
 // nothing else implies, precisely because of that argument: a host asking
 // for a live clock inside its picture has to say so by name.
+//
+// bounded: build refuses a component that has a node already.
 func (c *Composer) collect(w Component, prev map[Component]*paintNode, n *paintNode) {
 	// The frozen COMPONENT is not itself frozen — its subtree is — so the
 	// test is on ancestors. A design surface's own gestures keep working

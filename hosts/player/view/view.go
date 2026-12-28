@@ -146,7 +146,7 @@ func tree(bridge *control.Bridge, app Host, mctx *markup.Context, title, render 
 			}
 		}
 		m.Cols, m.Rows = app.Size()
-		m.Root = mirror(c.Root(), "r", names, c.Focus(), 0)
+		m.Root = mirror(c.Root(), "r", names, c.Focus(), map[gooey.Component]bool{})
 		if m.Render != "" {
 			d.covered(c, m.Root)
 		}
@@ -159,11 +159,11 @@ func tree(bridge *control.Bridge, app Host, mctx *markup.Context, title, render 
 	return m, nil
 }
 
-// mirror is the node for c and its subtree, depth levels below the root.
-// It stops at gooey.MaxLayoutDepth, the depth layout itself stops at: a
-// tree that deep is a cycle in practice, and the node there has no
-// children. UI goroutine only.
-func mirror(c gooey.Component, id string, names map[gooey.Component]string, fm *gooey.FocusManager, depth int) *Node {
+// mirror is the node for c and its subtree. UI goroutine only.
+//
+// bounded: met holds each container that was gone into. A second node for one
+// has no children, which keeps the places of its siblings for desktop.go.
+func mirror(c gooey.Component, id string, names map[gooey.Component]string, fm *gooey.FocusManager, met map[gooey.Component]bool) *Node {
 	s := gooey.SemanticsOf(c)
 	n := &Node{ID: id, Name: names[c], Role: string(s.Role), Label: s.Name, Value: scalar(s.Value), Hints: s.Hints}
 	if s.States != (gooey.States{}) {
@@ -196,13 +196,14 @@ func mirror(c gooey.Component, id string, names map[gooey.Component]string, fm *
 		}
 	}
 	n.Style = styleOf(c)
-	if ct, ok := c.(gooey.Container); ok && depth < gooey.MaxLayoutDepth {
+	if ct, ok := c.(gooey.Container); ok && !met[c] {
+		met[c] = true
 		for i, ch := range ct.ChildComponents() {
 			// A Hidden or Collapsed child is not drawn in the terminal, so
 			// the page does not draw it either. Its index stays spent: ids
 			// name positions, and a sibling's must not move when it hides.
 			if ch != nil && shown(ch) {
-				n.Children = append(n.Children, mirror(ch, id+"/"+strconv.Itoa(i), names, fm, depth+1))
+				n.Children = append(n.Children, mirror(ch, id+"/"+strconv.Itoa(i), names, fm, met))
 			}
 		}
 	}

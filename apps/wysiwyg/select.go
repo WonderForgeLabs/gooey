@@ -73,7 +73,7 @@ func (ed *editor) nodeChain(hit gooey.Component) []*node {
 	if hit == nil || ed.docRoot == nil {
 		return nil
 	}
-	path, ok := componentPath(ed.docRoot, hit, nil)
+	path, ok := componentPath(ed.docRoot, hit, map[gooey.Component]bool{}, nil)
 	if !ok {
 		return nil
 	}
@@ -267,13 +267,19 @@ func (ed *editor) selectChild() {
 // when w is not below root. It walks the same gooey.Container seam the
 // framework's own hit test walks (component.go:85) — a type assertion,
 // not reflection.
-func componentPath(root, w gooey.Component, acc []gooey.Component) ([]gooey.Component, bool) {
+//
+// bounded: met holds each component that was gone into.
+func componentPath(root, w gooey.Component, met map[gooey.Component]bool, acc []gooey.Component) ([]gooey.Component, bool) {
+	if met[root] {
+		return nil, false
+	}
+	met[root] = true
 	acc = append(acc, root)
 	if root == w {
 		return acc, true
 	}
 	for _, k := range childComponents(root) {
-		if p, ok := componentPath(k, w, acc); ok {
+		if p, ok := componentPath(k, w, met, acc); ok {
 			return p, true
 		}
 	}
@@ -296,6 +302,8 @@ func componentPath(root, w gooey.Component, acc []gooey.Component) ([]gooey.Comp
 // Keyed on the COMPONENT and valued with the *node pointer: neither is a
 // Name and neither is a position, so a node's identity here survives
 // being renamed and survives its geometry living only in the editor.
+//
+// bounded: it goes down the document n, which holds each node once.
 func (ed *editor) mapNodes(n *node, comp gooey.Component) {
 	// BOTH DIRECTIONS AT ONE POINT, so they cannot drift: see compOf.
 	//
