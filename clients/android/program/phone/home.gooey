@@ -24,7 +24,7 @@
           <Text>Name (optional)</Text>
           <TextBox Name="ServerName" Text="{{.Name}}"/>
         </VStack>
-        <Text Name="Problem" Style="fault">{{.Problem}}</Text>
+        <Text Name="Problem" Style="{{.ProblemStyle}}">{{.Problem}}</Text>
         <Button Name="Add" Content="Add server" Click="{{serve:Command `add` .Address .Name}}"/>
       </VStack>
     </Border>
