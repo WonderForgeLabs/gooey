@@ -1050,7 +1050,7 @@ func (m *FocusManager) setHover(hit Component) {
 func (m *FocusManager) updateWithin(hit Component) {
 	// Two buffers that change places, since this runs at every motion.
 	was := m.hoverWithin
-	m.hoverWithin, m.hoverWas = m.hoverWas[:0], was
+	m.hoverWithin = m.hoverWas
 	for n := hit; n != nil; n = m.parent[n] {
 		if h, ok := n.(HoverWithinTarget); ok {
 			m.hoverWithin = append(m.hoverWithin, h)
@@ -1066,6 +1066,7 @@ func (m *FocusManager) updateWithin(hit Component) {
 			h.SetHoverWithin(true)
 		}
 	}
+	m.hoverWas = clearToCap(was)
 }
 
 // updateWatchers turns per-event containment into enter/leave edges for
