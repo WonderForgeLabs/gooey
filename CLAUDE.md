@@ -686,7 +686,7 @@ the click to the button. Under the retired "declare it last" rule the two
 planes agreed, which is why the divergence arrived with the ranks — the
 freedom is what made it reachable.
 
-`FocusManager.HitTest` (`mouse.go:216`) now returns the component that
+`FocusManager.HitTest` (`mouse.go:222`) now returns the component that
 PAINTS LAST among those whose arranged bounds — AND EVERY ANCESTOR'S
 BOUNDS — contain the cell, comparing candidates on exactly what
 `appendByRank` orders by, and it gets there by asking `overlayOf` — the
@@ -761,7 +761,7 @@ on click. The `fs.FS` seam is what makes `os.DirFS` + watcher (dev) and
 interleaved on one wire and stay on one ordered stream — ONE channel,
 `evs` (`term/term.go:69`), fed by a single decoder — because two channels
 could reorder them. `FocusManager.Dispatch`
-(`input.go:878`) routes a key in phases, and it **tunnels before it
+(`input.go:896`) routes a key in phases, and it **tunnels before it
 bubbles**: every `PreviewKeyHandler` from the root *down* to the focused
 component is offered the event first, and the first that takes it ends
 dispatch. Then the bubble, focused → ancestors, **three steps per level**
@@ -771,12 +771,12 @@ middle step's position is load-bearing and silently breakable: swapping it
 past `HandleKey` still compiles and still passes most tests, and only
 `TestAttachmentKeysPrecedeHost` notices. After the bubble the mnemonics get
 the leftovers, in tree order; only then do tab/shift+tab and an unclaimed
-arrow fall through to focus navigation (`FocusDir`, `input.go:1006`).
-`DispatchMouse` (`mouse.go:603`) bubbles the same way from the
+arrow fall through to focus navigation (`FocusDir`, `input.go:1024`).
+`DispatchMouse` (`mouse.go:609`) bubbles the same way from the
 captor-or-hit component. KeyBindings are scoped by their host component, so
 one only fires while the focused chain passes through it. Focus and hover
-are ordinary source properties (`FocusState`, `input.go:155`; `HoverState`,
-`mouse.go:42`) — that is the whole reason moving focus repaints exactly two
+are ordinary source properties (`FocusState`, `input.go:156`; `HoverState`,
+`mouse.go:48`) — that is the whole reason moving focus repaints exactly two
 components. Capture, `CanExecute` and the tunneling phase all came from
 input round 2 ([#31](https://github.com/WonderForgeLabs/gooey/issues/31),
 landed in [PR #86](https://github.com/WonderForgeLabs/gooey/pull/86); the
@@ -1029,12 +1029,12 @@ reason the Verify section gives. They are contract tests, not a convenience
 became the rule: if your change moves a number, that *is* the change, and it
 needs justifying rather than updating.
 
-**Event fields are `gooey.Action`, an interface** (`input.go:36`), not
+**Event fields are `gooey.Action`, an interface** (`input.go:37`), not
 `func()`. A bare `func(){}` literal does not assign — wrap it in
 `gooey.Command(...)` or `gooey.NewCommand(...).When(canProp)`. Never test
-one with `!= nil`; use `gooey.CanExecute(a)` (`input.go:49`), which is
+one with `!= nil`; use `gooey.CanExecute(a)` (`input.go:50`), which is
 nil-tolerant and also consults `CanExecute()`. A disabled binding keeps
-bubbling rather than being consumed (`input.go:907` — the `CanExecute`
+bubbling rather than being consumed (`input.go:925` — the `CanExecute`
 conjunct simply falls through to the next binding, then the next
 ancestor).
 

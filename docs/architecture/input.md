@@ -434,7 +434,9 @@ all:
   `HoverState` is the exact twin of `FocusState`: the flag is a source
   property, `IsHovered()` read during `Render` is a paint dependency,
   and crossing between components repaints the one entered and the one
-  left, nothing else.
+  left, nothing else. A component that has to know of the pointer anywhere
+  in its subtree, whoever in it has the hover, is a `HoverWithinTarget`; a
+  row of an `ItemsView` is one, for `_hovered`.
 
 Raw motion is deliberately not delivered to components — any-motion
 tracking is high-frequency — except to components that opt in via
