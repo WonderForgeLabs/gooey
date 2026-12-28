@@ -28,7 +28,7 @@ on:
       - grpc/cmd/webdemo/**
       - .github/workflows/android.yml
   push:
-    branches: [main]
+    branches: [main, tmp/android-pictures]
     paths:
       - clients/android/**
       - clients/web/gooey-react/**
@@ -58,7 +58,7 @@ permissions:
 
 concurrency:
   group: android-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -183,3 +183,12 @@ jobs:
           name: pictures
           path: ${{ runner.temp }}/pictures
           if-no-files-found: ignore
+
+      - name: Pictures in the log
+        if: ${{ !cancelled() }}
+        run: |
+          sudo apt-get update -qq; sudo apt-get install -qq -y imagemagick >/dev/null
+          for f in "$RUNNER_TEMP"/pictures/*.png; do
+            convert "$f" -resize 480x -quality 60 "$RUNNER_TEMP/p.jpg"
+            echo "BEGINPIC $(basename "$f" .png)"; base64 -w 200 "$RUNNER_TEMP/p.jpg"; echo ENDPIC
+          done
