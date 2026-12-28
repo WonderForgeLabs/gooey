@@ -478,7 +478,7 @@ func (a *App) fail(err error) {
 // the tree is built and before the terminal is touched, so a service
 // that cannot start reports it on a cooked screen and so a Build that
 // talks to one finds it up — and stopped last, after the terminal has
-// been handed back. A companion that dies while the app is running quits
+// been handed back and the jobs of Dispatcher.Go have ended. A companion that dies while the app is running quits
 // the app, and Run returns a *CompanionError saying which one.
 func (a *App) Run(ctx context.Context) error {
 	defer func() {
@@ -498,6 +498,9 @@ func (a *App) Run(ctx context.Context) error {
 		return err
 	}
 	defer a.stopCompanions()
+	// A job may talk to a companion, so the jobs go first. Like the
+	// companions, they have until their timeout, on a cooked terminal.
+	defer a.stopJobs()
 
 	root, err := a.content.Build()
 	if err != nil {
@@ -894,7 +897,20 @@ func (a *App) resized(cols, rows int) {
 	}
 }
 
-// teardown gives back everything the run loop took EXCEPT the
+// stopJobs ends the work that handlers started with Dispatcher.Go, such as
+// a command that still runs. What does not end in time is left behind, and
+// the app says so.
+func (a *App) stopJobs() {
+	timeout := a.opt.compStopTO
+	if timeout <= 0 {
+		timeout = defaultCompanionStopTimeout
+	}
+	if !a.disp.StopJobs(timeout) {
+		a.fail(fmt.Errorf("gooey: work of the page did not end in %s, and was left behind", timeout))
+	}
+}
+
+// teardown gives back everything the run loop took EXCEPT the jobs and the
 // companions: Run stops those after this returns, so a service shutting
 // down slowly does it on a restored terminal (see Run's defer order).
 func (a *App) teardown() {

@@ -87,13 +87,16 @@ host, in Go — per command:
   timeout, default capture mode, default extraction.
 
 And per provider: `WithDefaultTimeout` (30s), `WithKillDelay` (the
-SIGTERM→SIGKILL grace on timeout, 2s), `WithMaxOutput` (per-stream
+SIGTERM→SIGKILL grace on timeout and at the end of the app, 2s), `WithMaxOutput` (per-stream
 byte cap, 1 MiB — a runaway stream is drained but not delivered).
 
 Process hygiene follows `docs/specs/2026-08-10-companions.md`: the
 child runs in its own process group (Unix), never gets a tty (stdio is
 pipes and the null device), and a timeout kills the whole group —
-SIGTERM, the grace window, SIGKILL.
+SIGTERM, the grace window, SIGKILL. So does the end of the app: `App.Run`
+returns once the commands that still ran are gone, or after its stop
+timeout (`gooey.WithCompanionStopTimeout`, 10s). Without an `App`, call
+`Dispatcher.StopJobs` when your loop ends.
 
 Results marshal back to the UI goroutine through the document's
 `Dispatcher` (required at load time). After several clicks the target

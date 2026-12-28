@@ -453,3 +453,37 @@ func TestAnAppThatNeverSettlesStillQuits(t *testing.T) {
 		t.Fatal("ctrl+c did not end an app that draws on every turn")
 	}
 }
+
+// TestTheAppEndsItsJobsAfterTheTerminal: a job of Dispatcher.Go is over when
+// Run returns, and it ends on a terminal that was given back. One that does
+// not end is left behind, and the error handler hears of it.
+func TestTheAppEndsItsJobsAfterTheTerminal(t *testing.T) {
+	for _, stuck := range []bool{false, true} {
+		var failed error
+		app, _ := newTestApp(t, &label{text: prop.NewSource("hi")},
+			WithErrorHandler(func(err error) { failed = err }), WithCompanionStopTimeout(200*time.Millisecond))
+		release, up, ended := make(chan struct{}), make(chan struct{}), false
+		app.Dispatcher().Go(func(ctx context.Context) {
+			close(up)
+			<-ctx.Done()
+			if stuck {
+				<-release
+				return
+			}
+			ended = app.Screen() == nil
+		})
+		done := start(t, app)
+		<-up
+		app.Quit()
+		if err := <-done; err != nil {
+			t.Errorf("stuck=%v: Run = %v", stuck, err)
+		}
+		if !stuck && !ended {
+			t.Error("Run returned before the job had ended, or the job ended before the terminal was given back")
+		}
+		if stuck != (failed != nil) {
+			t.Errorf("stuck=%v: the error handler got %v", stuck, failed)
+		}
+		close(release)
+	}
+}

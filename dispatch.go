@@ -1,6 +1,10 @@
 package gooey
 
-import "sync"
+import (
+	"context"
+	"sync"
+	"time"
+)
 
 // The dispatcher is the marshaling seam between background work and the
 // property graph.
@@ -46,11 +50,74 @@ type Dispatcher struct {
 	mu    sync.Mutex
 	queue []func()
 	wake  chan struct{}
+
+	jobs     int           // how many functions Go started are running
+	jobsDone chan struct{} // while StopJobs waits: closed when jobs gets to zero
+	stopping bool
+	ctx      context.Context // the jobs'
+	cancel   context.CancelFunc
 }
 
 // NewDispatcher creates an empty dispatcher.
 func NewDispatcher() *Dispatcher {
-	return &Dispatcher{wake: make(chan struct{}, 1)}
+	d := &Dispatcher{wake: make(chan struct{}, 1)}
+	d.ctx, d.cancel = context.WithCancel(context.Background())
+	return d
+}
+
+// Go runs job on a goroutine of its own. It is for background work that
+// must not outlive the loop, such as a child process. App.Run ends ctx when
+// it returns, and waits for job, which has to return soon after. A loop of
+// your own calls StopJobs for that.
+//
+// Work that may end with the process needs no Go. job is not on the UI
+// goroutine, so it hands its result over with Post. After StopJobs, Go does
+// nothing.
+func (d *Dispatcher) Go(job func(ctx context.Context)) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if d.stopping {
+		return
+	}
+	d.jobs++
+	go func() {
+		defer func() {
+			d.mu.Lock()
+			defer d.mu.Unlock()
+			d.jobs--
+			if d.jobs == 0 && d.jobsDone != nil {
+				close(d.jobsDone)
+				d.jobsDone = nil
+			}
+		}()
+		job(d.ctx)
+	}()
+}
+
+// StopJobs ends the context of every job that Go started, and waits until
+// they have returned, for at most timeout. It reports whether they all did.
+// Call it once the loop has ended, from any goroutine but a job's own.
+func (d *Dispatcher) StopJobs(timeout time.Duration) bool {
+	d.mu.Lock()
+	d.stopping = true
+	d.cancel()
+	if d.jobs == 0 {
+		d.mu.Unlock()
+		return true
+	}
+	if d.jobsDone == nil {
+		d.jobsDone = make(chan struct{})
+	}
+	done := d.jobsDone
+	d.mu.Unlock()
+	t := time.NewTimer(timeout)
+	defer t.Stop()
+	select {
+	case <-done:
+		return true
+	case <-t.C:
+		return false
+	}
 }
 
 // Post queues fn to run on the UI goroutine at the next Drain. Safe to

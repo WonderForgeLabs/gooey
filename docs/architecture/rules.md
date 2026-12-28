@@ -162,6 +162,7 @@ goroutine is gone.
 |---|---|---|---|
 | `Every` in `startable.go` | Posts a function at an interval | Its stop | The stop |
 | `Delays.After` in `startable.go` | Posts a function once, after a delay | The delay, or the group's stop | The stop |
+| `Dispatcher.Go` in `dispatch.go` | Runs a handler's work that must not outlive the app, such as a command | The work, or the end of App.Run | App.Run, until the companions' timeout. Nobody after the timeout. The app's error handler is told |
 | `App.startSignals` in `signals_unix.go` | Posts each signal of the terminal | The end of App.Run | App.Run |
 | `App.startSignals` in `signals_other.go` | Posts an interrupt | The end of App.Run | App.Run |
 | `App.startSignals` in `signals_wasip1.go` | Asks the host for the terminal's size, and posts a change | The end of App.Run | App.Run |
@@ -178,8 +179,8 @@ goroutine is gone.
 | `Provider.get` in `handlers/net/net.go` | Sends one request, and posts the answer | The answer, or the client's timeout | Nobody: it ends with the process, and an answer that nobody waits for is dropped |
 | `Provider.read` in `handlers/fs/fs.go` | Reads one file, and posts it | The read | Nobody: it ends with the process |
 | `Provider.writeCmd` in `handlers/fs/fs.go` | Writes one file, and posts the result | The write | Nobody: it ends with the process |
-| `Provider.runCommand` in `handlers/exec/exec.go` | Runs one command, and posts its output | The command, or its timeout | Nobody: nothing tells the provider that the app is done, so a command outlives it ([#895](https://github.com/WonderForgeLabs/gooey/issues/895)) |
-| `Provider.run` in `handlers/exec/exec.go` | Waits for the command's process | The process, killed after its timeout | Provider.run |
+| `Provider.runCommand` in `handlers/exec/exec.go` | Runs one command, and posts its output | The command, its timeout, or the end of App.Run | App.Run, through Dispatcher.Go |
+| `Provider.run` in `handlers/exec/exec.go` | Waits for the command's process | The process, killed after its timeout or at the end of the app | Provider.run |
 | `Provider.activity` in `handlers/temporal/temporal.go` | Starts one activity, and posts its result | The result, or the timeout | Nobody: it ends with the process. The activity runs on in Temporal |
 | `WorkflowUI.signal` in `handlers/temporal/workflowui.go` | Sends one signal to a workflow | The send, or the timeout | Nobody: it ends with the process |
 | `Open` in `serve/session.go` | Is a session's own UI goroutine | Session.Close | Session.Close |
