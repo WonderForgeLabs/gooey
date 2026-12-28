@@ -81,6 +81,7 @@ whose `detail` says what happened.
 | 422 | the function ran, and says that it failed; `detail` is its own words |
 | 502 | the function broke: a trap, too much fuel or memory, a result too large |
 | 503 | too many calls wait already, or the package is paused; `Retry-After` says how long |
+| 500 | `gooey` itself failed; it says why on stderr |
 | 504 | the time was over |
 
 ## What is kept warm
@@ -187,7 +188,11 @@ On Linux, `start`, `check` and `run` say what their thread used:
 | `gooey.function.instances`, `gooey.function.waiting`, `gooey.node.memory` | instances by `gooey.state` (`idle`, `busy`), calls that wait, and bytes, as they are now |
 
 A call that is stuck where its deadline cannot reach it is answered with a 504
-two seconds after its time, and counted by how it ends.
+two seconds after its time, and counted by how it ends. The spans of its parts
+then end after the span of the request.
+
+A panic of `gooey` itself in a call is answered with a 500, and is in
+`faas.errors` with `crashed` as its `error.type`.
 
 The function is in `faas.name`. No argument, no result and no name that only a
 caller made up is in a trace or a metric.

@@ -474,27 +474,34 @@ mod tests {
     fn an_answer_is_for_the_page_the_pack_and_what_was_asked() {
         let dir = Scratch::new("remember");
         let config = dir.0.join("config");
-        let access = page(&dir, DIGEST, &["env:USER"]).unwrap().unwrap();
-        assert!(!access.remembered(&config));
-        access.remember(&config).unwrap();
-        assert!(access.remembered(&config));
+        let opened: fn(Access) -> Access = |access| access;
+        // The answer for one is none for the other: each begins with nothing.
+        for (how, as_it_is) in [("opened", opened), ("served", Access::served)] {
+            let page = |digest: &str, wants: &[&str]| {
+                as_it_is(page(&dir, digest, wants).unwrap().unwrap())
+            };
+            let access = page(DIGEST, &["env:USER"]);
+            assert!(!access.remembered(&config), "{how}");
+            access.remember(&config).unwrap();
+            assert!(access.remembered(&config), "{how}");
 
-        let other = DIGEST.replace('a', "b");
-        let changed_pack = page(&dir, &other, &["env:USER"]).unwrap().unwrap();
-        assert!(!changed_pack.remembered(&config));
-        let asks_more = page(&dir, DIGEST, &["env:USER", "fs:docs"])
-            .unwrap()
-            .unwrap();
-        assert!(!asks_more.remembered(&config));
-        let mut another_page = page(&dir, DIGEST, &["env:USER"]).unwrap().unwrap();
-        another_page.page = dir.0.join("docs").join("page.gooey");
-        assert!(!another_page.remembered(&config));
+            let changed_pack = page(&DIGEST.replace('a', "b"), &["env:USER"]);
+            assert!(!changed_pack.remembered(&config), "{how}");
+            let asks_more = page(DIGEST, &["env:USER", "fs:docs"]);
+            assert!(!asks_more.remembered(&config), "{how}");
+            let mut another_page = page(DIGEST, &["env:USER"]);
+            another_page.page = dir.0.join("docs").join("page.gooey");
+            assert!(!another_page.remembered(&config), "{how}");
 
-        std::fs::write(access.file(&config), b"{").unwrap();
-        assert!(!access.remembered(&config));
-        access.remember(&config).unwrap();
+            std::fs::write(access.file(&config), b"{").unwrap();
+            assert!(!access.remembered(&config), "{how}");
+            access.remember(&config).unwrap();
+        }
         forget(&config).unwrap();
-        assert!(!access.remembered(&config));
+        for as_it_is in [opened, Access::served] {
+            let access = page(&dir, DIGEST, &["env:USER"]).unwrap().unwrap();
+            assert!(!as_it_is(access).remembered(&config));
+        }
         forget(&config).unwrap();
     }
 
