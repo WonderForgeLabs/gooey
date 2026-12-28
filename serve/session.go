@@ -191,7 +191,10 @@ func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 	if h.RoleSetVersion < RoleSetVersion {
 		return nil, refuse("serve: client %q draws role set v%d; this server needs role set v%d", h.Client, h.RoleSetVersion, RoleSetVersion)
 	}
-	for uri := range cfg.Values {
+	for uri, p := range cfg.Values {
+		if p == nil {
+			return nil, fmt.Errorf("serve: Config.Values grants %q with no provider", uri)
+		}
 		if uri == ServeURI || uri == gooeyURI || uri == markup.XNamespace || strings.HasPrefix(uri, CapabilityURIPrefix) {
 			return nil, fmt.Errorf("serve: Config.Values grants %q, which is one of gooey's own namespaces", uri)
 		}

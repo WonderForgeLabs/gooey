@@ -45,12 +45,16 @@ def said(node):
 
 
 def wait(what, find, seconds=60):
+    """What find finds, once it stands still: a tap goes to where it was seen."""
     end = time.monotonic() + seconds
+    before = None
     while True:
         seen = nodes()
         found = find(seen)
-        if found:
+        where = [n.get("bounds") for n in found or []]
+        if found and where == before:
             return found
+        before = where
         if time.monotonic() > end:
             picture("failed")
             sys.exit(f"never on the screen: {what}\nseen: {[said(n) for n in seen if said(n)]}")

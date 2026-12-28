@@ -98,10 +98,10 @@ func init() {
 //     markup.RegisterValues) grant nothing here, and the language namespace
 //     markup.XNamespace is refused too: served markup declares no
 //     x:Property. serve.Open applies the same rule.
-//   - a {{prefix:Func …}} expression is allowed only as a whole event
-//     attribute, and its prefix must name a namespace in ctx.Providers. In
-//     text or in any other attribute its prefix must name one in
-//     ctx.ValueProviders.
+//   - in an event attribute, a {{prefix:Func …}} expression must be the
+//     whole attribute, and its prefix must name a namespace in
+//     ctx.Providers. In text or in any other attribute its prefix must name
+//     one in ctx.ValueProviders.
 //   - an event attribute is a handler expression or a {{.Path}} binding.
 //     A bare name (Click="Save") would resolve against ctx.Handlers, the
 //     host's code-behind, and is refused.

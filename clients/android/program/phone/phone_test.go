@@ -303,9 +303,11 @@ func TestAFileCannotAskForAllTheMemory(t *testing.T) {
 		t.Errorf("a Pad of 4 GB says %q", got)
 	}
 	many := strings.Repeat("a", 1<<17)
-	replace := show(t, FilePage([]byte(head+`<x:Property Name="A" Type="string" Default="`+many+`"/>`+
-		"<Text>{{str:Replace .A `a` .A}}</Text></Gooey>")), FileConfig())
-	if got := replace.text(); !strings.HasPrefix(got, "ERROR: str:Replace") {
-		t.Errorf("a Replace of 16 GB says %.80q", got)
+	for _, call := range []string{"Replace .A `a` .A", "Join `, `" + strings.Repeat(" .A", 9)} {
+		p := show(t, FilePage([]byte(head+`<x:Property Name="A" Type="string" Default="`+many+`"/>`+
+			"<Text>{{str:"+call+"}}</Text></Gooey>")), FileConfig())
+		if got := p.text(); !strings.HasPrefix(got, "ERROR: str:") {
+			t.Errorf("%.12s says %.80q", call, got)
+		}
 	}
 }

@@ -974,6 +974,7 @@ func TestAHostGrantsASurfaceItsValueNamespaces(t *testing.T) {
 		"as an event handler": {page(`<Button Content="go" Click="{{v:Shout}}"/>`), granted, "Click"},
 		"the package's own":   {page(`<Text>a</Text>`), Config{Values: map[string]markup.ValueProvider{ServeURI: shout}}, "own namespaces"},
 		"the language's":      {page(`<Text>a</Text>`), Config{Values: map[string]markup.ValueProvider{markup.XNamespace: shout}}, "own namespaces"},
+		"no provider":         {page(`<Text>a</Text>`), Config{Values: map[string]markup.ValueProvider{uri: nil}}, "no provider"},
 		"a capability's":      {page(`<Text>a</Text>`), Config{Values: map[string]markup.ValueProvider{CapabilityURIPrefix + "nfc": shout}}, "own namespaces"},
 	} {
 		s, err := Open(c.sf, hello(), c.cfg)

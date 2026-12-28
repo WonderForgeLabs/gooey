@@ -40,7 +40,7 @@ func FilePage(src []byte) serve.Surface {
 // (Web.ended).
 const maxText = 1 << 20
 
-// text is str, whose Pad and Replace make no more than maxText.
+// text is str, held to maxText.
 var text = pure.Pack{
 	Names: strcore.Pack.Names,
 	Check: func(fn string, args []pure.Arg) error {
@@ -56,7 +56,16 @@ var text = pure.Pack{
 		return nil
 	},
 	Eval: func(fn string, args []string) (string, error) {
-		if fn == strcore.NameReplace && strings.Count(args[0], args[1])*len(args[2]) > maxText {
+		size := 0
+		switch fn {
+		case strcore.NameReplace:
+			size = strings.Count(args[0], args[1]) * len(args[2])
+		case strcore.NameJoin:
+			for _, a := range args[1:] {
+				size += len(args[0]) + len(a)
+			}
+		}
+		if size > maxText {
 			return "", fmt.Errorf("the text would be longer than %d bytes", maxText)
 		}
 		return strcore.Pack.Eval(fn, args)
