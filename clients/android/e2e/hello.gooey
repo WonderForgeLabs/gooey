@@ -1,0 +1,15 @@
+<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:x="wonderforge.io/gooey/x">
+  <x:Property Name="Who" Type="string" Default="world"/>
+  <x:Property Name="Rush" Type="bool"/>
+  <x:Property Name="Size" Type="int" Default="1"/>
+  <VStack Gap="1">
+    <Text>Hello {{.Who}}</Text>
+    <VStack>
+      <Text>Your name</Text>
+      <TextBox Text="{{.Who}}"/>
+    </VStack>
+    <Toggle Label="Rush" Checked="{{.Rush}}"/>
+    <Segmented Options="Small|Medium|Large" Selected="{{.Size}}"/>
+    <Text Style="muted">This page is a file on this phone, and no server runs it.</Text>
+  </VStack>
+</Gooey>

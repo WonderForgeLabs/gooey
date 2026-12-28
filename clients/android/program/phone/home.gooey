@@ -1,0 +1,49 @@
+<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:serve="wonderforge.io/gooey/serve">
+  <VStack Gap="1">
+    <Text Name="Title">Gooey</Text>
+    <Border Title="Servers">
+      <VStack Gap="1">
+        <Text Name="ServersNote" Style="muted">{{.ServersNote}}</Text>
+        <ItemsView Name="Servers" Items="{{.Servers}}" Key="ID">
+          <ItemsView.ItemTemplate>
+            <VStack>
+              <Text>{{.Name}}</Text>
+              <Text Style="muted">{{.Address}}</Text>
+              <HStack Gap="1">
+                <Button Content="Open" Style="accent" Click="{{serve:Command `open` .ID}}"/>
+                <Button Content="Remove" Click="{{serve:Command `remove` .ID}}"/>
+              </HStack>
+            </VStack>
+          </ItemsView.ItemTemplate>
+        </ItemsView>
+        <VStack>
+          <Text>Address</Text>
+          <TextBox Name="Address" Text="{{.Address}}"/>
+        </VStack>
+        <VStack>
+          <Text>Name (optional)</Text>
+          <TextBox Name="ServerName" Text="{{.Name}}"/>
+        </VStack>
+        <Text Name="Problem" Style="fault">{{.Problem}}</Text>
+        <Button Name="Add" Content="Add server" Click="{{serve:Command `add` .Address .Name}}"/>
+      </VStack>
+    </Border>
+    <Border Title="Files">
+      <VStack Gap="1">
+        <Text Name="FilesNote" Style="muted">{{.FilesNote}}</Text>
+        <ItemsView Name="Files" Items="{{.Files}}" Key="ID">
+          <ItemsView.ItemTemplate>
+            <VStack>
+              <Text>{{.Name}}</Text>
+              <HStack Gap="1">
+                <Button Content="Open" Style="accent" Click="{{serve:Command `openFile` .ID}}"/>
+                <Button Content="Remove" Click="{{serve:Command `removeFile` .ID}}"/>
+              </HStack>
+            </VStack>
+          </ItemsView.ItemTemplate>
+        </ItemsView>
+        <Button Name="Pick" Content="Open a file" Click="{{serve:Command `pick`}}"/>
+      </VStack>
+    </Border>
+  </VStack>
+</Gooey>

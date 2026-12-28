@@ -30,7 +30,7 @@ with a `%% c4:` line, run `npm ci --prefix .github/c4 --ignore-scripts` once and
 | [`markup`](markup/CLAUDE.md) | [Markup](docs/architecture/markup.md) |
 | [`handlers`](handlers/CLAUDE.md), [`packs`](packs/CLAUDE.md) | [Handlers and packs](docs/architecture/handlers.md) |
 | [`control`](control/CLAUDE.md), [`internal/viewport`](internal/viewport/CLAUDE.md), [`grpc`](grpc/CLAUDE.md), [`mcp`](mcp/CLAUDE.md), [`proto`](proto/CLAUDE.md) | [The control plane](docs/architecture/control.md) |
-| [`clients`](clients/CLAUDE.md), [`serve`](serve/CLAUDE.md), [`grpc/web`](grpc/web/CLAUDE.md), [`conformance`](conformance/CLAUDE.md) | [Served pages](docs/architecture/serving.md) |
+| [`clients`](clients/CLAUDE.md), [`clients/android`](clients/android/CLAUDE.md), [`serve`](serve/CLAUDE.md), [`grpc/web`](grpc/web/CLAUDE.md), [`conformance`](conformance/CLAUDE.md) | [Served pages](docs/architecture/serving.md) |
 | [`validate`](validate/CLAUDE.md), [`settings`](settings/CLAUDE.md), [`format`](format/CLAUDE.md) | [Forms, settings and formatting](docs/architecture/forms.md) |
 | [`imaging`](imaging/CLAUDE.md), [`imagefmt`](imagefmt/CLAUDE.md), [`paint`](paint/CLAUDE.md) | [Images and drawing](docs/architecture/imaging.md) |
 | [`hosts/packs`](hosts/packs/CLAUDE.md) | [WebAssembly packs](docs/wasm.md) |

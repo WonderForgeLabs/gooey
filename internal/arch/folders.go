@@ -90,6 +90,8 @@ var Folders = []Folder{
 		}},
 	{Dir: "clients", What: "the generated clients, and the page that draws a served one", Page: "serving",
 		More: []Link{{"clients/README.md", "The clients", "for how each is made and published"}}},
+	{Dir: "clients/android", What: "the Gooey app for Android: many servers, and files on the phone", Page: "serving",
+		More: []Link{{"clients/android/README.md", "The app", "for its parts, how to build it, and what it trusts"}}},
 	{Dir: "serve", What: "a page as a tree of roles, for a client that draws it", Page: "serving", Rules: []string{propRules},
 		More: []Link{{"conformance/README.md", "The conformance cases", "when you change a role, a hint or an answer"}}},
 	{Dir: "grpc/web", What: "a served page over HTTP", Page: "serving",

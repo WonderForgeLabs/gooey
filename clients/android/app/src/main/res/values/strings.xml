@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Gooey</string>
+    <string name="open_file">Open in Gooey</string>
+    <string name="file_failed">That file could not be opened.</string>
+    <string name="file_large">That file is larger than 1 MB, so it is not a page.</string>
+    <string name="no_file_app">This phone has no app to pick a file with.</string>
+    <string name="not_https">That page has no https, so it was not opened.</string>
+    <string name="not_trusted">This server\'s certificate is not trusted, so its page was not opened.</string>
+    <string name="no_download">Downloads do not work here yet.</string>
+    <string name="no_app">No app on this phone opens that.</string>
+</resources>

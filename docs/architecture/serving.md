@@ -142,6 +142,14 @@ bindings and no property graph: it holds the tree, applies differences and
 draws. It asks again when nothing has happened for a while, since the server
 does not push.
 
+## The Android app
+
+[`clients/android`](../../clients/android/README.md) is one app for every
+page: the servers that a person adds, and `.gooey` files on the phone. A
+server's page opens as the server sends it. A file runs in the app, on
+`serve/browser`, so it may use what a served page may, and its declared
+properties are its values.
+
 ## Changing it
 
 - **A role, a hint or a style name**: raise `RoleSetVersion`, add

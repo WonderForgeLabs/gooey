@@ -81,3 +81,9 @@ Handwritten, unlike the rest of `clients/`: a library that draws a
 `gooey.serve.v1` surface in a browser, over the Connect flavor above. The
 page built from it is committed in `grpc/web/page`, where Go hosts embed
 it. Its `README.md` says how to use and build it.
+
+## Android: the Gooey app (`clients/android/`)
+
+Handwritten too, and an app and not a library: it opens the pages of the
+servers that a person adds, and `.gooey` files on the phone. Its `README.md`
+says how it is made.

@@ -9,7 +9,7 @@ it can't do is a gap in the framework, and is filed as one.
 
 | Part | Layer | Folders | May import | May be imported by |
 |---|---|---|---|---|
-| **programs** | Programs | `apps/...`, `cmd/...`, `docs/learn/examples/...`, `tools`, `grpc/cmd/...`, `handlers/temporal/cmd/...`, `handlers/temporal/internal/...`, `handlers/temporal/workers/...`, `hosts/player/samples/...`, `hosts/registry/cmd/...`, `mcp/cmd/...`, `paint/cmd/...`, `serve/browser/sample` | everything |  |
+| **programs** | Programs | `apps/...`, `cmd/...`, `docs/learn/examples/...`, `tools`, `grpc/cmd/...`, `handlers/temporal/cmd/...`, `handlers/temporal/internal/...`, `handlers/temporal/workers/...`, `hosts/player/samples/...`, `hosts/registry/cmd/...`, `mcp/cmd/...`, `paint/cmd/...`, `serve/browser/sample`, `clients/android/...` | everything |  |
 
 <!-- /arch:card -->
 

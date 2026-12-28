@@ -131,7 +131,7 @@ Apps, commands, demos and examples. Nothing imports them.
 
 | Part | What it is | Folders | May import | From outside | Reaches |
 |---|---|---|---|---|---|
-| **programs** | Everything with a main, and what only those share | `apps/...`, `cmd/...`, `docs/learn/examples/...`, `tools`, `grpc/cmd/...`, `handlers/temporal/cmd/...`, `handlers/temporal/internal/...`, `handlers/temporal/workers/...`, `hosts/player/samples/...`, `hosts/registry/cmd/...`, `mcp/cmd/...`, `paint/cmd/...`, `serve/browser/sample` | everything |  |  |
+| **programs** | Everything with a main, and what only those share | `apps/...`, `cmd/...`, `docs/learn/examples/...`, `tools`, `grpc/cmd/...`, `handlers/temporal/cmd/...`, `handlers/temporal/internal/...`, `handlers/temporal/workers/...`, `hosts/player/samples/...`, `hosts/registry/cmd/...`, `mcp/cmd/...`, `paint/cmd/...`, `serve/browser/sample`, `clients/android/...` | everything |  |  |
 
 ### Edges
 
