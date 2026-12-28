@@ -27,9 +27,9 @@ done:
    [internal testing track](https://support.google.com/googleplay/android-developer/answer/9845334)
    and on no other. A public release is made by a person, in the Play Console.
 
-The version code is the run's number, and Play takes each one once. To upload
-again, start the workflow again rather than its failed job, unless the upload
-never reached Play.
+The version code is the run's number, and Play takes each one once. A re-run
+keeps the number, so when Play has taken it, start a new run on main (Run
+workflow) instead.
 
 ## Setting it up, once
 

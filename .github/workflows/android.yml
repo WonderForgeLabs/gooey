@@ -63,7 +63,8 @@ permissions:
 
 concurrency:
   group: android-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A push to main waits for the run before it, which may be uploading.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -119,7 +120,7 @@ jobs:
           name: unsigned-bundle
           path: clients/android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
 
       - name: Build the server that the emulator opens
         run: go -C grpc build -o "$RUNNER_TEMP/webdemo" ./cmd/webdemo
