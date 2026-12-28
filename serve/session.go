@@ -53,7 +53,10 @@ type Hello struct {
 // Values grants value namespaces, by URI, to this surface's markup, which
 // has none otherwise. A provider's functions run in the session, and what
 // they give goes to the client, so one that reads the host, as env does,
-// gives the markup's author what it reads.
+// gives the markup's author what it reads. Sessions run side by side: a
+// provider given to more than one must be safe for concurrent use. Open
+// refuses a URI of the package's own, ServeURI or one under
+// CapabilityURIPrefix.
 type Config struct {
 	OnCommand func(surfaceID, name string, args []string) error
 	Styles    map[string]render.Style
@@ -180,14 +183,18 @@ func newSession(id string, cfg Config) *Session {
 // It refuses a client whose role set is older than RoleSetVersion, a
 // document that declares a namespace other than the default Gooey
 // namespace, ServeURI, CapabilityURIPrefix plus a capability in h and those
-// of cfg.Values,
-// markup that Validate refuses, and a value of a type Surface does not
+// of cfg.Values, markup that Validate refuses, and a value of a type Surface does not
 // list. The session is sealed: the namespaces it grants are its own, and
 // it reaches no namespace registered process-wide (markup.Context
 // Sealed).
 func Open(s Surface, h Hello, cfg Config) (*Session, error) {
 	if h.RoleSetVersion < RoleSetVersion {
 		return nil, refuse("serve: client %q draws role set v%d; this server needs role set v%d", h.Client, h.RoleSetVersion, RoleSetVersion)
+	}
+	for uri := range cfg.Values {
+		if uri == ServeURI || strings.HasPrefix(uri, CapabilityURIPrefix) {
+			return nil, fmt.Errorf("serve: Config.Values grants %q, which is this package's own namespace", uri)
+		}
 	}
 	if err := checkNamespaces(s.Markup, h, cfg); err != nil {
 		return nil, err
