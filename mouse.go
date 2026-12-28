@@ -1048,8 +1048,9 @@ func (m *FocusManager) setHover(hit Component) {
 
 // updateWithin tells each HoverWithinTarget that the pointer entered or left.
 func (m *FocusManager) updateWithin(hit Component) {
+	// Two buffers that change places, since this runs at every motion.
 	was := m.hoverWithin
-	m.hoverWithin = nil
+	m.hoverWithin, m.hoverWas = m.hoverWas[:0], was
 	for n := hit; n != nil; n = m.parent[n] {
 		if h, ok := n.(HoverWithinTarget); ok {
 			m.hoverWithin = append(m.hoverWithin, h)

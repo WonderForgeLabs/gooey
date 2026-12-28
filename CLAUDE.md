@@ -775,7 +775,7 @@ arrow fall through to focus navigation (`FocusDir`, `input.go:1016`).
 captor-or-hit component. KeyBindings are scoped by their host component, so
 one only fires while the focused chain passes through it. Focus and hover
 are ordinary source properties (`FocusState`, `input.go:156`; `HoverState`,
-`mouse.go:42`) — that is the whole reason moving focus repaints exactly two
+`mouse.go:48`) — that is the whole reason moving focus repaints exactly two
 components. Capture, `CanExecute` and the tunneling phase all came from
 input round 2 ([#31](https://github.com/WonderForgeLabs/gooey/issues/31),
 landed in [PR #86](https://github.com/WonderForgeLabs/gooey/pull/86); the
@@ -1033,7 +1033,7 @@ needs justifying rather than updating.
 `gooey.Command(...)` or `gooey.NewCommand(...).When(canProp)`. Never test
 one with `!= nil`; use `gooey.CanExecute(a)` (`input.go:50`), which is
 nil-tolerant and also consults `CanExecute()`. A disabled binding keeps
-bubbling rather than being consumed (`input.go:907` — the `CanExecute`
+bubbling rather than being consumed (`input.go:917` — the `CanExecute`
 conjunct simply falls through to the next binding, then the next
 ancestor).
 

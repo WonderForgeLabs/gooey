@@ -813,7 +813,6 @@ func (v *ItemsView) selectIndex(i, n int) bool {
 // the cells belong to the template's components.
 type itemRow struct {
 	gooey.Base
-	gooey.HoverState
 
 	view  *ItemsView
 	index int

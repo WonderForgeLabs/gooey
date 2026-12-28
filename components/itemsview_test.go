@@ -1223,7 +1223,7 @@ func TestEveryTemplateInstanceIsRetiredOnce(t *testing.T) {
 
 // TestAButtonShownOnHoverStaysUnderThePointer: _hovered is of the whole row,
 // so what a template shows by it is still there when the pointer gets to it,
-// and takes the click. Only the row that the pointer enters or leaves changes.
+// and takes the click.
 func TestAButtonShownOnHoverStaysUnderThePointer(t *testing.T) {
 	src, sel := prop.NewSource(stories("a", "b", "c")), prop.NewSource(0)
 	pressed := ""

@@ -293,12 +293,12 @@ type FocusManager struct {
 	parent   map[Component]Component
 	bindings map[Component][]*KeyBinding
 	watchers []*hoverWatch
-	// hoverWithin is each HoverWithinTarget that the pointer is in.
-	hoverWithin []HoverWithinTarget
-	mnemonics   []Component // MnemonicHandlers in tree order
-	stateWs     []InputStateWatcher
-	cur         int
-	prev        Component // what held focus before the last real move
+	// hoverWithin is each HoverWithinTarget the pointer is in; hoverWas is updateWithin's.
+	hoverWithin, hoverWas []HoverWithinTarget
+	mnemonics             []Component // MnemonicHandlers in tree order
+	stateWs               []InputStateWatcher
+	cur                   int
+	prev                  Component // what held focus before the last real move
 
 	hover Component // current hover target, nil when the pointer is nowhere
 
