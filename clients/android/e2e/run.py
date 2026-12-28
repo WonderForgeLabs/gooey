@@ -84,10 +84,25 @@ def tap(node):
 
 
 def write(node, value):
+    """Types value at the end of what the field holds."""
     tap(node)
     time.sleep(1)
+    shell("input keyevent MOVE_END")
     shell(f"input text '{value}'")
+
+
+def replace(node, value):
+    """Types value in place of what the field holds."""
+    tap(node)
     time.sleep(1)
+    shell("input keyevent MOVE_END" + " DEL" * len(node.get("text")))
+    shell(f"input text '{value}'")
+
+
+def held(value):
+    """Waits until a field holds value, whole."""
+    wait(f"a field with {value}", lambda ns: [
+        n for n in ns if n.get("class") == "android.widget.EditText" and n.get("text") == value])
 
 
 def picture(name):
@@ -107,14 +122,13 @@ def main():
     picture("1-home")
 
     write(fields(2)[0], "http://gooey.example/")
+    held("http://gooey.example/")
     tap(button("Add server")[0])
     text("needs https")
-    address = fields(2)[0]
-    tap(address)
-    shell("input keycombination 113 29")  # ctrl+a
-    write(address, SERVER)
+    replace(fields(2)[0], SERVER)
+    held(SERVER)
     tap(button("Add server")[0])
-    text("10.0.2.2:7790/board")
+    button("Open")
     picture("2-server-added")
 
     tap(button("Open")[0])
