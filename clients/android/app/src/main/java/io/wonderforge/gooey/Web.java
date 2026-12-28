@@ -43,6 +43,12 @@ final class Web {
         return web;
     }
 
+    /** The answer to a request that is refused. */
+    static WebResourceResponse nothing() {
+        return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", Map.of(),
+                new ByteArrayInputStream(new byte[0]));
+    }
+
     /** Shows only the app's own pages: every request is answered here, and none leaves the phone. */
     static final class Own extends WebViewClient {
         private final Activity activity;
@@ -60,24 +66,20 @@ final class Web {
 
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-            String url = request.getUrl().buildUpon().clearQuery().fragment(null).build().toString();
-            if (url.startsWith(HOME) && request.getMethod().equals("GET")) {
-                try {
-                    return answer(url.substring(HOME.length()));
-                } catch (IOException e) {
-                    // It is not there, as for a server.
-                }
+            String path = Rules.own(HOME, request.getMethod(), request.getUrl().toString());
+            try {
+                if (path != null) return answer(path);
+            } catch (IOException e) {
+                // It is not there, as for a server.
             }
-            return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", Map.of(),
-                    new ByteArrayInputStream(new byte[0]));
+            return nothing();
         }
 
         private WebResourceResponse answer(String path) throws IOException {
             if (path.startsWith("files/")) {
                 return ok("text/xml", files.open(path.substring("files/".length())));
             }
-            String name = path.isEmpty() ? "index.html" : path;
-            return ok(type(name), activity.getAssets().open("web/" + name));
+            return ok(type(path), activity.getAssets().open("web/" + path));
         }
 
         private static WebResourceResponse ok(String type, InputStream body) {

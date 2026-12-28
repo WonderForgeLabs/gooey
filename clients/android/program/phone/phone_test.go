@@ -205,7 +205,7 @@ func TestAFileRunsOnItsOwnProperties(t *testing.T) {
   <x:Property Name="Rush" Type="bool"></x:Property>
   <x:Property Name="Size" Type="int" Default="1"/>
   <VStack>
-    <Text>Hello {{.Who}}</Text>
+    <Text xmlns:x="wonderforge.io/gooey/x">Hello {{.Who}}</Text>
     <TextBox Name="Who" Text="{{.Who}}"/>
     <Checkbox Name="Rush" Label="Rush" Checked="{{.Rush}}"/>
     <Segmented Name="Size" Options="S|M|L" Selected="{{.Size}}"/>

@@ -40,7 +40,9 @@ page that says what. Namespaces are
   It has its login and its cookies, as in a browser. It may lead to another
   site, for a login say, over https only.
 - **http** works for a server on a private network and for no other
-  (`phone.Address`), because anyone on the way could change the page.
+  (`phone.Address`), because anyone on the way could change the page. Such a
+  page loads nothing over http from another host.
+- `Rules.java` holds these decisions, and `RulesTest` holds it to them.
 - A certificate that the person installed on the phone counts, as in a
   browser. One that is not trusted opens nothing.
 - The lists are not backed up: a list of servers says where a person works

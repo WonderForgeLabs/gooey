@@ -81,13 +81,9 @@ public final class HomeActivity extends Activity {
         if (request == PICK && result == RESULT_OK && data != null) open(data.getData());
     }
 
-    /**
-     * Keeps a copy of the file and shows its page. The file is another app's,
-     * so its address has to be one that an app answers: a path could name a
-     * file of this app.
-     */
+    /** Keeps a copy of the file and shows its page. */
     private void open(Uri uri) {
-        if (uri == null || !"content".equals(uri.getScheme())) {
+        if (uri == null || !Rules.takes(uri.getScheme())) {
             say(R.string.file_failed);
             return;
         }

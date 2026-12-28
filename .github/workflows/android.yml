@@ -12,7 +12,15 @@ on:
       - serve/**
       - markup/**
       - components/**
+      - graphics/**
+      - imaging/**
+      - input/**
+      - internal/clusterseam/**
+      - internal/viewport/**
       - prop/**
+      - render/**
+      - term/**
+      - validate/**
       - "*.go"
       - go.work
       - grpc/web/**
@@ -27,7 +35,15 @@ on:
       - serve/**
       - markup/**
       - components/**
+      - graphics/**
+      - imaging/**
+      - input/**
+      - internal/clusterseam/**
+      - internal/viewport/**
       - prop/**
+      - render/**
+      - term/**
+      - validate/**
       - "*.go"
       - go.work
       - grpc/web/**

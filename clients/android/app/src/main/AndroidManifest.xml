@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <uses-permission android:name="android.permission.INTERNET" />
 
@@ -12,7 +13,8 @@
         android:label="@string/app_name"
         android:networkSecurityConfig="@xml/network"
         android:supportsRtl="true"
-        android:theme="@style/App">
+        android:theme="@style/App"
+        tools:targetApi="33">
 
         <!-- The home page. It also takes a .gooey file from another app. -->
         <activity
@@ -32,7 +34,12 @@
                 <data android:scheme="content" />
                 <data android:host="*" />
                 <data android:mimeType="*/*" />
+                <!-- Its .* stops at the first dot, so a path with more dots
+                     needs a pattern for each number of them. -->
                 <data android:pathPattern=".*\\.gooey" />
+                <data android:pathPattern=".*\\..*\\.gooey" />
+                <data android:pathPattern=".*\\..*\\..*\\.gooey" />
+                <data android:pathPattern=".*\\..*\\..*\\..*\\.gooey" />
             </intent-filter>
             <intent-filter android:label="@string/open_file">
                 <action android:name="android.intent.action.SEND" />

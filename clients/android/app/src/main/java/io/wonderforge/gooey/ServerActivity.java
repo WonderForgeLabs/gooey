@@ -15,6 +15,7 @@ import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
@@ -104,30 +105,35 @@ public final class ServerActivity extends Activity {
     }
 
     private final class Pages extends WebViewClient {
-        /** A page may lead to another site, as a login does, but not to http on a host that is not this server's. */
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             Uri to = request.getUrl();
-            switch (to.getScheme() == null ? "" : to.getScheme()) {
-                case "https":
+            switch (Rules.link(server.getScheme(), server.getHost(), to.getScheme(), to.getHost())) {
+                case OPEN:
                     return false;
-                case "http":
-                    if ("http".equals(server.getScheme()) && to.getHost() != null && to.getHost().equals(server.getHost())) return false;
+                case NOT_HTTPS:
                     if (request.isForMainFrame()) say(R.string.not_https);
                     return true;
-                case "mailto":
-                case "tel":
-                    if (request.hasGesture()) {
-                        try {
-                            startActivity(new Intent(Intent.ACTION_VIEW, to));
-                        } catch (ActivityNotFoundException e) {
-                            say(R.string.no_app);
-                        }
-                    }
+                case HAND_OVER:
+                    if (request.hasGesture()) handOver(to);
                     return true;
                 default:
                     return true;
             }
+        }
+
+        private void handOver(Uri to) {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, to));
+            } catch (ActivityNotFoundException e) {
+                say(R.string.no_app);
+            }
+        }
+
+        @Override
+        public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
+            Uri to = request.getUrl();
+            return Rules.loads(server.getScheme(), server.getHost(), to.getScheme(), to.getHost()) ? null : Web.nothing();
         }
 
         @Override

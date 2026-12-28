@@ -49,7 +49,10 @@ func open(ctx context.Context, v *browser.View) (serve.Surface, serve.Config, er
 	})
 	js.Global().Set("gooeyFilesChanged", changed)
 	context.AfterFunc(ctx, func() {
-		js.Global().Delete("gooeyFilesChanged")
+		// A page that opened since then has put its own there.
+		if js.Global().Get("gooeyFilesChanged").Equal(changed.Value) {
+			js.Global().Delete("gooeyFilesChanged")
+		}
 		changed.Release()
 	})
 	s, cfg := h.Surface()

@@ -94,6 +94,7 @@ func undeclared(src []byte) ([]byte, error) {
 	if x == "" {
 		return src, nil
 	}
+	declares := regexp.MustCompile(`\s+xmlns:` + regexp.QuoteMeta(x) + `\s*=\s*("[^"]*"|'[^']*')`)
 	var out bytes.Buffer
 	dec := xml.NewDecoder(bytes.NewReader(src))
 	depth, kept, inside := 0, 0, false
@@ -106,24 +107,23 @@ func undeclared(src []byte) ([]byte, error) {
 		} else if err != nil {
 			return nil, err
 		}
+		end := int(dec.InputOffset())
 		switch t := tok.(type) {
 		case xml.StartElement:
-			end := int(dec.InputOffset())
-			if depth == 0 {
-				out.Write(src[:start])
-				declares := regexp.MustCompile(`\s+xmlns:` + regexp.QuoteMeta(x) + `\s*=\s*("[^"]*"|'[^']*')`)
-				out.Write(declares.ReplaceAll(src[start:end], nil))
-				kept = end
-			}
 			if depth == 1 && t.Name.Space == x && t.Name.Local == "Property" {
 				out.Write(src[kept:start])
 				inside = true
+			}
+			if !inside {
+				out.Write(src[kept:start])
+				out.Write(declares.ReplaceAll(src[start:end], nil))
+				kept = end
 			}
 			depth++
 		case xml.EndElement:
 			depth--
 			if depth == 1 && inside {
-				kept, inside = int(dec.InputOffset()), false
+				kept, inside = end, false
 			}
 		}
 	}
