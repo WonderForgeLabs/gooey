@@ -13,7 +13,7 @@ import sys
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 mode, log, port_file = sys.argv[1:]
-state = {"status": None}
+state = {"status": None, "edits": 0}
 BASE = "/androidpublisher/v3/applications/com.example/edits"
 
 
@@ -35,22 +35,25 @@ class Play(BaseHTTPRequestHandler):
         if self.headers.get("Authorization") != "Bearer t0ken":
             return self.answer(401, {"error": {"message": "bad token"}})
         if self.path == BASE:
-            return self.answer(200, {"id": "e1"})
-        if self.path == f"/upload{BASE}/e1/bundles?uploadType=media":
+            state["edits"] += 1
+            return self.answer(200, {"id": f"e{state['edits']}"})
+        # A refused commit closes its edit here, so only the newest one is open.
+        edit = f"e{state['edits']}"
+        if self.path == f"/upload{BASE}/{edit}/bundles?uploadType=media":
             if mode == "used":
                 return self.answer(403, {"error": {"message": "Version code 7 has already been used."}})
             return self.answer(200, {"versionCode": 7} if body == b"bundle" else {})
-        if self.path == f"{BASE}/e1/tracks/internal":
+        if self.path == f"{BASE}/{edit}/tracks/internal":
             release = json.loads(body)["releases"][0]
             assert release["versionCodes"] == ["7"] and release["name"] == "1.0.7", release
             state["status"] = release["status"]
             return self.answer(200, {})
-        if self.path == f"{BASE}/e1:commit":
+        if self.path == f"{BASE}/{edit}:commit":
             if mode == "draft" and state["status"] != "draft":
                 return self.answer(400, {"error": {"message": "Only releases with status draft may be created on draft app."}})
             if mode == "refused":
                 return self.answer(400, {"error": {"message": "Policy."}})
-            return self.answer(200, {"id": "e1"})
+            return self.answer(200, {"id": edit})
         return self.answer(404, {"error": {"message": self.path}})
 
     do_POST = do_PUT = handle_any
@@ -91,7 +94,7 @@ run live
 check "a live app gets a finished release" "0 completed" "$code $out"
 run draft
 check "a draft app gets a draft release" "0 draft" "$code $out"
-check "and the commit was tried twice" 2 "$(grep -c ':commit' "$tmp/log")"
+check "in an edit of its own" 2 "$(grep ':commit' "$tmp/log" | sort -u | wc -l)"
 run refused
 check "another refusal fails" "1 " "$code $out"
 check "and names Google's reason" "::error::Google Play: the release was refused: Policy." "$err"

@@ -61,8 +61,9 @@ workflow) instead.
    account's email for this app only, with the right to release to testing
    tracks.
 5. In GitHub, make the environment `google-play` with `main` as its only
-   branch, and set the two variables: the service account's email, and the
-   provider's full name.
+   branch, and set the two variables of the repository, not of the
+   environment: `PLAY_SERVICE_ACCOUNT`, the service account's email, and
+   `PLAY_WORKLOAD_PROVIDER`, the provider's full name.
 
 ## Answers for the Play Console
 

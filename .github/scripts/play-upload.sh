@@ -38,13 +38,13 @@ fail() {
   exit 1
 }
 
-call POST "$api" -H 'Content-Type: application/json' -d '{}' || fail "no edit"
-edit="$(jq -er .id "$work/answer")"
-call POST "$root/upload/androidpublisher/v3/applications/$package/edits/$edit/bundles?uploadType=media" \
-  -H 'Content-Type: application/octet-stream' --data-binary "@$bundle" || fail "the bundle was refused"
-code="$(jq -er .versionCode "$work/answer")"
-
 for status in completed draft; do
+  # An edit for each try: nothing says that one is still open after a refused commit.
+  call POST "$api" -H 'Content-Type: application/json' -d '{}' || fail "no edit"
+  edit="$(jq -er .id "$work/answer")"
+  call POST "$root/upload/androidpublisher/v3/applications/$package/edits/$edit/bundles?uploadType=media" \
+    -H 'Content-Type: application/octet-stream' --data-binary "@$bundle" || fail "the bundle was refused"
+  code="$(jq -er .versionCode "$work/answer")"
   jq -n --arg name "$name" --arg code "$code" --arg status "$status" \
     '{releases: [{name: $name, versionCodes: [$code], status: $status}]}' >"$work/track.json"
   if call PUT "$api/$edit/tracks/$track" -H 'Content-Type: application/json' -d "@$work/track.json" &&
