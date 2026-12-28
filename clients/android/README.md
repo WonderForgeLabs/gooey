@@ -71,3 +71,6 @@ adb install -r app/build/outputs/apk/debug/app-debug.apk
 and leaves `gooey-test.apk` at the bottom of its run's page. It is "Gooey
 test", an app apart from the one for Google Play. Each run signs with a key of
 its own, so uninstall the one you have before you install another.
+
+[Gooey on Google Play](play/README.md) is how the other one gets there, and
+what Play is told about it.

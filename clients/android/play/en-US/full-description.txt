@@ -1,0 +1,21 @@
+Gooey is a toolkit for user interfaces, for people who write and run their own software. This app opens what is made with it on an Android phone.
+
+YOUR SERVERS IN ONE PLACE
+Add the address of each gooey server that you use, with a name of your own. Each one opens as a page of its own, with its own login, and stays in the list of recent apps beside the others.
+
+FILES ON THE PHONE
+Open a .gooey file from the phone or from another app. It runs on the phone, with no server. The app keeps it in a list, so you can open it again.
+
+A FILE GETS NOTHING THAT IT DID NOT BRING
+A .gooey file has no network and cannot read your other files. One that asks for more says so and does not run.
+
+NO ACCOUNT, NO TRACKING
+The app has no account, no ads and no analytics, and no server of its own. It opens the servers that you add. Your list stays on the phone and is not backed up.
+
+You need:
+- a phone with Android 11 or later
+- a gooey server at an https address, or at an http address in your own network, or a .gooey file
+
+A server that signs people in with Google alone does not open yet, because Google does not allow its sign-in page inside another app.
+
+Gooey is open source under the Apache License 2.0: https://github.com/WonderForgeLabs/gooey

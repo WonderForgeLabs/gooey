@@ -1,5 +1,6 @@
 # The Gooey app for Android (clients/android): its tests, a test build that
-# installs on a phone, and that build used on an emulator.
+# installs on a phone, and that build used on an emulator. On main also the
+# bundle for Google Play, signed and uploaded (clients/android/play/README.md).
 name: Android app
 
 on:
@@ -26,6 +27,8 @@ on:
       - grpc/*.go
       - grpc/web/**
       - grpc/cmd/webdemo/**
+      - .github/scripts/sign-bundle.sh
+      - .github/scripts/play-upload.sh
       - .github/workflows/android.yml
   push:
     branches: [main]
@@ -50,6 +53,8 @@ on:
       - grpc/*.go
       - grpc/web/**
       - grpc/cmd/webdemo/**
+      - .github/scripts/sign-bundle.sh
+      - .github/scripts/play-upload.sh
       - .github/workflows/android.yml
   workflow_dispatch:
 
@@ -58,7 +63,8 @@ permissions:
 
 concurrency:
   group: android-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # A push to main waits for the run before it, which may be uploading.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   build:
@@ -95,7 +101,7 @@ jobs:
           VERSION_CODE: ${{ github.run_number }}
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
-          ./gradlew --no-daemon --console=plain "-PversionCode=$VERSION_CODE" testDebugUnitTest lintDebug assembleDebug
+          ./gradlew --no-daemon --console=plain "-PversionCode=$VERSION_CODE" testDebugUnitTest lintDebug assembleDebug bundleRelease
 
       # The bare file and no zip, so that a phone can install it from the
       # run's page. This runner's own debug key signs it, so a later build
@@ -108,6 +114,13 @@ jobs:
           path: ${{ runner.temp }}/gooey-test.apk
           archive: false
           if-no-files-found: error
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: unsigned-bundle
+          path: clients/android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Build the server that the emulator opens
         run: go -C grpc build -o "$RUNNER_TEMP/webdemo" ./cmd/webdemo
@@ -132,6 +145,7 @@ jobs:
 
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
+          pattern: "{gooey-test.apk,webdemo}"
           path: ${{ runner.temp }}/built
 
       - name: Start an emulator
@@ -183,3 +197,80 @@ jobs:
           name: pictures
           path: ${{ runner.temp }}/pictures
           if-no-files-found: ignore
+
+  sign:
+    name: Sign the bundle
+    # What the emulator refused is not sent to a phone.
+    needs: [build, emulator]
+    if: github.ref == 'refs/heads/main' && vars.ANDROID_RELEASE_CERT != ''
+    # The key is this environment's secret; its branch policy allows only main.
+    environment: android-release
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: unsigned-bundle
+          path: ${{ runner.temp }}/unsigned
+      - name: Sign, and check the certificate
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          CERT: ${{ vars.ANDROID_RELEASE_CERT }}
+        run: |
+          set -euo pipefail
+          work="$(mktemp -d)"
+          trap 'rm -rf "$work"' EXIT
+          (umask 077 && printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$work/release.p12")
+          .github/scripts/sign-bundle.sh "$RUNNER_TEMP/unsigned/app-release.aab" \
+            "$RUNNER_TEMP/bundle/gooey.aab" "$work/release.p12" "$CERT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bundle
+          path: ${{ runner.temp }}/bundle/gooey.aab
+          if-no-files-found: error
+          retention-days: 30
+
+  play:
+    name: Upload to Google Play
+    needs: sign
+    if: vars.PLAY_SERVICE_ACCOUNT != '' && vars.PLAY_WORKLOAD_PROVIDER != ''
+    # Google's provider takes only a token of this environment, on main.
+    environment: google-play
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          lfs: true
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bundle
+          path: ${{ runner.temp }}/bundle
+      - id: auth
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3
+        with:
+          workload_identity_provider: ${{ vars.PLAY_WORKLOAD_PROVIDER }}
+          service_account: ${{ vars.PLAY_SERVICE_ACCOUNT }}
+          token_format: access_token
+          access_token_scopes: https://www.googleapis.com/auth/androidpublisher
+          create_credentials_file: false
+      - name: Upload
+        env:
+          PLAY_TOKEN: ${{ steps.auth.outputs.access_token }}
+          VERSION: 0.1.${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          status="$(.github/scripts/play-upload.sh io.wonderforge.gooey "$RUNNER_TEMP/bundle/gooey.aab" internal "$VERSION")"
+          echo "Version $VERSION is a $status release on the internal testing track." | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$status" = draft ]; then
+            echo "::warning::The app is a draft in the Play Console, so this release waits there to be rolled out."
+          fi

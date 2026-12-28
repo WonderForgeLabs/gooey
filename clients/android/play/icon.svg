@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="18 18 72 72">
+  <!-- The app's own icon: res/drawable/icon_front.xml on icon_back. Play rounds the corners. -->
+  <rect x="18" y="18" width="72" height="72" fill="#0A6A8F"/>
+  <path fill="#fff" fill-rule="evenodd" d="M37,30h34a5,5 0 0 1 5,5v27a4,4 0 0 1 -8,0a3,3 0 0 0 -6,0v11a4.5,4.5 0 0 1 -9,0v-9a3,3 0 0 0 -6,0v3a4,4 0 0 1 -8,0a3,3 0 0 0 -3,-3a4,4 0 0 1 -4,-4v-25a5,5 0 0 1 5,-5zM40,38v4h18v-4zM40,48v4h28v-4z"/>
+</svg>
