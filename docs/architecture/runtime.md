@@ -14,7 +14,7 @@ flowchart TB
   frame -->|no| wait["wait for the next of:<br/>an event, posted work, quit"]
   wait --> frame
   wait -->|quit, a signal,<br/>or the context ends| teardown["stop the goroutines,<br/>give the terminal back"]
-  teardown --> stop["stop companions"]
+  teardown --> stop["stop the jobs of Dispatcher.Go,<br/>then the companions"]
 ```
 
 The loop is the UI goroutine. Everything that touches a property runs on it.

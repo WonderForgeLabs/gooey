@@ -24,7 +24,8 @@
 // its own process group (Unix), never gets a tty (stdio is pipes and
 // the null device), runs against a scrubbed environment (empty plus
 // the registration's explicit entries and pass-throughs), and a
-// timeout kills the whole group — SIGTERM, a grace window, SIGKILL.
+// timeout, or the end of the app, kills the whole group — SIGTERM, a grace
+// window, SIGKILL.
 //
 // v1 shape, matching net: the captured output is delivered to the
 // `into` target as a string; failures are delivered to the same target
@@ -40,6 +41,7 @@ package exechandlers
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
@@ -76,7 +78,7 @@ const (
 	// escalation, unless the registration says otherwise.
 	DefaultTimeout = 30 * time.Second
 	// DefaultKillDelay is the grace between SIGTERM and SIGKILL when a
-	// timeout fires.
+	// timeout fires or the app ends.
 	DefaultKillDelay = 2 * time.Second
 	// DefaultMaxOutput caps the bytes kept from each captured stream —
 	// the same runaway-output argument as net's DefaultMaxBody. The
@@ -180,7 +182,7 @@ type Option func(*Provider)
 func WithDefaultTimeout(d time.Duration) Option { return func(p *Provider) { p.timeout = d } }
 
 // WithKillDelay sets the SIGTERM→SIGKILL grace used when a timeout
-// fires.
+// fires or the app ends.
 func WithKillDelay(d time.Duration) Option { return func(p *Provider) { p.killDelay = d } }
 
 // WithMaxOutput caps the bytes kept from each captured stream.
@@ -319,13 +321,14 @@ func (p *Provider) runCommand(c *markup.Call) (gooey.Command, error) {
 			extra[j] = a.String()
 		}
 		target := target.ForCall()
-		go func() { target.Deliver(p.run(inv, extra)) }()
+		// Go, not a goroutine of our own: the command ends when the app does.
+		c.Dispatcher.Go(func(ctx context.Context) { target.Deliver(p.run(ctx, inv, extra)) })
 	}, nil
 }
 
 // run executes one invocation off the UI goroutine and renders the
 // outcome as the string the target property will hold.
-func (p *Provider) run(inv invocation, extra []string) string {
+func (p *Provider) run(ctx context.Context, inv invocation, extra []string) string {
 	reg := inv.reg
 	argv := make([]string, 0, len(reg.Args)+len(extra))
 	argv = append(argv, reg.Args...)
@@ -373,9 +376,15 @@ func (p *Provider) run(inv invocation, extra []string) string {
 		timeout = p.timeout
 	}
 	var werr error
+	var cut string
 	select {
 	case werr = <-done:
 	case <-time.After(timeout):
+		cut = fmt.Sprintf("timed out after %s", timeout)
+	case <-ctx.Done():
+		cut = "stopped, because the app ended"
+	}
+	if cut != "" {
 		// The escalation from the companions record: ask the group
 		// politely, wait the grace, then kill it. Always join Wait —
 		// the pipes close only when the group's writers are gone.
@@ -386,7 +395,7 @@ func (p *Provider) run(inv invocation, extra []string) string {
 			killProcess(cmd.Process)
 			<-done
 		}
-		return fmt.Sprintf("ERROR: %s: timed out after %s", reg.Name, timeout)
+		return fmt.Sprintf("ERROR: %s: %s", reg.Name, cut)
 	}
 
 	out := execcore.Output{

@@ -1,6 +1,7 @@
 package gooey_test
 
 import (
+	"context"
 	"sync"
 	"testing"
 	"time"
@@ -110,5 +111,47 @@ func TestDispatcherPostFromInsideDrain(t *testing.T) {
 	}
 	if steps != 2 {
 		t.Fatalf("steps=%d, want 2", steps)
+	}
+}
+
+// TestStopJobsEndsAndJoinsTheJobs: a job's context is live until StopJobs,
+// which waits for each, and no job starts after it.
+func TestStopJobsEndsAndJoinsTheJobs(t *testing.T) {
+	d := gooey.NewDispatcher()
+	started, ended := make(chan struct{}, 2), make(chan struct{}, 2)
+	for range 2 {
+		d.Go(func(ctx context.Context) {
+			started <- struct{}{}
+			<-ctx.Done()
+			time.Sleep(20 * time.Millisecond)
+			ended <- struct{}{}
+		})
+	}
+	<-started
+	<-started
+	if len(ended) != 0 {
+		t.Fatal("a job's context was done before StopJobs")
+	}
+	if !d.StopJobs(5*time.Second) || len(ended) != 2 {
+		t.Errorf("StopJobs returned with %d of 2 jobs ended", len(ended))
+	}
+	d.Go(func(context.Context) { t.Error("a job started after StopJobs") })
+	if !d.StopJobs(time.Second) {
+		t.Error("a second StopJobs found a job")
+	}
+}
+
+// TestStopJobsGivesUpOnAJobThatDoesNotEnd, and a later call can still find
+// it ended.
+func TestStopJobsGivesUpOnAJobThatDoesNotEnd(t *testing.T) {
+	d := gooey.NewDispatcher()
+	release := make(chan struct{})
+	d.Go(func(context.Context) { <-release })
+	if d.StopJobs(20 * time.Millisecond) {
+		t.Error("StopJobs says that a job which still runs has ended")
+	}
+	close(release)
+	if !d.StopJobs(5 * time.Second) {
+		t.Error("StopJobs did not see the job end")
 	}
 }

@@ -82,6 +82,9 @@ page that uses a handler without a dispatcher does not load.
   `Target.ForCall` each time its command runs, and an answer that comes
   after a later call's answer is dropped. The older call itself runs to its
   end: nothing cancels it.
+- **A command ends with the app.** `exec` starts its work with
+  `Dispatcher.Go`, and `App.Run` ends and waits for that before it returns.
+  The other packs' work ends with the process.
 - **A failure is a result.** In a text target it shows as `ERROR: …`. A
   target of another type can't show that, so the page declares a second
   property with `Error` after the name (`Target.Errors`).
@@ -135,7 +138,8 @@ Go tests and through the WebAssembly pack by the host's tests.
    `NewCommand` or `NewValue`, and take the limit in the constructor.
 3. Read bound arguments in the command, on the UI goroutine, then take
    `Target.ForCall`, then start the work.
-4. End the work by a timeout, and list its goroutine in
+4. End the work by a timeout. Start it with `Dispatcher.Go` if it would
+   outlive the process, as a command does, and otherwise list its goroutine in
    [the jobs](rules.md#goroutines).
 5. A dependency that not every app wants makes it a module of its own.
 

@@ -126,7 +126,8 @@ func WithCompanionGrace(d time.Duration) Option {
 
 // WithCompanionStopTimeout bounds the wait for companions to finish
 // after teardown cancels their context. Past it the app gives up and
-// returns, and CompanionLeaked reports that it did.
+// returns, and CompanionLeaked reports that it did. The jobs of
+// Dispatcher.Go, which end first, have as long again.
 //
 // It is deliberately longer than CompanionCmd's own kill delay: a child
 // process should get SIGKILLed by its companion rather than abandoned by
