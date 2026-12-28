@@ -126,6 +126,8 @@ def main():
     write(fields(1)[0], "ly")
     text("Hello worldly")
     picture("5-file-typed")
+    shell("input keyevent BACK")  # the keyboard
+    time.sleep(1)
     shell("input keyevent BACK")
 
     # A page that asks for too much memory ends the program that draws every
@@ -134,7 +136,8 @@ def main():
     tap(button("Open")[1])
     text("Hello world")
     app = shell(f"pidof {APP}").strip()
-    adb("root")
+    if "cannot" in adb("root").decode():
+        sys.exit("this needs a phone that lets adb be root: an emulator without Google Play")
     adb("wait-for-device")
     drawing = [line.split()[1] for line in shell("ps -A").splitlines() if "webview" in line and "sandboxed" in line]
     if not drawing:

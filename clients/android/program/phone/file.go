@@ -34,9 +34,10 @@ func FilePage(src []byte) serve.Surface {
 	return s
 }
 
-// maxText is the longest text that a file may have str make, in cells or in
-// bytes. A page's program has a few hundred megabytes on a phone, and a file
-// of one line could ask for all of them.
+// maxText is the longest text that one call of str may make for a file, in
+// cells or in bytes, so that no single line of it asks for all the memory. A
+// file with thousands of long ones still can: then Android ends its page
+// (Web.ended).
 const maxText = 1 << 20
 
 // text is str, whose Pad and Replace make no more than maxText.
