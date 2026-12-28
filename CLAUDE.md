@@ -143,7 +143,8 @@ convention, and Dependabot broke it three times in one morning
 ([#449](https://github.com/WonderForgeLabs/gooey/issues/449)–[#451](https://github.com/WonderForgeLabs/gooey/issues/451)):
 it edits a require and never vendors, so `go` refused with `inconsistent
 vendoring` in whichever job ran a Go command first — for all three, a
-*protobuf* step. `vendor-autofix.yml` repairs Dependabot's PRs in place.
+*protobuf* step. On a Dependabot PR that is red for this, run `go work
+vendor` on its branch and push the result: no workflow does that.
 `TestVendorWorkflowsCoverTheRootModule` pins the one blind spot those
 filters can silently acquire: `**/go.mod` does not match the ROOT `go.mod`,
 whose stale `vendor/` breaks every other module's build.

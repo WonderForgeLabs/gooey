@@ -40,11 +40,8 @@ on:
       - '**/go.sum'
       - 'go.work'
       - 'go.work.sum'
-      # vendor/** is here and NOT in vendor-autofix.yml, which is the one
-      # asymmetry between the two lists. The guard wants it because a human
-      # can hand-edit vendor/ into disagreeing with the modules; the autofix
-      # does not, because it only ever acts on Dependabot PRs and those
-      # always move a go.mod.
+      # Because a human can hand-edit vendor/ into disagreeing with the
+      # modules.
       - 'vendor/**'
       # For the tidy step: an import with no matching require is a change to
       # a .go file only, and the workspace builds it (#526).
@@ -84,8 +81,7 @@ on:
 
 # Read-only, and it stays that way. This job runs for EVERY pull request
 # including forks (gooey is public), so it must never hold a token that can
-# write. The companion vendor-autofix.yml is the privileged half and is
-# guarded accordingly.
+# write.
 permissions:
   contents: read
 
@@ -122,11 +118,8 @@ jobs:
       # bytes and git sees nothing. So the check is "did running it change
       # anything", which is the actual invariant rather than a proxy for it.
       #
-      # GOTOOLCHAIN=local for the same reason vendor-autofix.yml sets it: a
-      # `toolchain` line in a go.mod would otherwise have `go` download and
-      # run a different toolchain. This job holds no writable token so the
-      # stakes are lower, but an unannounced toolchain download is a surprise
-      # either way, and the two files should not disagree about it.
+      # GOTOOLCHAIN=local, because a `toolchain` line in a go.mod would
+      # otherwise have `go` download and run a different toolchain.
       - name: Regenerate the vendor directory
         env:
           GOTOOLCHAIN: local
@@ -137,10 +130,7 @@ jobs:
           # WHICH Go produced these bytes is part of the answer, not trivia:
           # vendor/modules.txt's format has changed across Go releases, so a
           # Go upgrade is a plausible cause of a red guard on a tree nobody
-          # touched. vendor-autofix.yml uses the Go main's go.work names. This
-          # job reads the merge of the PR into main, so the two agree unless
-          # the PR changes go.work or main moved since autofix ran.
-          # Raised in review of #452.
+          # touched. Raised in review of #452.
           go env GOVERSION
           go work vendor
           # `go work vendor` does not check go.work's own `go` line against
