@@ -830,30 +830,30 @@ mod tests {
         });
     }
 
-    /// A panic of gooey in a call is counted, with a word of its own, and the
-    /// next call is answered.
+    /// A panic of gooey in a call is counted, with a word of its own and as
+    /// nothing else, and the next call is answered.
     #[test]
     fn a_call_in_which_gooey_fails_is_counted() {
-        let fails = Arc::new(AtomicBool::new(false));
-        let now = fails.clone();
-        let trace = PackTrace::new(move |_| {
-            assert!(
-                !now.swap(false, Ordering::Relaxed),
-                "gooey fails, for the test"
-            );
-        });
-        served(1, Some(trace), |send, kept| {
-            fails.store(true, Ordering::Relaxed);
-            assert_eq!(send("F", "[1]"), "500");
-            assert_eq!(
-                kept.counted("faas.errors"),
-                [counted(&["acme:w/F", "crashed"])]
-            );
-            assert_eq!(said(&kept), [(Some("crashed".to_owned()), true)]);
-            assert_eq!(send("F", "[1]"), "200");
-            assert_eq!(kept.counted("faas.invocations"), [counted(&["acme:w/F"])]);
-            assert_eq!(kept.counted("faas.errors").len(), 1);
-        });
+        // The first and the last that a trace is told of a call.
+        for at in ["grant", "function"] {
+            let fails = Arc::new(AtomicBool::new(false));
+            let now = fails.clone();
+            let trace = PackTrace::new(move |event| {
+                let fails = event.op == at && now.swap(false, Ordering::Relaxed);
+                assert!(!fails, "gooey fails, for the test");
+            });
+            served(1, Some(trace), |send, kept| {
+                fails.store(true, Ordering::Relaxed);
+                assert_eq!(send("F", "[1]"), "500", "{at}");
+                let crashed = [counted(&["acme:w/F", "crashed"])];
+                assert_eq!(kept.counted("faas.errors"), crashed, "{at}");
+                assert_eq!(said(&kept), [(Some("crashed".to_owned()), true)], "{at}");
+                assert_eq!(send("F", "[1]"), "200", "{at}");
+                let answered = [counted(&["acme:w/F"])];
+                assert_eq!(kept.counted("faas.invocations"), answered, "{at}");
+                assert_eq!(kept.counted("faas.errors"), crashed, "{at}");
+            });
+        }
     }
 
     fn headers(of: &[(HeaderName, &str)]) -> HeaderMap {

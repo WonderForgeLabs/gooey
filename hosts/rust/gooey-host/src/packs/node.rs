@@ -432,9 +432,6 @@ impl Node {
             function: self.named(&call.package, &call.function),
         });
         let done = self.inner.call(call);
-        if let Some(counted) = counted {
-            (counted.telemetry).count(counted.function.as_deref(), &done);
-        }
         if let (Some(trace), Some(request), Some(id)) = (&self.inner.trace, request, id) {
             trace.tell(&PackEvent {
                 op: "function",
@@ -443,6 +440,10 @@ impl Node {
                 answer: format!("{:?}", done.answer),
                 fuel: done.fuel,
             });
+        }
+        // Last, so that a panic up to here is counted, and as nothing else.
+        if let Some(counted) = counted {
+            (counted.telemetry).count(counted.function.as_deref(), &done);
         }
         done
     }

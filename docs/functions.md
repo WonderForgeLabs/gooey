@@ -79,9 +79,9 @@ whose `detail` says what happened.
 | 404 | no such package or function |
 | 405, 408, 413, 415 | it is no `POST`, came too slowly, is over 4 MiB, or is not JSON |
 | 422 | the function ran, and says that it failed; `detail` is its own words |
+| 500 | `gooey` itself failed; it says why on stderr |
 | 502 | the function broke: a trap, too much fuel or memory, a result too large |
 | 503 | too many calls wait already, or the package is paused; `Retry-After` says how long |
-| 500 | `gooey` itself failed; it says why on stderr |
 | 504 | the time was over |
 
 ## What is kept warm
