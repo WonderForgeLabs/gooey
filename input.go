@@ -480,6 +480,14 @@ func (m *FocusManager) evictFrozen() {
 	if h := m.frozenHostFor(m.hover, AllowHover); h != m.hover {
 		m.setHover(h)
 	}
+	// A HoverWithinTarget can have the pointer where no HoverTarget has. The
+	// first is the innermost.
+	if len(m.hoverWithin) > 0 {
+		in := m.hoverWithin[0].(Component)
+		if h := m.frozenHostFor(in, AllowHover); h != in {
+			m.setHover(h)
+		}
+	}
 	if m.captor != nil && m.frozenHostFor(m.captor, AllowPointer) != m.captor {
 		m.captor, m.held = nil, false
 	}
