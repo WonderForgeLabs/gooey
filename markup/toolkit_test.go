@@ -8,6 +8,7 @@ import (
 	"github.com/WonderForgeLabs/gooey"
 	"github.com/WonderForgeLabs/gooey/components"
 	"github.com/WonderForgeLabs/gooey/prop"
+	"github.com/WonderForgeLabs/gooey/render"
 )
 
 // buildFails is the load-error assertion these builders exist to make:
@@ -166,6 +167,25 @@ func TestStatusBarMarkupShorthandAndSlots(t *testing.T) {
 	}
 	if bar.Center != nil {
 		t.Fatal("an unfilled slot is not nil")
+	}
+}
+
+// All three sections follow what they are bound to, on the screen. #471.
+func TestStatusBarTextFollowsItsBinding(t *testing.T) {
+	status := prop.NewSource("ready")
+	ctx := &Context{Values: map[string]any{"S": status}}
+	w := buildOne(t, doc(`<StatusBar Left="{{.S}}" Center="{{.S}}" Right="{{.S}}"/>`), ctx)
+	c := gooey.NewComposer(w, 21, 1)
+	for _, tc := range []struct{ value, row string }{
+		{"ready", "ready   ready   ready"},
+		{"saved", "saved   saved   saved"},
+		{"off", "off      off      off"},
+	} {
+		status.Set(tc.value)
+		f, _ := c.Frame()
+		if got := render.RowText(f.Cells, 0); got != tc.row {
+			t.Errorf("bound to %q, the bar is %q, want %q", tc.value, got, tc.row)
+		}
 	}
 }
 
