@@ -141,10 +141,8 @@ jobs:
         !contains(github.event.issue.labels.*.name, 'duplicate') &&
         !contains(github.event.issue.labels.*.name, 'invalid')
       )
-    # Agent job -> forge-runners-agent-vsphere, the dind-free 3Gi tier between
-    # small (2Gi) and default (4Gi). These pools are ORG-level runners in the
-    # `Default` runner group with `visibility: all`, so they serve gooey too.
-    runs-on: forge-runners-agent-vsphere
+    # A job that takes more than 5 minutes on average runs on GitHub's runners.
+    runs-on: ubuntu-latest
     timeout-minutes: ${{ github.event_name == 'schedule' && 30 || 10 }}
     # Unlike issue-intake.yml's `intake` job — which was narrowed to
     # `contents: read` because it hands the agent an App token — this job
