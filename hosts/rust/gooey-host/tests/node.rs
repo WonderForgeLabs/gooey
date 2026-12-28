@@ -303,7 +303,7 @@ fn a_call_with_time_enough_that_runs_out_of_it_counts() {
         for _ in 0..3 {
             let done = served.node.call(Call {
                 time: Duration::from_millis(ms),
-                ..asks("w", FOREVER)
+                ..asks("w", 60_000)
             });
             assert!(
                 matches!(done.answer, Err(Failed::Ran(CallFailure::TimedOut))),
@@ -382,6 +382,8 @@ fn a_pause_answers_those_that_wait() {
     };
     let limits = NodeLimits {
         failures: 1,
+        // Out of fuel or out of time, as fast as the machine is: both count.
+        patience: Duration::from_secs(1),
         ..NodeLimits::default()
     };
     let served = one(keep, limits);

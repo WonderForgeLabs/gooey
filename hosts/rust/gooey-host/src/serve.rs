@@ -46,7 +46,9 @@ const SERVER_TIMING: HeaderName = HeaderName::from_static("server-timing");
 /// Where a function is, as a trace names it.
 const ROUTE: &str = "/functions/{package}/{function}";
 
-/// What a call has when its request does not say.
+/// What a call has when its request does not say. More than
+/// [`NodeLimits::patience`](crate::packs::node::NodeLimits::patience), or a
+/// function that hangs never pauses its package.
 const TIME: Duration = Duration::from_secs(30);
 /// What a call has when its request asks for more: the node gives none more
 /// than `PackLimits::event_time`.
