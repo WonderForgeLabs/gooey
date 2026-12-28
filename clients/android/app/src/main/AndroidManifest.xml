@@ -17,6 +17,11 @@
         android:theme="@style/App"
         tools:targetApi="33">
 
+        <!-- The web view sends Google no statistics about its use. -->
+        <meta-data
+            android:name="android.webkit.WebView.MetricsOptOut"
+            android:value="true" />
+
         <!-- The home page. It also takes a .gooey file from another app. -->
         <activity
             android:name=".HomeActivity"
