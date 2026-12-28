@@ -295,3 +295,17 @@ func TestAFileComputesWhatItShows(t *testing.T) {
 		t.Errorf("after typing: %q", got)
 	}
 }
+
+func TestAFileCannotAskForAllTheMemory(t *testing.T) {
+	const head = `<Gooey xmlns="wonderforge.io/gooey/2026" xmlns:x="wonderforge.io/gooey/x" xmlns:str="gooey.dev/handlers/str">`
+	pad := show(t, FilePage([]byte(head+"<Text>{{str:Pad `a` `4000000000`}}</Text></Gooey>")), FileConfig())
+	if got := pad.text(); !strings.Contains(got, "cannot run here") || !strings.Contains(got, "Pad width") {
+		t.Errorf("a Pad of 4 GB says %q", got)
+	}
+	many := strings.Repeat("a", 1<<17)
+	replace := show(t, FilePage([]byte(head+`<x:Property Name="A" Type="string" Default="`+many+`"/>`+
+		"<Text>{{str:Replace .A `a` .A}}</Text></Gooey>")), FileConfig())
+	if got := replace.text(); !strings.HasPrefix(got, "ERROR: str:Replace") {
+		t.Errorf("a Replace of 16 GB says %.80q", got)
+	}
+}

@@ -8,10 +8,14 @@ import (
 	"maps"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
+	"github.com/WonderForgeLabs/gooey/handlers/pure"
+	"github.com/WonderForgeLabs/gooey/handlers/pure/purenative"
 	sethandlers "github.com/WonderForgeLabs/gooey/handlers/sets"
 	strhandlers "github.com/WonderForgeLabs/gooey/handlers/str"
+	"github.com/WonderForgeLabs/gooey/handlers/str/strcore"
 	"github.com/WonderForgeLabs/gooey/markup"
 	"github.com/WonderForgeLabs/gooey/prop"
 	"github.com/WonderForgeLabs/gooey/serve"
@@ -30,11 +34,39 @@ func FilePage(src []byte) serve.Surface {
 	return s
 }
 
+// maxText is the longest text that a file may have str make, in cells or in
+// bytes. A page's program has a few hundred megabytes on a phone, and a file
+// of one line could ask for all of them.
+const maxText = 1 << 20
+
+// text is str, whose Pad and Replace make no more than maxText.
+var text = pure.Pack{
+	Names: strcore.Pack.Names,
+	Check: func(fn string, args []pure.Arg) error {
+		if err := strcore.Pack.Check(fn, args); err != nil {
+			return err
+		}
+		if fn == strcore.NamePad {
+			// Check has read it as a number already.
+			if n, err := strconv.Atoi(strings.TrimSpace(args[1].Text)); err != nil || n > maxText {
+				return fmt.Errorf("Pad width %s is more than %d", args[1].Text, maxText)
+			}
+		}
+		return nil
+	},
+	Eval: func(fn string, args []string) (string, error) {
+		if fn == strcore.NameReplace && strings.Count(args[0], args[1])*len(args[2]) > maxText {
+			return "", fmt.Errorf("the text would be longer than %d bytes", maxText)
+		}
+		return strcore.Pack.Eval(fn, args)
+	},
+}
+
 // FileConfig grants a file the namespaces that only compute: a file is
 // somebody else's, and these reach nothing on the phone or on a network.
 func FileConfig() serve.Config {
 	return serve.Config{Values: map[string]markup.ValueProvider{
-		strhandlers.URI: strhandlers.New(),
+		strhandlers.URI: purenative.Values(text),
 		sethandlers.URI: sethandlers.New(),
 	}}
 }

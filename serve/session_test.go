@@ -960,6 +960,9 @@ func TestAHostGrantsASurfaceItsValueNamespaces(t *testing.T) {
 	if got, _ := snapshotDump(t, s); !strings.Contains(got, "HEY") {
 		t.Errorf("the page shows %s, not what the granted namespace gives", got)
 	}
+	if _, err := s.SwapMarkup(page(`<Text>{{v:Shout}} again</Text>`).Markup); err != nil {
+		t.Errorf("new markup lost the host's grant: %v", err)
+	}
 
 	for name, c := range map[string]struct {
 		sf   Surface

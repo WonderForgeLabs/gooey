@@ -5,11 +5,13 @@ import android.content.res.Configuration;
 import android.graphics.Insets;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
+import android.webkit.RenderProcessGoneDetail;
 import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
+import android.widget.Toast;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -74,6 +76,22 @@ final class Web {
         }
     }
 
+    /**
+     * Android ended the program that draws the pages: one asked for too much
+     * memory, say. It draws every page of the app, so each web view is told,
+     * and one that says nothing ends the app with it. The home page starts
+     * again. Any other page closes, because it may be the one that did it.
+     */
+    static boolean ended(Activity activity) {
+        if (activity instanceof HomeActivity) {
+            activity.recreate();
+        } else {
+            Toast.makeText(activity, R.string.page_ended, Toast.LENGTH_LONG).show();
+            activity.finish();
+        }
+        return true;
+    }
+
     /** The answer to a request that is refused. */
     static WebResourceResponse nothing() {
         return new WebResourceResponse("text/plain", "utf-8", 404, "Not Found", Map.of(),
@@ -93,6 +111,11 @@ final class Web {
         @Override
         public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
             return true;
+        }
+
+        @Override
+        public boolean onRenderProcessGone(WebView view, RenderProcessGoneDetail detail) {
+            return ended(activity);
         }
 
         @Override

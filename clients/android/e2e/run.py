@@ -128,6 +128,23 @@ def main():
     picture("5-file-typed")
     shell("input keyevent BACK")
 
+    # A page that asks for too much memory ends the program that draws every
+    # page. The app outlives it, and closes that page.
+    text("Servers")
+    tap(button("Open")[1])
+    text("Hello world")
+    app = shell(f"pidof {APP}").strip()
+    adb("root")
+    adb("wait-for-device")
+    drawing = [line.split()[1] for line in shell("ps -A").splitlines() if "webview" in line and "sandboxed" in line]
+    if not drawing:
+        sys.exit("no program draws the page")
+    shell("kill -9 " + " ".join(drawing))
+    text("Servers")
+    if shell(f"pidof {APP}").strip() != app:
+        sys.exit("the app ended with the page")
+    picture("5b-page-ended")
+
     # A new start has what was there.
     shell(f"am force-stop {APP}")
     shell(f"am start -W -n {APP}/io.wonderforge.gooey.HomeActivity")
