@@ -1,6 +1,7 @@
 package gooey
 
 import (
+	"slices"
 	"time"
 
 	"github.com/WonderForgeLabs/gooey/input"
@@ -33,6 +34,11 @@ type PreviewMouseHandler interface{ PreviewMouse(input.MouseEvent) bool }
 // HoverTarget is how the framework tells a component the pointer entered or
 // left it. HoverState implements it.
 type HoverTarget interface{ SetHovered(bool) }
+
+// HoverWithinTarget is told when the pointer enters or leaves its subtree,
+// and so also while something inside it has the hover: a HoverTarget is told
+// only of what is over itself. Each on the way up from the pointer is told.
+type HoverWithinTarget interface{ SetHoverWithin(bool) }
 
 // HoverState is the pointer twin of FocusState, and works the same way:
 // the flag is a source property, so a Render that reads IsHovered() gets
@@ -1020,6 +1026,7 @@ func (m *FocusManager) setHover(hit Component) {
 	// HoverTarget dedup below: the hit can cross from one watched host
 	// to another without the nearest HoverTarget changing at all.
 	m.updateWatchers(hit)
+	m.updateWithin(hit)
 	var target Component
 	for n := hit; n != nil; n = m.parent[n] {
 		if _, ok := n.(HoverTarget); ok {
@@ -1037,6 +1044,29 @@ func (m *FocusManager) setHover(hit Component) {
 	if h, ok := m.hover.(HoverTarget); ok {
 		h.SetHovered(true)
 	}
+}
+
+// updateWithin tells each HoverWithinTarget that the pointer entered or left.
+func (m *FocusManager) updateWithin(hit Component) {
+	// Two buffers that change places, since this runs at every motion.
+	was := m.hoverWithin
+	m.hoverWithin = m.hoverWas
+	for n := hit; n != nil; n = m.parent[n] {
+		if h, ok := n.(HoverWithinTarget); ok {
+			m.hoverWithin = append(m.hoverWithin, h)
+		}
+	}
+	for _, h := range was {
+		if !slices.Contains(m.hoverWithin, h) {
+			h.SetHoverWithin(false)
+		}
+	}
+	for _, h := range m.hoverWithin {
+		if !slices.Contains(was, h) {
+			h.SetHoverWithin(true)
+		}
+	}
+	m.hoverWas = clearToCap(was)
 }
 
 // updateWatchers turns per-event containment into enter/leave edges for

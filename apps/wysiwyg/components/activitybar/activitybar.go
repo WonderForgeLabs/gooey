@@ -282,7 +282,7 @@ func Builder(fsys fs.FS, icons []Icon) markup.Builder {
 		// and nothing in the framework would report it.
 		//
 		// IsFocused() is read the same way and for the same reason: it is a
-		// plain property read (input.go:159), so calling it here subscribes
+		// plain property read (input.go:160), so calling it here subscribes
 		// the picture to focus, and moving focus onto or off the rail
 		// redraws exactly this image. Reading it outside the closure would
 		// bake in "unfocused" forever.
