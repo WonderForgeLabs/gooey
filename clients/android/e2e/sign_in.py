@@ -90,7 +90,7 @@ def main(apk, work):
     tap(button("Sign in")[0])
     text("Approve the test sign-in", 90)
     picture("9-browser")
-    shell("input keyevent BACK")
+    tap(button("Close tab")[0])
     text(QUESTION)
 
     tap(button("Sign in")[0])
