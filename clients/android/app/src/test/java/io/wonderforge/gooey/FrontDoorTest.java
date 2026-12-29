@@ -4,7 +4,6 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertNull;
-import static org.junit.Assert.assertThrows;
 import static org.junit.Assert.assertTrue;
 
 import java.io.IOException;
@@ -148,7 +147,16 @@ public final class FrontDoorTest {
     public void aSignInThatEndedListensNoMore() throws Exception {
         FrontDoor.Return back = new FrontDoor.Return(brought::add);
         back.close();
-        assertThrows(ConnectException.class, () -> connect(back));
+        // The system lets go of the port a moment after the socket closes.
+        long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (true) {
+            try (Socket socket = connect(back)) {
+                assertTrue("it still listens", System.nanoTime() < end);
+            } catch (ConnectException refused) {
+                return;
+            }
+            Thread.sleep(20);
+        }
     }
 
     @Test
