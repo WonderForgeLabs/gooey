@@ -25,6 +25,10 @@ version and model, and what you type, press or upload on the page. The person
 who runs the server decides what it keeps. Its page can lead you to another
 site over https, to sign in for example, and that site has rules of its own.
 
+A server can ask you to sign in through your phone's browser. The browser then
+hands the app the session for that server. The app keeps it on the phone, as a
+cookie, and sends it to that server only.
+
 ## What a file gets
 
 A `.gooey` file runs on the phone. It has no network and cannot read your

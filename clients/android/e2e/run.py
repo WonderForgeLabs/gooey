@@ -100,9 +100,9 @@ def replace(node, value):
 
 
 def held(value):
-    """Waits until a field holds value, whole."""
+    """Waits until a field holds value, whole. A keyboard may start it with a capital."""
     wait(f"a field with {value}", lambda ns: [
-        n for n in ns if n.get("class") == "android.widget.EditText" and n.get("text") == value])
+        n for n in ns if n.get("class") == "android.widget.EditText" and n.get("text").lower() == value.lower()])
 
 
 def picture(name):

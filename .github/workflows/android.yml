@@ -134,7 +134,7 @@ jobs:
     name: Use it on an emulator
     needs: build
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 35
     env:
       IMAGE: system-images;android-36;google_apis;x86_64
     steps:
@@ -185,10 +185,19 @@ jobs:
           "$webdemo" >"$RUNNER_TEMP/webdemo.log" 2>&1 &
           clients/android/e2e/run.py "$apk" "$RUNNER_TEMP/pictures"
 
+      # webdemo of the step before is the server here too.
+      - name: Sign in to a server behind Pomerium
+        run: |
+          set -euo pipefail
+          apk=$(find "$RUNNER_TEMP/built" -type f -name '*.apk')
+          clients/android/e2e/pomerium.sh "$RUNNER_TEMP/sign-in"
+          clients/android/e2e/sign_in.py "$apk" "$RUNNER_TEMP/pictures" "$RUNNER_TEMP/sign-in"
+
       - name: What the app said
         if: ${{ failure() }}
         run: |
-          tail -n 50 "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/webdemo.log" || true
+          tail -n 50 "$RUNNER_TEMP/emulator.log" "$RUNNER_TEMP/webdemo.log" "$RUNNER_TEMP/sign-in/provider.log" || true
+          docker logs gooey-pomerium 2>&1 | tail -n 40 || true
           timeout 30 adb logcat -d -t 400 '*:W' || true
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
