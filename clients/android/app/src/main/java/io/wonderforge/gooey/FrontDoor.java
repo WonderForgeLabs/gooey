@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Locale;
+import java.util.concurrent.Semaphore;
 import java.util.function.Consumer;
 
 /**
@@ -175,6 +176,8 @@ final class FrontDoor {
         private final ServerSocket listener;
         private final String secret;
         private final Consumer<String> signedIn;
+        /** Another app on the phone can connect too, and it must not take more than these. */
+        private final Semaphore free = new Semaphore(16);
 
         /** Tells signedIn each session that comes, on a thread of its own. */
         Return(Consumer<String> signedIn) throws IOException {
@@ -214,7 +217,17 @@ final class FrontDoor {
                 while (true) {
                     // Each on its own: a browser may open a connection early and say nothing on it.
                     Socket socket = listener.accept();
-                    start(() -> serve(socket));
+                    if (!free.tryAcquire()) {
+                        socket.close();
+                        continue;
+                    }
+                    start(() -> {
+                        try {
+                            serve(socket);
+                        } finally {
+                            free.release();
+                        }
+                    });
                 }
             } catch (IOException e) {
                 // Closed.

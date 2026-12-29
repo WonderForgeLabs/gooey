@@ -10,7 +10,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 work="$1"
 mkdir -p "$work"
-image=mirror.gcr.io/pomerium/pomerium:v0.33.1
+image=mirror.gcr.io/pomerium/pomerium:v0.33.1@sha256:704baacf3f7a900f4ccfbd2d2814facd45256406e6de4b21c891172da78fe2b9
 
 openssl req -x509 -newkey rsa:2048 -nodes -days 30 -subj "/CN=Gooey sign-in test" \
   -addext "keyUsage=critical,keyCertSign" -keyout "$work/ca.key" -out "$work/ca.pem" 2>/dev/null

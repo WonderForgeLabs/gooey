@@ -67,7 +67,7 @@ tab of the phone's browser (`FrontDoor.java`):
    and no other, and shows the page.
 
 **Sign in here** stays on the page, for a gateway that does not allow the way
-back. A server that signs in with Google alone, with no Pomerium in front of
+back, or one whose `cookie_name` is not Pomerium's own. A server that signs in with Google alone, with no Pomerium in front of
 it, does not open here yet.
 
 ## Building it
